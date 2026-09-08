@@ -224,6 +224,13 @@ mod tests {
 
     #[test]
     fn caches_latest_peripheral_battery_status() {
+        set_peripheral_battery(
+            0,
+            rmk_types::battery::BatteryStatus::Available {
+                charge_state: ChargeState::Discharging,
+                level: Some(74),
+            },
+        );
         let mut subscriber = PeripheralBatteryEvent::subscriber();
         let status = rmk_types::battery::BatteryStatus::Available {
             charge_state: ChargeState::Discharging,

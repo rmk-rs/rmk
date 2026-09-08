@@ -25,9 +25,16 @@ use crate::event::{BatteryStatusEvent, PeripheralBatteryEvent, PeripheralConnect
 use crate::event::{ConnectionStatusChangeEvent, LedIndicatorEvent, publish_event};
 use crate::hid::{HidReaderTrait, Report};
 
+#[cfg(feature = "_ble")]
+const BATTERY_ACTIVITY_RECEIVERS: usize = if cfg!(feature = "split") && crate::NUM_SPLIT_BATTERY_PERIPHERALS != 0 {
+    crate::NUM_HOST_LINKS * 2
+} else {
+    crate::NUM_HOST_LINKS
+};
+
 /// Last keyboard, pointing device or host activity in seconds since boot.
 #[cfg(feature = "_ble")]
-pub(crate) static LAST_ACTIVITY_TIMESTAMP: Watch<RawMutex, u32, { crate::NUM_HOST_LINKS }> = Watch::new();
+pub(crate) static LAST_ACTIVITY_TIMESTAMP: Watch<RawMutex, u32, BATTERY_ACTIVITY_RECEIVERS> = Watch::new();
 
 /// LED states for the keyboard HID report (updated by `run_led_reader`).
 pub(crate) static LOCK_LED_STATES: AtomicU8 = AtomicU8::new(0u8);

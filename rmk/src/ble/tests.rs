@@ -50,8 +50,17 @@ fn with_stalled_keyboard(bonds: &[ProfileInfo], test: impl core::future::Future<
 }
 
 fn with_keyboard(hci: FakeController, bonds: &[ProfileInfo], test: impl core::future::Future<Output = ()>) {
+    with_battery_config(hci, bonds, crate::config::BleBatteryConfig::disabled(), test);
+}
+
+fn with_battery_config(
+    hci: FakeController,
+    bonds: &[ProfileInfo],
+    battery: crate::config::BleBatteryConfig,
+    test: impl core::future::Future<Output = ()>,
+) {
     use super::{CONNECTIONS_MAX, DefaultPacketPool, HostResources, L2CAP_CHANNELS_MAX, TOTAL_BLE_PROFILES};
-    use crate::config::{BleBatteryConfig, DeviceConfig};
+    use crate::config::DeviceConfig;
     use crate::core_traits::Runnable;
     use crate::storage::schema::StorageItem;
     use crate::storage::{Storage, async_flash_wrapper};
@@ -70,7 +79,7 @@ fn with_keyboard(hci: FakeController, bonds: &[ProfileInfo], test: impl core::fu
             &stack,
             [1, 2, 3, 4, 5, 0xC6],
             &DeviceConfig::default(),
-            &BleBatteryConfig::disabled(),
+            &battery,
             #[cfg(feature = "host")]
             None,
         ),
@@ -322,6 +331,139 @@ fn set_central_level(level: Option<u8>) {
     };
     crate::input_device::battery::BATTERY_STATUS.lock(|cache| cache.set(status));
     publish_event(crate::event::BatteryStatusEvent(status));
+}
+
+fn with_battery_notifications(test: impl AsyncFnOnce(&FakeController, u16)) {
+    let hci = FakeController::default();
+    let battery = crate::config::BleBatteryConfig { enabled: true };
+    with_battery_config(hci.clone(), &[bond(0, HOST_A)], battery, async {
+        set_central_level(Some(80));
+        reconnect(&hci, 1, HOST_A).await;
+        let (level, _) = hci.read_u8_by_type(1, 1, characteristic::BATTERY_LEVEL.into()).await[0];
+        hci.set_notifications(1, level, true).await;
+        test(&hci, level).await;
+    });
+}
+
+#[test]
+fn initial_battery_notification_retries_after_packet_exhaustion() {
+    use trouble_host::prelude::{DefaultPacketPool, PacketPool};
+
+    with_battery_notifications(async |hci, level| {
+        let packets: Vec<_> = core::iter::from_fn(DefaultPacketPool::allocate).collect();
+        MockDriver::get().advance(Duration::from_secs(2));
+        Timer::after_millis(10).await;
+        assert!(hci.notifications(1, level).is_empty());
+        drop(packets);
+        MockDriver::get().advance(Duration::from_secs(2));
+        Timer::after_millis(10).await;
+        assert_eq!(hci.notifications(1, level), [[80]]);
+    });
+}
+
+#[test]
+fn initial_battery_notification_stops_retrying_after_deadline() {
+    use trouble_host::prelude::{DefaultPacketPool, PacketPool};
+
+    with_battery_notifications(async |hci, level| {
+        let packets: Vec<_> = core::iter::from_fn(DefaultPacketPool::allocate).collect();
+        for _ in 0..16 {
+            MockDriver::get().advance(Duration::from_secs(2));
+            Timer::after_millis(1).await;
+        }
+        drop(packets);
+        MockDriver::get().advance(Duration::from_secs(3));
+        Timer::after_millis(10).await;
+        assert!(hci.notifications(1, level).is_empty());
+        set_central_level(Some(79));
+        Timer::after_millis(10).await;
+        assert_eq!(hci.notifications(1, level), [[79]]);
+    });
+}
+
+#[test]
+fn idle_battery_change_survives_stale_cccd_activity_until_keypress() {
+    use rmk_types::action::KeyAction;
+
+    use crate::config::{BehaviorConfig, PositionalConfig};
+    use crate::keyboard::Keyboard;
+    use crate::keymap::{KeyMap, KeymapData};
+
+    with_battery_notifications(async |hci, level| {
+        MockDriver::get().advance(Duration::from_secs(2));
+        Timer::after_millis(10).await;
+        assert_eq!(hci.notifications(1, level), [[80]]);
+        MockDriver::get().advance(Duration::from_secs(90));
+        set_central_level(Some(79));
+        Timer::after_millis(10).await;
+        assert_eq!(hci.notifications(1, level), [[80]]);
+
+        let mut behavior = BehaviorConfig::default();
+        let positional: PositionalConfig<1, 1> = PositionalConfig::default();
+        let mut data: KeymapData<1, 1, 1, 0> = KeymapData::new([[[KeyAction::No]]]);
+        let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+        Keyboard::new(&keymap)
+            .process_inner(KeyboardEvent::key(0, 0, true))
+            .await;
+        Timer::after_millis(10).await;
+        assert_eq!(hci.notifications(1, level), [[80], [79]]);
+    });
+}
+
+#[test]
+fn sleeping_battery_reads_stay_current_and_only_latest_level_is_notified_on_wake() {
+    use core::sync::atomic::Ordering;
+
+    with_battery_notifications(async |hci, level| {
+        #[cfg(feature = "split")]
+        let peripheral = if let Some(&id) = crate::SPLIT_BATTERY_PERIPHERAL_IDS.first()
+            && matches!(
+                crate::BATTERY_BLE_DESCRIPTIONS.get(1),
+                Some((
+                    rmk_types::battery::BleBatteryId::Left | rmk_types::battery::BleBatteryId::Right,
+                    _
+                ))
+            ) {
+            let (handle, _) = hci
+                .read_u8_by_type(1, level + 1, characteristic::BATTERY_LEVEL.into())
+                .await[0];
+            hci.set_notifications(1, handle, true).await;
+            Some((id, handle))
+        } else {
+            None
+        };
+        crate::state::SLEEPING_STATE.store(true, Ordering::Release);
+        MockDriver::get().advance(Duration::from_secs(2));
+        Timer::after_millis(10).await;
+        MockDriver::get().advance(Duration::from_secs(35));
+        let [lo, hi] = level.to_le_bytes();
+        for percent in [79, 78] {
+            set_central_level(Some(percent));
+            assert_eq!(hci.att_exchange(1, &[0x0a, lo, hi], 0x0b).await, [percent]);
+            assert!(hci.notifications(1, level).is_empty());
+            #[cfg(feature = "split")]
+            if let Some((id, handle)) = peripheral {
+                crate::state::set_peripheral_battery(
+                    id,
+                    BatteryStatus::Available {
+                        charge_state: ChargeState::Discharging,
+                        level: Some(percent - 10),
+                    },
+                );
+                let [lo, hi] = handle.to_le_bytes();
+                assert_eq!(hci.att_exchange(1, &[0x0a, lo, hi], 0x0b).await, [percent - 10]);
+                assert!(hci.notifications(1, handle).is_empty());
+            }
+        }
+        crate::state::SLEEPING_STATE.store(false, Ordering::Release);
+        crate::sleep::report_activity();
+        Timer::after_millis(10).await;
+        assert_eq!(hci.notifications(1, level), [[78]]);
+        #[cfg(feature = "split")]
+        if let Some((_, handle)) = peripheral {
+            assert_eq!(hci.notifications(1, handle), [[68]]);
+        }
+    });
 }
 
 #[test]

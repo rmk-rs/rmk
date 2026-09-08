@@ -3,7 +3,7 @@ use core::sync::atomic::Ordering;
 
 use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_deadline};
 use rmk_types::battery::{BatteryStatus, BleBatteryId};
 use trouble_host::prelude::*;
 
@@ -131,34 +131,45 @@ impl BatteryServices {
             return;
         }
 
+        let mut activity = LAST_ACTIVITY_TIMESTAMP
+            .receiver()
+            .expect("battery activity receiver slots exhausted");
         let mut changes = PeripheralBatteryEvent::subscriber();
         // Wait for the GATT server to be ready before sending the initial levels.
         Timer::after_secs(2).await;
 
-        // Drain queued events before reading the latest levels from the cache.
-        while changes.try_next_message_pure().is_some() {}
-        for (battery, &id) in self.levels[1..].iter().zip(ids) {
-            if let Some(BatteryStatus::Available { level: Some(level), .. }) =
-                crate::state::current_peripheral_battery_status(id)
-                && let Err(e) = battery.value.to_raw().notify_raw(conn, &[level], false).await
-            {
-                error!("Failed to notify initial peripheral {} battery level: {:?}", id, e);
+        let mut pending = [true; crate::SPLIT_BATTERY_PERIPHERAL_IDS.len()];
+        let mut first = None;
+        'batch: loop {
+            wait_until_awake(&mut activity).await;
+            let queued = core::iter::from_fn(|| changes.try_next_message());
+            for result in first.take().into_iter().chain(queued) {
+                match result {
+                    embassy_sync::pubsub::WaitResult::Message(event) => {
+                        if let Some(slot) = ids.iter().position(|&id| id == event.id) {
+                            pending[slot] = true;
+                        }
+                    }
+                    embassy_sync::pubsub::WaitResult::Lagged(_) => pending.fill(true),
+                }
             }
-        }
-
-        loop {
-            let id = changes.next_message_pure().await.id;
-            if let Some(slot) = ids.iter().position(|&peripheral_id| peripheral_id == id)
-                && let Some(BatteryStatus::Available { level: Some(level), .. }) =
+            for ((battery, &id), dirty) in self.levels[1..].iter().zip(ids).zip(&mut pending) {
+                if !*dirty {
+                    continue;
+                }
+                // A previous send may have yielded to the sleep manager.
+                if SLEEPING_STATE.load(Ordering::Acquire) {
+                    continue 'batch;
+                }
+                *dirty = false;
+                if let Some(BatteryStatus::Available { level: Some(level), .. }) =
                     crate::state::current_peripheral_battery_status(id)
-                && let Err(e) = self.levels[slot + 1]
-                    .value
-                    .to_raw()
-                    .notify_raw(conn, &[level], false)
-                    .await
-            {
-                error!("Failed to notify peripheral {} battery level: {:?}", id, e);
+                    && let Err(e) = battery.value.to_raw().notify_raw(conn, &[level], false).await
+                {
+                    error!("Failed to notify peripheral {} battery level: {:?}", id, e);
+                }
             }
+            first = Some(changes.next_message().await);
         }
     }
 }
@@ -189,43 +200,38 @@ impl<P: PacketPool> Runnable for BleBatteryServer<'_, '_, '_, P> {
         // Wait 2 seconds, ensure that gatt server has been started
         Timer::after_secs(2).await;
 
-        // First report after connected.
-        //
-        // Prefer the cached status from the processor — that way a host that
-        // connects after the level has already stabilized (battery clamped at
-        // 100%, no recent key activity, etc.) doesn't have to wait for a state
-        // change to learn the level. If the cache is empty, fall through to
-        // waiting on the event stream.
-        let first_report = async {
-            if let BatteryStatus::Available { level: Some(level), .. } =
-                crate::input_device::battery::current_battery_status()
-                && self.battery_level.notify_raw(self.conn, &[level], false).await.is_ok()
-            {
-                return;
-            }
-            loop {
-                let mut state = self.sub.next_message_pure().await;
-                while let Some(newer) = self.sub.try_next_message_pure() {
-                    state = newer;
-                }
-                if let BatteryStatus::Available { level: Some(level), .. } = state.0 {
-                    if let Err(e) = self.battery_level.notify_raw(self.conn, &[level], false).await {
-                        error!("Failed to notify battery level: {:?}", e);
-                    } else {
-                        // The first report is sent, return to continue
-                        return;
-                    }
-                }
-                embassy_time::Timer::after_secs(2).await;
-            }
-        };
-
-        // Try to do the first battery report in 30 seconds
-        with_timeout(Duration::from_secs(30), first_report).await.ok();
-
-        // While idle, wait for the next key press or a retry while awake.
+        // A sample received before the deadline stays pending through sleep.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut status = crate::input_device::battery::current_battery_status();
         loop {
-            self.sub.next_message_pure().await;
+            if !matches!(status, BatteryStatus::Available { level: Some(_), .. }) {
+                let Ok(event) = with_deadline(deadline, self.sub.next_message_pure()).await else {
+                    break;
+                };
+                status = event.0;
+                continue;
+            }
+            wait_until_awake(&mut activity).await;
+            while let Some(newer) = self.sub.try_next_message_pure() {
+                status = newer.0;
+            }
+            let BatteryStatus::Available { level: Some(level), .. } = status else {
+                continue;
+            };
+            match self.battery_level.notify_raw(self.conn, &[level], false).await {
+                Ok(()) => break,
+                Err(e) => error!("Failed to notify initial battery level: {:?}", e),
+            }
+            let retry = Instant::now() + Duration::from_secs(2);
+            if retry >= deadline {
+                break;
+            }
+            Timer::at(retry).await;
+        }
+
+        // While idle, wait for activity or a retry while awake.
+        loop {
+            let mut status = self.sub.next_message_pure().await;
             let idle = activity
                 .try_get()
                 .is_none_or(|last| (Instant::now().as_secs() as u32).saturating_sub(last) >= 60);
@@ -241,16 +247,48 @@ impl<P: PacketPool> Runnable for BleBatteryServer<'_, '_, '_, P> {
                 };
                 select(awake_timeout, activity.changed()).await;
             }
-            while SLEEPING_STATE.load(Ordering::Acquire) {
-                activity.changed().await;
+            wait_until_awake(&mut activity).await;
+            while let Some(newer) = self.sub.try_next_message_pure() {
+                status = newer;
             }
-            while self.sub.try_next_message_pure().is_some() {}
-            if let BatteryStatus::Available { level: Some(level), .. } =
-                crate::input_device::battery::current_battery_status()
+            if let BatteryStatus::Available { level: Some(level), .. } = status.0
                 && let Err(e) = self.battery_level.notify_raw(self.conn, &[level], false).await
             {
                 error!("Failed to notify battery level: {:?}", e);
             }
         }
+    }
+}
+
+async fn wait_until_awake<M: embassy_sync::blocking_mutex::raw::RawMutex, const N: usize>(
+    activity: &mut embassy_sync::watch::Receiver<'_, M, u32, N>,
+) {
+    while SLEEPING_STATE.load(Ordering::Acquire) {
+        activity.changed().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use embassy_time::with_timeout;
+
+    use super::*;
+
+    #[test]
+    fn battery_report_gate_waits_for_wake_even_with_pending_activity() {
+        crate::test_support::test_block_on(async {
+            let watch = embassy_sync::watch::Watch::<NoopRawMutex, u32, 2>::new();
+            let mut receiver = watch.receiver().unwrap();
+            watch.sender().send(1);
+            SLEEPING_STATE.store(true, Ordering::Release);
+            let blocked = with_timeout(Duration::from_millis(10), wait_until_awake(&mut receiver))
+                .await
+                .is_err();
+            SLEEPING_STATE.store(false, Ordering::Release);
+            assert!(blocked);
+            with_timeout(Duration::from_millis(10), wait_until_awake(&mut receiver))
+                .await
+                .unwrap();
+        });
     }
 }
