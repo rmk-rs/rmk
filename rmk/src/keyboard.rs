@@ -45,8 +45,6 @@ pub(crate) mod steno;
 mod user_action;
 
 use crate::keymap::HOLD_BUFFER_SIZE;
-#[cfg(feature = "_ble")]
-use crate::state::LAST_KEY_TIMESTAMP;
 use crate::state::{LOCK_LED_STATES, send_hid_report};
 
 impl Runnable for Keyboard<'_> {
@@ -300,8 +298,6 @@ impl<'a> Keyboard<'a> {
 
         // Report activity for sleep management
         report_activity();
-        #[cfg(feature = "_ble")]
-        LAST_KEY_TIMESTAMP.sender().send(Instant::now().as_secs() as u32);
 
         if let KeyboardEventSource::KeyCode(keycode) = event.source {
             self.process_key_action_normal(Action::Key(KeyCode::Hid(keycode)), event)

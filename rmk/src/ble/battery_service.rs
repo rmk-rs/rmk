@@ -12,7 +12,7 @@ use crate::core_traits::Runnable;
 #[cfg(feature = "split")]
 use crate::event::PeripheralBatteryEvent;
 use crate::event::{BatteryStatusEvent, SubscribableEvent};
-use crate::state::{LAST_KEY_TIMESTAMP, SLEEPING_STATE};
+use crate::state::{LAST_ACTIVITY_TIMESTAMP, SLEEPING_STATE};
 
 const PERIPHERAL_BATTERY_SERVICE_UUID: u128 = 0x061686b6_6a06_4d02_8a8f_c514225bbdb3;
 const PERIPHERAL_BATTERY_LEVEL_UUID: u128 = 0xcd3259e5_a755_4bf0_9f36_690cddccdb51;
@@ -182,7 +182,7 @@ impl<'stack, 'server, 'conn, P: PacketPool> BleBatteryServer<'stack, 'server, 'c
 
 impl<P: PacketPool> Runnable for BleBatteryServer<'_, '_, '_, P> {
     async fn run(&mut self) -> ! {
-        let mut last_key = LAST_KEY_TIMESTAMP
+        let mut activity = LAST_ACTIVITY_TIMESTAMP
             .receiver()
             .expect("battery activity receiver slots exhausted");
 
@@ -226,10 +226,9 @@ impl<P: PacketPool> Runnable for BleBatteryServer<'_, '_, '_, P> {
         // While idle, wait for the next key press or a retry while awake.
         loop {
             self.sub.next_message_pure().await;
-            // `try_get` marks the latest press as seen, so `changed` waits for a new one.
-            let idle = last_key
+            let idle = activity
                 .try_get()
-                .is_none_or(|last_press| (Instant::now().as_secs() as u32).saturating_sub(last_press) >= 60);
+                .is_none_or(|last| (Instant::now().as_secs() as u32).saturating_sub(last) >= 60);
             if idle {
                 let awake_timeout = async {
                     let retry_secs = (2 * u64::from(crate::SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS)).max(1800);
@@ -240,7 +239,10 @@ impl<P: PacketPool> Runnable for BleBatteryServer<'_, '_, '_, P> {
                         }
                     }
                 };
-                select(awake_timeout, last_key.changed()).await;
+                select(awake_timeout, activity.changed()).await;
+            }
+            while SLEEPING_STATE.load(Ordering::Acquire) {
+                activity.changed().await;
             }
             while self.sub.try_next_message_pure().is_some() {}
             if let BatteryStatus::Available { level: Some(level), .. } =

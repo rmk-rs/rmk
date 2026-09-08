@@ -93,7 +93,7 @@ fn early_tap_hold_and_direct_input_notify_pending_battery_updates() {
         behavior.morse.enable_flow_tap = true;
         let mut keyboard = create_test_keyboard_with_config(behavior);
         keyboard.last_press_time = Instant::now();
-        let mut last_key = LAST_KEY_TIMESTAMP.receiver().unwrap();
+        let mut last_key = crate::state::LAST_ACTIVITY_TIMESTAMP.receiver().unwrap();
         // Flow-tap resolves before inner action execution, just like direct HID input.
         for event in [
             KeyboardEvent::key(2, 2, true),
@@ -122,7 +122,7 @@ fn tap_hold_alone_notifies_pending_battery_updates() {
         let mut behavior = BehaviorConfig::default();
         behavior.morse.default_profile = MorseProfile::new(Some(false), Some(MorseMode::Normal), Some(200), None);
         let mut keyboard = create_test_keyboard_with_config(behavior);
-        let mut last_key = LAST_KEY_TIMESTAMP.receiver().unwrap();
+        let mut last_key = crate::state::LAST_ACTIVITY_TIMESTAMP.receiver().unwrap();
         for pressed in [true, false] {
             last_key.try_get();
             keyboard.process_inner(KeyboardEvent::key(2, 2, pressed)).await;

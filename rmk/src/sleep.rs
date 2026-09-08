@@ -24,7 +24,16 @@ static SLEEP_INPUT: Signal<crate::RawMutex, bool> = Signal::new();
 /// Report keyboard activity: wake the keyboard up, or restart the idle timeout
 /// when it's already awake.
 pub fn report_activity() {
+    #[cfg(feature = "_ble")]
+    record_activity();
     SLEEP_INPUT.signal(false);
+}
+
+#[cfg(feature = "_ble")]
+fn record_activity() {
+    crate::state::LAST_ACTIVITY_TIMESTAMP
+        .sender()
+        .send(embassy_time::Instant::now().as_secs() as u32);
 }
 
 /// Ask the keyboard to sleep now instead of waiting out the idle timeout. Sent
@@ -76,6 +85,8 @@ async fn manage_sleep_state(idle_timeout: Duration) -> ! {
 
         info!("Waking up from sleep mode due to activity");
         SLEEPING_STATE.store(false, Ordering::Release);
+        #[cfg(feature = "_ble")]
+        record_activity();
         publish_event(SleepStateEvent::new(false));
     }
 }
