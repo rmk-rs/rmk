@@ -858,7 +858,8 @@ mod tests {
             .unwrap();
         hardware.dfu = None;
         let features = Some(vec!["usb_log".into()]);
-        let ble = expand_bind_interrupt_for_split_peripheral(&hardware, 0, &features).to_string();
+        let ble =
+            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &features, false).to_string();
         assert!(ble.contains("build_sdc"));
 
         // we test serial peripheral case
@@ -875,8 +876,8 @@ mod tests {
                     hardware.communication.get_usb_info().unwrap(),
                 );
             }
-            let irqs =
-                expand_bind_interrupt_for_split_peripheral(&hardware, 0, &features).to_string();
+            let irqs = expand_bind_interrupt_for_split_peripheral(&hardware, 0, &features, false)
+                .to_string();
             assert!(irqs.contains("USBD"));
             assert!(irqs.contains("vbus_detect"));
             let init =
@@ -921,6 +922,7 @@ charge_led = {{ pin = "PIN_21", low_active = false }}
                 mod keyboard {}
             ),
             &Some(vec!["split".into()]),
+            None,
         )
         .to_string();
         assert!(generated.contains("BatteryProcessor :: charging_only"));
