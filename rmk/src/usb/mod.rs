@@ -66,7 +66,7 @@ pub(crate) trait HostSession {
 }
 
 #[cfg(feature = "host")]
-impl HostSession for crate::host::HostService<'_> {
+impl<const HAS_KEYMAP: bool> HostSession for crate::host::HostService<'_, HAS_KEYMAP> {
     async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
         self.run(rx, tx).await
     }
