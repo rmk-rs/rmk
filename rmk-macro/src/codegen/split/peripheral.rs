@@ -861,7 +861,7 @@ joystick = [
             &hardware,
             0,
             &features,
-            &TokenStream2::new(),
+            &TokenStream2::new(), false,
         )
         .to_string();
         assert!(ble.contains("build_sdc"));
@@ -884,7 +884,7 @@ joystick = [
                 &hardware,
                 0,
                 &features,
-                &TokenStream2::new(),
+                &TokenStream2::new(), false,
             )
             .to_string();
             assert!(irqs.contains("USBD"));
@@ -931,6 +931,7 @@ charge_led = {{ pin = "PIN_21", low_active = false }}
                 mod keyboard {}
             ),
             &Some(vec!["split".into()]),
+            None,
         );
         let generated = generated.to_string();
         assert!(generated.contains("BatteryProcessor :: charging_only"));
