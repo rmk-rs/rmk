@@ -25,3 +25,6 @@ pub use rynk::RynkService as HostService;
 pub use via::VialService as HostService;
 #[cfg(feature = "vial")]
 pub use via::{VialCustomCommand, VialCustomHandler};
+
+#[cfg(all(feature = "split", feature = "vial", feature = "host_lock"))]
+pub mod peripheral;
