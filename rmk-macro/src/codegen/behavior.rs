@@ -497,6 +497,27 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
     let forks = expand_forks(&behavior.forks, &profiles);
     let morse = expand_morse(&behavior.morse);
     let auto_mouse_layer = expand_auto_mouse_layer(&behavior.auto_mouse_layer);
+    let mouse_key = if let Some(cfg) = &behavior.mouse_key {
+        let args = [
+            ("initial_speed", cfg.initial_speed),
+            ("max_speed", cfg.max_speed),
+            ("acceleration_time_ms", cfg.acceleration_time_ms),
+            ("scroll_speed", cfg.scroll_speed),
+        ]
+        .map(|(field, value)| match value {
+            Some(n) => quote! { #n },
+            None => {
+                let field = format_ident!("{field}");
+                quote! { MouseKeyConfig::DEFAULT.#field() }
+            }
+        });
+        quote! { const {
+            use ::rmk::config::MouseKeyConfig;
+            MouseKeyConfig::new(#(#args),*)
+        } }
+    } else {
+        quote! { ::rmk::config::MouseKeyConfig::DEFAULT }
+    };
 
     // Filled in place: a struct literal with `..Default::default()` builds the whole
     // config, combo table included, as stack temporaries in the main task's poll frame.
@@ -506,6 +527,7 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
         behavior_config.one_shot = #one_shot;
         behavior_config.one_shot_modifiers = #one_shot_modifiers;
         behavior_config.keyboard_macros = #macros;
+        behavior_config.mouse_key = #mouse_key;
         behavior_config.auto_mouse_layer = #auto_mouse_layer;
         #combos
         #forks
