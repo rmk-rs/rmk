@@ -761,12 +761,12 @@ fn test_fork_with_held_mouse_button() {
         // Press Z key, by itself it should emit 'MouseBtn5'
         keyboard.process_inner(KeyboardEvent::key(3, 1, true)).await;
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-        assert_eq!(keyboard.mouse.report.buttons, 1u8 << 4); // MouseBtn5
+        assert_eq!(keyboard.mouse.buttons, 1u8 << 4); // MouseBtn5
 
         // Release Z key
         keyboard.process_inner(KeyboardEvent::key(3, 1, false)).await;
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-        assert_eq!(keyboard.mouse.report.buttons, 0);
+        assert_eq!(keyboard.mouse.buttons, 0);
 
         // Press LCtrl key
         keyboard.process_inner(KeyboardEvent::key(4, 0, true)).await;
@@ -784,7 +784,7 @@ fn test_fork_with_held_mouse_button() {
             ModifierCombination::new().with_left_shift(true)
         );
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::C);
-        assert_eq!(keyboard.mouse.report.buttons, 0);
+        assert_eq!(keyboard.mouse.buttons, 0);
 
         // Release 'Z' key, suppression of ctrl is removed
         keyboard.process_inner(KeyboardEvent::key(3, 1, false)).await;
@@ -813,7 +813,7 @@ fn test_fork_with_held_mouse_button() {
         keyboard.process_inner(KeyboardEvent::key(2, 1, false)).await;
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
         assert_eq!(keyboard.resolve_modifiers(false), ModifierCombination::new());
-        assert_eq!(keyboard.mouse.report.buttons, 0);
+        assert_eq!(keyboard.mouse.buttons, 0);
 
         // Skip ahead 200ms of virtual time.
         embassy_time::MockDriver::get().advance(Duration::from_millis(200));
@@ -821,7 +821,7 @@ fn test_fork_with_held_mouse_button() {
         // Press Z key, by itself it should emit 'MouseBtn5'
         keyboard.process_inner(KeyboardEvent::key(3, 1, true)).await;
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-        assert_eq!(keyboard.mouse.report.buttons, 1u8 << 4); // MouseBtn5 //this fails, but ok in debug - why?
+        assert_eq!(keyboard.mouse.buttons, 1u8 << 4); // MouseBtn5 //this fails, but ok in debug - why?
 
         // Press 'A' key, with 'MouseBtn5' it should emit 'D'
         keyboard.process_inner(KeyboardEvent::key(2, 1, true)).await;

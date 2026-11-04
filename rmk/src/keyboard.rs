@@ -23,7 +23,7 @@ use crate::hid::{KeyboardReport, Report};
 use crate::keyboard::caps_word::CapsWordState;
 use crate::keyboard::fork::ActiveFork;
 use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
-use crate::keyboard::mouse::{MouseAction, MouseState};
+use crate::keyboard::mouse::MouseState;
 use crate::keyboard::oneshot::OneShotState;
 use crate::keymap::KeyMap;
 use crate::sleep::report_activity;
@@ -132,7 +132,7 @@ pub struct Keyboard<'a> {
     /// Current registered keys, ordered by the press time
     registered: Vec<RegisteredKey, 16>,
 
-    /// Mouse state (report, acceleration, repeat counters, repeat deadlines)
+    /// Held mouse keys and their pending relative motion
     mouse: MouseState,
 
     /// Internal media report buf
@@ -801,7 +801,7 @@ impl<'a> Keyboard<'a> {
             // "explicit modifiers" includes the effect of one-shot modifiers, held modifiers keys only
             modifiers: self.resolve_explicit_modifiers(event.pressed),
             leds: LedIndicator::from_bits(LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed)),
-            mouse: MouseButtons::from_bits(self.mouse.report.buttons),
+            mouse: MouseButtons::from_bits(self.mouse.buttons),
         };
         let layer_bit = 1u32.checked_shl(self.keymap.pressed_layer(event.source).into());
 
@@ -1526,29 +1526,20 @@ impl<'a> Keyboard<'a> {
 
     /// Process mouse key action with acceleration support.
     async fn process_action_mouse(&mut self, key: HidKeyCode, event: KeyboardEvent) {
-        let action = {
-            let config = self.keymap.mouse_key_config();
-            self.mouse.process(key, event.pressed, &config)
-        };
-
-        // Sync button state to keymap for conditional layer / fork consumers
-        self.keymap.set_mouse_buttons(self.mouse.report.buttons);
-
-        if let MouseAction::SendReport = action {
-            self.send_mouse_report().await;
+        if let Some(report) = self
+            .mouse
+            .process(key, event, Instant::now(), self.keymap.mouse_key_config())
+        {
+            self.keymap.set_mouse_buttons(report.buttons);
+            self.send_report(Report::MouseReport(report)).await;
+            yield_now().await;
         }
     }
 
     /// Fire pending mouse repeats: recalculate movement with acceleration,
     /// send the report, and schedule the next repeat.
     async fn fire_mouse_repeat(&mut self) {
-        let report = {
-            let config = self.keymap.mouse_key_config();
-            self.mouse.fire_repeats(&config)
-        };
-
-        if let Some(report) = report {
-            self.keymap.set_mouse_buttons(self.mouse.report.buttons);
+        if let Some(report) = self.mouse.fire_repeats(Instant::now(), self.keymap.mouse_key_config()) {
             self.send_report(Report::MouseReport(report)).await;
             yield_now().await;
         }
@@ -1644,13 +1635,6 @@ impl<'a> Keyboard<'a> {
     pub(crate) async fn send_media_report(&mut self) {
         self.send_report(Report::MediaKeyboardReport(self.media_report)).await;
         self.media_report.usage_id = 0;
-        yield_now().await;
-    }
-
-    /// Send mouse report. Rate is implicitly bounded by the repeat interval
-    /// for movement/wheel, but button events are sent immediately.
-    pub(crate) async fn send_mouse_report(&mut self) {
-        self.send_report(Report::MouseReport(self.mouse.get_report())).await;
         yield_now().await;
     }
 
