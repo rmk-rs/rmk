@@ -139,6 +139,43 @@ async fn force_timeout_first_hold(keyboard: &mut Keyboard<'static>) {
     keyboard.fire_buffered_key_timeout(key).await;
 }
 
+#[test]
+fn delayed_combo_uses_release_or_deadline_time_for_its_morse_output() {
+    block_on(async {
+        for timeout in [false, true] {
+            let at = Instant::now();
+            let mut behavior = BehaviorConfig::default();
+            behavior.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new(
+                [k!(D), k!(F)],
+                th!(B, LShift),
+                None,
+            )));
+            let mut keyboard = create_test_keyboard_with_config(behavior);
+            keyboard.keymap.with_combo_states(|combos, states| {
+                let Combo(config) = combos[0].as_ref().unwrap();
+                states[0].update(config, &k!(D), KeyboardEvent::key(2, 3, true), 0);
+                states[0].update(config, &k!(F), KeyboardEvent::key(2, 4, true), 0);
+                assert!(states[0].is_pending(config));
+            });
+            embassy_time::Timer::after_millis(2).await;
+            if timeout {
+                let key = HeldKey::new(KeyboardEvent::key(2, 3, true), k!(D), KeyState::WaitingCombo, at, at);
+                keyboard.held_buffer.push(key);
+                keyboard.fire_buffered_key_timeout(key).await;
+            } else {
+                keyboard
+                    .process_combo(&k!(D), KeyboardEvent::key(2, 3, false), at)
+                    .await;
+            }
+            let output = keyboard
+                .held_buffer
+                .find_source(KeyboardEvent::combo(0, true).source)
+                .expect("delayed combo must start its Morse output");
+            assert_eq!(output.press_time, at, "timeout trigger: {timeout}");
+        }
+    });
+}
+
 fn create_test_keyboard_with_forks(fork1: Fork, fork2: Fork) -> Keyboard<'static> {
     let mut cfg = ForksConfig::default();
     let _ = cfg.forks.push(fork1);
