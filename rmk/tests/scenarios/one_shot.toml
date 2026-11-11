@@ -5,7 +5,7 @@
 #   Layer 1: OSM(LShift | LCtrl)  No      C  D         E           F
 #
 # Two more shared-board positions are used below: MouseWheelUp@(0,8) and
-# the plain layer key MO(1)@(3,0).
+# the plain layer key MO(1)@(3,0). Layer 0 also has OSM(LCtrl | LShift)@(4,13).
 #
 # Tests inherit the one-shot defaults (timeout 1000ms, activate_on_keypress and
 # quick_release both false) unless they carry a `behavior.one_shot*` delta.
@@ -58,6 +58,57 @@ expect = [
   ["LCtrl"],
   ["LCtrl", "A"],
   ["LCtrl"],
+  [],
+]
+
+# Releasing an OSM with overlapping modifier bits must preserve the other OSM,
+# including after the one-shot is consumed by the next key.
+# The fixture's layer-1 OSM is LShift | LCtrl, overlapping the layer-0 LCtrl.
+[[test]]
+name = "releasing_overlapping_held_osm_keeps_shared_modifier"
+steps = [
+  { press = [0, 4] },    # Hold OSM(LCtrl)
+  { press = [3, 0] },    # MO(1)
+  { press = [0, 0] },    # Hold OSM(LShift | LCtrl)
+  { release = [3, 0] },  # Return to layer 0
+  { release = [0, 0] },  # Release LShift | LCtrl; LCtrl OSM still held
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { release = [0, 4] },
+]
+expect = [
+  ["LShift", "LCtrl", "A"],
+  ["LCtrl"],
+  ["LCtrl", "A"],
+  ["LCtrl"],
+  [],
+]
+
+# Re-pressing an armed OSM while holding it must not make its release consume
+# another held OSM's overlapping modifier. Regression: releasing the re-pressed
+# LCtrl dropped LCtrl from the still-held LCtrl|LShift key, whose own release was
+# then ignored, leaving LShift stuck and the next A shifted.
+[[test]]
+name = "osm_repress_while_armed_keeps_overlapping_held_key"
+steps = [
+  { tap = { pos = [0, 4], duration = 10 } }, # OSM(LCtrl), armed
+  { press = [0, 4] },                        # press it again and hold
+  { press = [0, 0] },                        # Hold OSM(LShift)
+  { press = [4, 13] },                       # Hold OSM(LCtrl | LShift)
+  { tap = { pos = [0, 2], duration = 10 } }, # A gets LCtrl|LShift
+  { release = [0, 4] },                      # ignored: pressed while armed
+  { release = [0, 0] },
+  { release = [4, 13] },
+  { tap = { pos = [0, 2], duration = 10 } }, # A must be unshifted
+]
+expect = [
+  ["LCtrl"],                # re-press sends the armed modifier...
+  [],                       # ...and releases it
+  ["LCtrl", "LShift", "A"], # first A
+  ["LCtrl", "LShift"],      # first A release
+  ["LCtrl", "LShift"],      # release LShift: still held by LCtrl|LShift
+  [],                       # release LCtrl|LShift
+  ["A"],                    # second A, unshifted
   [],
 ]
 
