@@ -134,9 +134,8 @@ fn tap_hold_alone_notifies_pending_battery_updates() {
 }
 
 async fn force_timeout_first_hold(keyboard: &mut Keyboard<'static>) {
-    let key = keyboard.next_buffered_key().unwrap();
-    embassy_time::Timer::at(key.timeout_time).await;
-    keyboard.fire_buffered_key_timeout(key).await;
+    embassy_time::Timer::at(keyboard.next_deadline().unwrap()).await;
+    keyboard.fire_expired().await;
 }
 
 #[test]
@@ -159,14 +158,21 @@ fn delayed_combo_uses_release_or_deadline_time_for_its_morse_output() {
             });
             embassy_time::Timer::after_millis(2).await;
             if timeout {
-                let key = HeldKey::new(KeyboardEvent::key(2, 3, true), k!(D), KeyState::WaitingCombo, at, at);
-                keyboard.held_buffer.push(key);
+                let generation = keyboard
+                    .held_buffer
+                    .admit(KeyboardEvent::key(2, 3, true), k!(D), at, at)
+                    .unwrap()
+                    .unwrap();
+                let index = keyboard.held_buffer.generation_index(generation).unwrap();
+                keyboard.held_buffer.keys[index].state = KeyState::WaitingCombo;
+                let key = keyboard.held_buffer.keys[index];
                 keyboard.fire_buffered_key_timeout(key).await;
             } else {
                 keyboard
-                    .process_combo(&k!(D), KeyboardEvent::key(2, 3, false), at)
+                    .process_combo(&k!(D), KeyboardEvent::key(2, 3, false), at, None)
                     .await;
             }
+            keyboard.drain_ordered_keys().await;
             let output = keyboard
                 .held_buffer
                 .find_source(KeyboardEvent::combo(0, true).source)
@@ -291,6 +297,7 @@ fn direct_keycodes_bypass_keymap_combos_and_forks() {
             .process_inner(KeyboardEvent::virtual_key(HidKeyCode::Right as u8, false))
             .await;
         assert!(keyboard.registered.is_empty());
+        let buffered_before_direct = keyboard.held_buffer.keys.len();
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, true))
             .await;
@@ -298,7 +305,14 @@ fn direct_keycodes_bypass_keymap_combos_and_forks() {
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Up, true))
             .await;
         assert_eq!(&keyboard.held_keycodes()[..2], &[HidKeyCode::Right, HidKeyCode::Up]);
-        assert!(keyboard.held_buffer.is_empty());
+        assert_eq!(keyboard.held_buffer.keys.len(), buffered_before_direct);
+        assert!(
+            keyboard
+                .held_buffer
+                .keys
+                .iter()
+                .all(|key| !matches!(key.event.source, KeyboardEventSource::KeyCode(_)))
+        );
         assert!(keyboard.fork_states.iter().all(Option::is_none));
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, false))
