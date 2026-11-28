@@ -1,7 +1,6 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use embassy_futures::join::join5;
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, select, select5};
 use embassy_sync::signal::Signal;
 #[cfg(feature = "usb_log")]
 use embassy_usb::class::cdc_acm::device::CdcAcmClass;
@@ -540,13 +539,13 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
         #[cfg(not(feature = "usb_log"))]
         let logger_task = core::future::pending::<()>();
 
-        join5(usb_device_task, writer_task, led_task, host_task, logger_task).await;
+        select5(usb_device_task, writer_task, led_task, host_task, logger_task).await;
         unreachable!("UsbTransport sub-tasks must run forever");
     }
 }
 
 #[cfg(feature = "usb_log")]
-async fn run_usb_logger<D: Driver<'static>>(logger_class: CdcAcmClass<'static, D>) {
+async fn run_usb_logger<D: Driver<'static>>(logger_class: CdcAcmClass<'static, D>) -> ! {
     // Add a usb logger with log filter set to `Trace` to catch all logs.
     // The log level itself is set via the `max_level_*` feature of the log crate.
     let logger_fut =
