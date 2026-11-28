@@ -1,6 +1,7 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use embassy_futures::select::{Either, select, select5};
+use embassy_futures::join::join5;
+use embassy_futures::select::{Either, select};
 use embassy_sync::signal::Signal;
 #[cfg(feature = "usb_log")]
 use embassy_usb::class::cdc_acm::device::CdcAcmClass;
@@ -91,23 +92,43 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
                 continue;
             }
 
-            let mut retried = false;
-            while let Err(e) = self.write_report(&report).await {
-                if retried {
-                    error!("Failed to send report after wakeup: {:?}", e);
-                    break;
-                }
+            if let Err(e) = self.write_report(&report).await {
                 error!("Failed to send report: {:?}", e);
 
-                // OTG drivers can report a disabled endpoint during suspend.
-                if !matches!(e, HidError::UsbEndpointError(EndpointError::Disabled)) {
-                    break;
+                // Belt-and-braces for OTG peripherals where Disabled is the
+                // correct suspend indicator: signal wakeup, give the host a
+                // moment, then retry the same report once.
+                if let HidError::UsbEndpointError(EndpointError::Disabled) = e {
+                    USB_REMOTE_WAKEUP.signal(());
+                    embassy_time::Timer::after_millis(500).await;
+                    if let Err(e) = self.write_report(&report).await {
+                        error!("Failed to send report after wakeup: {:?}", e);
+                    }
                 }
-                USB_REMOTE_WAKEUP.signal(());
-                embassy_time::Timer::after_millis(500).await;
-                retried = true;
             }
         }
+    }
+
+    async fn write_composite<R: AsInputReport>(
+        &mut self,
+        kind: CompositeReportType,
+        report: &R,
+    ) -> Result<usize, HidError> {
+        let mut buf = [0u8; COMPOSITE_WRITE_SIZE];
+        buf[0] = kind as u8;
+        let n = report
+            .serialize(&mut buf[1..])
+            .map_err(|_| HidError::ReportSerializeError)?;
+        // A boot protocol host never drains this endpoint, and a blocked write here
+        // would hold up the keyboard reports queued behind it.
+        if BOOT_MODE.load(Ordering::Relaxed) {
+            return Ok(n);
+        }
+        self.other_writer
+            .write(&buf[0..n + 1])
+            .await
+            .map_err(HidError::UsbEndpointError)?;
+        Ok(n)
     }
 }
 
@@ -115,8 +136,7 @@ impl<'d, D: Driver<'d>> HidWriterTrait for UsbKeyboardWriter<'_, 'd, D> {
     type ReportType = Report;
 
     async fn write_report(&mut self, report: &Self::ReportType) -> Result<usize, HidError> {
-        let mut buf = [0u8; COMPOSITE_WRITE_SIZE];
-        let (kind, n) = match report {
+        match report {
             Report::KeyboardReport(keyboard_report) => {
                 let mut buf: [u8; 8] = [0; 8];
                 let n: usize = keyboard_report
@@ -126,11 +146,11 @@ impl<'d, D: Driver<'d>> HidWriterTrait for UsbKeyboardWriter<'_, 'd, D> {
                     .write(&buf[0..n])
                     .await
                     .map_err(HidError::UsbEndpointError)?;
-                return Ok(n);
+                Ok(n)
             }
-            Report::MouseReport(report) => (CompositeReportType::Mouse, report.serialize(&mut buf[1..])),
-            Report::MediaKeyboardReport(report) => (CompositeReportType::Media, report.serialize(&mut buf[1..])),
-            Report::SystemControlReport(report) => (CompositeReportType::System, report.serialize(&mut buf[1..])),
+            Report::MouseReport(r) => self.write_composite(CompositeReportType::Mouse, r).await,
+            Report::MediaKeyboardReport(r) => self.write_composite(CompositeReportType::Media, r).await,
+            Report::SystemControlReport(r) => self.write_composite(CompositeReportType::System, r).await,
             #[cfg(feature = "steno")]
             Report::StenoReport(steno_report) => {
                 let mut buf: [u8; 9] = [0; 9];
@@ -152,19 +172,9 @@ impl<'d, D: Driver<'d>> HidWriterTrait for UsbKeyboardWriter<'_, 'd, D> {
                     Ok(Err(e)) => return Err(HidError::UsbEndpointError(e)),
                     Err(_) => {} // Plover not reading; drop this report and continue
                 }
-                return Ok(n);
+                Ok(n)
             }
-        };
-        let n = n.map_err(|_| HidError::ReportSerializeError)?;
-        buf[0] = kind as u8;
-        // A boot protocol host never drains the composite endpoint.
-        if !BOOT_MODE.load(Ordering::Relaxed) {
-            self.other_writer
-                .write(&buf[..n + 1])
-                .await
-                .map_err(HidError::UsbEndpointError)?;
         }
-        Ok(n)
     }
 }
 
@@ -174,14 +184,18 @@ pub(crate) const MSOS_VENDOR_CODE: u8 = 0x52;
 /// Report id byte plus the largest composite payload, which is the mouse report.
 const COMPOSITE_WRITE_SIZE: usize = 1 + MOUSE_REPORT_SIZE;
 
-const EXTRA_USB_INTERFACES: bool = cfg!(any(
+/// Extra interfaces (usb_log, steno, dfu, rynk) overflow the 128-byte buffer.
+const DEFAULT_CONFIG_DESC_SIZE: usize = if cfg!(any(
     feature = "usb_log",
     feature = "steno",
     feature = "_dfu",
+    feature = "rynk",
     feature = "dongle"
-));
-const DEFAULT_CONFIG_DESC_SIZE: usize = 128 * (1 + EXTRA_USB_INTERFACES as usize);
-const DEFAULT_USB_BUF_SIZE: usize = 128 * (1 + (EXTRA_USB_INTERFACES || cfg!(feature = "rynk")) as usize);
+)) {
+    256
+} else {
+    128
+};
 const CONFIG_DESC_COPIES: usize =
     1 + (cfg!(feature = "_usb_high_speed") && !cfg!(any(feature = "esp32s3", feature = "esp32s31"))) as usize;
 
@@ -215,7 +229,7 @@ fn new_usb_builder<'d, D: Driver<'d>>(
     #[cfg(feature = "_dfu")]
     const CONTROL_BUF_SIZE: usize = crate::dfu::BLOCK_SIZE_DFU;
     #[cfg(not(feature = "_dfu"))]
-    const CONTROL_BUF_SIZE: usize = DEFAULT_USB_BUF_SIZE;
+    const CONTROL_BUF_SIZE: usize = DEFAULT_CONFIG_DESC_SIZE;
 
     const WINUSB: bool = cfg!(any(feature = "rynk", feature = "dongle"));
     const BOS_BUF_SIZE: usize = if WINUSB { 64 } else { 16 };
@@ -310,7 +324,7 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
     /// On ESP32-S3 and ESP32-S31, the third argument is a packet size such as `64`.
     pub fn builder(driver: D, device_config: DeviceConfig<'static>) -> UsbTransportBuilder<D> {
         // A CDC ACM function costs ~66 descriptor bytes, an extra HID interface ~40.
-        const SIZE: usize = (DEFAULT_USB_BUF_SIZE + 256) * CONFIG_DESC_COPIES;
+        const SIZE: usize = (DEFAULT_CONFIG_DESC_SIZE + 256) * CONFIG_DESC_COPIES;
         static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
         UsbTransportBuilder::new(
             driver,
@@ -521,13 +535,13 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
         #[cfg(not(feature = "usb_log"))]
         let logger_task = core::future::pending::<()>();
 
-        select5(usb_device_task, writer_task, led_task, host_task, logger_task).await;
+        join5(usb_device_task, writer_task, led_task, host_task, logger_task).await;
         unreachable!("UsbTransport sub-tasks must run forever");
     }
 }
 
 #[cfg(feature = "usb_log")]
-async fn run_usb_logger<D: Driver<'static>>(logger_class: CdcAcmClass<'static, D>) -> ! {
+async fn run_usb_logger<D: Driver<'static>>(logger_class: CdcAcmClass<'static, D>) {
     // Add a usb logger with log filter set to `Trace` to catch all logs.
     // The log level itself is set via the `max_level_*` feature of the log crate.
     let logger_fut =
