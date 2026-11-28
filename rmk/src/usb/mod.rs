@@ -110,35 +110,14 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
             }
         }
     }
-
-    async fn write_composite<R: AsInputReport>(
-        &mut self,
-        kind: CompositeReportType,
-        report: &R,
-    ) -> Result<usize, HidError> {
-        let mut buf = [0u8; COMPOSITE_WRITE_SIZE];
-        buf[0] = kind as u8;
-        let n = report
-            .serialize(&mut buf[1..])
-            .map_err(|_| HidError::ReportSerializeError)?;
-        // A boot protocol host never drains this endpoint, and a blocked write here
-        // would hold up the keyboard reports queued behind it.
-        if BOOT_MODE.load(Ordering::Relaxed) {
-            return Ok(n);
-        }
-        self.other_writer
-            .write(&buf[0..n + 1])
-            .await
-            .map_err(HidError::UsbEndpointError)?;
-        Ok(n)
-    }
 }
 
 impl<'d, D: Driver<'d>> HidWriterTrait for UsbKeyboardWriter<'_, 'd, D> {
     type ReportType = Report;
 
     async fn write_report(&mut self, report: &Self::ReportType) -> Result<usize, HidError> {
-        match report {
+        let mut buf = [0u8; COMPOSITE_WRITE_SIZE];
+        let (kind, n) = match report {
             Report::KeyboardReport(keyboard_report) => {
                 let mut buf: [u8; 8] = [0; 8];
                 let n: usize = keyboard_report
@@ -148,11 +127,11 @@ impl<'d, D: Driver<'d>> HidWriterTrait for UsbKeyboardWriter<'_, 'd, D> {
                     .write(&buf[0..n])
                     .await
                     .map_err(HidError::UsbEndpointError)?;
-                Ok(n)
+                return Ok(n);
             }
-            Report::MouseReport(r) => self.write_composite(CompositeReportType::Mouse, r).await,
-            Report::MediaKeyboardReport(r) => self.write_composite(CompositeReportType::Media, r).await,
-            Report::SystemControlReport(r) => self.write_composite(CompositeReportType::System, r).await,
+            Report::MouseReport(report) => (CompositeReportType::Mouse, report.serialize(&mut buf[1..])),
+            Report::MediaKeyboardReport(report) => (CompositeReportType::Media, report.serialize(&mut buf[1..])),
+            Report::SystemControlReport(report) => (CompositeReportType::System, report.serialize(&mut buf[1..])),
             #[cfg(feature = "steno")]
             Report::StenoReport(steno_report) => {
                 let mut buf: [u8; 9] = [0; 9];
@@ -174,9 +153,19 @@ impl<'d, D: Driver<'d>> HidWriterTrait for UsbKeyboardWriter<'_, 'd, D> {
                     Ok(Err(e)) => return Err(HidError::UsbEndpointError(e)),
                     Err(_) => {} // Plover not reading; drop this report and continue
                 }
-                Ok(n)
+                return Ok(n);
             }
+        };
+        let n = n.map_err(|_| HidError::ReportSerializeError)?;
+        buf[0] = kind as u8;
+        // A boot protocol host never drains the composite endpoint.
+        if !BOOT_MODE.load(Ordering::Relaxed) {
+            self.other_writer
+                .write(&buf[..n + 1])
+                .await
+                .map_err(HidError::UsbEndpointError)?;
         }
+        Ok(n)
     }
 }
 
