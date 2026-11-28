@@ -92,19 +92,21 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
                 continue;
             }
 
-            if let Err(e) = self.write_report(&report).await {
+            let mut retried = false;
+            while let Err(e) = self.write_report(&report).await {
+                if retried {
+                    error!("Failed to send report after wakeup: {:?}", e);
+                    break;
+                }
                 error!("Failed to send report: {:?}", e);
 
-                // Belt-and-braces for OTG peripherals where Disabled is the
-                // correct suspend indicator: signal wakeup, give the host a
-                // moment, then retry the same report once.
-                if let HidError::UsbEndpointError(EndpointError::Disabled) = e {
-                    USB_REMOTE_WAKEUP.signal(());
-                    embassy_time::Timer::after_millis(500).await;
-                    if let Err(e) = self.write_report(&report).await {
-                        error!("Failed to send report after wakeup: {:?}", e);
-                    }
+                // OTG drivers can report a disabled endpoint during suspend.
+                if !matches!(e, HidError::UsbEndpointError(EndpointError::Disabled)) {
+                    break;
                 }
+                USB_REMOTE_WAKEUP.signal(());
+                embassy_time::Timer::after_millis(500).await;
+                retried = true;
             }
         }
     }
