@@ -197,15 +197,29 @@ const DEFAULT_CONFIG_DESC_SIZE: usize = if cfg!(any(
     128
 };
 
-fn default_config_descriptor() -> &'static mut [u8] {
-    static CONFIG_DESC: StaticCell<[u8; DEFAULT_CONFIG_DESC_SIZE]> = StaticCell::new();
-    &mut CONFIG_DESC.init([0; DEFAULT_CONFIG_DESC_SIZE])[..]
+struct ConfigDescriptors<const N: usize> {
+    config: [u8; N],
+    #[cfg(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31"))))]
+    other_speed: [u8; N],
 }
 
-pub(crate) fn new_usb_builder<'d, D: Driver<'d>>(
+impl<const N: usize> ConfigDescriptors<N> {
+    const EMPTY: Self = Self {
+        config: [0; N],
+        #[cfg(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31"))))]
+        other_speed: [0; N],
+    };
+}
+
+fn default_config_descriptors() -> &'static mut ConfigDescriptors<DEFAULT_CONFIG_DESC_SIZE> {
+    static DESCRIPTORS: StaticCell<ConfigDescriptors<DEFAULT_CONFIG_DESC_SIZE>> = StaticCell::new();
+    DESCRIPTORS.init(ConfigDescriptors::EMPTY)
+}
+
+fn new_usb_builder<'d, D: Driver<'d>, const N: usize>(
     driver: D,
     keyboard_config: DeviceConfig<'d>,
-    config_descriptor: &'d mut [u8],
+    descriptors: &'d mut ConfigDescriptors<N>,
 ) -> Builder<'d, D> {
     let mut usb_config = embassy_usb::Config::new(keyboard_config.vid, keyboard_config.pid);
     usb_config.device_release = keyboard_config.bcd_version;
@@ -250,17 +264,14 @@ pub(crate) fn new_usb_builder<'d, D: Driver<'d>>(
     let mut builder = Builder::new(
         driver,
         usb_config,
-        config_descriptor,
+        &mut descriptors.config,
         &mut BOS_DESC.init([0; BOS_BUF_SIZE])[..],
         &mut MSOS_DESC.init([0; MSOS_BUF_SIZE])[..],
         &mut CONTROL_BUF.init([0; CONTROL_BUF_SIZE])[..],
     );
 
     #[cfg(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31"))))]
-    {
-        static OTHER_SPEED_DESC: StaticCell<[u8; DEFAULT_CONFIG_DESC_SIZE]> = StaticCell::new();
-        builder.other_speed_config_descriptor(OTHER_SPEED_DESC.init([0; DEFAULT_CONFIG_DESC_SIZE]));
-    }
+    builder.other_speed_config_descriptor(&mut descriptors.other_speed);
 
     static device_handler: StaticCell<UsbDeviceHandler> = StaticCell::new();
     builder.handler(device_handler.init(UsbDeviceHandler::new()));
@@ -304,7 +315,7 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
         UsbTransportBuilder::new(
             driver,
             device_config,
-            default_config_descriptor(),
+            default_config_descriptors(),
             #[cfg(feature = "dfu_split")]
             num_peripherals,
         )
@@ -328,11 +339,11 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
     pub fn builder(driver: D, device_config: DeviceConfig<'static>) -> UsbTransportBuilder<D> {
         // A CDC ACM function costs ~66 descriptor bytes, an extra HID interface ~40.
         const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE + 256;
-        static CONFIG_DESC: StaticCell<[u8; SIZE]> = StaticCell::new();
+        static DESCRIPTORS: StaticCell<ConfigDescriptors<SIZE>> = StaticCell::new();
         UsbTransportBuilder::new(
             driver,
             device_config,
-            &mut CONFIG_DESC.init([0; SIZE])[..],
+            DESCRIPTORS.init(ConfigDescriptors::EMPTY),
             #[cfg(feature = "dfu_split")]
             crate::NUM_SPLIT_PERIPHERALS,
         )
@@ -357,15 +368,15 @@ pub struct UsbTransportBuilder<D: Driver<'static>> {
 impl<D: Driver<'static>> UsbTransportBuilder<D> {
     // Without `always`, opt-level="z" moves the whole struct between the two: +300 bytes.
     #[inline(always)]
-    fn new(
+    fn new<const N: usize>(
         driver: D,
         device_config: DeviceConfig<'static>,
-        config_descriptor: &'static mut [u8],
+        descriptors: &'static mut ConfigDescriptors<N>,
         #[cfg(feature = "dfu_split")] num_peripherals: usize,
     ) -> Self {
         #[cfg(feature = "_dfu")]
         let product_name = device_config.product_name;
-        let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, config_descriptor);
+        let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, descriptors);
         // Linux's usbhid driver auto-enables power/wakeup when it probes a
         // boot-protocol keyboard, so advertise Boot/Keyboard on the primary
         // HID interface.
@@ -560,7 +571,7 @@ async fn run_usb_logger<D: Driver<'static>>(logger_class: CdcAcmClass<'static, D
 pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceConfig<'static>) {
     #[cfg(feature = "_dfu")]
     let product_name = config.product_name;
-    let mut builder = new_usb_builder(driver, config, default_config_descriptor());
+    let mut builder = new_usb_builder(driver, config, default_config_descriptors());
 
     #[cfg(feature = "usb_log")]
     let logger_fut = run_usb_logger(add_usb_logger!(&mut builder));
