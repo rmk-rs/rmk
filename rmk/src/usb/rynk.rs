@@ -117,22 +117,18 @@ impl<D: Driver<'static>> Read for HostUsbReader<D> {
             // Zero-length packets are transfer delimiters, not data — and not
             // EOF, which is what returning `Ok(0)` would mean. Read on.
             let packet_size = usize::from(self.ep.info().max_packet_size);
-            if buf.len() >= packet_size {
-                let n = self
-                    .ep
-                    .read_transfer(&mut buf[..packet_size])
-                    .await
-                    .map_err(|_| ErrorKind::Other)?;
-                if n > 0 {
-                    return Ok(n);
-                }
+            let direct = buf.len() >= packet_size;
+            let packet = if direct {
+                &mut buf[..packet_size]
             } else {
                 self.pos = 0;
-                self.len = self
-                    .ep
-                    .read_transfer(&mut self.buf[..packet_size])
-                    .await
-                    .map_err(|_| ErrorKind::Other)?;
+                &mut self.buf[..packet_size]
+            };
+            let len = self.ep.read_transfer(packet).await.map_err(|_| ErrorKind::Other)?;
+            if !direct {
+                self.len = len;
+            } else if len != 0 {
+                return Ok(len);
             }
         }
     }
