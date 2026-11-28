@@ -250,7 +250,7 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 }
 
 /// USB transport. Owns the embassy-usb device + every HID reader/writer
-/// pair and runs them concurrently for the lifetime of the program.
+/// pair and runs them concurrently for the lifetime of the program. RMK constructs one USB transport per firmware run.
 ///
 /// `S` is whatever serves the host interface in this binary — a keyboard's
 /// Vial or Rynk service, a dongle's `DongleRouter`, or `()` for a build that
@@ -296,6 +296,7 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
 
     /// Start a USB stack the caller finishes, for binaries serving USB classes of
     /// their own alongside the keyboard.
+    /// Use [`UsbTransportBuilder::new`] to supply a descriptor buffer.
     ///
     /// ```rust,ignore
     /// let mut builder = UsbTransport::builder(driver, device_config);
@@ -338,9 +339,11 @@ pub struct UsbTransportBuilder<D: Driver<'static>> {
 }
 
 impl<D: Driver<'static>> UsbTransportBuilder<D> {
+    /// Start a USB transport using a caller-provided configuration descriptor buffer.
+    /// Builds that generate an other-speed descriptor split the buffer in half.
     // Without `always`, opt-level="z" moves the whole struct between the two: +300 bytes.
     #[inline(always)]
-    fn new(
+    pub fn new(
         driver: D,
         device_config: DeviceConfig<'static>,
         descriptor_buf: &'static mut [u8],
