@@ -289,7 +289,7 @@ pub(crate) fn bind_interrupt_default(
                         quote! { .support_central() }
                     };
                     let features = get_rmk_features();
-                    let support_rate = if is_feature_enabled(&features, "shorter_conn_interval") {
+                    let support_rate = if cfg!(feature = "shorter_conn_interval") {
                         quote! {
                             .support_extended_feature_set_central()
                             .support_extended_feature_set_peripheral()
@@ -322,16 +322,15 @@ pub(crate) fn bind_interrupt_default(
                     }
                 }
                 BoardConfig::UniBody(_) => {
-                    let support_rate =
-                        if is_feature_enabled(&get_rmk_features(), "shorter_conn_interval") {
-                            quote! {
-                                .support_extended_feature_set_peripheral()
-                                .support_connection_subrating_peripheral()
-                                .support_shorter_connection_intervals_peripheral()
-                            }
-                        } else {
-                            quote! {}
-                        };
+                    let support_rate = if cfg!(feature = "shorter_conn_interval") {
+                        quote! {
+                            .support_extended_feature_set_peripheral()
+                            .support_connection_subrating_peripheral()
+                            .support_shorter_connection_intervals_peripheral()
+                        }
+                    } else {
+                        quote! {}
+                    };
                     quote! {
                         ::nrf_sdc::Builder::new()?
                         #support_adv

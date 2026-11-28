@@ -204,7 +204,7 @@ fn expand_bind_interrupt_for_split_peripheral(
 
             let ble_config = communication.get_ble_config().unwrap();
             let features = get_rmk_features();
-            let support_rate = if is_feature_enabled(&features, "shorter_conn_interval") {
+            let support_rate = if cfg!(feature = "shorter_conn_interval") {
                 quote! {
                     .support_extended_feature_set_peripheral()
                     .support_connection_subrating_peripheral()
