@@ -66,6 +66,22 @@ impl MatrixState {
     }
 }
 
+/// An input pin that is scanned for key or encoder state.
+///
+/// With the `async_matrix` feature the pin must also be able to wait for a level change.
+#[cfg(not(feature = "async_matrix"))]
+pub trait ScanInputPin: InputPin {}
+#[cfg(not(feature = "async_matrix"))]
+impl<T: InputPin> ScanInputPin for T {}
+
+/// An input pin that is scanned for key or encoder state.
+///
+/// With the `async_matrix` feature the pin must also be able to wait for a level change.
+#[cfg(feature = "async_matrix")]
+pub trait ScanInputPin: InputPin + Wait {}
+#[cfg(feature = "async_matrix")]
+impl<T: InputPin + Wait> ScanInputPin for T {}
+
 /// MatrixTrait is the trait for keyboard matrix.
 ///
 /// The keyboard matrix is a 2D matrix of keys, the matrix does the scanning and saves the result to each key's `KeyState`.
@@ -129,8 +145,7 @@ pub trait MatrixInputPins<In: InputPin> {
 
 /// Matrix is the physical pcb layout of the keyboard matrix.
 pub struct Matrix<
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -158,8 +173,7 @@ pub struct Matrix<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -172,8 +186,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -186,8 +199,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -200,8 +212,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -214,8 +225,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -234,8 +244,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -254,8 +263,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -280,8 +288,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -306,8 +313,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -342,8 +348,7 @@ where
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -441,8 +446,7 @@ where
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -466,8 +470,7 @@ where
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: ScanInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
