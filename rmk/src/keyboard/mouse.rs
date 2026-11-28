@@ -232,7 +232,12 @@ impl MouseState {
             step[axis] = i16::from(sign);
             [report.pan, report.wheel] = step;
         } else if wheel {
-            [report.pan, report.wheel] = self.wheel.direction(axis, sign, pressed, now, wheel_rate);
+            let starts_axis = pressed && self.wheel.held[axis] == 0;
+            let mut delta = self.wheel.direction(axis, sign, pressed, now, wheel_rate);
+            if starts_axis {
+                delta[axis] = i16::from(sign);
+            }
+            [report.pan, report.wheel] = delta;
         } else {
             [report.x, report.y] = self.cursor.direction(axis, sign, pressed, now, cursor_rate);
         }
