@@ -16,6 +16,7 @@ use crate::event::{
     BatteryStatusEvent, KeyboardEvent, KeyboardEventSource, PeripheralBatteryEvent, PeripheralConnectedEvent,
     SubscribableEvent, publish_event, publish_event_async,
 };
+use crate::power::current_power_state;
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -217,7 +218,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         let mut wpm_sub = crate::event::WpmUpdateEvent::subscriber();
         #[cfg(feature = "display")]
         let mut modifier_sub = crate::event::ModifierEvent::subscriber();
-        let mut sleep_sub = crate::event::SleepStateEvent::subscriber();
+        let mut power_sub = crate::event::PowerStateEvent::subscriber();
         #[cfg(feature = "dfu_split")]
         let mut dfu_sub = DfuCmdEvent::subscriber();
 
@@ -225,7 +226,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         for message in [
             SplitMessage::ConnectionStatus(crate::state::current_connection_status()),
             SplitMessage::KeyboardIndicator(crate::keyboard::current_led_indicator().into_bits()),
-            SplitMessage::SleepState(crate::state::current_sleep_state()),
+            SplitMessage::PowerState(current_power_state()),
         ] {
             if self.send(&message).await.is_err() {
                 return;
@@ -250,7 +251,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                         }
                         SplitMessage::ClearPeer
                     },
-                    e = sleep_sub.next_event().fuse() => SplitMessage::SleepState(e.0),
+                    e = power_sub.next_event().fuse() => SplitMessage::PowerState(e.0),
                     with_feature("display"): e = wpm_sub.next_event().fuse() => SplitMessage::Wpm(e.0),
                     with_feature("display"): e = modifier_sub.next_event().fuse() => SplitMessage::Modifier(e.modifier.into_bits()),
                 }

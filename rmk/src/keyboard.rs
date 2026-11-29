@@ -30,7 +30,7 @@ use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
 use crate::keyboard::mouse::{MouseAction, MouseState};
 use crate::keyboard::oneshot::OneShotState;
 use crate::keymap::KeyMap;
-use crate::sleep::report_activity;
+use crate::power::{Thresholds, report_activity, run_power_manager};
 use crate::{MAX_COMBOS, MAX_FORKS, boot};
 
 pub(crate) mod auto_mouse_layer;
@@ -141,14 +141,14 @@ impl Runnable for Keyboard<'_> {
     /// Main keyboard processing task, it receives input devices result, processes keys.
     /// The report is sent using `send_report`.
     async fn run(&mut self) -> ! {
-        embassy_futures::join::join(self.run_keyboard(), crate::sleep::run_sleep_manager())
+        embassy_futures::join::join(self.run_keyboard(), run_power_manager(Thresholds::from_config()))
             .await
             .0
     }
 }
 
 impl Keyboard<'_> {
-    async fn run_keyboard(&mut self) -> ! {
+    pub(crate) async fn run_keyboard(&mut self) -> ! {
         loop {
             // Wait for the next event, but wake up at the earliest pending deadline.
             // `with_deadline` polls the subscriber first, so a queued event is handled first.
@@ -383,7 +383,7 @@ impl<'a> Keyboard<'a> {
         #[cfg(feature = "host_lock")]
         self.keymap.update_matrix_state(&event);
 
-        // Report activity for sleep management
+        // Report activity for power management
         report_activity();
         #[cfg(feature = "_ble")]
         LAST_KEY_TIMESTAMP.sender().send(Instant::now().as_secs() as u32);

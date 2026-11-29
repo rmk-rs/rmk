@@ -178,6 +178,8 @@ pub struct Pmw3610<SPI: SpiBus, CS: OutputPin, MOTION: InputPin + Wait> {
     motion_gpio: Option<MOTION>,
     config: Pmw3610Config,
     smart_flag: bool,
+    /// Whether the awake hold is released, so repeated calls skip the SPI write.
+    low_power: bool,
 }
 
 impl<SPI: SpiBus, CS: OutputPin, MOTION: InputPin + Wait> Pmw3610<SPI, CS, MOTION> {
@@ -190,6 +192,7 @@ impl<SPI: SpiBus, CS: OutputPin, MOTION: InputPin + Wait> Pmw3610<SPI, CS, MOTIO
             motion_gpio,
             config,
             smart_flag: false,
+            low_power: false,
         }
     }
 
@@ -341,6 +344,7 @@ impl<SPI: SpiBus, CS: OutputPin, MOTION: InputPin + Wait> Pmw3610<SPI, CS, MOTIO
         self.write_force_awake(self.config.force_awake)
             .await
             .map_err(|_| Pmw3610Error::Spi)?;
+        self.low_power = false;
 
         info!("PMW3610 initialized successfully");
         Ok(())
@@ -421,14 +425,16 @@ where
     /// Release the awake hold while the keyboard sleeps, restore it on wake.
     /// Without `force_awake` the sensor manages its own power and this is a no-op.
     async fn set_low_power(&mut self, enabled: bool) -> Result<(), PointingDriverError> {
-        if !self.config.force_awake {
+        if !self.config.force_awake || enabled == self.low_power {
             return Ok(());
         }
         debug!(
             "PMW3610: {} force awake",
             if enabled { "releasing" } else { "restoring" }
         );
-        self.write_force_awake(!enabled).await
+        self.write_force_awake(!enabled).await?;
+        self.low_power = enabled;
+        Ok(())
     }
 
     /// Check if motion is pending (motion GPIO is active low)

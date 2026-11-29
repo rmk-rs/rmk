@@ -40,7 +40,7 @@ RMK provides built-in event types organized by category. All of them are exporte
 - `LayerChangeEvent` - Active layer changed
 - `LedIndicatorEvent` - LED indicator state changed (NumLock, CapsLock, ScrollLock)
 - `WpmUpdateEvent` - Words per minute updated
-- `SleepStateEvent` - Sleep state changed
+- `PowerStateEvent` - Power state changed (user mode, uplink, latency)
 
 **Battery Events**:
 

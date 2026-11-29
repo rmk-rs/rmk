@@ -1,14 +1,14 @@
 //! The keyboard's dongle event service.
 
 use postcard::experimental::max_size::MaxSize;
-use rmk_macro::Event;
 use serde::{Deserialize, Serialize};
 use trouble_host::prelude::{DefaultPacketPool, GattConnection};
 
 use crate::ble::ble_server::Server;
 #[cfg(feature = "split")]
 use crate::event::PeripheralBatteryEvent;
-use crate::event::{ActionEvent, BatteryStatusEvent, LayerChangeEvent, ModifierEvent, SleepStateEvent, WpmUpdateEvent};
+use crate::event::{ActionEvent, BatteryStatusEvent, LayerChangeEvent, ModifierEvent, PowerStateEvent, WpmUpdateEvent};
+use crate::power::PowerState;
 
 pub(crate) const DONGLE_EVENT_SERVICE_UUID: u128 = 0x11b64cc4_93a2_470f_8311_c44fdc48c43c;
 pub(crate) const DONGLE_EVENT_CHAR_UUID: u128 = 0xd171ca7c_971b_41a4_b717_dad40b9582e3;
@@ -20,14 +20,15 @@ pub(crate) const CUSTOM_TO_KEYBOARD_UUID: u128 = 0x5f2a7c17_9b3e_4a51_8d76_2c1e4
 pub(crate) const DONGLE_EVENT_MAX: usize = DongleEvent::POSTCARD_MAX_SIZE;
 
 /// Keyboard events which are sent from the keyboard to the dongle.
-#[derive(Event, Serialize, Deserialize, Clone, Copy, MaxSize)]
+#[derive(Serialize, Deserialize, Clone, Copy, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) enum DongleEvent {
     Action(ActionEvent),
     Modifier(ModifierEvent),
     Layer(LayerChangeEvent),
     Wpm(WpmUpdateEvent),
-    Sleep(SleepStateEvent),
+    /// The keyboard's power state, sent on every change.
+    PowerState(PowerState),
     Battery(BatteryStatusEvent),
     #[cfg(feature = "split")]
     PeripheralBattery(PeripheralBatteryEvent),
@@ -48,7 +49,7 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
     let mut modifier = ModifierEvent::subscriber();
     let mut layer = LayerChangeEvent::subscriber();
     let mut wpm = WpmUpdateEvent::subscriber();
-    let mut sleep = SleepStateEvent::subscriber();
+    let mut power = PowerStateEvent::subscriber();
     let mut battery = BatteryStatusEvent::subscriber();
     #[cfg(feature = "split")]
     let mut peripheral_battery = PeripheralBatteryEvent::subscriber();
@@ -68,7 +69,7 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
                 e = modifier.next_event().fuse() => DongleEvent::Modifier(e),
                 e = layer.next_event().fuse() => DongleEvent::Layer(e),
                 e = wpm.next_event().fuse() => DongleEvent::Wpm(e),
-                e = sleep.next_event().fuse() => DongleEvent::Sleep(e),
+                e = power.next_event().fuse() => DongleEvent::PowerState(e.0),
                 e = battery.next_event().fuse() => DongleEvent::Battery(e),
                 e = next_peripheral_battery.fuse() => e,
             };

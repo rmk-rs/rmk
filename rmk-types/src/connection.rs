@@ -66,6 +66,7 @@ impl ConnectionStatus {
                 [BleStatus {
                     state: BleState::Inactive,
                     bonded: false,
+                    host_suspended: false,
                 }; TOTAL_BLE_PROFILES],
             ),
             selected: 0,

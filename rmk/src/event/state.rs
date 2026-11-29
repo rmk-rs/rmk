@@ -5,6 +5,8 @@ use rmk_macro::event;
 use rmk_types::led_indicator::LedIndicator;
 use serde::{Deserialize, Serialize};
 
+use crate::power::PowerState;
+
 /// Active layer changed event
 #[event(channel_size = crate::LAYER_CHANGE_EVENT_CHANNEL_SIZE, pubs = crate::LAYER_CHANGE_EVENT_PUB_SIZE, subs = crate::LAYER_CHANGE_EVENT_SUB_SIZE)]
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
@@ -47,16 +49,19 @@ impl LedIndicatorEvent {
 
 impl_payload_wrapper!(LedIndicatorEvent, LedIndicator);
 
-/// Sleep state changed event
+/// Power state changed event: one consistent snapshot of the node's
+/// [`PowerState`], published on every change.
+///
+/// Uses the `sleep_state` channel settings from `keyboard.toml`.
 #[event(channel_size = crate::SLEEP_STATE_EVENT_CHANNEL_SIZE, pubs = crate::SLEEP_STATE_EVENT_PUB_SIZE, subs = crate::SLEEP_STATE_EVENT_SUB_SIZE)]
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct SleepStateEvent(pub bool);
+pub struct PowerStateEvent(pub PowerState);
 
-impl SleepStateEvent {
-    pub fn new(sleeping: bool) -> Self {
-        Self(sleeping)
+impl PowerStateEvent {
+    pub fn new(state: PowerState) -> Self {
+        Self(state)
     }
 }
 
-impl_payload_wrapper!(SleepStateEvent, bool);
+impl_payload_wrapper!(PowerStateEvent, PowerState);

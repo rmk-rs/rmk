@@ -5,6 +5,7 @@ use crate::event::PointingEvent;
 use crate::hid::{MouseReport, Report};
 use crate::input_device::pointing::ALL_POINTING_DEVICES;
 use crate::keymap::KeyMap;
+use crate::power::report_activity;
 
 #[processor(subscribe = [PointingEvent])]
 pub struct JoystickProcessor<'a, const N: usize> {
@@ -78,7 +79,7 @@ impl<'a, const N: usize> JoystickProcessor<'a, N> {
 
         // Centered ADC samples keep arriving; only cursor motion is activity.
         if mouse_report.x != 0 || mouse_report.y != 0 {
-            crate::sleep::report_activity();
+            report_activity();
         }
 
         // Send mouse report directly

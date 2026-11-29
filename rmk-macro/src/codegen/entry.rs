@@ -389,7 +389,7 @@ mod tests {
                 None,
             );
             assert_eq!(
-                entry.to_string().matches("run_sleep_manager").count(),
+                entry.to_string().matches("run_power_manager").count(),
                 0,
                 "{example}"
             );

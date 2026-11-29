@@ -59,7 +59,7 @@ peripheral_battery.subs = 4
 | `layer_change`             | `LayerChangeEvent`            | pubs=2                          |
 | `wpm_update`               | `WpmUpdateEvent`              |                                 |
 | `led_indicator`            | `LedIndicatorEvent`           | channel_size=2, pubs=2, subs=3  |
-| `sleep_state`              | `SleepStateEvent`             |                                 |
+| `sleep_state`              | `PowerStateEvent`             |                                 |
 | **Battery Events**         |                               |                                 |
 | `battery_adc`              | `BatteryAdcEvent`             | channel_size=2                  |
 | `charging_state`           | `ChargingStateEvent`          | channel_size=2                  |

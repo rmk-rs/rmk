@@ -70,8 +70,8 @@ steps = [
   { rynk_topic = { topic = "SleepState", payload = true } },
   { rynk_publish = { topic = "LedIndicatorChange", payload = { caps_lock = true } } },
   { rynk_topic = { topic = "LedIndicatorChange", payload = { num_lock = false, caps_lock = true, scroll_lock = false, compose = false, kana = false } } },
-  { rynk_publish = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Advertising", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
-  { rynk_topic = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Advertising", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
+  { rynk_publish = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false, host_suspended = false }, { state = "Advertising", bonded = true, host_suspended = false }, { state = "Inactive", bonded = false, host_suspended = false }], selected = 1, preferred = "Ble" } } },
+  { rynk_topic = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false, host_suspended = false }, { state = "Advertising", bonded = true, host_suspended = false }, { state = "Inactive", bonded = false, host_suspended = false }], selected = 1, preferred = "Ble" } } },
   { rynk_publish = { topic = "BatteryStatusChange", payload = { Available = { charge_state = "Discharging", level = 85 } } } },
   { rynk_topic = { topic = "BatteryStatusChange", payload = { Available = { charge_state = "Discharging", level = 85 } } } },
 ]

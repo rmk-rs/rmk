@@ -11,9 +11,10 @@
 //! cases TOML cannot express.
 
 use rmk::event::{
-    ConnectionStatusChangeEvent, LedIndicatorEvent, SleepStateEvent, WpmUpdateEvent, publish_event_async,
+    ConnectionStatusChangeEvent, LedIndicatorEvent, PowerStateEvent, WpmUpdateEvent, publish_event_async,
 };
 use rmk::k;
+use rmk::power::{PowerState, Uplink, UserMode};
 use rmk::test_support::test_block_on;
 use rmk::types::keycode::HidKeyCode;
 use rmk_types::connection::ConnectionStatus;
@@ -65,7 +66,15 @@ impl SimKeyboard {
     pub(crate) fn rynk_publish(&mut self, cmd: Cmd, json: &str) -> &mut Self {
         match cmd {
             Cmd::WpmUpdate => self.publish(publish_event_async(WpmUpdateEvent(payload(json, "topic")))),
-            Cmd::SleepState => self.publish(publish_event_async(SleepStateEvent(payload(json, "topic")))),
+            Cmd::SleepState => {
+                let user = if payload::<bool>(json, "topic") {
+                    UserMode::Away
+                } else {
+                    UserMode::Typing
+                };
+                let uplink = Uplink::Unlinked;
+                self.publish(publish_event_async(PowerStateEvent(PowerState { user, uplink })))
+            }
             Cmd::LedIndicatorChange => self.publish(publish_event_async(LedIndicatorEvent(payload(json, "topic")))),
             Cmd::ConnectionChange => {
                 self.publish(publish_event_async(ConnectionStatusChangeEvent(payload(json, "topic"))))

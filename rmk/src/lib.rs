@@ -121,8 +121,8 @@ pub mod keymap;
 pub mod layout_macro;
 pub mod light;
 pub mod matrix;
+pub mod power;
 pub mod processor;
-pub mod sleep;
 #[cfg(feature = "split")]
 pub mod split;
 pub mod state;

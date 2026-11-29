@@ -31,11 +31,6 @@ pub(crate) fn current_usb_state() -> UsbState {
     current_connection_status().usb
 }
 
-/// Current unibody/central sleep state for host polling and split synchronization.
-pub(crate) fn current_sleep_state() -> bool {
-    crate::sleep::SLEEPING_STATE.load(core::sync::atomic::Ordering::Acquire)
-}
-
 /// The selected BLE profile's status, with the same subscribe-first rule as [`current_connection_status`].
 #[cfg(feature = "_ble")]
 pub fn current_ble_status() -> BleStatus {
@@ -88,8 +83,25 @@ pub fn set_usb_state(s: UsbState) {
     update_status(|c| c.usb = s);
 }
 
+/// Leaving `Connected` also clears the host's suspend: a new connection starts
+/// with the host awake.
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
-    update_status(|c| c.ble[profile as usize].state = state);
+    update_status(|c| {
+        let status = &mut c.ble[profile as usize];
+        status.state = state;
+        if state != BleState::Connected {
+            status.host_suspended = false;
+        }
+    });
+}
+
+/// Record HID suspend (`true`) or resume (`false`) from the host on `profile`.
+/// Ignored unless the profile is `Connected`.
+pub(crate) fn set_ble_host_suspended(profile: u8, suspended: bool) {
+    update_status(|c| {
+        let status = &mut c.ble[profile as usize];
+        status.host_suspended = suspended && status.state == BleState::Connected;
+    });
 }
 
 pub(crate) fn set_ble_bonded(profile: u8, bonded: bool) {
@@ -275,14 +287,16 @@ mod tests {
             status.ble[1],
             BleStatus {
                 state: BleState::Connected,
-                bonded: true
+                bonded: true,
+                host_suspended: false
             }
         );
         assert_eq!(
             status.selected_profile(),
             BleStatus {
                 state: BleState::Connected,
-                bonded: false
+                bonded: false,
+                host_suspended: false
             }
         );
         assert!(

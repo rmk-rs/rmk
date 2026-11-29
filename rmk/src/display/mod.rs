@@ -79,7 +79,7 @@ use crate::event::ConnectionStatusChangeEvent;
 #[cfg(feature = "split")]
 use crate::event::PeripheralBatteryEvent;
 use crate::event::{
-    BatteryStatusEvent, KeyboardEvent, LayerChangeEvent, LedIndicatorEvent, ModifierEvent, SleepStateEvent,
+    BatteryStatusEvent, KeyboardEvent, LayerChangeEvent, LedIndicatorEvent, ModifierEvent, PowerStateEvent,
     WpmUpdateEvent,
 };
 #[cfg(feature = "split")]
@@ -222,7 +222,7 @@ pub trait DisplayRenderer<C: PixelColor> {
 ///
 /// - `D` — display driver, must implement [`DisplayDriver`].
 /// - `R` — the renderer, defaults to [`LogoRenderer`].
-#[processor(subscribe = [KeyboardEvent, LayerChangeEvent, WpmUpdateEvent, LedIndicatorEvent, ModifierEvent, BatteryStatusEvent, SleepStateEvent])]
+#[processor(subscribe = [KeyboardEvent, LayerChangeEvent, WpmUpdateEvent, LedIndicatorEvent, ModifierEvent, BatteryStatusEvent, PowerStateEvent])]
 #[cfg_attr(feature = "_ble", processor(subscribe = [ConnectionStatusChangeEvent]))]
 #[cfg_attr(feature = "split", processor(subscribe = [PeripheralConnectedEvent, CentralConnectedEvent]))]
 #[cfg_attr(feature = "split", processor(subscribe = [PeripheralBatteryEvent]))]
@@ -375,9 +375,13 @@ where
         self.render().await;
     }
 
-    async fn on_sleep_state_event(&mut self, event: SleepStateEvent) {
-        self.ctx.sleeping = event.0;
-        self.render().await;
+    async fn on_power_state_event(&mut self, event: PowerStateEvent) {
+        // Only sleeping (Away) changes what the display does.
+        let sleeping = event.user.is_away();
+        if sleeping != self.ctx.sleeping {
+            self.ctx.sleeping = sleeping;
+            self.render().await;
+        }
     }
 
     #[cfg(feature = "_ble")]

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde::{Deserializer, Serializer};
 
 use crate::event::{BatteryStatusEvent, KeyboardEvent, PointingEvent};
+use crate::power::PowerState;
 
 #[cfg(feature = "_ble")]
 pub mod ble;
@@ -60,8 +61,8 @@ pub(crate) enum SplitMessage {
     /// Modifier state from central to peripheral
     #[cfg(feature = "display")]
     Modifier(u8),
-    /// Sleep state from central to peripheral.
-    SleepState(bool),
+    /// Power state from central to peripheral, sent on every change.
+    PowerState(PowerState),
     /// Battery status, from peripheral to central
     BatteryStatus(BatteryStatusEvent),
 

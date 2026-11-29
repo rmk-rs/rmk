@@ -24,10 +24,13 @@ use crate::dfu::{DfuCmd, DfuTarget, SPLIT_RESPONSE_CHANNEL, SplitResponse};
 use crate::event::DfuCmdEvent;
 use crate::event::{
     BatteryStatusEvent, EventSubscriber, KeyboardEvent, LayerChangeEvent, LedIndicatorEvent, PointingEvent,
-    SleepStateEvent, SubscribableEvent, publish_event,
+    SubscribableEvent, publish_event,
 };
 #[cfg(feature = "display")]
 use crate::event::{ModifierEvent, WpmUpdateEvent};
+use crate::power::peripheral::follow_central;
+#[cfg(feature = "_ble")]
+use crate::power::{Thresholds, peripheral::ble::run_peripheral_power_manager};
 #[cfg(not(feature = "_ble"))]
 use crate::split::serial::SerialSplitDriver;
 use crate::state::update_status;
@@ -56,25 +59,34 @@ pub async fn run_rmk_split_peripheral<
     #[cfg(feature = "_ble")] address: [u8; 6],
     #[cfg(not(feature = "_ble"))] serial: S,
 ) {
-    #[cfg(not(feature = "_ble"))]
-    {
-        let mut peripheral = SplitPeripheral::new(SerialSplitDriver::new(serial));
+    let run_peripheral = async {
+        #[cfg(not(feature = "_ble"))]
+        {
+            let mut peripheral = SplitPeripheral::new(SerialSplitDriver::new(serial));
 
-        loop {
-            peripheral.run().await;
+            loop {
+                peripheral.run().await;
+            }
         }
-    }
 
-    #[cfg(feature = "_ble")]
-    {
-        crate::ble::rng::init(&controller).await;
-        // One central connection; ATT/SMP/signalling do not need dynamic L2CAP slots.
-        let mut resources: HostResources<DefaultPacketPool, 1, 0> = HostResources::new();
-        let stack = trouble_host::new(controller, &mut resources)
-            .set_random_address(Address::random(address))
-            .build();
-        crate::split::ble::peripheral::initialize_nrf_ble_split_peripheral_and_run(id, &stack).await;
-    }
+        #[cfg(feature = "_ble")]
+        {
+            crate::ble::rng::init(&controller).await;
+            // One central connection; ATT/SMP/signalling do not need dynamic L2CAP slots.
+            let mut resources: HostResources<DefaultPacketPool, 1, 0> = HostResources::new();
+            let stack = trouble_host::new(controller, &mut resources)
+                .set_random_address(Address::random(address))
+                .build();
+            // Only a BLE peripheral can lose its link, so only it needs its
+            // own power manager. A serial peripheral just follows the central.
+            embassy_futures::select::select(
+                crate::split::ble::peripheral::initialize_nrf_ble_split_peripheral_and_run(id, &stack),
+                run_peripheral_power_manager(Thresholds::from_config()),
+            )
+            .await;
+        }
+    };
+    run_peripheral.await
 }
 
 /// The split peripheral instance.
@@ -155,9 +167,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                                 modifier: rmk_types::modifier::ModifierCombination::from_bits(bits),
                             });
                         }
-                        SplitMessage::SleepState(sleeping) => {
-                            publish_event(SleepStateEvent::new(sleeping));
-                        }
+                        SplitMessage::PowerState(state) => follow_central(state),
                         // --- dfu_split: firmware update handlers ---
                         #[cfg(feature = "dfu_split")]
                         SplitMessage::FirmwareHashQuery => {

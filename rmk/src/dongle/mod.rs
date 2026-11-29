@@ -50,6 +50,7 @@ use crate::event::{
     DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent, SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
+use crate::power::mirror_keyboard;
 use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex};
 
 /// The dongle relays exactly one keyboard.
@@ -535,7 +536,18 @@ where
                 } else if chars.event.as_ref().is_some_and(|ch| ch.handle == handle) {
                     // One notification is one whole event, so there is nothing to reassemble.
                     match postcard::from_bytes::<DongleEvent>(data) {
-                        Ok(event) => publish_event(event),
+                        Ok(event) => match event {
+                            DongleEvent::Action(e) => publish_event(e),
+                            DongleEvent::Modifier(e) => publish_event(e),
+                            DongleEvent::Layer(e) => publish_event(e),
+                            DongleEvent::Wpm(e) => publish_event(e),
+                            // The dongle follows the keyboard's user mode the
+                            // way a split peripheral follows its central.
+                            DongleEvent::PowerState(state) => mirror_keyboard(state),
+                            DongleEvent::Battery(e) => publish_event(e),
+                            #[cfg(feature = "split")]
+                            DongleEvent::PeripheralBattery(e) => publish_event(e),
+                        },
                         Err(_) => warn!("[dongle] undecodable event notify dropped"),
                     }
                 } else if let Some(report) = chars.report(handle, data) {

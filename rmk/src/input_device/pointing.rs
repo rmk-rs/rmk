@@ -10,11 +10,11 @@ use rmk_types::keycode::HidKeyCode;
 use crate::channel::send_hid_report;
 use crate::event::{
     Axis, AxisEvent, AxisValType, KeyboardEvent, PointingEvent, PointingProcessorEvent, PointingSetCpiEvent,
-    SleepStateEvent, publish_event_async,
+    PowerStateEvent, publish_event_async,
 };
 use crate::hid::{MouseReport, Report};
 use crate::keymap::KeyMap;
-use crate::sleep::report_activity;
+use crate::power::{current_power_state, report_activity};
 
 pub const ALL_POINTING_DEVICES: u8 = 255;
 
@@ -76,7 +76,7 @@ pub enum InitState {
 /// PointingDevice an InputDevice for RMK
 ///
 /// This device publishes `PointingEvent` events with relative X/Y movement.
-#[processor(subscribe = [PointingSetCpiEvent, SleepStateEvent])]
+#[processor(subscribe = [PointingSetCpiEvent, PowerStateEvent])]
 #[input_device(publish = PointingEvent)]
 pub struct PointingDevice<S: PointingDriver> {
     pub sensor: S,
@@ -112,6 +112,8 @@ impl<S: PointingDriver> PointingDevice<S> {
             Ok(()) => {
                 info!("PointingDevice {}: Sensor initialized successfully", self.id);
                 self.init_state = InitState::Ready;
+                // A power state change during init was skipped, so apply the current one.
+                self.apply_low_power(current_power_state().user.is_away()).await;
                 true
             }
             Err(e) => {
@@ -188,13 +190,19 @@ impl<S: PointingDriver> PointingDevice<S> {
         }
     }
 
-    async fn on_sleep_state_event(&mut self, e: SleepStateEvent) {
+    async fn on_power_state_event(&mut self, e: PowerStateEvent) {
         // Before init the sensor has no registers to update; init applies the
-        // awake state itself.
+        // current state itself.
         if self.init_state != InitState::Ready {
             return;
         }
-        if let Err(err) = self.sensor.set_low_power(e.0).await {
+        self.apply_low_power(e.user.is_away()).await;
+    }
+
+    /// Called on every power state change, not only when sleeping changes: a
+    /// driver for which a repeated call costs something skips it itself.
+    async fn apply_low_power(&mut self, enabled: bool) {
+        if let Err(err) = self.sensor.set_low_power(enabled).await {
             debug!("PointingDevice {}: low power switch failed: {:?}", self.id, err);
         }
     }
