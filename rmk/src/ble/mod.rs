@@ -58,7 +58,7 @@ mod battery_service;
 pub(crate) mod ble_server;
 mod device_info;
 #[cfg(test)]
-pub(crate) mod fake_hci;
+mod fake_hci;
 #[cfg(feature = "host")]
 pub(crate) mod host;
 pub(crate) mod led;
