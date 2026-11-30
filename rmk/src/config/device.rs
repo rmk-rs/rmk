@@ -117,11 +117,18 @@ impl Default for DeviceConfig<'_> {
         #[cfg(all(feature = "_nrf", target_os = "none"))]
         let serial_number = {
             #[cfg(any(feature = "nrf54l15", feature = "nrf54lm20"))]
-            let id = embassy_nrf::pac::FICR.deviceaddr(1).read();
+            {
+                let info = embassy_nrf::pac::FICR.info();
+                let low = u64::from(info.deviceid(0).read());
+                let high = u64::from(info.deviceid(1).read());
+                build_serial_number(&((high << 32) | low).to_be_bytes())
+            }
             #[cfg(not(any(feature = "nrf54l15", feature = "nrf54lm20")))]
-            let id = embassy_nrf::pac::FICR.deviceid(1).read();
-            // Keep the 24 bits used by existing nRF device IDs.
-            build_serial_number(&id.to_be_bytes()[..3])
+            {
+                let id = embassy_nrf::pac::FICR.deviceid(1).read();
+                // Keep the 24 bits used by existing nRF device IDs.
+                build_serial_number(&id.to_be_bytes()[..3])
+            }
         };
         // Skip the vendor prefix shared by Espressif chips.
         #[cfg(all(feature = "_esp", target_os = "none"))]
