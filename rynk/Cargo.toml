@@ -66,10 +66,10 @@ critical-section = { version = "1.2", features = ["std"], optional = true }
 embassy-futures = "0.1"
 embassy-sync.workspace = true
 embedded-io-async.workspace = true
-heapless = { version = "0.9.4", default-features = false, features = ["serde"] }
+heapless = { version = "0.9", default-features = false, features = ["serde"] }
 js-sys = { version = "0.3", optional = true }
 log.workspace = true
-postcard = { version = "1.2", default-features = false }
+postcard = { version = "1", default-features = false }
 serde.workspace = true
 thiserror = { version = "2.0", default-features = false }
 tsify = { version = "0.5", optional = true, default-features = false, features = ["js"] }

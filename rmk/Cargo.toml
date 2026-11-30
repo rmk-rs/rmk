@@ -316,7 +316,7 @@ futures = { version = "0.3", default-features = false, features = [
     "async-await",
 ] }
 
-heapless = "0.9.4"
+heapless = "0.9"
 sequential-storage = { version = "8.0.1", features = ["postcard"] }
 static_cell = "2"
 usbd-hid = "0.10"
@@ -324,7 +324,7 @@ usbd-hid = "0.10"
 byteorder = { version = "1", default-features = false, optional = true }
 defmt = { version = "1", optional = true }
 log = { version = "0.4", optional = true }
-postcard = { version = "1.2", default-features = false, features = ["experimental-derive", "heapless-v0_9"] }
+postcard = { version = "1", default-features = false, features = ["experimental-derive", "heapless-v0_9"] }
 serde = { version = "1", default-features = false, features = ["derive"] }
 
 # Used in macro
