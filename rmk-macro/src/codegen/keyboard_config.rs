@@ -2,6 +2,7 @@ use quote::quote;
 use rmk_config::KeyboardTomlConfig;
 use rmk_config::resolved::hardware::ChipSeries;
 use rmk_config::resolved::{Hardware, Host, Identity, Keymap};
+use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
 
 pub(crate) fn read_keyboard_toml_config() -> KeyboardTomlConfig {
     // Get the path of the keyboard config file from the environment variable
@@ -22,6 +23,34 @@ pub(crate) fn expand_keyboard_info(keymap: &Keymap) -> proc_macro2::TokenStream 
         pub(crate) const NUM_LAYER: usize = #num_layer;
         pub(crate) const NUM_ENCODER: usize = #total_num_encoder;
     }
+}
+
+pub(crate) fn check_serial(serial: &str, vial: bool, rynk: bool) -> Result<(&str, usize), String> {
+    // Match the marker normalization in build_serial_number.
+    let id = match serial.strip_prefix("vial:f64c2b3c") {
+        Some(rest) => rest.trim_start_matches([':', ';']),
+        None => serial.strip_prefix("rynk:").unwrap_or(serial),
+    };
+    // Windows requires printable ASCII without commas.
+    if !id.bytes().all(|b| (0x20..0x7f).contains(&b) && b != b',') {
+        return Err(
+            "keyboard.toml: `serial_number` must be printable ASCII without commas.".into(),
+        );
+    }
+    let marker_len = if vial {
+        "vial:f64c2b3c:".len()
+    } else if rynk {
+        "rynk:".len()
+    } else {
+        0
+    };
+    let serial_len = marker_len + id.len();
+    if serial_len > DEVICE_INFO_STRING_MAX_LEN {
+        return Err(format!(
+            "keyboard.toml: `serial_number` is {serial_len} bytes with its protocol marker, but at most {DEVICE_INFO_STRING_MAX_LEN} fit."
+        ));
+    }
+    Ok((id, DEVICE_INFO_STRING_MAX_LEN - marker_len))
 }
 
 pub(crate) fn expand_device_config(

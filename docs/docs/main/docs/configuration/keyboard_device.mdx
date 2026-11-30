@@ -138,7 +138,7 @@ Without a usable UID, RMK uses `RMK` as the device ID. Windows can confuse board
 
 ### Setting a device serial ID
 
-Set `serial_number` to assign a fixed device ID. Every board flashed with the same value reports the same ID.
+Set `serial_number` to assign a fixed device ID. Each split peripheral with USB host updates enabled derives its own ID from this value and its peripheral index.
 
 <Tabs>
 <Tab label={<Toml />}>

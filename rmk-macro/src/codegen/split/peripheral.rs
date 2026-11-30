@@ -5,7 +5,7 @@ use rmk_config::resolved::hardware::{
     BoardConfig, ChipModel, ChipSeries, InputDeviceConfig, MatrixType, SplitBoardConfig,
     SplitConfig,
 };
-use rmk_config::resolved::{Hardware, Host};
+use rmk_config::resolved::{Hardware, Host, Identity};
 use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
 use syn::ItemMod;
 
@@ -26,7 +26,8 @@ use crate::codegen::input_device::iqs5xx::{expand_iqs5xx_device, expand_iqs5xx_i
 use crate::codegen::input_device::pmw33xx::expand_pmw33xx_device;
 use crate::codegen::input_device::pmw3610::expand_pmw3610_device;
 use crate::codegen::keyboard_config::{
-    expand_device_config, expand_lock_config, expand_vial_config, read_keyboard_toml_config,
+    check_serial, expand_device_config, expand_lock_config, expand_vial_config,
+    read_keyboard_toml_config,
 };
 use crate::codegen::matrix::{
     expand_bootmagic_check, expand_matrix_direct_pins, expand_matrix_input_output_pins,
@@ -34,7 +35,6 @@ use crate::codegen::matrix::{
 use crate::codegen::orchestrator::get_debouncer_type;
 use crate::codegen::registered_processor::expand_registered_processor_init;
 use crate::codegen::watchdog::expand_watchdog_init;
-use rmk_config::resolved::Identity;
 
 /// Parse split peripheral mod and generate a valid RMK main function with all needed code
 pub(crate) fn parse_split_peripheral_mod(
@@ -57,7 +57,7 @@ pub(crate) fn parse_split_peripheral_mod(
     let mut hardware = toml_config
         .hardware()
         .expect("failed to resolve hardware config");
-    let identity = toml_config
+    let mut identity = toml_config
         .identity()
         .expect("failed to resolve identity config");
     let dfu = toml_config
@@ -100,6 +100,12 @@ pub(crate) fn parse_split_peripheral_mod(
         .any(|feature| is_feature_enabled(&rmk_features, feature))
         {
             panic!("[split.peripheral.host] requires a supported bootloader feature");
+        }
+        if let Some(serial) = &mut identity.serial_number {
+            *serial = match check_serial(serial, protocol.vial_enabled, protocol.rynk_enabled) {
+                Ok((central_id, capacity)) => peripheral_serial_id(central_id, id, capacity),
+                Err(error) => return quote! { compile_error!(#error); },
+            };
         }
     }
 
@@ -147,6 +153,26 @@ pub(crate) fn parse_split_peripheral_mod(
             #main_function
         }
     }
+}
+
+fn peripheral_serial_id(central: &str, index: usize, capacity: usize) -> String {
+    let central = if central.is_empty() { "RMK" } else { central };
+    // The prefix also distinguishes this ID from the central's on case-insensitive hosts.
+    let role = if central.starts_with(['p', 'P']) {
+        'q'
+    } else {
+        'p'
+    };
+    let prefix = format!("{role}{index:x}-");
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in central.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let digest = format!("{hash:016x}");
+    format!(
+        "{prefix}{}",
+        &digest[..(capacity - prefix.len()).min(digest.len())]
+    )
 }
 
 fn expand_bind_interrupt_for_split_peripheral(
@@ -862,6 +888,26 @@ pub(crate) fn expand_peripheral_input_device_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_usb_peripherals_use_distinct_explicit_serials() {
+        assert_eq!(
+            peripheral_serial_id("", 0, 18),
+            peripheral_serial_id("RMK", 0, 18)
+        );
+        for (marker, vial, max_len) in [("vial:f64c2b3c;", true, 18), ("rynk:", false, 27)] {
+            let stem = "P".repeat(max_len - 1);
+            let first = format!("{marker}{stem}1");
+            let second = format!("{marker}{stem}2");
+            let (first, limit) = check_serial(&first, vial, !vial).unwrap();
+            let (second, _) = check_serial(&second, vial, !vial).unwrap();
+            let peripheral = peripheral_serial_id(first, 0, limit);
+            assert_eq!(limit, max_len);
+            assert!(peripheral.len() <= limit && peripheral.starts_with("q0-"));
+            assert_ne!(peripheral, peripheral_serial_id(first, 1, limit));
+            assert_ne!(peripheral, peripheral_serial_id(second, 0, limit));
+        }
+    }
 
     #[test]
     fn nrf_serial_peripheral_does_not_initialize_host_ble() {
