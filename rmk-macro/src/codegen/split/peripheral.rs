@@ -696,11 +696,11 @@ pub(crate) fn expand_peripheral_input_device_config(
         processors.push(quote! { #processor_name });
     }
 
-    // generate encoder configuration, processors are ignored
+    // generate encoder configuration
     let num_encoders = hardware.board.get_num_encoder();
     // The num_encoders[0] is always the number of encoders on the central, so the offset is the sum of num_encoders[0..id + 1], where id is the index of the peripheral
     let encoder_id_offset = num_encoders[0..id + 1].iter().sum::<usize>();
-    let (encoder_devices, _encoder_processors) = match board {
+    let encoder_devices = match board {
         BoardConfig::Split(split_config) => expand_encoder_device(
             encoder_id_offset,
             split_config.peripheral[id]
@@ -711,7 +711,7 @@ pub(crate) fn expand_peripheral_input_device_config(
                 .unwrap_or(Vec::new()),
             chip,
         ),
-        _ => (vec![], vec![]),
+        _ => vec![],
     };
 
     for initializer in encoder_devices {
