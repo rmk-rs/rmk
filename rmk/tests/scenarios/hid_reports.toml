@@ -26,7 +26,7 @@ encoders = [["MouseWheelUp", "MouseWheelDown"]]
 keys = """
 AudioVolUp  SystemSleep  MouseRight  MO(1)
 LShift      LShift       WM(MouseBtn1, LCtrl)  MouseWheelUp
-MouseBtn1   MouseWheelRight  No  No
+MouseBtn1   MouseWheelRight  MouseUp  No
 """
 
 [[keymap.layer]]
@@ -65,6 +65,17 @@ name = "mouse_speed_overrides_reach_the_keyboard"
 behavior.mouse_key = { max_speed = 1000, acceleration_time = "0ms" }
 steps = [{ tap = { pos = [0, 2], duration = 10 } }]
 expect = [{ mouse = { x = 1 } }, { mouse = { x = 10 } }]
+
+# A short tap on the other axis must move before its ramp accumulates a count.
+[[test]]
+name = "cursor_tap_reports_while_the_other_axis_is_held"
+behavior.mouse_key = { max_speed = 300, acceleration_time = "1s" }
+steps = [
+  { press = [0, 2] },
+  { tap = { pos = [2, 2], duration = 50 } },
+  { release = [0, 2] },
+]
+expect = [{ mouse = { x = 1 } }, { mouse = { y = -1 } }]
 
 [[test]]
 name = "click_and_wheel_preserve_buttons_without_replaying_cursor_motion"

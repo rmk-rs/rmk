@@ -89,14 +89,15 @@ impl Motion {
             }
         };
 
-        // At most 8 × u16::MAX quarter-counts/s over 80 ms, so this product fits in u32.
-        let quarter_millicounts = u64::from(quarters_per_second * elapsed);
+        // Rate × milliseconds gives 1/4000-count units. The interval cap keeps the product in u32.
+        let distance = u64::from(quarters_per_second * elapsed);
         let projection = if self.held[0] != 0 && self.held[1] != 0 {
-            181
+            181 // 256 / sqrt(2), rounded
         } else {
             256
         };
-        let projected = ((quarter_millicounts * projection) >> 4) as u32;
+        // Combine the projection's /256 with ×16 to get 1/64000-count units.
+        let projected = (distance * projection / 16) as u32;
         core::array::from_fn(|axis| {
             let direction = i16::from(self.held[axis].signum());
             if direction == 0 {
@@ -124,9 +125,9 @@ impl Motion {
         if was_idle {
             self.age_ms = 0;
             self.last_update = now;
-            if pressed {
-                delta[axis] = i16::from(sign);
-            }
+        }
+        if pressed && current == 0 {
+            delta[axis] = i16::from(sign);
         }
         delta
     }
@@ -232,12 +233,7 @@ impl MouseState {
             step[axis] = i16::from(sign);
             [report.pan, report.wheel] = step;
         } else if wheel {
-            let starts_axis = pressed && self.wheel.held[axis] == 0;
-            let mut delta = self.wheel.direction(axis, sign, pressed, now, wheel_rate);
-            if starts_axis {
-                delta[axis] = i16::from(sign);
-            }
-            [report.pan, report.wheel] = delta;
+            [report.pan, report.wheel] = self.wheel.direction(axis, sign, pressed, now, wheel_rate);
         } else {
             [report.x, report.y] = self.cursor.direction(axis, sign, pressed, now, cursor_rate);
         }
@@ -406,7 +402,8 @@ mod tests {
         mouse.key(MouseLeft, true, 0, cfg);
         mouse.key(MouseLeft, true, 0, cfg);
         mouse.key(MouseLeft, false, 0, cfg);
-        assert!(mouse.key(MouseDown, true, 0, cfg).is_none());
+        let first_down = mouse.key(MouseDown, true, 0, cfg).unwrap();
+        assert_eq!((first_down.x, first_down.y), (0, 1));
         let (mut x, mut y) = (0, 0);
         for t in (20..=1000).step_by(20) {
             let r = mouse.tick(t, cfg).unwrap();
