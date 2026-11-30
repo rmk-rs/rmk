@@ -22,7 +22,7 @@ On the wire the whole frame is COBS-encoded and terminated by a single `0x00` de
 - **Requests** use CMD `0x0000..=0x7FFF`. The response echoes CMD and SEQ and wraps its payload in postcard `Result<T, RynkError>` (`T = ()` for `Set*`).
 - **Topics** use CMD `0x8000..=0xFFFF` (server → host push, SEQ `0`, bare payload).
 
-Which commands a firmware answers depends on the RMK Cargo features it was built with: a row with no **Feature** is present once `rynk` is on, and the rest need their feature (`_ble`, `split`, …) compiled in. A command the firmware wasn't built with answers `UnknownCmd`.
+For a keyboard with a keymap, the supported commands depend on its RMK Cargo features. A row with no **Feature** is present once `rynk` is on. The remaining commands require their listed features (`_ble`, `split`, …). A command the firmware wasn't built with answers `UnknownCmd`.
 
 ## Transports
 
@@ -35,6 +35,10 @@ The same COBS-framed byte stream runs over every transport; only how a host find
 | BLE HID         | A vendor HID report (usage page `0xFF14`, usage `0x61`) alongside the keyboard's HID-over-GATT service, so a bonded keyboard is reachable through the OS HID stack (for example WebHID) without a second pairing. Each report is exactly 32 bytes: the host splits a frame across reports and zero-pads the last one, and the receiver treats padding as empty COBS frames.        |
 
 A [dongle](../features/dongle) relays these frames untouched, so a host talks to the dongle's USB interface exactly as it would to the keyboard.
+
+## Split peripheral USB updates
+
+A peripheral with [USB updates enabled](../configuration/host_config#split-usb-bootloader-entry) reports `is_split = true` and `num_layers = 0` in `GetCapabilities`. It serves `GetVersion`, `GetCapabilities`, `GetDeviceInfo`, `GetLayout`, `GetLockStatus`, `UnlockPoll`, `Lock`, `Reboot`, and `BootloaderJump`. Other commands return `UnknownCmd`, and the peripheral emits no topics. Use the lock state to guide the user through unlocking this peripheral before sending `BootloaderJump`. The bootloader request resets the device before it can reply.
 
 ## Sizing and bulk transfer
 

@@ -1245,11 +1245,13 @@ mod protocol_reference {
              On the wire the whole frame is COBS-encoded and terminated by a single `0x00` delimiter, so the byte stream is self-synchronizing.\n\n\
              - **Requests** use CMD `0x0000..=0x7FFF`. The response echoes CMD and SEQ and wraps its payload in postcard `Result<T, RynkError>` (`T = ()` for `Set*`).\n\
              - **Topics** use CMD `0x8000..=0xFFFF` (server → host push, SEQ `0`, bare payload).\n\n\
-             Which commands a firmware answers depends on the RMK Cargo features it was built with: a row with no **Feature** is present once `rynk` is on, and the rest need their feature (`_ble`, `split`, …) compiled in. A command the firmware wasn't built with answers `UnknownCmd`.\n\n\
+             For a keyboard with a keymap, the supported commands depend on its RMK Cargo features. A row with no **Feature** is present once `rynk` is on. The remaining commands require their listed features (`_ble`, `split`, …). A command the firmware wasn't built with answers `UnknownCmd`.\n\n\
              ## Transports\n\n\
              The same COBS-framed byte stream runs over every transport; only how a host finds and opens the link differs.\n\n\
              {transports}\n\
              A [dongle](../features/dongle) relays these frames untouched, so a host talks to the dongle's USB interface exactly as it would to the keyboard.\n\n\
+             ## Split peripheral USB updates\n\n\
+             A peripheral with [USB updates enabled](../configuration/host_config#split-usb-bootloader-entry) reports `is_split = true` and `num_layers = 0` in `GetCapabilities`. It serves `GetVersion`, `GetCapabilities`, `GetDeviceInfo`, `GetLayout`, `GetLockStatus`, `UnlockPoll`, `Lock`, `Reboot`, and `BootloaderJump`. Other commands return `UnknownCmd`, and the peripheral emits no topics. Use the lock state to guide the user through unlocking this peripheral before sending `BootloaderJump`. The bootloader request resets the device before it can reply.\n\n\
              ## Sizing and bulk transfer\n\n\
              Each peer holds one frame in a buffer of `rynk_buffer_size` bytes (a `[rmk]` option, see [RMK config](../configuration/rmk_config#rynk-protocol-configuration)). The largest payload a frame can carry is what remains after COBS overhead, the delimiter, and the {header_size}-byte header; the firmware reports it as `DeviceCapabilities.max_payload_size`. Read the capabilities and size requests from them rather than assuming a fixed limit.\n\n\
              `DeviceCapabilities::max_connections` reports the maximum simultaneous BLE host and dongle connections: 0 without BLE, otherwise `[ble] max_connections` (1 by default). USB and split peripheral links are excluded.\n\n\

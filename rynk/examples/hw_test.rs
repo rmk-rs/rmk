@@ -7,8 +7,9 @@
 //! but don't fail the run).
 //!
 //! ```text
-//! cargo run -p rynk --example hw_test            # USB vendor bulk (default)
-//! cargo run -p rynk --example hw_test -- ble     # BLE GATT
+//! cargo run -p rynk --example hw_test               # USB vendor bulk (default)
+//! cargo run -p rynk --example hw_test -- ble        # BLE GATT
+//! cargo run -p rynk --example hw_test -- bootloader  # One split peripheral over USB
 //! ```
 //!
 //! TODO: once `rynk-cli` exists, promote this sweep to a `rynk doctor`
@@ -20,6 +21,7 @@ use std::time::Duration;
 
 use embassy_futures::select::{Either, select};
 use log::{error, info, warn};
+use rynk::io::ErrorKind;
 use rynk::rmk_types::action::EncoderAction;
 use rynk::rmk_types::combo::Combo;
 use rynk::rmk_types::morse::MorseProfile;
@@ -88,7 +90,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match std::env::args().nth(1).as_deref().unwrap_or("usb") {
         "usb" => run_first("USB vendor bulk", UsbDevice::discover().await?, false).await,
         "ble" => run_first("BLE GATT", BleDevice::discover().await?, true).await,
-        other => Err(format!("unknown transport {other:?}; use 'usb' (default) or 'ble'").into()),
+        "bootloader" => bootloader_peripheral().await,
+        other => Err(format!("unknown mode {other:?}; use 'usb' (default), 'ble', or 'bootloader'").into()),
     }
 }
 
@@ -118,6 +121,53 @@ async fn run_first<D: RynkDevice>(
         Either::First(err) => Err(format!("link died during the sweep: {err}").into()),
         Either::Second(res) => res,
     }
+}
+
+async fn bootloader_peripheral() -> Result<(), Box<dyn std::error::Error>> {
+    let [device]: [UsbDevice; 1] = UsbDevice::discover()
+        .await?
+        .try_into()
+        .map_err(|_| "connect only the Rynk split peripheral you want to update over USB")?;
+    let id = device.id();
+    let label = device.label();
+    let (client, mut driver) = tokio::time::timeout(HANDSHAKE_TIMEOUT, device.connect()).await??;
+    let caps = client.get_capabilities().await?;
+    if !caps.is_split || caps.num_layers != 0 {
+        return Err(format!("{label} is not a split peripheral with USB updates enabled").into());
+    }
+    let unlock = async {
+        if client.get_lock_status().await?.locked {
+            println!("Hold the configured unlock keys on {label}");
+            while client.unlock_poll().await?.locked {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+        }
+        Ok::<_, RynkHostError>(())
+    };
+    match select(
+        driver.run(&client),
+        tokio::time::timeout(Duration::from_secs(30), unlock),
+    )
+    .await
+    {
+        Either::First(error) => return Err(error.into()),
+        Either::Second(result) => result.map_err(|_| "timed out waiting for the unlock keys")??,
+    }
+
+    client.bootloader_jump().await?;
+    // The request is queued until the driver writes it.
+    let error = tokio::time::timeout(Duration::from_secs(5), driver.run(&client))
+        .await
+        .map_err(|_| "Rynk stayed connected after the bootloader request")?;
+    if !matches!(
+        error,
+        RynkHostError::Disconnected | RynkHostError::Io(ErrorKind::ConnectionAborted)
+    ) && UsbDevice::discover().await?.iter().any(|device| device.id() == id)
+    {
+        return Err(error.into());
+    }
+    println!("{label} disconnected from Rynk. Continue with the board's bootloader.");
+    Ok(())
 }
 
 /// Exercise non-reboot Rynk commands.

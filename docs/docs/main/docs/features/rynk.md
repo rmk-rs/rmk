@@ -108,6 +108,21 @@ and
 
 A ready-made desktop app is not available yet.
 
+## Enter a split peripheral's bootloader over USB
+
+1. Enable USB updates for the peripheral in [Host configuration](../configuration/host_config#split-usb-bootloader-entry).
+2. Connect the peripheral you want to update. Keep it as the only Rynk device
+   connected over USB.
+3. Use the RMK source version that built your firmware. From its `rynk` directory,
+   run:
+
+   ```sh
+   cargo run -p rynk --example hw_test -- bootloader
+   ```
+
+4. When prompted, hold that peripheral's configured unlock keys together. Once
+   it leaves Rynk mode, follow your board's bootloader flashing instructions.
+
 ## Managing BLE profiles
 
 On a wireless keyboard, a host tool shows each BLE profile, plus the
