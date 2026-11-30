@@ -107,7 +107,16 @@ pub(crate) async fn process_vial<const HAS_KEYMAP: bool>(
         _ => {}
     }
     if !HAS_KEYMAP {
-        report.input_data[0] = ViaCommand::Unhandled as u8;
+        match vial_command {
+            VialCommand::BehaviorSettingQuery => report.input_data.fill(0xFF),
+            VialCommand::DynamicEntryOp
+                if report.output_data[2] == VialDynamic::DynamicVialGetNumberOfEntries as u8 =>
+            {
+                report.input_data.fill(0);
+            }
+            VialCommand::GetEncoder => report.input_data[..4].fill(0),
+            _ => report.input_data[0] = ViaCommand::Unhandled as u8,
+        }
         return;
     }
     let Some(ctx) = ctx else {

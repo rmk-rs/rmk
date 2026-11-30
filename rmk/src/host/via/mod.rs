@@ -58,8 +58,8 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
         report: &mut ViaReport,
         #[cfg(feature = "host_lock")] locker: &crate::host::lock::HostLock<'_>,
     ) {
-        let command_id = report.output_data[0];
-        match command_id.into() {
+        let command = report.output_data[0].into();
+        match command {
             ViaCommand::GetProtocolVersion => {
                 BigEndian::write_u16(&mut report.input_data[1..3], VIA_PROTOCOL_VERSION);
                 return;
@@ -85,7 +85,19 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
             _ => {}
         }
         if !HAS_KEYMAP {
-            report.input_data[0] = ViaCommand::Unhandled as u8;
+            // Vial's editor reads layer 0 even on an update-only peripheral.
+            let reply = &mut report.input_data;
+            match command {
+                ViaCommand::DynamicKeymapGetLayerCount => reply[1] = 1,
+                ViaCommand::DynamicKeymapGetKeyCode | ViaCommand::DynamicKeymapGetBuffer => reply[4..].fill(0),
+                ViaCommand::GetKeyboardValue if report.output_data[1] == ViaKeyboardInfo::LayoutOptions as u8 => {
+                    reply[2..6].fill(0);
+                }
+                ViaCommand::DynamicKeymapMacroGetCount | ViaCommand::DynamicKeymapMacroGetBufferSize => {
+                    reply[1..3].fill(0);
+                }
+                _ => reply[0] = ViaCommand::Unhandled as u8,
+            }
             return;
         }
         let Some(ctx) = &self.ctx else {
@@ -95,7 +107,7 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
 
         // Caller pre-fills `input_data` from `output_data`, so individual arms
         // only need to overwrite the bytes they actually change.
-        match command_id.into() {
+        match command {
             ViaCommand::GetKeyboardValue => {
                 // Check the second u8
                 match report.output_data[1].try_into() {
@@ -376,6 +388,32 @@ mod tests {
         ViaReport {
             input_data: output_data,
             output_data,
+        }
+    }
+
+    #[cfg(all(feature = "split", feature = "host_lock"))]
+    #[test]
+    fn peripheral_vial_discovery_exposes_a_blank_read_only_layer() {
+        let keys = crate::host::peripheral::tests::scanned_matrix();
+        let service = VialService::<false>::new_peripheral(&keys, &RmkConfig::default());
+
+        for (request, expected) in [
+            (&[0xfe, 0x09][..], &[0xff; 32][..]),
+            (&[0xfe, 0x0d, 0], &[0; 32]),
+            (&[0x11], &[0x11, 1]),
+            (&[0x12, 0, 2, 4], &[0x12, 0, 2, 4, 0, 0, 0, 0]),
+            (&[0x04, 0, 1, 2, 1, 1], &[0x04, 0, 1, 2, 0, 0]),
+            (&[0xfe, 0x03, 0, 1], &[0, 0, 0, 0]),
+            (&[0x02, 0x02, 1, 1, 1, 1], &[0x02, 0x02, 0, 0, 0, 0]),
+            (&[0x0c], &[0x0c, 0]),
+            (&[0x0d], &[0x0d, 0, 0]),
+            (&[0x05, 0, 1, 2, 0, 4], &[0xff]),
+            (&[0xfe, 0x0d, 2, 1], &[0xff]),
+        ] {
+            let (mut input, mut reply) = ([0; 32], [0; 32]);
+            input[..request.len()].copy_from_slice(request);
+            block_on(service.run(&mut input.as_slice(), &mut reply.as_mut_slice()));
+            assert_eq!(&reply[..expected.len()], expected, "request {request:02x?}");
         }
     }
 
