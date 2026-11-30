@@ -237,7 +237,6 @@ where
     controller: Option<C>,
     address: [u8; 6],
     device_config: DeviceConfig<'static>,
-    product_version: Option<u16>,
     battery_config: BleBatteryConfig,
     /// One matrix region per split peripheral.
     #[cfg(feature = "split")]
@@ -263,7 +262,6 @@ where
             controller: Some(controller),
             address,
             device_config: rmk_config.device_config,
-            product_version: None,
             battery_config: rmk_config.ble_battery_config,
             #[cfg(feature = "split")]
             peripheral_matrices,
@@ -272,12 +270,6 @@ where
             #[cfg(not(feature = "host"))]
             _phantom: core::marker::PhantomData,
         }
-    }
-
-    /// Override the BLE PnP ID product version with a packed BCD value.
-    pub fn with_product_version(mut self, product_version: Option<u16>) -> Self {
-        self.product_version = product_version;
-        self
     }
 
     /// Attach the host-protocol service (Vial or Rynk, picked at compile
@@ -314,7 +306,6 @@ where
             &stack,
             self.address,
             &self.device_config,
-            self.product_version,
             &self.battery_config,
             #[cfg(feature = "host")]
             self.host_service,
@@ -360,7 +351,6 @@ async fn run_ble_keyboard<
     stack: &Stack<'_, C, DefaultPacketPool>,
     address: [u8; 6],
     device_config: &DeviceConfig<'static>,
-    product_version: Option<u16>,
     battery_config: &BleBatteryConfig,
     #[cfg(feature = "host")] host_service: Option<&'r crate::host::HostService<'r>>,
 ) -> ! {
@@ -370,7 +360,7 @@ async fn run_ble_keyboard<
     let Ok(server) = &Server::new_keyboard(product_name) else {
         panic!("product name is too long for BLE");
     };
-    server.configure(device_config, product_version);
+    server.configure(device_config);
 
     if crate::ble::passkey::passkey_entry_enabled() {
         stack.set_io_capabilities(IoCapabilities::KeyboardOnly);
@@ -1265,7 +1255,6 @@ mod tests {
                 &stack,
                 [1, 2, 3, 4, 5, 0xC6],
                 &DeviceConfig::default(),
-                None,
                 &BleBatteryConfig::disabled(),
                 #[cfg(feature = "host")]
                 None,
