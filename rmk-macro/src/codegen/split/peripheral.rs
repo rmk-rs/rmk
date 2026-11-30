@@ -129,7 +129,7 @@ pub(crate) fn parse_split_peripheral_mod(
     };
 
     let host_config = host.as_ref().map(|host| {
-        let vial = expand_vial_config(host);
+        let vial = expand_vial_config(host, Some(id));
         let lock = expand_lock_config(host);
         quote! { #vial #lock }
     });

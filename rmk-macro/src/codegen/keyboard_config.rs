@@ -96,16 +96,32 @@ fn unlock_keys_tokens(host: &Host) -> proc_macro2::TokenStream {
     quote! { &[#(#keys_expr),*] }
 }
 
-pub(crate) fn expand_vial_config(host: &Host) -> proc_macro2::TokenStream {
+pub(crate) fn expand_vial_config(
+    host: &Host,
+    peripheral_id: Option<usize>,
+) -> proc_macro2::TokenStream {
     if !host.vial_enabled {
         return quote! {};
     }
     let unlock_keys = unlock_keys_tokens(host);
     let insecure = host.insecure;
+    // Vial uses the UID to warn before restoring a layout to another device.
+    let keyboard_id = if let Some(id) = peripheral_id {
+        let side = id as u64 + 1;
+        quote! {
+            &{
+                let mut uid = [0; 8];
+                uid.copy_from_slice(&VIAL_KEYBOARD_ID);
+                (u64::from_be_bytes(uid) ^ #side).to_be_bytes()
+            }
+        }
+    } else {
+        quote! { &VIAL_KEYBOARD_ID }
+    };
     quote! {
         include!(concat!(env!("OUT_DIR"), "/config_generated.rs"));
         const VIAL_CONFIG: ::rmk::config::VialConfig = ::rmk::config::VialConfig {
-            vial_keyboard_id: &VIAL_KEYBOARD_ID,
+            vial_keyboard_id: #keyboard_id,
             vial_keyboard_def: &VIAL_KEYBOARD_DEF,
             unlock_keys: #unlock_keys,
             insecure: #insecure,

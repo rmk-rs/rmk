@@ -106,11 +106,12 @@ It requires USB support, `split`, `host_lock` (included by `rynk`), and a suppor
 bootloader feature such as `adafruit_bl` or `rp2040`. It cannot be combined with
 `dfu_nrf` or `dfu_rp`. Omit the table to keep the peripheral's existing behavior.
 
-Unlock the connected side with the existing protocol commands, then send
-`BootloaderJump` on that connection. Each side stays unlocked until its MCU
-reboots or the host sends `Lock`. Protected requests and USB/BLE reconnects
-retain authorization; the central and peripheral unlock independently. Keymap
-editing stays on the central. For a Rynk peripheral, follow the
+In Vial, select the peripheral, choose **Security** → **Reboot to bootloader**,
+and hold the configured unlock keys when prompted. Edit, save, and restore
+keymaps on the central board. For a Rynk peripheral, follow the
 [native USB bootloader steps](../features/rynk#enter-a-split-peripherals-bootloader-over-usb).
+
+Each side stays unlocked until its MCU reboots or the host sends `Lock`.
+Protected requests and USB/BLE reconnects retain authorization.
 
 See `examples/use_config/nrf52840_ble_split` for a complete example.

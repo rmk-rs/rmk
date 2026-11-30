@@ -186,7 +186,7 @@ pub(crate) fn expand_imports_and_constants(
     // Generate default keymap
     let default_keymap = expand_default_keymap(keymap, behavior);
     // Generate vial config
-    let vial_static_var = expand_vial_config(host);
+    let vial_static_var = expand_vial_config(host, None);
     // Generate rynk lock-gate config
     let lock_static_var = expand_lock_config(host);
 
