@@ -1,5 +1,8 @@
+use std::collections::BTreeMap;
+
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
+use rmk_config::Stm32I2cConfig;
 use rmk_config::resolved::hardware::{
     ChipSeries, CommunicationProtocol, DisplayConfig, DisplayDriver, I2cConfig,
 };
@@ -56,12 +59,46 @@ fn expand_i2c_interrupt(chip_series: &ChipSeries, i2c: &I2cConfig) -> TokenStrea
             }
         }
         ChipSeries::Stm32 => {
-            let ev_irq = format_ident!("{}_EV", i2c.instance);
-            let er_irq = format_ident!("{}_ER", i2c.instance);
-            quote! {
-                #ev_irq => ::embassy_stm32::i2c::EventInterruptHandler<::embassy_stm32::peripherals::#instance>;
-                #er_irq => ::embassy_stm32::i2c::ErrorInterruptHandler<::embassy_stm32::peripherals::#instance>;
+            let stm32 = stm32_i2c_config(i2c);
+            let instance = format_ident!("{}", i2c.instance.to_uppercase());
+            let tx_dma = format_ident!("{}", stm32.tx_dma);
+            let rx_dma = format_ident!("{}", stm32.rx_dma);
+            let event_irq = stm32
+                .event_irq
+                .clone()
+                .unwrap_or_else(|| format!("{instance}_EV"));
+            let error_irq = stm32
+                .error_irq
+                .clone()
+                .unwrap_or_else(|| format!("{instance}_ER"));
+
+            // A vector can serve multiple DMA channels or both I2C handlers.
+            let mut bindings = BTreeMap::<_, Vec<_>>::new();
+            for (irq, handler) in [
+                (
+                    &event_irq,
+                    quote! { ::embassy_stm32::i2c::EventInterruptHandler<::embassy_stm32::peripherals::#instance> },
+                ),
+                (
+                    &error_irq,
+                    quote! { ::embassy_stm32::i2c::ErrorInterruptHandler<::embassy_stm32::peripherals::#instance> },
+                ),
+                (
+                    &stm32.tx_dma_irq,
+                    quote! { ::embassy_stm32::dma::InterruptHandler<::embassy_stm32::peripherals::#tx_dma> },
+                ),
+                (
+                    &stm32.rx_dma_irq,
+                    quote! { ::embassy_stm32::dma::InterruptHandler<::embassy_stm32::peripherals::#rx_dma> },
+                ),
+            ] {
+                bindings.entry(irq).or_default().push(handler);
             }
+            let bindings = bindings.into_iter().map(|(irq, handlers)| {
+                let irq = format_ident!("{}", irq);
+                quote! { #irq => #(#handlers),*; }
+            });
+            quote! { #(#bindings)* }
         }
         ChipSeries::Esp32 => {
             quote! {}
@@ -99,9 +136,12 @@ fn expand_i2c_init(chip_series: &ChipSeries, i2c: &I2cConfig) -> TokenStream {
             }
         }
         ChipSeries::Stm32 => {
+            let stm32 = stm32_i2c_config(i2c);
+            let tx_dma = format_ident!("{}", stm32.tx_dma);
+            let rx_dma = format_ident!("{}", stm32.rx_dma);
             quote! {
                 let display_i2c = ::embassy_stm32::i2c::I2c::new(
-                    p.#instance, p.#scl, p.#sda, Irqs,
+                    p.#instance, p.#scl, p.#sda, p.#tx_dma, p.#rx_dma, Irqs,
                     ::embassy_stm32::i2c::Config::default(),
                 );
             }
@@ -120,6 +160,12 @@ fn expand_i2c_init(chip_series: &ChipSeries, i2c: &I2cConfig) -> TokenStream {
             }
         }
     }
+}
+
+fn stm32_i2c_config(i2c: &I2cConfig) -> &Stm32I2cConfig {
+    i2c.stm32.as_ref().expect(
+        "STM32 I2C displays require a `stm32` table under `display.protocol.i2c` with `tx_dma`, `rx_dma`, `tx_dma_irq` and `rx_dma_irq`",
+    )
 }
 
 fn get_i2c_address(config: &DisplayConfig) -> u8 {

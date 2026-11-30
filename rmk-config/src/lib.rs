@@ -1546,6 +1546,19 @@ pub struct I2cConfig {
     /// 7-bit I2C address. Defaults to 0x3C when omitted.
     #[serde(default = "default_i2c_address")]
     pub address: u8,
+    /// DMA channels and interrupts required for STM32 displays.
+    pub stm32: Option<Stm32I2cConfig>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stm32I2cConfig {
+    pub tx_dma: String,
+    pub rx_dma: String,
+    pub tx_dma_irq: String,
+    pub rx_dma_irq: String,
+    pub event_irq: Option<String>,
+    pub error_irq: Option<String>,
 }
 
 const fn default_i2c_address() -> u8 {
