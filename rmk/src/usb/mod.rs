@@ -263,6 +263,9 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 /// Vial or Rynk service, a dongle's `DongleRouter`, or `()` for a build that
 /// serves none. Picking it at compile time keeps the others out of the image.
 pub struct UsbTransport<'a, D: Driver<'static>, S = ()> {
+    #[cfg(feature = "dongle")]
+    device: UsbDeviceInit<D>,
+    #[cfg(not(feature = "dongle"))]
     device: UsbDevice<'static, D>,
     keyboard_reader: HidReader<'static, D, 1>,
     keyboard_writer: HidWriter<'static, D, 8>,
@@ -278,6 +281,30 @@ pub struct UsbTransport<'a, D: Driver<'static>, S = ()> {
     host_writer: host_usb::HostUsbWriter<D>,
     /// Serves the host interface; `&()` until a binary attaches its own.
     session: &'a S,
+}
+
+#[cfg(feature = "dongle")]
+enum UsbDeviceInit<D: Driver<'static>> {
+    Pending(Option<Builder<'static, D>>),
+    Ready(UsbDevice<'static, D>),
+}
+
+#[cfg(feature = "dongle")]
+impl<D: Driver<'static>> UsbDeviceInit<D> {
+    // Keep build temporaries out of the USB task's poll frame.
+    #[inline(never)]
+    fn start<S: HostSession>(&mut self) -> &mut UsbDevice<'static, D> {
+        if let Self::Pending(pending) = self {
+            let mut builder = pending.take().unwrap();
+            if S::IS_DONGLE {
+                // Add the DFU function after the host interface has set up WinUSB.
+                dfu_detach::register(&mut builder);
+            }
+            *self = Self::Ready(builder.build());
+        }
+        let Self::Ready(device) = self else { unreachable!() };
+        device
+    }
 }
 
 impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
@@ -377,9 +404,6 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
 
         #[cfg(any(feature = "host", feature = "dongle"))]
         let (host_reader, host_writer) = host_usb::build_host_usb(&mut builder);
-        // After the vendor interface: whichever comes first writes the MS OS header.
-        #[cfg(feature = "dongle")]
-        dfu_detach::register(&mut builder);
 
         Self {
             builder,
@@ -406,6 +430,10 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
         let (keyboard_reader, keyboard_writer) = self.keyboard_rw.split();
 
         UsbTransport {
+            // The host session attached before run determines the DFU interface.
+            #[cfg(feature = "dongle")]
+            device: UsbDeviceInit::Pending(Some(self.builder)),
+            #[cfg(not(feature = "dongle"))]
             device: self.builder.build(),
             keyboard_reader,
             keyboard_writer,
@@ -465,9 +493,6 @@ impl<'a, D: Driver<'static>, S> UsbTransport<'a, D, S> {
 
 impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
     async fn run(&mut self) -> ! {
-        // Keyboard firmware also enables the dongle feature; the attached service determines its role.
-        #[cfg(feature = "dongle")]
-        dfu_detach::ENABLED.store(S::IS_DONGLE, core::sync::atomic::Ordering::Relaxed);
         let Self {
             device,
             keyboard_reader,
@@ -483,6 +508,9 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
             host_writer,
             session,
         } = self;
+
+        #[cfg(feature = "dongle")]
+        let device = device.start::<S>();
 
         let usb_device_task = async {
             loop {
