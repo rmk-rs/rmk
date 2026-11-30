@@ -1,22 +1,16 @@
 use embassy_time::Timer;
-use embedded_hal;
-use embedded_hal::digital::InputPin;
 use rmk_macro::input_device;
 #[cfg(feature = "async_matrix")]
-use {
-    core::future::pending, embassy_futures::select::select_array, embassy_time::Instant,
-    embedded_hal_async::digital::Wait,
-};
+use {core::future::pending, embassy_futures::select::select_array, embassy_time::Instant};
 
-use super::{KeyState, MatrixTrait};
+use super::{KeyState, MatrixInputPin, MatrixTrait};
 use crate::debounce::{DebounceState, DebouncerTrait};
 use crate::event::KeyboardEvent;
 
 /// DirectPinMartex only has input pins.
 #[input_device(publish = KeyboardEvent)]
 pub struct DirectPinMatrix<
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -40,8 +34,7 @@ pub struct DirectPinMatrix<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -65,8 +58,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -133,8 +125,7 @@ impl<
 }
 
 impl<
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,

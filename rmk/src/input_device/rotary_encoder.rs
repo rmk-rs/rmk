@@ -1,26 +1,18 @@
 //! General rotary encoder
 //!
 //! The rotary encoder implementation is adapted from: <https://github.com/leshow/rotary-encoder-hal/blob/master/src/lib.rs>
-use embedded_hal::digital::InputPin;
-#[cfg(feature = "async_matrix")]
-use embedded_hal_async::digital::Wait;
 use postcard::experimental::max_size::MaxSize;
 use rmk_macro::input_device;
 use serde::{Deserialize, Serialize};
 
 use crate::event::KeyboardEvent;
+use crate::matrix::MatrixInputPin;
 
 /// Holds current/old state and both [`InputPin`](https://docs.rs/embedded-hal/latest/embedded_hal/digital/trait.InputPin.html)
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[input_device(publish = KeyboardEvent)]
-pub struct RotaryEncoder<
-    #[cfg(feature = "async_matrix")] A: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] A: InputPin,
-    #[cfg(feature = "async_matrix")] B: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] B: InputPin,
-    P: Phase,
-> {
+pub struct RotaryEncoder<A: MatrixInputPin, B: MatrixInputPin, P: Phase> {
     pin_a: A,
     pin_b: B,
     state: Option<u8>,
@@ -140,13 +132,7 @@ impl Phase for ResolutionPhase {
     }
 }
 
-impl<
-    #[cfg(feature = "async_matrix")] A: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] A: InputPin,
-    #[cfg(feature = "async_matrix")] B: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] B: InputPin,
-> RotaryEncoder<A, B, DefaultPhase>
-{
+impl<A: MatrixInputPin, B: MatrixInputPin> RotaryEncoder<A, B, DefaultPhase> {
     /// Accepts two [`InputPin`](https://docs.rs/embedded-hal/latest/embedded_hal/digital/trait.InputPin.html)s, these will be read on every `update()`.
     pub fn new(pin_a: A, pin_b: B, id: u8) -> Self {
         Self::with_phase(pin_a, pin_b, DefaultPhase, id)
@@ -154,27 +140,14 @@ impl<
 }
 
 /// Create a resolution-based rotary encoder
-impl<
-    #[cfg(feature = "async_matrix")] A: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] A: InputPin,
-    #[cfg(feature = "async_matrix")] B: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] B: InputPin,
-> RotaryEncoder<A, B, ResolutionPhase>
-{
+impl<A: MatrixInputPin, B: MatrixInputPin> RotaryEncoder<A, B, ResolutionPhase> {
     /// Creates a new encoder with the specified resolution
     pub fn with_resolution(pin_a: A, pin_b: B, resolution: u8, reverse: bool, id: u8) -> Self {
         Self::with_phase(pin_a, pin_b, ResolutionPhase::new(resolution, reverse), id)
     }
 }
 
-impl<
-    #[cfg(feature = "async_matrix")] A: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] A: InputPin,
-    #[cfg(feature = "async_matrix")] B: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] B: InputPin,
-    P: Phase,
-> RotaryEncoder<A, B, P>
-{
+impl<A: MatrixInputPin, B: MatrixInputPin, P: Phase> RotaryEncoder<A, B, P> {
     /// Accepts two [`InputPin`](https://docs.rs/embedded-hal/latest/embedded_hal/digital/trait.InputPin.html)s, these will be read on every `update()`, while using `phase` to determine the direction.
     pub fn with_phase(pin_a: A, pin_b: B, phase: P, id: u8) -> Self {
         Self {
@@ -260,14 +233,7 @@ impl<
     }
 }
 
-impl<
-    #[cfg(feature = "async_matrix")] A: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] A: InputPin,
-    #[cfg(feature = "async_matrix")] B: InputPin + Wait,
-    #[cfg(not(feature = "async_matrix"))] B: InputPin,
-    P: Phase,
-> RotaryEncoder<A, B, P>
-{
+impl<A: MatrixInputPin, B: MatrixInputPin, P: Phase> RotaryEncoder<A, B, P> {
     /// Read a keyboard event from the rotary encoder.
     /// This method is called by the generated InputDevice implementation.
     async fn read_keyboard_event(&mut self) -> KeyboardEvent {
