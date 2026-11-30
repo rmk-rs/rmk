@@ -31,7 +31,6 @@ use crate::codegen::matrix::{
 use crate::codegen::orchestrator::get_debouncer_type;
 use crate::codegen::registered_processor::expand_registered_processor_init;
 use crate::codegen::watchdog::expand_watchdog_init;
-use rmk_config::resolved::Identity;
 
 /// Parse split peripheral mod and generate a valid RMK main function with all needed code
 pub(crate) fn parse_split_peripheral_mod(
@@ -57,12 +56,17 @@ pub(crate) fn parse_split_peripheral_mod(
     let identity = toml_config
         .identity()
         .expect("failed to resolve identity config");
+    let device_version = toml_config
+        .device_version()
+        .expect("failed to resolve device version");
     let dfu = toml_config
         .split_side_dfu(Some(id))
         .expect("failed to resolve split-side dfu config");
     hardware.dfu = dfu;
 
-    let main_function = expand_split_peripheral(id, &identity, &hardware, item_mod, &rmk_features);
+    let device_config = expand_device_config(&identity, device_version, &hardware);
+    let main_function =
+        expand_split_peripheral(id, device_config, &hardware, item_mod, &rmk_features);
 
     let bind_interrupts = expand_bind_interrupt_for_split_peripheral(&hardware, id, &rmk_features);
 
@@ -331,7 +335,7 @@ fn expand_bind_interrupt_for_split_peripheral(
 
 fn expand_split_peripheral(
     id: usize,
-    identity: &Identity,
+    device_config: TokenStream2,
     hardware: &Hardware,
     item_mod: ItemMod,
     rmk_features: &Option<Vec<String>>,
@@ -357,7 +361,7 @@ fn expand_split_peripheral(
     let imports = expand_custom_imports(&item_mod);
     let mut chip_init = expand_chip_init(hardware, Some(id), &item_mod);
     if usb_enabled {
-        chip_init.extend(expand_device_config(identity, hardware));
+        chip_init.extend(device_config);
     }
     if split_config.connection == SplitConnection::Ble {
         // Add storage when using BLE split
@@ -833,7 +837,7 @@ charge_led = {{ pin = "PIN_21", low_active = false }}
         hardware.dfu = None;
         let generated = expand_split_peripheral(
             0,
-            &config.identity().unwrap(),
+            expand_device_config(&config.identity().unwrap(), None, &hardware),
             &hardware,
             syn::parse_quote!(
                 mod keyboard {}

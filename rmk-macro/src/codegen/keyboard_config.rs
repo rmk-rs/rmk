@@ -26,11 +26,12 @@ pub(crate) fn expand_keyboard_info(keymap: &Keymap) -> proc_macro2::TokenStream 
 
 pub(crate) fn expand_device_config(
     identity: &Identity,
+    device_version: Option<u16>,
     hardware: &Hardware,
 ) -> proc_macro2::TokenStream {
     let pid = identity.product_id;
     let vid = identity.vendor_id;
-    let device_version = match identity.device_version {
+    let device_version = match device_version {
         Some(version) => quote! { ::core::option::Option::Some(#version) },
         None => quote! { ::core::option::Option::None },
     };
