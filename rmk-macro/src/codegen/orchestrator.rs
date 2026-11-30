@@ -263,8 +263,12 @@ fn expand_main(
     };
     let (display_init, display_interrupt, display_task) =
         expand_display_config(&hardware.chip.series, display_config);
-    let bind_interrupt =
-        expand_bind_interrupt(hardware, &item_mod, hardware.dfu.as_ref(), &display_interrupt);
+    let bind_interrupt = expand_bind_interrupt(
+        hardware,
+        &item_mod,
+        hardware.dfu.as_ref(),
+        &display_interrupt,
+    );
     let chip_init = expand_chip_init(hardware, None, &item_mod);
     let device_config = expand_device_config(identity, hardware);
     let usb_init = expand_usb_init(hardware, &item_mod);

@@ -67,8 +67,12 @@ pub(crate) fn parse_split_peripheral_mod(
     let (main_function, display_interrupt) =
         expand_split_peripheral(id, &identity, &hardware, item_mod, &rmk_features);
 
-    let bind_interrupts =
-        expand_bind_interrupt_for_split_peripheral(&hardware, id, &rmk_features, &display_interrupt);
+    let bind_interrupts = expand_bind_interrupt_for_split_peripheral(
+        &hardware,
+        id,
+        &rmk_features,
+        &display_interrupt,
+    );
 
     let chip = &hardware.chip;
     let main_function_sig = if chip.series == ChipSeries::Esp32 {
@@ -779,7 +783,13 @@ mod tests {
             .unwrap();
         hardware.dfu = None;
         let features = Some(vec!["usb_log".into()]);
-        let ble = expand_bind_interrupt_for_split_peripheral(&hardware, 0, &features, &TokenStream2::new()).to_string();
+        let ble = expand_bind_interrupt_for_split_peripheral(
+            &hardware,
+            0,
+            &features,
+            &TokenStream2::new(),
+        )
+        .to_string();
         assert!(ble.contains("build_sdc"));
 
         // we test serial peripheral case
@@ -796,8 +806,13 @@ mod tests {
                     hardware.communication.get_usb_info().unwrap(),
                 );
             }
-            let irqs =
-                expand_bind_interrupt_for_split_peripheral(&hardware, 0, &features, &TokenStream2::new()).to_string();
+            let irqs = expand_bind_interrupt_for_split_peripheral(
+                &hardware,
+                0,
+                &features,
+                &TokenStream2::new(),
+            )
+            .to_string();
             assert!(irqs.contains("USBD"));
             assert!(irqs.contains("vbus_detect"));
             let init =

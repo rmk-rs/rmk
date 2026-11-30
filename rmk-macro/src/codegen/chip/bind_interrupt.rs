@@ -60,7 +60,12 @@ pub(crate) fn expand_bind_interrupt(
                 }
                 None
             })
-            .unwrap_or(bind_interrupt_default(hardware, item_mod, dfu, display_interrupt))
+            .unwrap_or(bind_interrupt_default(
+                hardware,
+                item_mod,
+                dfu,
+                display_interrupt,
+            ))
     } else {
         bind_interrupt_default(hardware, item_mod, dfu, display_interrupt)
     }
@@ -559,7 +564,8 @@ mod tests {
                 add_interrupt!(TEST => TestHandler;);
             }
         );
-        let interrupts = bind_interrupt_default(&hardware, &module, None, &TokenStream2::new()).to_string();
+        let interrupts =
+            bind_interrupt_default(&hardware, &module, None, &TokenStream2::new()).to_string();
         let init = crate::codegen::chip::chip_init::chip_init_default(&hardware, None).to_string();
         assert!(interrupts.contains("HardwareVbusDetect") || interrupts.contains("vbus_detect"));
         assert!(interrupts.contains("TEST => TestHandler"));

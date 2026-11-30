@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use rmk_config::resolved::hardware::{ChipSeries, CommunicationProtocol, DisplayConfig, DisplayDriver, I2cConfig};
+use rmk_config::resolved::hardware::{
+    ChipSeries, CommunicationProtocol, DisplayConfig, DisplayDriver, I2cConfig,
+};
 
 /// Generate display initialization, interrupt bindings, and the processor task.
 pub(crate) fn expand_display_config(
@@ -69,8 +71,14 @@ fn expand_i2c(chip_series: &ChipSeries, i2c: &I2cConfig) -> (TokenStream, TokenS
             };
             let tx_dma = format_ident!("{}", tx_dma);
             let rx_dma = format_ident!("{}", rx_dma);
-            let event_irq = i2c.event_irq.clone().unwrap_or_else(|| format!("{instance}_EV"));
-            let error_irq = i2c.error_irq.clone().unwrap_or_else(|| format!("{instance}_ER"));
+            let event_irq = i2c
+                .event_irq
+                .clone()
+                .unwrap_or_else(|| format!("{instance}_EV"));
+            let error_irq = i2c
+                .error_irq
+                .clone()
+                .unwrap_or_else(|| format!("{instance}_ER"));
 
             let init = quote! {
                 let display_i2c = ::embassy_stm32::i2c::I2c::new(
