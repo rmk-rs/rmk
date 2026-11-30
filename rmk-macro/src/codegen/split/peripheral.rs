@@ -69,17 +69,15 @@ pub(crate) fn parse_split_peripheral_mod(
         .peripheral_host(id)
         .expect("invalid peripheral host config");
     if let Some(protocol) = &host {
-        if protocol.rynk_enabled != is_feature_enabled(&rmk_features, "rynk")
-            || protocol.vial_enabled != is_feature_enabled(&rmk_features, "vial")
+        if protocol.rynk_enabled != cfg!(feature = "_rynk")
+            || protocol.vial_enabled != cfg!(feature = "_vial")
         {
             panic!("[host] must select the same Vial/Rynk protocol as the rmk Cargo features");
         }
         if !cfg!(feature = "_host_lock") {
             panic!("[split.peripheral.host] requires the host_lock Cargo feature");
         }
-        if is_feature_enabled(&rmk_features, "_no_usb")
-            || hardware.communication.get_usb_info().is_none()
-        {
+        if cfg!(feature = "_no_usb") || hardware.communication.get_usb_info().is_none() {
             panic!("[split.peripheral.host] requires USB support");
         }
         if cfg!(feature = "_dfu") {
@@ -87,18 +85,7 @@ pub(crate) fn parse_split_peripheral_mod(
                 "[split.peripheral.host] is a bootloader entry, and cannot be combined with embassy-boot DFU"
             );
         }
-        if ![
-            "adafruit_bl",
-            "rp2040",
-            "zsa_voyager_bl",
-            "esp32s3",
-            "esp32s3_ble",
-            "esp32s31",
-            "esp32s31_ble",
-        ]
-        .iter()
-        .any(|feature| is_feature_enabled(&rmk_features, feature))
-        {
+        if !cfg!(feature = "_usb_bootloader") {
             panic!("[split.peripheral.host] requires a supported bootloader feature");
         }
         if let Some(serial) = &mut identity.serial_number {

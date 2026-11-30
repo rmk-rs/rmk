@@ -27,7 +27,7 @@ watchdog = ["rmk-macro/watchdog"]
 host = ["dep:byteorder"]
 
 ## Enable vial support
-vial = ["host", "rmk-types/vial"]
+vial = ["host", "rmk-types/vial", "rmk-macro/_vial"]
 
 ## **Experimental.** Enable DFU lock feature — physical key unlock for DFU firmware download
 dfu_lock = ["host_lock", "rmk-types/dfu_lock"]
@@ -37,7 +37,7 @@ host_lock = ["rmk-macro/_host_lock"]
 
 ## **Experimental.** Enable Rynk protocol support (RMK-native protocol, mutually exclusive with
 ## vial).
-rynk = ["host", "host_lock", "rmk-types/rynk"]
+rynk = ["host", "host_lock", "rmk-types/rynk", "rmk-macro/_rynk"]
 
 ## Enable dongle support.
 dongle = [
@@ -152,13 +152,14 @@ rp2040 = [
     "dep:embassy-hal-internal",
     "dep:pio",
     "dep:fixed",
+    "rmk-macro/_usb_bootloader",
 ]
 
 ## Enable feature if you're using Adafruit nRF52 bootloader and want bootloader jumping key
-adafruit_bl = ["_nrf"]
+adafruit_bl = ["_nrf", "rmk-macro/_usb_bootloader"]
 
 ## Enable feature if you're using the ZSA Voyager ignition DFU bootloader
-zsa_voyager_bl = []
+zsa_voyager_bl = ["rmk-macro/_usb_bootloader"]
 
 ## **Experimental.** Enable DFU firmware update support (USB DFU interface).
 ## The flash layout, config, and API can change in any release.
@@ -195,7 +196,7 @@ dfu_ext = ["rmk-macro/dfu_ext"]
 steno = ["rmk-types/steno", "rmk-macro/steno"]
 
 ## Internal feature that indicates no USB is used, this feature will be auto-activated for some chips
-_no_usb = []
+_no_usb = ["rmk-macro/_no_usb"]
 
 ## Internal marker for 480 Mbps USB chips; activates 512-byte bulk packets.
 _usb_high_speed = []
@@ -239,9 +240,9 @@ esp32c6 = ["_esp", "_no_usb"]
 ## Enable hardware support for esp32h2.
 esp32h2 = ["_esp", "_no_usb"]
 ## Enable hardware support for esp32s3.
-esp32s3 = ["_esp"]
+esp32s3 = ["_esp", "rmk-macro/_usb_bootloader"]
 ## Enable hardware support for esp32s31.
-esp32s31 = ["_esp", "_usb_high_speed"]
+esp32s31 = ["_esp", "_usb_high_speed", "rmk-macro/_usb_bootloader"]
 _esp = ["dep:esp-hal"]
 
 #! ### BLE feature flags
