@@ -230,6 +230,7 @@ fn new_usb_builder<'d, D: Driver<'d>>(
     driver: D,
     keyboard_config: DeviceConfig<'d>,
     descriptor_buf: &'d mut [u8],
+    composite: bool,
 ) -> Builder<'d, D> {
     let mut usb_config = embassy_usb::Config::new(keyboard_config.vid, keyboard_config.pid);
     usb_config.device_release = keyboard_config.bcd_version;
@@ -247,10 +248,12 @@ fn new_usb_builder<'d, D: Driver<'d>>(
         usb_config.max_speed = embassy_usb::UsbDeviceSpeed::High;
         descriptor_buf.split_at_mut(descriptor_buf.len() / 2)
     };
-    usb_config.device_class = 0xEF;
-    usb_config.device_sub_class = 0x02;
-    usb_config.device_protocol = 0x01;
-    usb_config.composite_with_iads = true;
+    if !composite {
+        usb_config.device_class = 0;
+        usb_config.device_sub_class = 0;
+        usb_config.device_protocol = 0;
+        usb_config.composite_with_iads = false;
+    }
 
     // Control buffer must be large enough for the largest DFU transfer block.
     #[cfg(feature = "_dfu")]
@@ -417,7 +420,7 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
     ) -> Self {
         #[cfg(feature = "_dfu")]
         let product_name = device_config.product_name;
-        let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, descriptor_buf);
+        let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, descriptor_buf, true);
         static DEVICE_HANDLER: StaticCell<UsbDeviceHandler> = StaticCell::new();
         builder.handler(DEVICE_HANDLER.init(UsbDeviceHandler::new()));
         // Linux's usbhid driver auto-enables power/wakeup when it probes a
@@ -447,7 +450,7 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
         );
 
         #[cfg(any(feature = "host", feature = "dongle"))]
-        let (host_reader, host_writer) = host_usb::build_host_usb(&mut builder);
+        let (host_reader, host_writer) = host_usb::build_host_usb(&mut builder, true);
 
         Self {
             builder,
@@ -623,7 +626,7 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
     let product_name = config.product_name;
     // No `UsbDeviceHandler`: a peripheral's `ConnectionStatus` mirrors the
     // central's host connection, so this device must not publish its own USB state.
-    let mut builder = new_usb_builder(driver, config, DESCRIPTORS.init_with(|| [0; SIZE]));
+    let mut builder = new_usb_builder(driver, config, DESCRIPTORS.init_with(|| [0; SIZE]), true);
 
     #[cfg(feature = "usb_log")]
     let logger_fut = run_usb_logger(add_usb_logger!(&mut builder));
@@ -655,8 +658,9 @@ pub async fn run_peripheral_usb_with_host<D: Driver<'static>>(
     let service = crate::host::via::VialService::<false>::new_peripheral(matrix, &config);
     #[cfg(feature = "rynk")]
     let service = crate::host::rynk::RynkService::<false>::new_peripheral(matrix, &config);
-    let mut builder = new_usb_builder(driver, config.device_config, default_config_descriptor());
-    let (mut reader, mut writer) = host_usb::build_host_usb(&mut builder);
+    let composite = cfg!(feature = "usb_log");
+    let mut builder = new_usb_builder(driver, config.device_config, default_config_descriptor(), composite);
+    let (mut reader, mut writer) = host_usb::build_host_usb(&mut builder, composite);
     #[cfg(feature = "usb_log")]
     let logger = run_usb_logger(add_usb_logger!(&mut builder));
     #[cfg(not(feature = "usb_log"))]
