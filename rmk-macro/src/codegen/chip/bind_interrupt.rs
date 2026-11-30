@@ -8,7 +8,7 @@ use quote::{format_ident, quote};
 use rmk_config::resolved::Hardware;
 use rmk_config::resolved::hardware::{
     BoardConfig, ChipModel, ChipSeries, DfuConfig, InputDeviceConfig, MatrixConfig, MatrixType,
-    UniBodyConfig,
+    Pmw33xxConfig, UniBodyConfig,
 };
 use syn::{ItemFn, ItemMod};
 
@@ -95,6 +95,48 @@ pub(crate) fn expand_external_flash_interrupt(
     })
 }
 
+pub(crate) const CYW43_DMA_CHANNELS: &[&str] = &["DMA_CH0", "DMA_CH1", "DMA_CH2"];
+
+/// Bind each channel in the shared RP2040 DMA interrupt once.
+pub(crate) fn expand_rp2040_dma_interrupt(
+    builtin_channels: &[&str],
+    dfu: Option<&DfuConfig>,
+    pmw33xx: &[Pmw33xxConfig],
+) -> TokenStream2 {
+    let mut channels = builtin_channels.to_vec();
+    if let Some(flash) = dfu.and_then(|dfu| dfu.external_flash.as_ref()) {
+        channels.extend([
+            flash
+                .spi
+                .tx_dma
+                .as_deref()
+                .expect("dfu.external_flash.spi.tx_dma is required for RP2040"),
+            flash
+                .spi
+                .rx_dma
+                .as_deref()
+                .expect("dfu.external_flash.spi.rx_dma is required for RP2040"),
+        ]);
+    }
+    for sensor in pmw33xx {
+        if let (Some(tx), Some(rx)) = (&sensor.spi.tx_dma, &sensor.spi.rx_dma) {
+            channels.extend([tx.as_str(), rx.as_str()]);
+        }
+    }
+    if channels.is_empty() {
+        return TokenStream2::new();
+    }
+
+    let mut seen = BTreeSet::new();
+    let channels = channels
+        .into_iter()
+        .filter(|channel| seen.insert(*channel))
+        .map(|channel| format_ident!("{channel}"));
+    quote! {
+        DMA_IRQ_0 => #(::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#channels>),*;
+    }
+}
+
 /// Expand default `bind_interrupt!` for different chips and nrf-sdc config for nRF52
 pub(crate) fn bind_interrupt_default(
     hardware: &Hardware,
@@ -121,6 +163,9 @@ pub(crate) fn bind_interrupt_default(
     };
     let async_matrix = is_feature_enabled(&get_rmk_features(), "async_matrix");
     let gpio_interrupts = expand_gpio_interrupts(chip, matrix, input_devices, async_matrix);
+    let pmw33xx_config = input_devices
+        .and_then(|devices| devices.pmw33xx.as_deref())
+        .unwrap_or_default();
 
     let display_config = match board {
         BoardConfig::UniBody(_) => hardware.display.as_ref(),
@@ -188,24 +233,10 @@ pub(crate) fn bind_interrupt_default(
             }
         }
         rmk_config::resolved::hardware::ChipSeries::Nrf52 => {
-            // Extract PMW33xx configuration
-            let pmw33xx_config = match &board {
-                BoardConfig::UniBody(UniBodyConfig { input_device, .. }) => {
-                    input_device.clone().pmw33xx.unwrap_or(Vec::new())
-                }
-                BoardConfig::Split(split_config) => split_config
-                    .central
-                    .input_device
-                    .clone()
-                    .unwrap_or(InputDeviceConfig::default())
-                    .pmw33xx
-                    .unwrap_or(Vec::new()),
-            };
-
             // Generate SPI interrupts for each sensor
             let mut pmw33xx_spi_interrupts = Vec::new();
 
-            for sensor in &pmw33xx_config {
+            for sensor in pmw33xx_config {
                 let instance_ident = format_ident!("{}", &sensor.spi.instance);
 
                 pmw33xx_spi_interrupts.push(quote! {
@@ -364,39 +395,12 @@ pub(crate) fn bind_interrupt_default(
                 .expect("no usb info for the chip");
             let interrupt_name = format_ident!("{}", usb_info.interrupt_name);
             let peripheral_name = format_ident!("{}", usb_info.peripheral_name);
-            // Pico W's cyw43 SPI needs a third DMA channel (separate rx); bind it only for BLE boards.
-            let dma_ch2 = if communication.ble_enabled() {
-                quote! { , ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH2> }
+            let builtin_channels = if communication.ble_enabled() {
+                CYW43_DMA_CHANNELS
             } else {
-                quote! {}
+                &["DMA_CH0", "DMA_CH1"]
             };
-            // DFU external SPI flash DMA channels
-            let dfu_dma_channels = dfu
-                .and_then(|d| d.external_flash.as_ref())
-                .map(|ext| {
-                    let tx = format_ident!(
-                        "{}",
-                        ext.spi
-                            .tx_dma
-                            .as_ref()
-                            .expect("dfu.external_flash.spi.tx_dma is required for RP2040")
-                    );
-                    let rx = format_ident!(
-                        "{}",
-                        ext.spi
-                            .rx_dma
-                            .as_ref()
-                            .expect("dfu.external_flash.spi.rx_dma is required for RP2040")
-                    );
-                    quote! {
-                        , ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#tx>
-                        , ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#rx>
-                    }
-                })
-                .unwrap_or_default();
-            let dma_irq_0 = quote! {
-                DMA_IRQ_0 => ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH0>, ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH1> #dma_ch2 #dfu_dma_channels;
-            };
+            let dma_irq_0 = expand_rp2040_dma_interrupt(builtin_channels, dfu, pmw33xx_config);
             // For Pico W, enabled PIO0_IRQ_0 interrupt
             let (pio0_irq_0, ble_task) = if communication.ble_enabled() {
                 (

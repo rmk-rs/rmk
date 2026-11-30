@@ -10,7 +10,8 @@ use syn::ItemMod;
 
 use super::central::expand_serial_init;
 use crate::codegen::chip::bind_interrupt::{
-    expand_external_flash_interrupt, expand_gpio_interrupts,
+    CYW43_DMA_CHANNELS, expand_external_flash_interrupt, expand_gpio_interrupts,
+    expand_rp2040_dma_interrupt,
 };
 use crate::codegen::chip::chip_init::expand_chip_init;
 use crate::codegen::chip::comm::expand_usb_init;
@@ -138,12 +139,16 @@ fn expand_bind_interrupt_for_split_peripheral(
         unreachable!("Expected split configuration");
     };
     let peripheral = &split_config.peripheral[peripheral_id];
+    let input_devices = peripheral.input_device.as_ref();
     let gpio_interrupts = expand_gpio_interrupts(
         chip,
         &peripheral.matrix,
-        peripheral.input_device.as_ref(),
+        input_devices,
         is_feature_enabled(rmk_features, "async_matrix"),
     );
+    let pmw33xx_config = input_devices
+        .and_then(|devices| devices.pmw33xx.as_deref())
+        .unwrap_or_default();
 
     match chip.series {
         ChipSeries::Nrf52 => {
@@ -155,23 +160,10 @@ fn expand_bind_interrupt_for_split_peripheral(
                 quote! {}
             };
 
-            // Extract PMW33xx configuration
-            let split_config = match &hardware.board {
-                BoardConfig::Split(split_config) => split_config,
-                _ => panic!("Expected split configuration"),
-            };
-
-            let pmw33xx_config = split_config.peripheral[peripheral_id]
-                .input_device
-                .clone()
-                .unwrap_or(InputDeviceConfig::default())
-                .pmw33xx
-                .unwrap_or(Vec::new());
-
             // Generate SPI interrupts for each sensor
             let mut pmw33xx_spi_interrupts = Vec::new();
 
-            for sensor in &pmw33xx_config {
+            for sensor in pmw33xx_config {
                 let instance_ident = format_ident!("{}", &sensor.spi.instance);
 
                 pmw33xx_spi_interrupts.push(quote! {
@@ -293,14 +285,21 @@ fn expand_bind_interrupt_for_split_peripheral(
             } else {
                 quote! {}
             };
-            if communication.ble_enabled() {
+            let ble_enabled = communication.ble_enabled();
+            let builtin_channels = if ble_enabled { CYW43_DMA_CHANNELS } else { &[] };
+            let dma_irq_0 = expand_rp2040_dma_interrupt(
+                builtin_channels,
+                dfu.filter(|_| dfu_enabled),
+                pmw33xx_config,
+            );
+            if ble_enabled {
                 quote! {
                     use ::embassy_rp::bind_interrupts;
                     bind_interrupts!(struct Irqs {
                         #usb_int
                         #gpio_interrupts
                         PIO0_IRQ_0 => ::embassy_rp::pio::InterruptHandler<::embassy_rp::peripherals::PIO0>;
-                        DMA_IRQ_0 => ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH0>, ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH1>, ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH2>;
+                        #dma_irq_0
                         #iqs5xx_interrupt
                         #display_interrupt
                     });
@@ -313,30 +312,14 @@ fn expand_bind_interrupt_for_split_peripheral(
                 || !display_interrupt.is_empty()
                 || !iqs5xx_interrupt.is_empty()
                 || dfu_enabled
+                || !dma_irq_0.is_empty()
             {
-                // DFU external SPI flash DMA channels
-                let dfu_dma_channels = dfu
-                    .and_then(|d| d.external_flash.as_ref())
-                    .map(|ext| {
-                        let tx = format_ident!(
-                            "{}",
-                            ext.spi.tx_dma.as_ref().expect("dfu.external_flash.spi.tx_dma is required for RP2040")
-                        );
-                        let rx = format_ident!(
-                            "{}",
-                            ext.spi.rx_dma.as_ref().expect("dfu.external_flash.spi.rx_dma is required for RP2040")
-                        );
-                        quote! {
-                            DMA_IRQ_0 => ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#tx>, ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#rx>;
-                        }
-                    })
-                    .unwrap_or_default();
                 quote! {
                     use ::embassy_rp::bind_interrupts;
                     bind_interrupts!(struct Irqs {
                         #usb_int
                         #gpio_interrupts
-                        #dfu_dma_channels
+                        #dma_irq_0
                         #iqs5xx_interrupt
                         #display_interrupt
                     });

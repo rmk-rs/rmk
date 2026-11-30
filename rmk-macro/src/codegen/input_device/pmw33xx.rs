@@ -24,6 +24,9 @@ pub(crate) fn expand_pmw33xx_device(
 
     let mut device_initializers = vec![];
     let mut processor_initializers = vec![];
+    let rp2040 = chip.series == ChipSeries::Rp2040;
+    let spi_result = rp2040.then(|| quote! { .expect("invalid RP2040 PMW33xx SPI frequency") });
+    let dma_irqs = rp2040.then(|| quote! { Irqs, });
 
     for (idx, sensor) in pmw33xx_config.iter().enumerate() {
         let sensor_type = match sensor.sensor_type {
@@ -108,12 +111,14 @@ pub(crate) fn expand_pmw33xx_device(
             }
             (None, None) => {
                 quote! {
-                    ::embassy_embedded_hal::adapter::BlockingAsync::new(Spi::new_blocking(spi_inst, sck, mosi, miso, spi_config))
+                    ::embassy_embedded_hal::adapter::BlockingAsync::new(
+                        Spi::new_blocking(spi_inst, sck, mosi, miso, spi_config)#spi_result
+                    )
                 }
             }
             (Some(_), Some(_)) => {
                 quote! {
-                    Spi::new(spi_inst, sck, mosi, miso, p.#tx_dma_ident, p.#rx_dma_ident, spi_config)
+                    Spi::new(spi_inst, sck, mosi, miso, p.#tx_dma_ident, p.#rx_dma_ident, #dma_irqs spi_config)#spi_result
                 }
             }
         };
@@ -194,7 +199,7 @@ pub(crate) fn expand_pmw33xx_device(
             ChipSeries::Rp2040 => quote! {
                 let mut #device_ident = {
                     use ::embassy_rp::spi::{Spi, Config, Polarity, Phase};
-                    use ::embassy_rp::gpio::{Output, Level, Pull};
+                    use ::embassy_rp::gpio::{Output, Level};
                     use ::rmk::input_device::pmw33xx::{Pmw33xx, Pmw33xxConfig, #sensor_spec_ident};
                     use ::rmk::input_device::pointing::PointingDevice;
 
@@ -208,7 +213,7 @@ pub(crate) fn expand_pmw33xx_device(
                     let mut spi_config = Config::default();
                     spi_config.polarity = Polarity::IdleHigh;
                     spi_config.phase = Phase::CaptureOnSecondTransition;
-                    spi_config.frequency = 2_000_000;
+                    spi_config.frequency = ::embassy_rp::time::Hertz::mhz(2);
 
                     let spi_bus = #spi_bus_init;
 
