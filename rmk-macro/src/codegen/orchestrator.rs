@@ -61,8 +61,7 @@ pub(crate) fn parse_keyboard_mod(item_mod: syn::ItemMod) -> TokenStream2 {
 
     if let BoardConfig::Split(split) = &hardware.board
         && split.central.host.is_some()
-        && !is_feature_enabled(&rmk_features, "host_lock")
-        && !is_feature_enabled(&rmk_features, "rynk")
+        && !cfg!(feature = "_host_lock")
     {
         panic!("[split.central.host] requires the host_lock Cargo feature");
     }
