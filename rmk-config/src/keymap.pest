@@ -26,11 +26,8 @@ layer_name = @{ loose_identifier }
 // The order is important here, as we want to match the number first 
 layer_reference = _{ layer_number | layer_name }
 
-// Modifier Names
-modifier_name = @{
-    ^"LShift" | ^"LCtrl" | ^"LAlt" | ^"LGui" |
-    ^"RShift" | ^"RCtrl" | ^"RAlt" | ^"RGui"
-}
+// Modifier names and aliases are validated after parsing.
+modifier_name = @{ strict_identifier }
 
 // Modifier Chain (one or more modifiers separated by '|')
 // Silent rules (_) used for delimiters we don't need in the AST.
@@ -90,6 +87,9 @@ layer_action = _{
     osl_action | tt_action | tg_action | to_action
 }
 
+// User(n) - User-defined action
+user_action = { ^"USER" ~ "(" ~ number ~ ")" }
+
 // Actions that resolve to a single `Action` and may therefore be nested inside
 // the tap/hold slots of MT/TH/LT. Composite forms (MT/TH/LT/TT/TD/Transparent)
 // are intentionally excluded — they only exist at the top level. The bare
@@ -98,7 +98,7 @@ layer_action = _{
 nestable_action = _{
     wm_action | mod_action | osm_action | shifted_action | trigger_macro_action |
     df_action | pdf_action | mo_action | lm_action | osl_action | tg_action | to_action |
-    stn_action | keycode_name
+    stn_action | user_action | keycode_name
 }
 
 // Rule 5: MT(key, modifier) - Modifier Tap-Hold
@@ -124,7 +124,7 @@ stn_action = { ^"STN" ~ "(" ~ keycode_name ~ ")" }
 // A single key action entry in the map
 // Order is important: more specific function-like rules first, then aliases/specials, then simple keycodes.
 key_action = _{ // Consume surrounding whitespace/comments implicitly
-    wm_action | mod_action | osm_action | layer_action | mt_action | th_action | shifted_action | morse_action | trigger_macro_action | stn_action | no_action | transparent_action | simple_keycode
+    wm_action | mod_action | osm_action | layer_action | mt_action | th_action | shifted_action | morse_action | trigger_macro_action | stn_action | user_action | no_action | transparent_action | simple_keycode
 }
 
 // The entire key map string: Start, zero or more key actions, End.
