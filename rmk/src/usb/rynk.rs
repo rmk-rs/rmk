@@ -46,18 +46,31 @@ pub(crate) struct HostUsbWriter<D: Driver<'static>> {
 /// Build the Rynk vendor bulk interface and its WinUSB binding.
 pub(crate) fn build_host_usb<D: Driver<'static>>(
     builder: &mut Builder<'static, D>,
+    composite: bool,
 ) -> (HostUsbReader<D>, HostUsbWriter<D>) {
     builder.msos_descriptor(msos::windows_version::WIN8_1, super::MSOS_VENDOR_CODE);
+    let compatible_id = || msos::CompatibleIdFeatureDescriptor::new("WINUSB", "");
+    let interface_guid = || {
+        msos::RegistryPropertyFeatureDescriptor::new(
+            "DeviceInterfaceGUIDs",
+            msos::PropertyData::RegMultiSz(&[DEVICE_INTERFACE_GUID]),
+        )
+    };
+
+    // Windows binds the whole device when the host interface is the only function.
+    if !composite {
+        builder.msos_feature(compatible_id());
+        builder.msos_feature(interface_guid());
+    }
     let mut function = builder.function(
         RYNK_USB_INTERFACE_CLASS,
         RYNK_USB_INTERFACE_SUBCLASS,
         RYNK_USB_INTERFACE_PROTOCOL,
     );
-    function.msos_feature(msos::CompatibleIdFeatureDescriptor::new("WINUSB", ""));
-    function.msos_feature(msos::RegistryPropertyFeatureDescriptor::new(
-        "DeviceInterfaceGUIDs",
-        msos::PropertyData::RegMultiSz(&[DEVICE_INTERFACE_GUID]),
-    ));
+    if composite {
+        function.msos_feature(compatible_id());
+        function.msos_feature(interface_guid());
+    }
     let mut interface = function.interface();
     let mut alt = interface.alt_setting(
         RYNK_USB_INTERFACE_CLASS,
