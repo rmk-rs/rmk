@@ -205,7 +205,7 @@ fn default_config_descriptor() -> &'static mut [u8] {
     &mut CONFIG_DESC.init([0; DEFAULT_CONFIG_DESC_SIZE])[..]
 }
 
-pub(crate) fn new_usb_builder<'d, D: Driver<'d>>(
+fn new_usb_builder<'d, D: Driver<'d>>(
     driver: D,
     keyboard_config: DeviceConfig<'d>,
     config_descriptor: &'d mut [u8],
@@ -246,19 +246,14 @@ pub(crate) fn new_usb_builder<'d, D: Driver<'d>>(
     static MSOS_DESC: StaticCell<[u8; MSOS_BUF_SIZE]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; CONTROL_BUF_SIZE]> = StaticCell::new();
 
-    let mut builder = Builder::new(
+    Builder::new(
         driver,
         usb_config,
         config_descriptor,
         &mut BOS_DESC.init([0; BOS_BUF_SIZE])[..],
         &mut MSOS_DESC.init([0; MSOS_BUF_SIZE])[..],
         &mut CONTROL_BUF.init([0; CONTROL_BUF_SIZE])[..],
-    );
-
-    static device_handler: StaticCell<UsbDeviceHandler> = StaticCell::new();
-    builder.handler(device_handler.init(UsbDeviceHandler::new()));
-
-    builder
+    )
 }
 
 /// USB transport. Owns the embassy-usb device + every HID reader/writer
@@ -353,6 +348,7 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
         #[cfg(feature = "_dfu")]
         let product_name = device_config.product_name;
         let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, config_descriptor);
+        UsbDeviceHandler::register(&mut builder);
         // Linux's usbhid driver auto-enables power/wakeup when it probes a
         // boot-protocol keyboard, so advertise Boot/Keyboard on the primary
         // HID interface.
@@ -551,6 +547,7 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
     #[cfg(feature = "_dfu")]
     let product_name = config.product_name;
     let mut builder = new_usb_builder(driver, config, default_config_descriptor());
+    UsbDeviceHandler::register(&mut builder);
 
     #[cfg(feature = "usb_log")]
     let logger_fut = run_usb_logger(add_usb_logger!(&mut builder));
@@ -571,6 +568,7 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
 }
 
 /// Run the peripheral's update-only host interface alongside optional USB logging.
+/// The split link still owns the peripheral's view of the central's host connection.
 #[cfg(all(feature = "split", any(feature = "vial", feature = "rynk"), feature = "host_lock"))]
 pub async fn run_peripheral_usb_with_host<D: Driver<'static>>(
     driver: D,
@@ -708,6 +706,11 @@ pub(crate) struct UsbDeviceHandler {
 }
 
 impl UsbDeviceHandler {
+    fn register<'d, D: Driver<'d>>(builder: &mut Builder<'d, D>) {
+        static DEVICE_HANDLER: StaticCell<UsbDeviceHandler> = StaticCell::new();
+        builder.handler(DEVICE_HANDLER.init(Self::new()));
+    }
+
     fn new() -> Self {
         UsbDeviceHandler {
             pre_suspend: UsbState::Disabled,
