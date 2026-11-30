@@ -458,30 +458,6 @@ fn expand_split_peripheral(
     let (device_initialization, devices, processors) =
         expand_peripheral_input_device_config(id, hardware);
 
-    let needs_keymap = peripheral_config
-        .input_device
-        .as_ref()
-        .map(|input| input.joystick.as_ref().is_some_and(|v| !v.is_empty()))
-        .unwrap_or(false);
-
-    // Generate minimal keymap when processors may read from it.
-    let keymap_init = if needs_keymap {
-        quote! {
-            // Create a minimal keymap for processors that may read from it.
-            // Peripheral doesn't use keymap for key processing.
-            let mut keymap_data = ::rmk::KeymapData::new([[[::rmk::types::action::KeyAction::No; 1]; 1]; 1]);
-            let mut behavior_config = ::rmk::config::BehaviorConfig::default();
-            let per_key_config = ::rmk::config::PositionalConfig::default();
-            let keymap = ::rmk::initialize_keymap(
-                &mut keymap_data,
-                &mut behavior_config,
-                &per_key_config,
-            ).await;
-        }
-    } else {
-        quote! {}
-    };
-
     // Add processor support for peripherals
     let (registered_processor_initializers, mut registered_processors) =
         expand_registered_processor_init(hardware, &item_mod);
@@ -528,7 +504,6 @@ fn expand_split_peripheral(
         #chip_init
         #registered_processor_initializers
         #matrix_config
-        #keymap_init
         #output_config
         #device_initialization
         #display_init
@@ -654,23 +629,21 @@ pub(crate) fn expand_peripheral_input_device_config(
     let joystick = match board {
         BoardConfig::Split(split) => split.peripheral[id]
             .input_device
-            .clone()
-            .unwrap_or_default()
-            .joystick
+            .as_ref()
+            .and_then(|input| input.joystick.as_deref())
             .unwrap_or_default(),
-        _ => Vec::new(),
+        _ => &[],
     };
-    let (adc_devices, adc_processors) =
-        expand_adc_device(joystick, battery.adc.as_ref(), chip.series.clone());
+    let adc_device = expand_adc_device(joystick, battery.adc.as_ref(), &chip.series);
     let (battery_devices, battery_processors) = expand_battery_devices(chip, battery);
 
-    for initializer in adc_devices.into_iter().chain(battery_devices) {
+    for initializer in adc_device.into_iter().chain(battery_devices) {
         initializations.extend(initializer.initializer);
         let device_name = initializer.var_name;
         devices.push(quote! { #device_name });
     }
 
-    for initializer in adc_processors.into_iter().chain(battery_processors) {
+    for initializer in battery_processors {
         initializations.extend(initializer.initializer);
         let processor_name = initializer.var_name;
         processors.push(quote! { #processor_name });
