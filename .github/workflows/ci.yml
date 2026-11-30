@@ -127,11 +127,10 @@ jobs:
           tool: nextest@0.9
           fallback: none
       - uses: cargo-bins/cargo-binstall@main
-      # Match the cargo-expand version used for the macro expansion snapshots.
       - name: Install cargo-expand
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: cargo binstall --no-confirm --locked cargo-expand@1.0.127
+        run: cargo binstall --no-confirm --locked cargo-expand
       - run: .github/ci/test.sh
 
   host:
