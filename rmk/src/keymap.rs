@@ -301,9 +301,6 @@ impl KeyMapInner<'_> {
                 self.replace_layer_cache(event.source, layer_idx as u8);
                 return action;
             }
-            if layer_idx as u8 == self.behavior.default_layer {
-                break;
-            }
         }
 
         // Keep release on the same transparent default-layer action as press.

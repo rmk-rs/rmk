@@ -42,17 +42,8 @@ pub(crate) fn expand_encoder_device(
         };
 
         // Create different types of encoders based on the phase field
-        let encoder_device = match encoder.phase {
-            EncoderPhase::E8h7 => {
-                quote! {
-                    let mut #encoder_name = ::rmk::input_device::rotary_encoder::RotaryEncoder::with_phase(
-                        #pin_a,
-                        #pin_b,
-                        ::rmk::input_device::rotary_encoder::E8H7Phase,
-                        #encoder_id
-                    )#debounce_chain;
-                }
-            }
+        let phase = match encoder.phase {
+            EncoderPhase::E8h7 => quote! { ::rmk::input_device::rotary_encoder::E8H7Phase },
             EncoderPhase::Resolution => {
                 // When phase is "resolution", ensure resolution and reverse are set
                 let resolution = match encoder.resolution.clone().expect(
@@ -64,25 +55,18 @@ pub(crate) fn expand_encoder_device(
                 let reverse = encoder.reverse.unwrap_or(false);
 
                 quote! {
-                    let mut #encoder_name = ::rmk::input_device::rotary_encoder::RotaryEncoder::with_resolution(
-                        #pin_a,
-                        #pin_b,
-                        #resolution,
-                        #reverse,
-                        #encoder_id
-                    )#debounce_chain;
+                    ::rmk::input_device::rotary_encoder::ResolutionPhase::new(#resolution, #reverse)
                 }
             }
-            EncoderPhase::Default => {
-                quote! {
-                    let mut #encoder_name = ::rmk::input_device::rotary_encoder::RotaryEncoder::with_phase(
-                        #pin_a,
-                        #pin_b,
-                        ::rmk::input_device::rotary_encoder::DefaultPhase,
-                        #encoder_id
-                    )#debounce_chain;
-                }
-            }
+            EncoderPhase::Default => quote! { ::rmk::input_device::rotary_encoder::DefaultPhase },
+        };
+        let encoder_device = quote! {
+            let mut #encoder_name = ::rmk::input_device::rotary_encoder::RotaryEncoder::with_phase(
+                #pin_a,
+                #pin_b,
+                #phase,
+                #encoder_id
+            )#debounce_chain;
         };
 
         device_initializer.push(Initializer {

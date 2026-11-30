@@ -118,73 +118,80 @@ macro_rules! panic {
     };
 }
 
+#[cfg(feature = "defmt")]
+#[doc(hidden)]
+#[macro_export]
+#[collapse_debuginfo(yes)]
+macro_rules! __rmk_log {
+    ($level:ident, $($args:tt)*) => {{
+        // The defmt macro expansion resolves this name at the call site.
+        use $crate::__defmt as defmt;
+        defmt::$level!($($args)*)
+    }};
+}
+
+#[cfg(all(feature = "log", not(feature = "defmt")))]
+#[doc(hidden)]
+#[macro_export]
+#[collapse_debuginfo(yes)]
+macro_rules! __rmk_log {
+    ($level:ident, $($args:tt)*) => {
+        $crate::__log::$level!($($args)*)
+    };
+}
+
+#[cfg(not(any(feature = "defmt", feature = "log")))]
+#[doc(hidden)]
+#[macro_export]
+#[collapse_debuginfo(yes)]
+macro_rules! __rmk_log {
+    ($level:ident, $s:literal $(, $x:expr)* $(,)?) => {{
+        let _ = ($( &$x ),*);
+    }};
+}
+
+/// Logs at the trace level using RMK's configured backend.
+#[macro_export]
 #[collapse_debuginfo(yes)]
 macro_rules! trace {
     ($s:literal $(, $x:expr)* $(,)?) => {
-        {
-            #[cfg(feature = "log")]
-            ::log::trace!($s $(, $x)*);
-            #[cfg(feature = "defmt")]
-            ::defmt::trace!($s $(, $x)*);
-            #[cfg(not(any(feature = "log", feature="defmt")))]
-            let _ = ($( & $x ),*);
-        }
+        $crate::__rmk_log!(trace, $s $(, $x)*)
     };
 }
 
+/// Logs at the debug level using RMK's configured backend.
+#[macro_export]
 #[collapse_debuginfo(yes)]
 macro_rules! debug {
     ($s:literal $(, $x:expr)* $(,)?) => {
-        {
-            #[cfg(feature = "log")]
-            ::log::debug!($s $(, $x)*);
-            #[cfg(feature = "defmt")]
-            ::defmt::debug!($s $(, $x)*);
-            #[cfg(not(any(feature = "log", feature="defmt")))]
-            let _ = ($( & $x ),*);
-        }
+        $crate::__rmk_log!(debug, $s $(, $x)*)
     };
 }
 
+/// Logs at the info level using RMK's configured backend.
+#[macro_export]
 #[collapse_debuginfo(yes)]
 macro_rules! info {
     ($s:literal $(, $x:expr)* $(,)?) => {
-        {
-            #[cfg(feature = "log")]
-            ::log::info!($s $(, $x)*);
-            #[cfg(feature = "defmt")]
-            ::defmt::info!($s $(, $x)*);
-            #[cfg(not(any(feature = "log", feature="defmt")))]
-            let _ = ($( & $x ),*);
-        }
+        $crate::__rmk_log!(info, $s $(, $x)*)
     };
 }
 
+/// Logs at the warn level using RMK's configured backend.
+#[macro_export]
 #[collapse_debuginfo(yes)]
 macro_rules! warn {
     ($s:literal $(, $x:expr)* $(,)?) => {
-        {
-            #[cfg(feature = "log")]
-            ::log::warn!($s $(, $x)*);
-            #[cfg(feature = "defmt")]
-            ::defmt::warn!($s $(, $x)*);
-            #[cfg(not(any(feature = "log", feature="defmt")))]
-            let _ = ($( & $x ),*);
-        }
+        $crate::__rmk_log!(warn, $s $(, $x)*)
     };
 }
 
+/// Logs at the error level using RMK's configured backend.
+#[macro_export]
 #[collapse_debuginfo(yes)]
 macro_rules! error {
     ($s:literal $(, $x:expr)* $(,)?) => {
-        {
-            #[cfg(feature = "log")]
-            ::log::error!($s $(, $x)*);
-            #[cfg(feature = "defmt")]
-            ::defmt::error!($s $(, $x)*);
-            #[cfg(not(any(feature = "log", feature="defmt")))]
-            let _ = ($( & $x ),*);
-        }
+        $crate::__rmk_log!(error, $s $(, $x)*)
     };
 }
 

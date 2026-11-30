@@ -67,6 +67,9 @@ pub(crate) use rmk_types::constants::*;
 // This mod MUST go first, so that the others see its macros.
 pub(crate) mod fmt;
 
+#[cfg(feature = "defmt")]
+#[doc(hidden)]
+pub use defmt as __defmt;
 pub use embassy_futures;
 #[cfg(not(any(cortex_m)))]
 pub use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as RawMutex;
@@ -81,6 +84,9 @@ pub use heapless;
 pub use keyboard::auto_mouse_layer::AutoMouseLayerRunner;
 use keymap::KeyMap;
 pub use keymap::KeymapData;
+#[cfg(feature = "log")]
+#[doc(hidden)]
+pub use log as __log;
 pub use rmk_macro as macros;
 // Spells a macro's text as `MacroOp::Char`s: `text!("hi")`.
 pub use rmk_macro::text;

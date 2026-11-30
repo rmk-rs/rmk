@@ -28,10 +28,12 @@ const CRC32_TABLE: [u32; 256] = {
 /// # Example
 ///
 /// ```rust
+/// use rmk::crc32::Crc32;
+///
 /// let mut c = Crc32::new();
 /// c.update(b"hello ");
 /// c.update(b"world");
-/// assert_eq!(c.finalize(), 0x0B4C_4A99);
+/// assert_eq!(c.finalize(), 0x0D4A_1185);
 /// ```
 pub struct Crc32 {
     state: u32,
@@ -61,9 +63,12 @@ impl Crc32 {
 ///
 /// Equivalent to:
 /// ```rust
+/// use rmk::crc32::{Crc32, crc32};
+///
+/// let data = b"hello world";
 /// let mut c = Crc32::new();
 /// c.update(data);
-/// c.finalize()
+/// assert_eq!(c.finalize(), crc32(data));
 /// ```
 pub fn crc32(data: &[u8]) -> u32 {
     let mut c = Crc32::new();

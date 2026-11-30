@@ -127,10 +127,10 @@ jobs:
           tool: nextest@0.9
           fallback: none
       - uses: cargo-bins/cargo-binstall@main
-      - name: Install cargo-expand binary
+      - name: Install cargo-expand
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: cargo binstall --no-confirm --disable-strategies compile cargo-expand
+        run: cargo binstall --no-confirm --locked cargo-expand
       - run: .github/ci/test.sh
 
   host:
