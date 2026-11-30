@@ -48,6 +48,25 @@ fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
 }
 
 #[test]
+fn device_version_requires_packed_bcd() {
+    let resolve_version = |line: &str| {
+        let toml = MINIMAL_KEYBOARD_TOML.replace("[keyboard]", &format!("[keyboard]\n{line}"));
+        let path = write_temp_keyboard_toml("device-version", &toml);
+        let config = KeyboardTomlConfig::new_from_toml_path(&path);
+        std::fs::remove_file(path).unwrap();
+        config.identity().map(|identity| identity.device_version)
+    };
+    assert_eq!(resolve_version(""), Ok(None));
+    assert_eq!(resolve_version("device_version = 0x0201"), Ok(Some(0x0201)));
+    for version in [
+        "0xa201", "0x2a01", "0x02a1", "0x020a", "true", "\"513\"", "513.0", "-1", "0x10000",
+    ] {
+        let error = resolve_version(&format!("device_version = {version}")).unwrap_err();
+        assert!(error.contains("packed-BCD"), "{error}");
+    }
+}
+
+#[test]
 fn all_use_config_examples_resolve() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/use_config");
 

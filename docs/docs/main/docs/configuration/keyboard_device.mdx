@@ -16,6 +16,7 @@ Set device information in the `[keyboard]` section of `keyboard.toml`. With the 
 name = "My Custom Keyboard"       # A label for your configuration; it does not appear on USB or BLE
 vendor_id = 0x4c4b                # USB vendor ID (16-bit hex)
 product_id = 0x4643               # USB product ID (16-bit hex)
+# device_version = 0x0201         # (Optional) Packed-BCD product version
 manufacturer = "YourName"         # (Optional) Manufacturer string, defaults to "RMK"
 product_name = "KeyboardName"     # (Optional) USB product string and BLE device name, defaults to "RMK Keyboard"
 # serial_number = "board-0001"    # (Optional) Device Serial ID; defaults to one derived from the hardware UID
@@ -32,6 +33,8 @@ use rmk::config::{DeviceConfig, RmkConfig};
 let keyboard_device_config = DeviceConfig {
     vid: 0x4c4b,
     pid: 0x4643,
+    bcd_version: 0x0201,
+    ble_product_version: 0x0201,
     manufacturer: "Haobo",
     product_name: "RMK Keyboard",
     // nRF BLE and ESP32 BLE builds derive the device serial ID from the hardware UID;
@@ -47,6 +50,10 @@ let rmk_config = RmkConfig {
 
 </Tab>
 </Tabs>
+
+`device_version` is an optional 16-bit packed binary-coded decimal (BCD) integer. Each hexadecimal digit must be `0` through `9`.
+An explicit value sets USB `bcdDevice` and the BLE Device Information Service PnP ID product version. It also sets `bcdDevice` on USB-enabled split peripherals. Standalone dongles use their own device configuration.
+Omitting `device_version` gives USB `0x0010` and BLE `0x0001`. In Rust, you can set `bcd_version` and `ble_product_version` independently.
 
 For BLE keyboards, `manufacturer` can contain up to 32 UTF-8 bytes. The advertised `product_name` must fit in 16 UTF-8 bytes with RMK's advertising data.
 

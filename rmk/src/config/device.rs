@@ -9,6 +9,8 @@ pub struct DeviceConfig<'a> {
     pub pid: u16,
     /// USB device release number (bcdDevice), encoded in binary-coded decimal.
     pub bcd_version: u16,
+    /// BLE Device Information Service PnP ID product version, encoded in binary-coded decimal.
+    pub ble_product_version: u16,
     /// Manufacturer name.
     pub manufacturer: &'a str,
     /// Product name.
@@ -132,6 +134,7 @@ impl Default for DeviceConfig<'_> {
             vid: 0x4c4b,
             pid: 0x4643,
             bcd_version: 0x0010,
+            ble_product_version: 0x0001,
             manufacturer: "RMK",
             product_name: "RMK Keyboard",
             serial_number,
