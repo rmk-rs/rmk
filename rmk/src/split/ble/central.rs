@@ -2,6 +2,8 @@ use core::pin::Pin;
 
 use bt_hci::cmd::le::{LeReadLocalSupportedFeatures, LeReadPhy, LeSetPhy};
 use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
+#[cfg(feature = "shorter_conn_interval")]
+use bt_hci::param::Error as HciError;
 use embassy_futures::select::{Either, Either3, select, select_slice, select3};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::channel::Channel;
@@ -12,8 +14,6 @@ use trouble_host::prelude::*;
 use super::GattSplitMessage;
 use crate::ble::adv::Adv;
 use crate::ble::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
-#[cfg(not(feature = "shorter_conn_interval"))]
-use crate::ble::update_conn_params;
 #[cfg(feature = "shorter_conn_interval")]
 use crate::ble::update_conn_rate;
 use crate::ble::{CentralCmds, RateCmds, update_ble_phy, wait_for_stack_started};
@@ -260,7 +260,7 @@ fn default_split_conn_params() -> RequestedConnParams {
 }
 
 /// Connection parameters for the central <-> peripheral connection while the central sleeps.
-#[cfg(not(any(feature = "subrating", feature = "shorter_conn_interval")))]
+#[cfg(not(feature = "subrating"))]
 fn sleep_split_conn_params() -> RequestedConnParams {
     if crate::state::active_transport().is_some() {
         RequestedConnParams {
@@ -377,8 +377,7 @@ mod subrating {
     }
 }
 
-/// Put one peripheral link on the rate that the given sleep state calls for, using
-/// whichever procedure the enabled features provide.
+/// Request the split rate for the current sleep state, with a legacy fallback for peers without SCI.
 ///
 /// Returns whether the request reached the controller, so callers that mirror the
 /// state don't record a rate that never landed.
@@ -401,16 +400,9 @@ async fn apply_split_rate<
         } else {
             SLEEP_NO_HOST_SUBRATE
         };
-        let max_latency = if sleeping {
-            calc_max_latency(subrate)
-        } else if cfg!(feature = "shorter_conn_interval") {
-            // Keep the ~225ms peripheral idle window at 1.25ms.
-            180
-        } else {
-            30
-        };
+        let max_latency = if sleeping { calc_max_latency(subrate) } else { 30 };
         let continuation_number = if sleeping { SLEEP_CONTINUATION_NUMBER } else { 0 };
-        let supervision_timeout_secs = if sleeping { 15 } else { 6 };
+        let supervision_timeout_secs: u32 = if sleeping { 15 } else { 6 };
 
         #[cfg(feature = "shorter_conn_interval")]
         {
@@ -421,16 +413,21 @@ async fn apply_split_rate<
                 max_connection_interval: interval,
                 subrate_min: subrate,
                 subrate_max: subrate,
-                max_latency,
+                // Keep the ~225ms peripheral idle window at 1.25ms.
+                max_latency: if sleeping { max_latency } else { 180 },
                 continuation_number,
-                supervision_timeout: Duration::from_secs(supervision_timeout_secs),
+                supervision_timeout: Duration::from_secs(u64::from(supervision_timeout_secs)),
                 min_ce_length: Duration::from_secs(0),
                 max_ce_length: Duration::from_secs(0),
             };
-            update_conn_rate(stack, conn, &params).await
+            match update_conn_rate(stack, conn, &params).await {
+                Ok(()) => return true,
+                Err(BleHostError::BleHost(Error::Hci(HciError::UNSUPPORTED_REMOTE_FEATURE))) => {}
+                Err(_) => return false,
+            }
         }
 
-        #[cfg(all(feature = "subrating", not(feature = "shorter_conn_interval")))]
+        #[cfg(feature = "subrating")]
         {
             let params = bt_hci::cmd::le::LeSubrateRequestParams {
                 handle: conn.handle(),
@@ -444,14 +441,14 @@ async fn apply_split_rate<
         }
     }
 
-    #[cfg(not(any(feature = "subrating", feature = "shorter_conn_interval")))]
+    #[cfg(not(feature = "subrating"))]
     {
         let params = if sleeping {
             sleep_split_conn_params()
         } else {
             default_split_conn_params()
         };
-        update_conn_params(stack, conn, &params).await
+        crate::ble::update_conn_params(stack, conn, &params).await
     }
 }
 
@@ -477,7 +474,7 @@ async fn run_central_manager_task<
 
     info!("Updating connection parameters for peripheral");
     #[cfg(not(feature = "shorter_conn_interval"))]
-    update_conn_params(stack, conn, &default_split_conn_params()).await;
+    crate::ble::update_conn_params(stack, conn, &default_split_conn_params()).await;
     // A connection cannot open below 7.5ms, so the shorter interval is a request of
     // its own once the link is up.
     #[cfg(feature = "shorter_conn_interval")]
@@ -696,6 +693,93 @@ mod tests {
     use trouble_host::prelude::EventHandler;
 
     use super::{PERIPHERAL_FOUND, ScanHandler};
+
+    #[cfg(feature = "shorter_conn_interval")]
+    #[test]
+    fn unsupported_sci_keeps_legacy_split_sleep_and_wake_rates() {
+        use bt_hci::cmd::le::{LeConnectionRateRequest, LeCreateConn};
+        use bt_hci::param::LeConnRole;
+        use embassy_futures::join::join;
+        use trouble_host::prelude::{Address, ConnectConfig, DefaultPacketPool, HostResources, ScanConfig};
+
+        use super::{Either, Timer, apply_split_rate, default_split_conn_params, select};
+        use crate::ble::fake_hci::FakeController;
+        use crate::test_support::{reset_connection_status, test_block_on};
+
+        reset_connection_status();
+        crate::ble::rng::seed([7; 32]);
+        let mut hci = FakeController::default();
+        hci.sci_peer_unsupported = true;
+        let peer = [2, 0, 0, 0, 0, 0xc0];
+        let mut resources = HostResources::<DefaultPacketPool, 1, 0, 1, 1>::new();
+        let stack = trouble_host::new(hci.clone(), &mut resources)
+            .set_random_address(Address::random([1, 0, 0, 0, 0, 0xc0]))
+            .build();
+        let mut runner = stack.runner();
+        let check = async {
+            let mut central = stack.central();
+            let config = ConnectConfig {
+                connect_params: default_split_conn_params(),
+                scan_config: ScanConfig {
+                    filter_accept_list: &[Address::random(peer)],
+                    ..Default::default()
+                },
+            };
+            let (conn, ()) = join(central.connect(&config), async {
+                while hci.sent::<LeCreateConn>().is_empty() {
+                    Timer::after_millis(1).await;
+                }
+                hci.complete_connection(1, peer, LeConnRole::Central);
+            })
+            .await;
+            let conn = conn.unwrap();
+
+            assert!(apply_split_rate(&stack, &conn, true).await);
+            assert!(apply_split_rate(&stack, &conn, false).await);
+            assert_eq!(hci.sent::<LeConnectionRateRequest>().len(), 2);
+
+            #[cfg(feature = "subrating")]
+            {
+                use bt_hci::cmd::le::{LeSubrateRequest, LeSubrateRequestParams};
+
+                let rates: Vec<_> = hci
+                    .sent::<LeSubrateRequest>()
+                    .iter()
+                    .map(|bytes| {
+                        let params = LeSubrateRequestParams::from_hci_bytes_complete(bytes).unwrap();
+                        (params.subrate_min, params.max_latency)
+                    })
+                    .collect();
+                assert_eq!(rates, [(100, 1), (1, 30)]);
+            }
+            #[cfg(not(feature = "subrating"))]
+            {
+                use bt_hci::cmd::le::{LeConnUpdate, LeConnUpdateParams};
+                use embassy_time::Duration;
+
+                let rates: Vec<_> = hci
+                    .sent::<LeConnUpdate>()
+                    .iter()
+                    .map(|bytes| {
+                        let LeConnUpdateParams {
+                            conn_interval_min,
+                            max_latency,
+                            ..
+                        } = LeConnUpdateParams::from_hci_bytes_complete(bytes).unwrap();
+                        (
+                            Duration::from_micros(u64::from(conn_interval_min.as_u16()) * 1_250),
+                            max_latency,
+                        )
+                    })
+                    .collect();
+                assert_eq!(
+                    rates,
+                    [(Duration::from_millis(200), 20), (Duration::from_micros(7_500), 30)]
+                );
+            }
+        };
+        assert!(matches!(test_block_on(select(runner.run(), check)), Either::Second(())));
+    }
 
     #[test]
     fn extended_reports_discover_only_split_peripherals() {

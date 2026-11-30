@@ -4,7 +4,7 @@ use core::pin::{Pin, pin};
 use bt_hci::cmd::le::LeConnectionRateRequest;
 #[cfg(not(feature = "ext_adv"))]
 use bt_hci::cmd::le::LeSetScanParams;
-#[cfg(all(feature = "subrating", not(feature = "shorter_conn_interval")))]
+#[cfg(feature = "subrating")]
 use bt_hci::cmd::le::LeSubrateRequest;
 #[cfg(feature = "ext_adv")]
 use bt_hci::cmd::le::{
@@ -58,7 +58,7 @@ mod battery_service;
 pub(crate) mod ble_server;
 mod device_info;
 #[cfg(test)]
-mod fake_hci;
+pub(crate) mod fake_hci;
 #[cfg(feature = "host")]
 pub(crate) mod host;
 pub(crate) mod led;
@@ -125,12 +125,18 @@ impl<T: ControllerCmdSync<LeSetScanParams>> CentralCmds for T {}
 #[cfg(all(feature = "shorter_conn_interval", feature = "_no_shorter_conn_interval"))]
 compile_error!("You may not enable feature `shorter_conn_interval` on unsupported platforms!");
 
-/// The controller command that carries a link's connection rate, which differs per
-/// enabled feature. Naming the bound once keeps every task that passes the stack down
-/// free of the feature permutations, the way trouble names its own optional commands.
-#[cfg(feature = "shorter_conn_interval")]
+// SCI can fall back to subrating when both are enabled.
+#[cfg(all(feature = "shorter_conn_interval", feature = "subrating"))]
+pub(crate) trait RateCmds:
+    ControllerCmdSync<LeConnectionRateRequest> + ControllerCmdAsync<LeSubrateRequest>
+{
+}
+#[cfg(all(feature = "shorter_conn_interval", feature = "subrating"))]
+impl<C: ControllerCmdSync<LeConnectionRateRequest> + ControllerCmdAsync<LeSubrateRequest>> RateCmds for C {}
+
+#[cfg(all(feature = "shorter_conn_interval", not(feature = "subrating")))]
 pub(crate) trait RateCmds: ControllerCmdSync<LeConnectionRateRequest> {}
-#[cfg(feature = "shorter_conn_interval")]
+#[cfg(all(feature = "shorter_conn_interval", not(feature = "subrating")))]
 impl<C: ControllerCmdSync<LeConnectionRateRequest>> RateCmds for C {}
 
 #[cfg(all(feature = "subrating", not(feature = "shorter_conn_interval")))]
@@ -1215,46 +1221,41 @@ pub(crate) async fn update_conn_params<
     false
 }
 
-/// Set the connection interval and the subrate factor in one Connection Rate Update
-/// procedure, which is the only way to ask for an interval below 7.5ms.
-///
-/// Returns whether the request reached the controller, like [`update_conn_params`].
+/// Request an SCI rate and propagate the error so the split link can fall back for legacy peers.
 #[cfg(feature = "shorter_conn_interval")]
-pub(crate) async fn update_conn_rate<
-    'a,
-    'b,
-    C: Controller + ControllerCmdSync<LeConnectionRateRequest>,
-    P: PacketPool,
->(
-    stack: &Stack<'a, C, P>,
-    conn: &Connection<'b, P>,
+pub(crate) async fn update_conn_rate<C: Controller + ControllerCmdSync<LeConnectionRateRequest>, P: PacketPool>(
+    stack: &Stack<'_, C, P>,
+    conn: &Connection<'_, P>,
     params: &ConnectRateParams,
-) -> bool {
-    // Retry 10 times
-    for _ in 0..10 {
-        match conn.request_connection_rate(stack, params).await {
+) -> Result<(), BleHostError<C::Error>> {
+    let mut retries = 9;
+    loop {
+        let result = conn.request_connection_rate(stack, params).await;
+        match &result {
             Err(BleHostError::BleHost(Error::Hci(error))) => {
-                // A connection runs one link-layer control procedure at a time, and
-                // a fresh one is still running its own.
-                if error == HciError::CONTROLLER_BUSY || error == HciError::DIFFERENT_TRANSACTION_COLLISION {
+                if matches!(
+                    *error,
+                    HciError::CONTROLLER_BUSY | HciError::DIFFERENT_TRANSACTION_COLLISION
+                ) && retries > 0
+                {
+                    retries -= 1;
                     info!("[update_conn_rate] controller busy, retrying: {:?}", error);
                     embassy_time::Timer::after_millis(100).await;
                     continue;
                 }
-                error!("[update_conn_rate] HCI error: {:?}", error);
-                return false;
+                if *error != HciError::UNSUPPORTED_REMOTE_FEATURE {
+                    error!("[update_conn_rate] HCI error: {:?}", error);
+                }
             }
             Err(e) => {
                 #[cfg(feature = "defmt")]
-                let e = defmt::Debug2Format(&e);
+                let e = defmt::Debug2Format(e);
                 error!("[update_conn_rate] BLE host error: {:?}", e);
-                return false;
             }
-            Ok(_) => return true,
+            Ok(()) => {}
         }
+        return result;
     }
-    warn!("[update_conn_rate] controller stayed busy, giving up");
-    false
 }
 
 #[cfg(test)]

@@ -381,7 +381,7 @@ where
             info!("[dongle] securing failed");
         } else if let Ok(client) = Client::new(self.stack, &conn).await {
             #[cfg(feature = "shorter_conn_interval")]
-            update_conn_rate(self.stack, &conn, &dongle_conn_rate()).await;
+            let _ = update_conn_rate(self.stack, &conn, &dongle_conn_rate()).await;
 
             // The client task receives notifications and the watcher drains connection
             // events; the relay runs beside them and ends when either one ends.
