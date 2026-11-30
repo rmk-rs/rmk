@@ -701,18 +701,16 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().behavior.morse.default_profile
     }
 
-    /// Resolve a per-key morse profile by its table index: the table entry if
-    /// present, otherwise the user-configured default profile. Fields left
-    /// `None` by the resolved profile are still filled in per-field by the
-    /// callers (default profile, then hardcoded fallbacks).
-    pub(crate) fn morse_profile(&self, idx: u8) -> MorseProfile {
+    /// The profile set on a tap-hold or morse key itself, if it has one.
+    /// Fields it leaves unset come from the default profile.
+    pub(crate) fn key_morse_profile(&self, key_action: &KeyAction) -> Option<MorseProfile> {
         let inner = self.inner.borrow();
         let morse = &inner.behavior.morse;
-        morse
-            .profiles
-            .get(idx as usize)
-            .copied()
-            .unwrap_or(morse.default_profile)
+        match key_action {
+            KeyAction::TapHold(_, _, idx) => morse.profiles.get(*idx as usize).copied(),
+            KeyAction::Morse(idx) => morse.morses.get(*idx as usize).map(|morse| morse.profile),
+            _ => None,
+        }
     }
 
     pub(crate) fn mouse_key_config(&self) -> MouseKeyConfig {
