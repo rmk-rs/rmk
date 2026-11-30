@@ -222,9 +222,8 @@ const CONFIG_DESC_COPIES: usize =
     1 + (cfg!(feature = "_usb_high_speed") && !cfg!(any(feature = "esp32s3", feature = "esp32s31"))) as usize;
 
 fn default_config_descriptor() -> &'static mut [u8] {
-    const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE * CONFIG_DESC_COPIES;
-    static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
-    DESCRIPTORS.init_with(|| [0; SIZE])
+    static CONFIG_DESC: StaticCell<[u8; DEFAULT_CONFIG_DESC_SIZE * CONFIG_DESC_COPIES]> = StaticCell::new();
+    &mut CONFIG_DESC.init([0; DEFAULT_CONFIG_DESC_SIZE * CONFIG_DESC_COPIES])[..]
 }
 
 fn new_usb_builder<'d, D: Driver<'d>>(
@@ -617,6 +616,7 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
 }
 
 /// Run the peripheral's update-only host interface alongside optional USB logging.
+/// The split link still owns the peripheral's view of the central's host connection.
 #[cfg(all(feature = "split", any(feature = "vial", feature = "rynk"), feature = "host_lock"))]
 pub async fn run_peripheral_usb_with_host<D: Driver<'static>>(
     driver: D,
