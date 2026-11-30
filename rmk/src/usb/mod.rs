@@ -199,16 +199,13 @@ const DEFAULT_CONFIG_DESC_SIZE: usize = if cfg!(any(
 } else {
     128
 };
-
-fn default_config_descriptor() -> &'static mut [u8] {
-    static CONFIG_DESC: StaticCell<[u8; DEFAULT_CONFIG_DESC_SIZE]> = StaticCell::new();
-    &mut CONFIG_DESC.init([0; DEFAULT_CONFIG_DESC_SIZE])[..]
-}
+const CONFIG_DESC_COPIES: usize =
+    1 + (cfg!(feature = "_usb_high_speed") && !cfg!(any(feature = "esp32s3", feature = "esp32s31"))) as usize;
 
 fn new_usb_builder<'d, D: Driver<'d>>(
     driver: D,
     keyboard_config: DeviceConfig<'d>,
-    config_descriptor: &'d mut [u8],
+    descriptor_buf: &'d mut [u8],
     composite: bool,
 ) -> Builder<'d, D> {
     let mut usb_config = embassy_usb::Config::new(keyboard_config.vid, keyboard_config.pid);
@@ -220,6 +217,13 @@ fn new_usb_builder<'d, D: Driver<'d>>(
     usb_config.max_power = 450;
     usb_config.supports_remote_wakeup = true;
 
+    // Required for windows compatibility.
+    usb_config.max_packet_size_0 = 64;
+    #[cfg(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31"))))]
+    let (descriptor_buf, other_speed_buf) = {
+        usb_config.max_speed = embassy_usb::UsbDeviceSpeed::High;
+        descriptor_buf.split_at_mut(descriptor_buf.len() / 2)
+    };
     if !composite {
         usb_config.device_class = 0;
         usb_config.device_sub_class = 0;
@@ -247,14 +251,20 @@ fn new_usb_builder<'d, D: Driver<'d>>(
     static MSOS_DESC: StaticCell<[u8; MSOS_BUF_SIZE]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; CONTROL_BUF_SIZE]> = StaticCell::new();
 
-    Builder::new(
+    #[allow(unused_mut)]
+    let mut builder = Builder::new(
         driver,
         usb_config,
-        config_descriptor,
+        descriptor_buf,
         &mut BOS_DESC.init([0; BOS_BUF_SIZE])[..],
         &mut MSOS_DESC.init([0; MSOS_BUF_SIZE])[..],
         &mut CONTROL_BUF.init([0; CONTROL_BUF_SIZE])[..],
-    )
+    );
+
+    #[cfg(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31"))))]
+    builder.other_speed_config_descriptor(other_speed_buf);
+
+    builder
 }
 
 /// USB transport. Owns the embassy-usb device + every HID reader/writer
@@ -317,10 +327,12 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
         device_config: DeviceConfig<'static>,
         #[cfg(feature = "dfu_split")] num_peripherals: usize,
     ) -> Self {
+        const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE * CONFIG_DESC_COPIES;
+        static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
         UsbTransportBuilder::new(
             driver,
             device_config,
-            default_config_descriptor(),
+            DESCRIPTORS.init_with(|| [0; SIZE]),
             #[cfg(feature = "dfu_split")]
             num_peripherals,
         )
@@ -332,17 +344,23 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
     ///
     /// ```rust,ignore
     /// let mut builder = UsbTransport::builder(driver, device_config);
-    /// let mut cdc = CdcAcmClass::new(builder.usb_builder(), CDC_STATE.init(State::new()), 64);
+    /// let mut cdc = CdcAcmClass::new(
+    ///     builder.usb_builder(),
+    ///     CDC_STATE.init(State::new()),
+    ///     Default::default(),
+    /// );
     /// let mut usb_transport = builder.build().with_host_service(&host_service);
     /// ```
+    ///
+    /// On ESP32-S3 and ESP32-S31, the third argument is a packet size such as `64`.
     pub fn builder(driver: D, device_config: DeviceConfig<'static>) -> UsbTransportBuilder<D> {
         // A CDC ACM function costs ~66 descriptor bytes, an extra HID interface ~40.
-        const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE + 256;
-        static CONFIG_DESC: StaticCell<[u8; SIZE]> = StaticCell::new();
+        const SIZE: usize = (DEFAULT_CONFIG_DESC_SIZE + 256) * CONFIG_DESC_COPIES;
+        static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
         UsbTransportBuilder::new(
             driver,
             device_config,
-            &mut CONFIG_DESC.init([0; SIZE])[..],
+            DESCRIPTORS.init_with(|| [0; SIZE]),
             #[cfg(feature = "dfu_split")]
             crate::NUM_SPLIT_PERIPHERALS,
         )
@@ -370,12 +388,12 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
     fn new(
         driver: D,
         device_config: DeviceConfig<'static>,
-        config_descriptor: &'static mut [u8],
+        descriptor_buf: &'static mut [u8],
         #[cfg(feature = "dfu_split")] num_peripherals: usize,
     ) -> Self {
         #[cfg(feature = "_dfu")]
         let product_name = device_config.product_name;
-        let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, config_descriptor, true);
+        let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, descriptor_buf, true);
         UsbDeviceHandler::register(&mut builder);
         // Linux's usbhid driver auto-enables power/wakeup when it probes a
         // boot-protocol keyboard, so advertise Boot/Keyboard on the primary
@@ -573,9 +591,12 @@ async fn run_usb_logger<D: Driver<'static>>(logger_class: CdcAcmClass<'static, D
 
 #[cfg(any(feature = "usb_log", feature = "_dfu"))]
 pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceConfig<'static>) {
+    // A peripheral exposes one DFU alternate setting and optional CDC logging.
+    const SIZE: usize = 64 * (1 + cfg!(feature = "usb_log") as usize) * CONFIG_DESC_COPIES;
+    static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
     #[cfg(feature = "_dfu")]
     let product_name = config.product_name;
-    let mut builder = new_usb_builder(driver, config, default_config_descriptor(), true);
+    let mut builder = new_usb_builder(driver, config, DESCRIPTORS.init_with(|| [0; SIZE]), true);
     UsbDeviceHandler::register(&mut builder);
 
     #[cfg(feature = "usb_log")]
@@ -608,8 +629,15 @@ pub async fn run_peripheral_usb_with_host<D: Driver<'static>>(
     let service = crate::host::via::VialService::<false>::new_peripheral(matrix, &config);
     #[cfg(feature = "rynk")]
     let service = crate::host::rynk::RynkService::<false>::new_peripheral(matrix, &config);
+    const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE * CONFIG_DESC_COPIES;
+    static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
     let composite = cfg!(feature = "usb_log");
-    let mut builder = new_usb_builder(driver, config.device_config, default_config_descriptor(), composite);
+    let mut builder = new_usb_builder(
+        driver,
+        config.device_config,
+        DESCRIPTORS.init_with(|| [0; SIZE]),
+        composite,
+    );
     let (mut reader, mut writer) = host_usb::build_host_usb(&mut builder, composite);
     #[cfg(feature = "usb_log")]
     let logger = run_usb_logger(add_usb_logger!(&mut builder));
@@ -633,7 +661,11 @@ macro_rules! add_usb_logger {
         // The usb logger can be only initialized once, so just use a fixed name for the state
         static LOGGER_STATE: StaticCell<State> = StaticCell::new();
         let state = LOGGER_STATE.init(State::new());
-        CdcAcmClass::new($usb_builder, state, embassy_usb_logger::MAX_PACKET_SIZE as u16)
+        #[cfg(any(feature = "esp32s3", feature = "esp32s31"))]
+        let config = embassy_usb_logger::MAX_PACKET_SIZE as u16;
+        #[cfg(not(any(feature = "esp32s3", feature = "esp32s31")))]
+        let config = Default::default();
+        CdcAcmClass::new($usb_builder, state, config)
     }};
 }
 
@@ -660,6 +692,8 @@ macro_rules! usb_hid_state_and_config {
             max_packet_size: $max_packet,
             hid_subclass: $subclass,
             hid_boot_protocol: $protocol,
+            #[cfg(not(any(feature = "esp32s3", feature = "esp32s31")))]
+            interface_name: None,
         };
         (state, hid_config)
     }};

@@ -32,15 +32,13 @@
 //! ```
 
 use embassy_time::Timer;
-use embedded_hal::digital::{InputPin, OutputPin};
-#[cfg(feature = "async_matrix")]
-use embedded_hal_async::digital::Wait;
+use embedded_hal::digital::OutputPin;
 use embedded_hal_async::spi::SpiDevice;
 use rmk_macro::input_device;
 
 use crate::debounce::{DebounceState, DebouncerTrait};
 use crate::event::KeyboardEvent;
-use crate::matrix::{KeyState, MatrixTrait};
+use crate::matrix::{KeyState, MatrixInputPin, MatrixTrait};
 
 const SR_MAX_BYTES: usize = 4;
 const SR_CLEAR_SETTLE_US: u64 = 3;
@@ -50,8 +48,7 @@ const SR_COLUMN_SETTLE_US: u64 = 40;
 pub struct Hc595Matrix<
     SPI: SpiDevice<u8>,
     LATCH: OutputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -71,8 +68,7 @@ pub struct Hc595Matrix<
 impl<
     SPI: SpiDevice<u8>,
     LATCH: OutputPin,
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -187,8 +183,7 @@ impl<
 impl<
     SPI: SpiDevice<u8>,
     LATCH: OutputPin,
-    #[cfg(not(feature = "async_matrix"))] In: InputPin,
-    #[cfg(feature = "async_matrix")] In: Wait + InputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,

@@ -4,6 +4,7 @@ use rmk_config::resolved::hardware::{ChipModel, EncoderConfig, EncoderResolution
 
 use super::Initializer;
 use crate::codegen::chip::gpio::convert_gpio_str_to_input_pin;
+use crate::codegen::feature::{get_rmk_features, is_feature_enabled};
 
 /// Expand encoder device, this function returns the (device_initializer, processor_initializer)
 ///
@@ -18,6 +19,7 @@ pub(crate) fn expand_encoder_device(
     }
 
     let mut device_initializer = vec![];
+    let async_matrix = is_feature_enabled(&get_rmk_features(), "async_matrix");
 
     // Create rotary encoders
     for (idx, encoder) in encoder_config.iter().enumerate() {
@@ -30,8 +32,8 @@ pub(crate) fn expand_encoder_device(
         };
 
         // Initialize pins
-        let pin_a = convert_gpio_str_to_input_pin(chip, encoder.pin_a.clone(), false, pull);
-        let pin_b = convert_gpio_str_to_input_pin(chip, encoder.pin_b.clone(), false, pull);
+        let pin_a = convert_gpio_str_to_input_pin(chip, encoder.pin_a.clone(), async_matrix, pull);
+        let pin_b = convert_gpio_str_to_input_pin(chip, encoder.pin_b.clone(), async_matrix, pull);
 
         let encoder_name = format_ident!("encoder_{}", encoder_id);
         // encoder_names.push(encoder_name.clone());
@@ -42,17 +44,8 @@ pub(crate) fn expand_encoder_device(
         };
 
         // Create different types of encoders based on the phase field
-        let encoder_device = match encoder.phase {
-            EncoderPhase::E8h7 => {
-                quote! {
-                    let mut #encoder_name = ::rmk::input_device::rotary_encoder::RotaryEncoder::with_phase(
-                        #pin_a,
-                        #pin_b,
-                        ::rmk::input_device::rotary_encoder::E8H7Phase,
-                        #encoder_id
-                    )#debounce_chain;
-                }
-            }
+        let phase = match encoder.phase {
+            EncoderPhase::E8h7 => quote! { ::rmk::input_device::rotary_encoder::E8H7Phase },
             EncoderPhase::Resolution => {
                 // When phase is "resolution", ensure resolution and reverse are set
                 let resolution = match encoder.resolution.clone().expect(
@@ -64,25 +57,18 @@ pub(crate) fn expand_encoder_device(
                 let reverse = encoder.reverse.unwrap_or(false);
 
                 quote! {
-                    let mut #encoder_name = ::rmk::input_device::rotary_encoder::RotaryEncoder::with_resolution(
-                        #pin_a,
-                        #pin_b,
-                        #resolution,
-                        #reverse,
-                        #encoder_id
-                    )#debounce_chain;
+                    ::rmk::input_device::rotary_encoder::ResolutionPhase::new(#resolution, #reverse)
                 }
             }
-            EncoderPhase::Default => {
-                quote! {
-                    let mut #encoder_name = ::rmk::input_device::rotary_encoder::RotaryEncoder::with_phase(
-                        #pin_a,
-                        #pin_b,
-                        ::rmk::input_device::rotary_encoder::DefaultPhase,
-                        #encoder_id
-                    )#debounce_chain;
-                }
-            }
+            EncoderPhase::Default => quote! { ::rmk::input_device::rotary_encoder::DefaultPhase },
+        };
+        let encoder_device = quote! {
+            let mut #encoder_name = ::rmk::input_device::rotary_encoder::RotaryEncoder::with_phase(
+                #pin_a,
+                #pin_b,
+                #phase,
+                #encoder_id
+            )#debounce_chain;
         };
 
         device_initializer.push(Initializer {

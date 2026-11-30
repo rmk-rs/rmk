@@ -1,6 +1,6 @@
 use embassy_time::{Duration, Instant};
 use rmk_types::action::{Action, KeyAction};
-use rmk_types::morse::{HOLD, MorseMode, MorsePattern, TAP};
+use rmk_types::morse::{HOLD, MorseMode, MorsePattern, MorseProfile, TAP};
 
 use crate::event::KeyboardEvent;
 use crate::keyboard::Keyboard;
@@ -305,119 +305,45 @@ impl<'a> Keyboard<'a> {
         }
     }
 
+    /// A profile setting as configured on the key itself, else on the default profile.
+    fn profile_setting<T>(
+        keymap: &KeyMap,
+        key_action: &KeyAction,
+        setting: impl Fn(MorseProfile) -> Option<T>,
+    ) -> Option<T> {
+        keymap
+            .key_morse_profile(key_action)
+            .and_then(&setting)
+            .or_else(|| setting(keymap.morse_default_profile()))
+    }
+
     pub fn quick_tap_window(keymap: &KeyMap, key_action: &KeyAction) -> Option<Duration> {
-        let per_key = match key_action {
-            KeyAction::TapHold(_, _, idx) => keymap.morse_profile(*idx).quick_tap_timeout_ms(),
-            KeyAction::Morse(idx) => keymap
-                .get_morse(*idx as usize)
-                .and_then(|m| m.profile.quick_tap_timeout_ms()),
-            _ => None,
-        };
-        let timeout = per_key.or_else(|| keymap.morse_default_profile().quick_tap_timeout_ms());
-        timeout.filter(|&t| t > 0).map(|t| Duration::from_millis(t as u64))
+        Self::profile_setting(keymap, key_action, MorseProfile::quick_tap_timeout_ms)
+            .filter(|&t| t > 0)
+            .map(|t| Duration::from_millis(t as u64))
     }
 
     pub fn morse_timeout(keymap: &KeyMap, key_action: &KeyAction, hold_timeout_needed: bool) -> Duration {
-        // Check per-key profile config first
-        match key_action {
-            KeyAction::TapHold(_, _, idx) => {
-                let profile = keymap.morse_profile(*idx);
-                let timeout = if hold_timeout_needed {
-                    profile.hold_timeout_ms()
-                } else {
-                    profile.gap_timeout_ms()
-                };
-
-                if let Some(timeout) = timeout {
-                    return Duration::from_millis(timeout as u64);
-                }
-            }
-            KeyAction::Morse(index) => {
-                if let Some(morse) = keymap.get_morse(*index as usize) {
-                    let timeout = if hold_timeout_needed {
-                        morse.profile.hold_timeout_ms()
-                    } else {
-                        morse.profile.gap_timeout_ms()
-                    };
-
-                    if let Some(timeout) = timeout {
-                        return Duration::from_millis(timeout as u64);
-                    }
-                }
-            }
-            _ => {}
-        }
-
-        // If no per-key config, use the global default profile
-        let default_profile = keymap.morse_default_profile();
         let timeout = if hold_timeout_needed {
-            default_profile.hold_timeout_ms()
+            Self::profile_setting(keymap, key_action, MorseProfile::hold_timeout_ms)
         } else {
-            default_profile.gap_timeout_ms()
-        }
-        .unwrap_or(250u16);
-
-        Duration::from_millis(if timeout == 0 { 250u16 } else { timeout } as u64)
+            Self::profile_setting(keymap, key_action, MorseProfile::gap_timeout_ms)
+        };
+        Duration::from_millis(timeout.unwrap_or(250) as u64)
     }
 
     /// Decides and returns the morse mode
     /// based on configuration for the given key action / key position
     pub fn tap_hold_mode(keymap: &KeyMap, key_action: &KeyAction) -> MorseMode {
-        // Check per-key profile config first
-        match key_action {
-            KeyAction::TapHold(_, _, idx) => {
-                if let Some(mode) = keymap.morse_profile(*idx).mode() {
-                    return mode;
-                }
-            }
-            KeyAction::Morse(index) => {
-                if let Some(morse) = keymap.get_morse(*index as usize)
-                    && let Some(mode) = morse.profile.mode()
-                {
-                    return mode;
-                }
-            }
-            _ => {}
-        }
-
-        // If no per-key config, use the global default profile
-        keymap.morse_default_profile().mode().unwrap_or(MorseMode::Normal)
+        Self::profile_setting(keymap, key_action, MorseProfile::mode).unwrap_or(MorseMode::Normal)
     }
 
-    /// Decides and returns the morse mode
-    /// based on configuration for the given key action / key position
     pub fn is_unilateral_tap_enabled(keymap: &KeyMap, key_action: &KeyAction) -> bool {
-        // try to look for a per-key profile config
-        match key_action {
-            KeyAction::TapHold(_, _, idx) => {
-                if let Some(enabled) = keymap.morse_profile(*idx).unilateral_tap() {
-                    return enabled;
-                }
-            }
-            KeyAction::Morse(index) => {
-                if let Some(morse) = keymap.get_morse(*index as usize)
-                    && let Some(enabled) = morse.profile.unilateral_tap()
-                {
-                    return enabled;
-                }
-            }
-            _ => {}
-        }
-
-        // Use the global default
-        keymap.morse_default_profile().unilateral_tap().unwrap_or(false)
+        Self::profile_setting(keymap, key_action, MorseProfile::unilateral_tap).unwrap_or(false)
     }
 
     pub fn is_flow_tap_enabled(keymap: &KeyMap, key_action: &KeyAction) -> bool {
-        let per_key = match key_action {
-            KeyAction::TapHold(_, _, idx) => keymap.morse_profile(*idx).enable_flow_tap(),
-            KeyAction::Morse(index) => keymap
-                .get_morse(*index as usize)
-                .and_then(|morse| morse.profile.enable_flow_tap()),
-            _ => None,
-        };
-        per_key
-            .or_else(|| keymap.morse_default_profile().enable_flow_tap())
+        Self::profile_setting(keymap, key_action, MorseProfile::enable_flow_tap)
             .unwrap_or_else(|| keymap.morse_enable_flow_tap())
     }
 

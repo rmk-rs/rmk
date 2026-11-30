@@ -7,7 +7,7 @@ pub struct DeviceConfig<'a> {
     pub vid: u16,
     /// USB product ID.
     pub pid: u16,
-    /// USB device release number (bcdDevice), encoded in binary-coded decimal.
+    /// Packed BCD version for USB `bcdDevice` and the BLE PnP ID product version.
     pub bcd_version: u16,
     /// Manufacturer name.
     pub manufacturer: &'a str,
