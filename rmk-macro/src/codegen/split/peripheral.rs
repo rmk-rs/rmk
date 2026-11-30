@@ -86,9 +86,17 @@ pub(crate) fn parse_split_peripheral_mod(
                 "[split.peripheral.host] is a bootloader entry, and cannot be combined with embassy-boot DFU"
             );
         }
-        if !["adafruit_bl", "rp2040", "zsa_voyager_bl"]
-            .iter()
-            .any(|feature| is_feature_enabled(&rmk_features, feature))
+        if ![
+            "adafruit_bl",
+            "rp2040",
+            "zsa_voyager_bl",
+            "esp32s3",
+            "esp32s3_ble",
+            "esp32s31",
+            "esp32s31_ble",
+        ]
+        .iter()
+        .any(|feature| is_feature_enabled(&rmk_features, feature))
         {
             panic!("[split.peripheral.host] requires a supported bootloader feature");
         }
