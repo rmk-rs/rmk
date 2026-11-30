@@ -210,7 +210,7 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
                 warn!("Dynamic keymap reset -- not supported")
             }
             ViaCommand::CustomSetValue | ViaCommand::CustomGetValue | ViaCommand::CustomSave => {
-                let operation = match command_id.into() {
+                let operation = match command {
                     ViaCommand::CustomSetValue => VialCustomCommand::Set,
                     ViaCommand::CustomGetValue => VialCustomCommand::Get,
                     _ => VialCustomCommand::Save,
