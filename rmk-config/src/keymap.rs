@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use pest::Parser;
 
+use crate::keycode_alias::KEYCODE_ALIAS;
 use crate::layout::{ConfigParser, MapToken, Rule, parse_map};
 use crate::{KeyInfo, KeyboardTomlConfig, KeymapConfig, LayerTomlConfig};
 
@@ -301,6 +302,7 @@ impl KeyboardTomlConfig {
     /// in the subtree, validating each against the known layer names. Numeric
     /// layer references are range-checked on the same walk — an out-of-range
     /// index would otherwise compile fine and produce a dead key at runtime.
+    /// Modifier names, which the grammar accepts as any identifier, are checked too.
     fn collect_layer_name_spans(
         pair: pest::iterators::Pair<Rule>,
         layer_names: &HashMap<String, u32>,
@@ -332,6 +334,14 @@ impl KeyboardTomlConfig {
                     ));
                 }
                 return Ok(());
+            }
+            Rule::modifier_name => {
+                const MODIFIERS: [&str; 8] = ["LShift", "LCtrl", "LAlt", "LGui", "RShift", "RCtrl", "RAlt", "RGui"];
+                let name = pair.as_str();
+                return match KEYCODE_ALIAS.get(name.to_lowercase().as_str()) {
+                    Some(resolved) if MODIFIERS.contains(resolved) => Ok(()),
+                    _ => Err(format!("Invalid modifier: {name}")),
+                };
             }
             _ => {}
         }
@@ -874,6 +884,30 @@ mod tests {
             panic!("unknown encoder layer name must be rejected");
         };
         assert!(err.contains("Invalid layer name: missing"), "{err}");
+    }
+
+    #[test]
+    fn encoders_accept_user_keys_and_modifier_aliases() {
+        let keymap = named_layer_encoder_config("encoders = [[\"User(0)\", \"LM(nav, lctl | RShift)\"]]")
+            .keymap()
+            .unwrap();
+        assert_eq!(
+            keymap.encoder_map[0],
+            vec![["User(0)".to_string(), "LM(1, lctl | RShift)".to_string()]]
+        );
+    }
+
+    #[test]
+    fn modifier_slots_reject_non_modifiers() {
+        let aliases = HashMap::new();
+        let layer_names = HashMap::new();
+        for input in ["LM(1, A)", "MT(A, LShift | Enter)", "OSM(nope)"] {
+            let err = KeyboardTomlConfig::keymap_parser(input, &aliases, &layer_names, 2).unwrap_err();
+            assert!(err.contains("Invalid modifier"), "{input}: {err}");
+        }
+        // The layer index of `LM` stays range-checked when the modifier is an alias.
+        let err = KeyboardTomlConfig::keymap_parser("LM(2, lctl)", &aliases, &layer_names, 2).unwrap_err();
+        assert!(err.contains("out of range"), "{err}");
     }
 
     #[test]
