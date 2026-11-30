@@ -109,6 +109,7 @@ impl Server<'_> {
         let pnp_id = PnPID {
             vendor_id: device.vid,
             product_id: device.pid,
+            product_version: device.bcd_version,
             ..Default::default()
         };
         let manufacturer = heapless::String::try_from(device.manufacturer).expect("manufacturer is too long for BLE");
