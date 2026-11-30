@@ -1,5 +1,5 @@
-//! An HCI controller for tests. A test injects link events and can reject SCI
-//! requests as an older peer would.
+//! An HCI controller for tests. Every command succeeds at once, and a test
+//! injects the events a host's link would cause.
 
 use core::convert::Infallible;
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,6 @@ use bt_hci::cmd::link_control::Disconnect;
 use bt_hci::cmd::{self, AsyncCmd, Cmd, Opcode, SyncCmd};
 use bt_hci::controller::{Controller, ControllerCmdAsync, ControllerCmdSync};
 use bt_hci::data::{AclPacket, IsoPacket, SyncPacket};
-use bt_hci::param::LeConnRole;
 use bt_hci::{ControllerToHostPacket, FromHciBytes, PacketKind, WriteHci};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -20,8 +19,6 @@ pub(crate) struct FakeController {
     state: Arc<State>,
     /// Leaves every command pending, like a controller that never answers.
     stalled: bool,
-    #[cfg(feature = "shorter_conn_interval")]
-    pub(crate) sci_peer_unsupported: bool,
 }
 
 struct State {
@@ -162,24 +159,17 @@ impl FakeController {
 
     /// A host at random address `peer` connects to the advertisement on `handle`.
     pub(crate) fn connect(&self, handle: u16, peer: [u8; 6]) {
-        self.complete_connection(handle, peer, LeConnRole::Peripheral);
-        // LE Advertising Set Terminated: the only advertising set made this connection.
-        #[cfg(feature = "ext_adv")]
-        {
-            let [lo, hi] = handle.to_le_bytes();
-            self.push(vec![0x3E, 6, 0x12, 0, 0, lo, hi, 0]);
-        }
-    }
-
-    pub(crate) fn complete_connection(&self, handle: u16, peer: [u8; 6], role: LeConnRole) {
         let [lo, hi] = handle.to_le_bytes();
-        // LE Enhanced Connection Complete: success, random peer address.
-        let mut event = vec![0x3E, 31, 0x0A, 0, lo, hi, role as u8, 1];
+        // LE Enhanced Connection Complete: success, we are the peripheral, random peer address.
+        let mut event = vec![0x3E, 31, 0x0A, 0, lo, hi, 1, 1];
         event.extend_from_slice(&peer);
         // No private addresses; 15 ms interval, no latency, 4 s supervision timeout.
         event.extend_from_slice(&[0; 12]);
         event.extend_from_slice(&[12, 0, 0, 0, 0x90, 0x01, 0]);
         self.push(event);
+        // LE Advertising Set Terminated: the only advertising set made this connection.
+        #[cfg(feature = "ext_adv")]
+        self.push(vec![0x3E, 6, 0x12, 0, 0, lo, hi, 0]);
     }
 
     /// The host on `handle` resumes encryption with the stored bond.
@@ -254,10 +244,6 @@ impl Controller for FakeController {
 impl<C: SyncCmd> ControllerCmdSync<C> for FakeController {
     async fn exec(&self, cmd: &C) -> Result<C::Return, cmd::Error<Infallible>> {
         let params = self.record(cmd).await;
-        #[cfg(feature = "shorter_conn_interval")]
-        if self.sci_peer_unsupported && C::OPCODE == bt_hci::cmd::le::LeConnectionRateRequest::OPCODE {
-            return Err(cmd::Error::Hci(bt_hci::param::Error::UNSUPPORTED_REMOTE_FEATURE));
-        }
         // Zeros answer every command, except where the host needs a usable value.
         let mut ret = [0u8; 256];
         if C::OPCODE == LeReadBufferSize::OPCODE {
