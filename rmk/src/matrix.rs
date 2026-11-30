@@ -70,17 +70,17 @@ impl MatrixState {
 ///
 /// With the `async_matrix` feature the pin must also be able to wait for a level change.
 #[cfg(not(feature = "async_matrix"))]
-pub trait ScanInputPin: InputPin {}
+pub trait MatrixInputPin: InputPin {}
 #[cfg(not(feature = "async_matrix"))]
-impl<T: InputPin> ScanInputPin for T {}
+impl<T: InputPin> MatrixInputPin for T {}
 
 /// An input pin that is scanned for key or encoder state.
 ///
 /// With the `async_matrix` feature the pin must also be able to wait for a level change.
 #[cfg(feature = "async_matrix")]
-pub trait ScanInputPin: InputPin + Wait {}
+pub trait MatrixInputPin: InputPin + Wait {}
 #[cfg(feature = "async_matrix")]
-impl<T: InputPin + Wait> ScanInputPin for T {}
+impl<T: InputPin + Wait> MatrixInputPin for T {}
 
 /// MatrixTrait is the trait for keyboard matrix.
 ///
@@ -145,7 +145,7 @@ pub trait MatrixInputPins<In: InputPin> {
 
 /// Matrix is the physical pcb layout of the keyboard matrix.
 pub struct Matrix<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -173,7 +173,7 @@ pub struct Matrix<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -186,7 +186,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -199,7 +199,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -212,7 +212,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -225,7 +225,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -244,7 +244,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -263,7 +263,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -288,7 +288,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -313,7 +313,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -348,7 +348,7 @@ where
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -446,7 +446,7 @@ where
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
@@ -470,7 +470,7 @@ where
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     Out: OutputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,

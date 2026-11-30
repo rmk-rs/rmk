@@ -3,14 +3,14 @@ use rmk_macro::input_device;
 #[cfg(feature = "async_matrix")]
 use {core::future::pending, embassy_futures::select::select_array, embassy_time::Instant};
 
-use super::{KeyState, MatrixTrait, ScanInputPin};
+use super::{KeyState, MatrixInputPin, MatrixTrait};
 use crate::debounce::{DebounceState, DebouncerTrait};
 use crate::event::KeyboardEvent;
 
 /// DirectPinMartex only has input pins.
 #[input_device(publish = KeyboardEvent)]
 pub struct DirectPinMatrix<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -34,7 +34,7 @@ pub struct DirectPinMatrix<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -58,7 +58,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -125,7 +125,7 @@ impl<
 }
 
 impl<
-    In: ScanInputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,

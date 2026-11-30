@@ -38,7 +38,7 @@ use rmk_macro::input_device;
 
 use crate::debounce::{DebounceState, DebouncerTrait};
 use crate::event::KeyboardEvent;
-use crate::matrix::{KeyState, MatrixTrait, ScanInputPin};
+use crate::matrix::{KeyState, MatrixInputPin, MatrixTrait};
 
 const SR_MAX_BYTES: usize = 4;
 const SR_CLEAR_SETTLE_US: u64 = 3;
@@ -48,7 +48,7 @@ const SR_COLUMN_SETTLE_US: u64 = 40;
 pub struct Hc595Matrix<
     SPI: SpiDevice<u8>,
     LATCH: OutputPin,
-    In: ScanInputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -68,7 +68,7 @@ pub struct Hc595Matrix<
 impl<
     SPI: SpiDevice<u8>,
     LATCH: OutputPin,
-    In: ScanInputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
@@ -183,7 +183,7 @@ impl<
 impl<
     SPI: SpiDevice<u8>,
     LATCH: OutputPin,
-    In: ScanInputPin,
+    In: MatrixInputPin,
     D: DebouncerTrait<ROW, COL>,
     const ROW: usize,
     const COL: usize,
