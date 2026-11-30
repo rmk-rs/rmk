@@ -13,32 +13,11 @@ const MAX_ELAPSED_MS: u64 = 4 * INTERVAL.as_millis();
 // Keep 1/64000-count fractions so each axis's remainder fits in u16.
 const UNITS_PER_COUNT: u32 = 1000 * 4 * 16;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Speed {
-    Normal,
-    Slow,
-    Medium,
-    Sprint,
-}
-
 #[derive(Clone, Copy)]
 enum Rate {
     Ramp(MouseKeyConfig),
     /// Quarter-counts per second, also representing wheel rates below one unit per second.
     Fixed(u32),
-}
-
-impl Speed {
-    fn rates(self, config: MouseKeyConfig) -> (Rate, Rate) {
-        let cursor = u32::from(config.max_speed());
-        let wheel = u32::from(config.scroll_speed());
-        match self {
-            Self::Normal => (Rate::Ramp(config), Rate::Fixed(4 * wheel)),
-            Self::Slow => (Rate::Fixed(cursor), Rate::Fixed(wheel)),
-            Self::Medium => (Rate::Fixed(2 * cursor), Rate::Fixed(4 * wheel)),
-            Self::Sprint => (Rate::Fixed(8 * cursor), Rate::Fixed(8 * wheel)),
-        }
-    }
 }
 
 /// A negative/positive net holder count selects the negative/positive direction of each axis.
@@ -135,7 +114,8 @@ impl Motion {
 
 pub(crate) struct MouseState {
     pub buttons: u8,
-    speed_keys: [u8; 3],
+    /// One bit per MouseAccel key. The lowest held key number takes priority.
+    speed_keys: u8,
     cursor: Motion,
     wheel: Motion,
 }
@@ -144,18 +124,9 @@ impl MouseState {
     pub fn new() -> Self {
         Self {
             buttons: 0,
-            speed_keys: [0; 3],
+            speed_keys: 0,
             cursor: Motion::IDLE,
             wheel: Motion::IDLE,
-        }
-    }
-
-    fn speed(&self) -> Speed {
-        match self.speed_keys {
-            [0, 0, 0] => Speed::Normal,
-            [0, 0, _] => Speed::Sprint,
-            [0, _, _] => Speed::Medium,
-            _ => Speed::Slow,
         }
     }
 
@@ -166,8 +137,15 @@ impl MouseState {
         config: MouseKeyConfig,
     ) -> Option<MouseReport> {
         use HidKeyCode::*;
-        let old_speed = self.speed();
-        let (cursor_rate, wheel_rate) = old_speed.rates(config);
+        let old_speed_keys = self.speed_keys;
+        let max_speed = u32::from(config.max_speed());
+        let (cursor_rate, wheel_scale) = match old_speed_keys {
+            0 => (Rate::Ramp(config), 4),
+            bits if bits & 0b001 != 0 => (Rate::Fixed(max_speed), 1),
+            bits if bits & 0b010 != 0 => (Rate::Fixed(2 * max_speed), 4),
+            _ => (Rate::Fixed(8 * max_speed), 8),
+        };
+        let wheel_rate = Rate::Fixed(wheel_scale * u32::from(config.scroll_speed()));
         let mut report = MouseReport {
             buttons: self.buttons,
             ..Default::default()
@@ -192,19 +170,19 @@ impl MouseState {
             MouseWheelUp => (true, 1, 1),
             MouseWheelDown => (true, 1, -1),
             MouseAccel0 | MouseAccel1 | MouseAccel2 => {
-                let count = &mut self.speed_keys[(key as u8 - MouseAccel0 as u8) as usize];
-                *count = if pressed {
-                    count.saturating_add(1)
+                let bit = 1 << (key as u8 - MouseAccel0 as u8);
+                if pressed {
+                    self.speed_keys |= bit;
                 } else {
-                    count.saturating_sub(1)
-                };
-                let speed = self.speed();
-                if speed == old_speed {
+                    self.speed_keys &= !bit;
+                }
+                let higher_priority_mask = bit - 1;
+                if self.speed_keys == old_speed_keys || self.speed_keys & higher_priority_mask != 0 {
                     return None;
                 }
                 [report.x, report.y] = self.cursor.advance(now, cursor_rate);
                 [report.pan, report.wheel] = self.wheel.advance(now, wheel_rate);
-                if speed == Speed::Normal && matches!(old_speed, Speed::Slow | Speed::Medium) {
+                if self.speed_keys == 0 && key != MouseAccel2 {
                     self.cursor.age_ms = 0;
                 }
                 return motion_report(report);
@@ -320,14 +298,13 @@ mod tests {
     }
 
     #[test]
-    fn held_speed_keys_select_the_slowest_then_restart_from_precision() {
+    fn one_release_clears_a_repeated_speed_key() {
         let cfg = MouseKeyConfig::new(0, 1200, 200, 10);
         let mut mouse = MouseState::new();
         mouse.key(MouseRight, true, 0, cfg);
         for key in [MouseAccel2, MouseAccel1, MouseAccel0, MouseAccel0] {
             mouse.key(key, true, 0, cfg);
         }
-        mouse.key(MouseAccel0, false, 0, cfg);
         assert_eq!(mouse.tick(20, cfg).unwrap().x, 6);
         mouse.key(MouseAccel0, false, 20, cfg);
         assert_eq!(mouse.tick(40, cfg).unwrap().x, 12);
