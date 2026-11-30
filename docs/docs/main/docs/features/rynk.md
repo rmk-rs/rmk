@@ -110,6 +110,20 @@ A ready-made desktop app is not available yet.
 
 ## Enter a split peripheral's bootloader over USB
 
+On Linux, install the D-Bus development headers and `pkg-config` before
+building the example (`libdbus-1-dev` and `pkg-config` on Debian or Ubuntu).
+
+If opening the peripheral fails with `Permission denied` in a local systemd
+session, add this rule to `/etc/udev/rules.d/69-rmk-rynk.rules`. Replace `VID`
+and `PID` with your configured `vendor_id` and `product_id` as four lowercase
+hex digits without the `0x` prefix.
+
+```text
+SUBSYSTEM=="usb", ATTR{idVendor}=="VID", ATTR{idProduct}=="PID", TAG+="uaccess"
+```
+
+Run `sudo udevadm control --reload-rules` and reconnect the peripheral.
+
 1. Enable USB updates for the peripheral in [Host configuration](../configuration/host_config#split-usb-bootloader-entry).
 2. Connect the peripheral you want to update. Keep it as the only Rynk device
    connected over USB.
