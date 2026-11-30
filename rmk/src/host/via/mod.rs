@@ -68,9 +68,7 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
                 #[cfg(feature = "host_lock")]
                 if !locker.is_unlocked() {
                     report.input_data[0] = ViaCommand::Unhandled as u8;
-                    return;
                 }
-                crate::boot::jump_to_bootloader();
                 return;
             }
             ViaCommand::Vial => {
@@ -319,7 +317,17 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
                 &locker,
             )
             .await;
-            if tx.write_all(&report.input_data).await.is_err() {
+            let bootloader_jump = report.output_data[0] == ViaCommand::BootloaderJump as u8
+                && report.input_data[0] == report.output_data[0];
+            let reply_written = tx.write_all(&report.input_data).await.is_ok();
+            if bootloader_jump {
+                if reply_written {
+                    // The HID endpoint may have only queued the reply for the host.
+                    embassy_time::Timer::after_millis(100).await;
+                }
+                crate::boot::jump_to_bootloader();
+            }
+            if !reply_written {
                 return;
             }
         }
@@ -376,7 +384,12 @@ mod tests {
     fn unlock_survives_sessions_until_explicit_lock() {
         use core::sync::atomic::Ordering;
 
+        use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+        use embassy_sync::pipe::Pipe;
+
+        use crate::boot::BOOTLOADER_JUMPS;
         use crate::event::KeyboardEvent;
+        use crate::test_support::test_block_on;
 
         fn exchange<const HAS_KEYMAP: bool, const N: usize>(
             service: &VialService<'_, HAS_KEYMAP>,
@@ -388,12 +401,30 @@ mod tests {
                 packet
             });
             let mut replies = [[0u8; 32]; N];
-            block_on(service.run(&mut input.as_flattened(), &mut replies.as_flattened_mut()));
+            let mut pipe = Pipe::<NoopRawMutex, 32>::new();
+            let (mut reader, mut writer) = pipe.split();
+            let mut expected_jumps = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+            test_block_on(embassy_futures::join::join(
+                service.run(&mut input.as_flattened(), &mut writer),
+                async {
+                    for reply in &mut replies {
+                        reader.read_exact(reply).await.unwrap();
+                        if reply[0] == ViaCommand::BootloaderJump as u8 {
+                            assert_eq!(
+                                BOOTLOADER_JUMPS.load(Ordering::Relaxed),
+                                expected_jumps,
+                                "the bootloader reply must reach the host before resetting"
+                            );
+                            expected_jumps += 1;
+                        }
+                    }
+                },
+            ));
             replies
         }
 
         fn check<const HAS_KEYMAP: bool>(service: &VialService<'_, HAS_KEYMAP>) {
-            let before = crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+            let before = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
             let replies = exchange(service, [[0x0b, 0], [0xfe, 7], [0x0b, 0], [0x0b, 0]]);
             assert_eq!(replies[0][0], 0xff, "a new MCU starts locked");
             assert_eq!(replies[2][0], 0x0b);
@@ -401,7 +432,7 @@ mod tests {
             let replies = exchange(service, [[0x0b, 0], [0xfe, 5]]);
             assert_eq!(replies[0][0], 0x0b, "reconnecting retains authorization");
             assert_eq!(replies[1][0], 1);
-            assert_eq!(crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 3);
+            assert_eq!(BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 3);
         }
 
         let mut data = KeymapData::new([[[KeyAction::No; 4]; 3]]);
