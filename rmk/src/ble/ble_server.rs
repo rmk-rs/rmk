@@ -104,14 +104,12 @@ impl Server<'_> {
     /// Kept separate from [`Self::new_keyboard`] so `new_keyboard` can tail-return
     /// `Self::new_with_config` without moving the multi-KiB `Server` through `?`/`Ok(...)`
     /// on the BLE task stack.
-    pub(super) fn configure(&self, device: &DeviceConfig<'_>) {
+    pub(super) fn configure(&self, device: &DeviceConfig<'_>, product_version: Option<u16>) {
         let info = &self.device_config_service;
-        let pnp_id = PnPID {
-            vendor_id: device.vid,
-            product_id: device.pid,
-            product_version: device.ble_product_version,
-            ..Default::default()
-        };
+        let mut pnp_id = PnPID::default();
+        pnp_id.vendor_id = device.vid;
+        pnp_id.product_id = device.pid;
+        pnp_id.product_version = product_version.unwrap_or(pnp_id.product_version);
         let manufacturer = heapless::String::try_from(device.manufacturer).expect("manufacturer is too long for BLE");
         unwrap!(self.set(&info.pnp_id, &pnp_id));
         unwrap!(self.set(&info.serial_number, &device.serial_number));

@@ -55,7 +55,6 @@ async fn main(_spawner: Spawner) {
         vid: 0x4c4b,
         pid: 0x4643,
         bcd_version: 0x0010,
-        ble_product_version: 0x0001,
         manufacturer: "Haobo",
         product_name: "RMK Keyboard Peripheral",
     };

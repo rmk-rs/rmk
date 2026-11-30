@@ -30,8 +30,10 @@ pub(crate) fn expand_device_config(
 ) -> proc_macro2::TokenStream {
     let pid = identity.product_id;
     let vid = identity.vendor_id;
-    let bcd_version = identity.device_version.unwrap_or(0x0010);
-    let ble_product_version = identity.device_version.unwrap_or(0x0001);
+    let device_version = match identity.device_version {
+        Some(version) => quote! { ::core::option::Option::Some(#version) },
+        None => quote! { ::core::option::Option::None },
+    };
     let product_name = identity.product_name.clone();
     let manufacturer = identity.manufacturer.clone();
     let serial_number_tokens = match (&identity.serial_number, &hardware.chip.series) {
@@ -48,11 +50,11 @@ pub(crate) fn expand_device_config(
     };
 
     quote! {
+        let keyboard_device_version = #device_version;
         let keyboard_device_config = ::rmk::config::DeviceConfig {
             vid: #vid,
             pid: #pid,
-            bcd_version: #bcd_version,
-            ble_product_version: #ble_product_version,
+            bcd_version: keyboard_device_version.unwrap_or(0x0010),
             manufacturer: #manufacturer,
             product_name: #product_name,
             serial_number: #serial_number_tokens,

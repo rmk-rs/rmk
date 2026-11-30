@@ -18,13 +18,13 @@ impl crate::KeyboardTomlConfig {
             .as_ref()
             .ok_or_else(|| "keyboard.toml: [keyboard] section is required".to_string())?;
         let device_version = match &keyboard.device_version {
-            Some(toml::Value::Integer(version))
-                if (0..=0x9999).contains(version) && (0..16).step_by(4).all(|shift| (version >> shift) & 0xf <= 9) =>
+            None => None,
+            Some(toml::Value::Integer(version @ 0..=0x9999))
+                if (0..16).step_by(4).all(|shift| (version >> shift) & 0xf <= 9) =>
             {
                 Some(*version as u16)
             }
             Some(_) => return Err("[keyboard].device_version must be a 16-bit packed-BCD integer".into()),
-            None => None,
         };
         Ok(Identity {
             name: keyboard.name.clone(),

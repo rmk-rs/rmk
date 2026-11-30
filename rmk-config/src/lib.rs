@@ -647,7 +647,7 @@ pub(crate) struct KeyboardInfo {
     pub vendor_id: u16,
     /// Product id
     pub product_id: u16,
-    /// Raw TOML value for strict integer validation during identity resolution.
+    /// Preserve the TOML type to reject implicit integer conversions.
     pub device_version: Option<toml::Value>,
     /// Manufacturer
     pub manufacturer: Option<String>,
