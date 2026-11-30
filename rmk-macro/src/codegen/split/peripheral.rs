@@ -414,6 +414,36 @@ fn expand_bind_interrupt_for_split_peripheral(
                 quote! {}
             }
         }
+        ChipSeries::Stm32 => {
+            let usb_int = if usb_enabled {
+                communication.get_usb_info().map(|usb_info| {
+                    let interrupt_name = format_ident!("{}", usb_info.interrupt_name);
+                    let peripheral_name = format_ident!("{}", usb_info.peripheral_name);
+                    quote! {
+                        #interrupt_name => ::embassy_stm32::usb::InterruptHandler<::embassy_stm32::peripherals::#peripheral_name>;
+                    }
+                })
+            } else {
+                None
+            };
+            if usb_int.is_some()
+                || !gpio_interrupts.is_empty()
+                || !display_interrupt.is_empty()
+                || !iqs5xx_interrupt.is_empty()
+            {
+                quote! {
+                    use ::embassy_stm32::bind_interrupts;
+                    bind_interrupts!(struct Irqs {
+                        #usb_int
+                        #gpio_interrupts
+                        #iqs5xx_interrupt
+                        #display_interrupt
+                    });
+                }
+            } else {
+                quote! {}
+            }
+        }
         _ => quote! {},
     }
 }
@@ -954,6 +984,34 @@ mod tests {
                 assert!(!generated.contains("mpsl"));
             }
         }
+    }
+
+    #[test]
+    fn stm32_peripheral_binds_usb_interrupt_when_host_enabled() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../examples/use_config/rp2040_split/keyboard.toml");
+        let mut hardware = rmk_config::KeyboardTomlConfig::new_from_toml_path(&path)
+            .hardware()
+            .unwrap();
+        hardware.chip = ChipModel {
+            series: ChipSeries::Stm32,
+            chip: "stm32f303cb".into(),
+            board: None,
+        };
+        hardware.communication = rmk_config::resolved::hardware::CommunicationConfig::Usb(
+            rmk_config::resolved::hardware::UsbInfo::new("PA11", "PA12", "USB", "USB_LP_CAN_RX0"),
+        );
+        hardware.dfu = None;
+
+        let disabled =
+            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &None, false).to_string();
+        assert!(disabled.is_empty());
+
+        let enabled =
+            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &None, true).to_string();
+        assert!(enabled.contains("embassy_stm32 :: bind_interrupts"));
+        assert!(enabled.contains("USB_LP_CAN_RX0"));
+        assert!(enabled.contains("embassy_stm32 :: usb :: InterruptHandler"));
     }
 
     #[test]

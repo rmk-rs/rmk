@@ -91,6 +91,8 @@ Add unlock keys alongside each side's matrix configuration:
 [split.central.host]
 unlock_keys = [[0, 0], [0, 1]]
 
+[[split.peripheral]]
+# ... peripheral matrix/pin config ...
 [split.peripheral.host]
 unlock_keys = [[0, 0], [1, 0]]
 ```
