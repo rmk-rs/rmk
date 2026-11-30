@@ -52,7 +52,7 @@ sda = "PIN_2"
 
 ### STM32
 
-Add a `stm32` table under the I2C configuration with the DMA channels and their interrupt names from Embassy for your chip. This example uses I2C1 on the STM32F411.
+Set `tx_dma`, `rx_dma`, `tx_dma_irq`, and `rx_dma_irq` in `[display.protocol.i2c]` using the Embassy names for your chip. This example uses I2C1 on the STM32F411.
 
 ```toml
 [display]
@@ -63,8 +63,6 @@ size = "128x64"
 instance = "I2C1"
 scl = "PB6"
 sda = "PB7"
-
-[display.protocol.i2c.stm32]
 tx_dma = "DMA1_CH6"
 rx_dma = "DMA1_CH0"
 tx_dma_irq = "DMA1_STREAM6"

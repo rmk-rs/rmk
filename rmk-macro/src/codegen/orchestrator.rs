@@ -257,7 +257,14 @@ fn expand_main(
 ) -> TokenStream2 {
     // Expand components of main function
     let imports = expand_custom_imports(&item_mod);
-    let bind_interrupt = expand_bind_interrupt(hardware, &item_mod, hardware.dfu.as_ref());
+    let display_config = match &hardware.board {
+        BoardConfig::UniBody(_) => hardware.display.as_ref(),
+        BoardConfig::Split(split_config) => split_config.central.display.as_ref(),
+    };
+    let (display_init, display_interrupt, display_task) =
+        expand_display_config(&hardware.chip.series, display_config);
+    let bind_interrupt =
+        expand_bind_interrupt(hardware, &item_mod, hardware.dfu.as_ref(), &display_interrupt);
     let chip_init = expand_chip_init(hardware, None, &item_mod);
     let device_config = expand_device_config(identity, hardware);
     let usb_init = expand_usb_init(hardware, &item_mod);
@@ -296,23 +303,7 @@ fn expand_main(
         quote! {}
     };
 
-    // Display configuration — for unibody use top-level, for split use central's config
-    let display_config = match &hardware.board {
-        BoardConfig::UniBody(_) => hardware.display.as_ref(),
-        BoardConfig::Split(split_config) => split_config.central.display.as_ref(),
-    };
-    let display_init = if let Some(display_config) = display_config {
-        let (init, processor) = expand_display_config(&hardware.chip.series, display_config);
-        let processor_initializer = processor.initializer;
-        let processor_var = processor.var_name;
-        registered_processors.push(quote! { #processor_var.run() });
-        quote! {
-            #init
-            #processor_initializer
-        }
-    } else {
-        quote! {}
-    };
+    registered_processors.extend(display_task);
 
     let (layout_blob_static, rynk_config_fields) = if host.rynk_enabled {
         let blob_lit = proc_macro2::Literal::byte_string(&layout.blob);

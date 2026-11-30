@@ -12,7 +12,6 @@ use rmk_config::resolved::hardware::{
 };
 use syn::{ItemFn, ItemMod};
 
-use crate::codegen::display::expand_display_interrupt;
 use crate::codegen::feature::{get_dependency, get_rmk_features, is_feature_enabled};
 use crate::codegen::input_device::iqs5xx::expand_iqs5xx_interrupts;
 use crate::codegen::override_helper::{Overwritten, find_overwritten};
@@ -44,6 +43,7 @@ pub(crate) fn expand_bind_interrupt(
     hardware: &Hardware,
     item_mod: &ItemMod,
     dfu: Option<&DfuConfig>,
+    display_interrupt: &TokenStream2,
 ) -> TokenStream2 {
     // If there is a function marked as the bind_interrupt override, use its body
     if let Some((_, items)) = &item_mod.content {
@@ -60,9 +60,9 @@ pub(crate) fn expand_bind_interrupt(
                 }
                 None
             })
-            .unwrap_or(bind_interrupt_default(hardware, item_mod, dfu))
+            .unwrap_or(bind_interrupt_default(hardware, item_mod, dfu, display_interrupt))
     } else {
-        bind_interrupt_default(hardware, item_mod, dfu)
+        bind_interrupt_default(hardware, item_mod, dfu, display_interrupt)
     }
 }
 
@@ -100,6 +100,7 @@ pub(crate) fn bind_interrupt_default(
     hardware: &Hardware,
     item_mod: &ItemMod,
     dfu: Option<&DfuConfig>,
+    display_interrupt: &TokenStream2,
 ) -> TokenStream2 {
     let extern_irqs_vec = find_extern_irqs(item_mod);
     let extern_irqs = if extern_irqs_vec.is_empty() {
@@ -121,16 +122,6 @@ pub(crate) fn bind_interrupt_default(
     };
     let async_matrix = is_feature_enabled(&get_rmk_features(), "async_matrix");
     let gpio_interrupts = expand_gpio_interrupts(chip, matrix, input_devices, async_matrix);
-
-    let display_config = match board {
-        BoardConfig::UniBody(_) => hardware.display.as_ref(),
-        BoardConfig::Split(split_config) => split_config.central.display.as_ref(),
-    };
-    let display_interrupt = if let Some(display_config) = display_config {
-        expand_display_interrupt(&chip.series, display_config)
-    } else {
-        quote! {}
-    };
 
     // IQS5xx devices on the unibody / central side need an I²C interrupt
     // binding so the async I²C driver can service the bus.
@@ -568,7 +559,7 @@ mod tests {
                 add_interrupt!(TEST => TestHandler;);
             }
         );
-        let interrupts = bind_interrupt_default(&hardware, &module, None).to_string();
+        let interrupts = bind_interrupt_default(&hardware, &module, None, &TokenStream2::new()).to_string();
         let init = crate::codegen::chip::chip_init::chip_init_default(&hardware, None).to_string();
         assert!(interrupts.contains("HardwareVbusDetect") || interrupts.contains("vbus_detect"));
         assert!(interrupts.contains("TEST => TestHandler"));
@@ -601,6 +592,7 @@ mod tests {
                 mod keyboard {}
             ),
             None,
+            &TokenStream2::new(),
         )
         .to_string();
         assert!(interrupts.contains("build_sdc"));
