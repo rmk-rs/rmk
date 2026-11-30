@@ -110,6 +110,7 @@ Unlock the connected side with the existing protocol commands, then send
 `BootloaderJump` on that connection. Each side stays unlocked until its MCU
 reboots or the host sends `Lock`. Protected requests and USB/BLE reconnects
 retain authorization; the central and peripheral unlock independently. Keymap
-editing stays on the central. Host tools need to support this unlock sequence.
+editing stays on the central. For a Rynk peripheral, follow the
+[native USB bootloader steps](../features/rynk#enter-a-split-peripherals-bootloader-over-usb).
 
 See `examples/use_config/nrf52840_ble_split` for a complete example.
