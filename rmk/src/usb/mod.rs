@@ -295,6 +295,7 @@ pub struct UsbTransport<'a, D: Driver<'static>, S = ()> {
 }
 
 #[cfg(feature = "dongle")]
+#[allow(clippy::large_enum_variant, reason = "Share one inline slot without allocation")]
 enum UsbDeviceInit<D: Driver<'static>> {
     Pending(Option<Builder<'static, D>>),
     Ready(UsbDevice<'static, D>),
