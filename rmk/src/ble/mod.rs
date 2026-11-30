@@ -50,7 +50,7 @@ mod device_info;
 #[cfg(feature = "dongle")]
 mod dongle_event;
 #[cfg(test)]
-mod fake_hci;
+pub(crate) mod fake_hci;
 mod gatt;
 #[cfg(feature = "host")]
 pub(crate) mod host;

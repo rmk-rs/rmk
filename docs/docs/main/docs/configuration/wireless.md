@@ -42,7 +42,7 @@ The split link and the dongle link open at the 7.5ms minimum that Bluetooth 5 al
 The feature uses Shorter Connection Intervals from Bluetooth 6.2, which requires:
 
 - An nRF chip on both ends. Only the SoftDevice Controller implements it, and it lives in the multirole library, so both the `peripheral` and `central` features of `nrf-sdc` must be enabled. Every RMK example already enables both.
-- The feature enabled on every firmware sharing the link: both split halves, or both the keyboard and its dongle. An end built without it refuses the request and the link stays at 7.5ms.
+- The feature enabled on every firmware sharing the link: both split halves, or both the keyboard and its dongle. A split central uses its existing subrating or connection parameters when the peripheral lacks SCI.
 
 Only the central of a link asks for the new rate, so the keyboard's connection to a phone or a PC keeps its own parameters. Sleep is unchanged as well: the link returns to 7.5ms with the same subrate factors [connection subrating](../features/low_power.md) uses, because the specification caps how many connection events a link may skip, not how long it may sleep.
 
