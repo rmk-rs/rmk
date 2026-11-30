@@ -6,6 +6,7 @@ use rmk_config::resolved::hardware::{
     SplitConfig,
 };
 use rmk_config::resolved::{Hardware, Host};
+use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
 use syn::ItemMod;
 
 use super::central::expand_serial_init;
@@ -437,7 +438,12 @@ fn expand_split_peripheral(
         let cols = peripheral_config.cols as u8;
         let row_offset = peripheral_config.row_offset as u8;
         let col_offset = peripheral_config.col_offset as u8;
-        let product_name = format!("{} (peripheral {})", identity.product_name, id);
+        let suffix = format!(" (peripheral {id})");
+        let mut name = identity.product_name.as_str();
+        if host.rynk_enabled {
+            name = &name[..name.floor_char_boundary(DEVICE_INFO_STRING_MAX_LEN - suffix.len())];
+        }
+        let product_name = format!("{name}{suffix}");
         quote! {
             let keyboard_device_config = ::rmk::config::DeviceConfig {
                 product_name: #product_name,
