@@ -33,7 +33,7 @@ vial = ["host", "rmk-types/vial"]
 dfu_lock = ["host_lock", "rmk-types/dfu_lock"]
 
 ## Enable lock feature, physical key presses are required to unlock the keyboard.
-host_lock = []
+host_lock = ["rmk-macro/_host_lock"]
 
 ## **Experimental.** Enable Rynk protocol support (RMK-native protocol, mutually exclusive with
 ## vial).

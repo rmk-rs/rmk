@@ -18,6 +18,8 @@ doctest = false
 ext_adv = []
 ## Enable hardware watchdog code generation
 watchdog = []
+## Check split host configuration against RMK's resolved host_lock feature.
+_host_lock = []
 ## Validate `STN()` steno key names against the Plover HID chart. Forwarded by
 ## rmk's `steno` feature.
 steno = ["rmk-types/steno"]

@@ -19,13 +19,11 @@ pub(crate) fn get_rmk_features() -> Option<Vec<String>> {
     let dep = get_dependency("rmk")?;
     let mut feature_set = dep.req_features().to_vec();
 
-    // Add default features to the feature list.
-    // Must mirror `default = [...]` in rmk/Cargo.toml.
+    // Mirror the rmk/Cargo.toml defaults used by manifest-based checks.
     if dep.detail().is_none_or(|d| d.default_features) {
         feature_set.push("defmt".to_string());
         feature_set.push("storage".to_string());
         feature_set.push("vial".to_string());
-        feature_set.push("host_lock".to_string());
         feature_set.push("watchdog".to_string());
     }
     Some(feature_set)

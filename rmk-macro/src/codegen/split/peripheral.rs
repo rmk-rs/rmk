@@ -74,7 +74,7 @@ pub(crate) fn parse_split_peripheral_mod(
         {
             panic!("[host] must select the same Vial/Rynk protocol as the rmk Cargo features");
         }
-        if !protocol.rynk_enabled && !is_feature_enabled(&rmk_features, "host_lock") {
+        if !cfg!(feature = "_host_lock") {
             panic!("[split.peripheral.host] requires the host_lock Cargo feature");
         }
         if is_feature_enabled(&rmk_features, "_no_usb")
