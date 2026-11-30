@@ -59,7 +59,7 @@ esp-backtrace = { version = "0.20", features = [
     "println",
 ] }
 esp-bootloader-esp-idf = { version = "0.6", features = ["log-04"] }
-esp-hal = { version = "1.2.2", features = ["unstable"] }
+esp-hal = { version = "1.2.3", features = ["unstable"] }
 esp-println = { version = "0.18", features = ["log-04"] }
 esp-radio = { version = "1.0.0-beta.1", features = ["ble", "unstable"] }
 esp-rtos = { version = "0.4", features = ["esp-radio", "embassy"] }
