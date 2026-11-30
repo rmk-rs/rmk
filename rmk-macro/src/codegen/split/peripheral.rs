@@ -740,6 +740,49 @@ pub(crate) fn expand_peripheral_input_device_config(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "_simulator")]
+    #[test]
+    fn split_joysticks_are_processed_on_the_central() {
+        use crate::codegen::input_device::expand_input_device_config;
+
+        let config: rmk_config::KeyboardTomlConfig = toml::from_str(concat!(
+            include_str!("../../../../examples/use_config/nrf52840_ble_split/keyboard.toml"),
+            r#"
+[split.central.input_device]
+joystick = [{ name = "stick", id = 7, pin_x = "P0_02", pin_y = "P0_03", pin_z = "_", transform = [[80, 0], [0, 80]], bias = [200, 300], resolution = 4 }]
+
+[split.peripheral.input_device]
+joystick = [
+    { name = "stick", pin_x = "P0_31", pin_y = "P0_29", pin_z = "_", transform = [[0, -40], [20, 0]], bias = [30368, 28768], resolution = 8 },
+    { name = "other", pin_x = "P0_02", pin_y = "P0_03", pin_z = "_", transform = [[40, 0], [0, 60]], bias = [28000, 30000], resolution = 5 },
+]
+"#
+        )).unwrap();
+        let hardware = config.hardware().unwrap();
+        let (central, _, processors) = expand_input_device_config(&hardware);
+        assert_eq!(processors.len(), 4); // Three joysticks and the battery processor.
+        assert_ne!(processors[0].to_string(), processors[1].to_string());
+        let central = central.to_string();
+        let calibrated = quote! {
+            JoystickProcessor::new(0u8, [[0i16, -40i16], [20i16, 0i16]], [30368i16, 28768i16], 8u16, &keymap,)
+        };
+        assert!(central.contains(&calibrated.to_string()));
+        assert!(central.contains("JoystickProcessor :: new (7u8 ,"));
+        assert!(central.contains("JoystickProcessor :: new (1u8 ,"));
+        assert!(!central.contains("P0_31"));
+
+        let (peripheral, _, processors) = expand_peripheral_input_device_config(0, &hardware);
+        let peripheral = peripheral.to_string();
+        assert_eq!(processors.len(), 1); // The battery processor.
+        assert!(!peripheral.contains("JoystickProcessor"));
+        assert!(peripheral.contains("P0_31"));
+        assert!(peripheral.contains("[0u8 , 0u8 , 1u8]"));
+
+        let events = config.build_constants(&["split", "_ble"]).unwrap().events;
+        let pointing = events.iter().find(|event| event.name == "pointing");
+        assert_eq!(pointing.unwrap().subs, 7); // Three joysticks, two base slots, split forwarding and BLE wake.
+    }
+
     #[test]
     fn nrf_serial_peripheral_does_not_initialize_host_ble() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -193,20 +193,17 @@ impl crate::KeyboardTomlConfig {
         event_config.sleep_state.subs += self.pointing_device_count();
 
         // The central runs a processor for each joystick on the keyboard.
-        let count_joysticks = |input: Option<&crate::InputDeviceConfig>| {
-            input.and_then(|input| input.joystick.as_ref()).map_or(0, Vec::len)
-        };
-        event_config.pointing.subs += match &self.split {
-            Some(split) => {
-                count_joysticks(split.central.input_device.as_ref())
-                    + split
-                        .peripheral
-                        .iter()
-                        .map(|board| count_joysticks(board.input_device.as_ref()))
-                        .sum::<usize>()
-            }
-            None => count_joysticks(self.input_device.as_ref()),
-        };
+        let unibody = self.input_device.as_ref().filter(|_| self.split.is_none());
+        let split_boards = self
+            .split
+            .iter()
+            .flat_map(|split| core::iter::once(&split.central).chain(&split.peripheral));
+        event_config.pointing.subs += unibody
+            .into_iter()
+            .chain(split_boards.filter_map(|board| board.input_device.as_ref()))
+            .filter_map(|input| input.joystick.as_ref())
+            .map(Vec::len)
+            .sum::<usize>();
 
         // Every link subscribes to the outgoing queue, so a central needs one
         // slot per split peripheral on top of its link toward the dongle.
