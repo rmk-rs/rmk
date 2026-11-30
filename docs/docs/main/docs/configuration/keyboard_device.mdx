@@ -50,7 +50,7 @@ let rmk_config = RmkConfig {
 
 For BLE keyboards, `manufacturer` can contain up to 32 UTF-8 bytes. The advertised `product_name` must fit in 16 UTF-8 bytes with RMK's advertising data.
 
-In Rust, `DeviceConfig.bcd_version` sets USB `bcdDevice` and the BLE PnP ID product version. It defaults to `0x0010`.
+Set `[keyboard].device_version` to a packed BCD integer such as `0x0201` for USB (including USB-enabled split peripherals) and BLE. Both default to `0x0010`. Standalone dongles use their own configuration.
 
 ## Selecting the chip or board
 
