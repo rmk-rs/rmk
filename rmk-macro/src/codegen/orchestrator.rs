@@ -4,7 +4,7 @@ use rmk_config::DebouncerType;
 use rmk_config::resolved::hardware::{
     BoardConfig, ChipSeries, KeyInfo, MatrixConfig, MatrixType, UniBodyConfig,
 };
-use rmk_config::resolved::{Behavior, Hardware, Host, Keymap, Layout};
+use rmk_config::resolved::{Behavior, Hardware, Host, Identity, Keymap, Layout};
 use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
 use rmk_types::ble::BLE_ADV_NAME_MAX_LEN;
 
@@ -45,9 +45,6 @@ pub(crate) fn parse_keyboard_mod(item_mod: syn::ItemMod) -> TokenStream2 {
     let identity = keyboard_config
         .identity()
         .expect("failed to resolve identity config");
-    let device_version = keyboard_config
-        .device_version()
-        .expect("failed to resolve device version");
     let host = keyboard_config.host();
     let hardware = keyboard_config
         .hardware()
@@ -127,7 +124,7 @@ pub(crate) fn parse_keyboard_mod(item_mod: syn::ItemMod) -> TokenStream2 {
 
     // Generate main function body
     let main_function = expand_main(
-        expand_device_config(&identity, device_version, &hardware),
+        &identity,
         &host,
         &hardware,
         &behavior,
@@ -249,7 +246,7 @@ pub(crate) fn expand_imports_and_constants(
 
 #[allow(clippy::too_many_arguments)]
 fn expand_main(
-    device_config: TokenStream2,
+    identity: &Identity,
     host: &Host,
     hardware: &Hardware,
     behavior: &Behavior,
@@ -262,6 +259,7 @@ fn expand_main(
     let imports = expand_custom_imports(&item_mod);
     let bind_interrupt = expand_bind_interrupt(hardware, &item_mod, hardware.dfu.as_ref());
     let chip_init = expand_chip_init(hardware, None, &item_mod);
+    let device_config = expand_device_config(identity, hardware);
     let usb_init = expand_usb_init(hardware, &item_mod);
     let flash_init = expand_flash_init(hardware, hardware.dfu.as_ref());
     let behavior_config = expand_behavior_config(behavior);

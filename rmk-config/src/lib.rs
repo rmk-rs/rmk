@@ -647,8 +647,6 @@ pub(crate) struct KeyboardInfo {
     pub vendor_id: u16,
     /// Product id
     pub product_id: u16,
-    /// Preserve the TOML type to reject implicit integer conversions.
-    pub device_version: Option<toml::Value>,
     /// Manufacturer
     pub manufacturer: Option<String>,
     /// Product name, if not set, it will use `name` as default

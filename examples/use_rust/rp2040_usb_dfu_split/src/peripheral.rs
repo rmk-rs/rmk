@@ -57,7 +57,6 @@ async fn main(_spawner: Spawner) {
         bcd_version: 0x0010,
         manufacturer: "Haobo",
         product_name: "RMK Keyboard Peripheral",
-        ..Default::default()
     };
 
     let mut dfu_led = DfuLedProcessor::new(Output::new(p.PIN_25, Level::Low), false);
