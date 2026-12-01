@@ -17,7 +17,7 @@ impl crate::KeyboardTomlConfig {
             && let Some(config) = &split.central.host
         {
             host.apply_side(&split.central, config, "[split.central.host]")
-                .unwrap_or_else(|err| panic!("keyboard.toml: {err}"));
+                .unwrap_or_else(|err| panic!("❌ Parse `keyboard.toml` error: {err}"));
         } else {
             validate_unlock_keys("[host]", &host.unlock_keys, self.layout.as_ref())
                 .unwrap_or_else(|err| panic!("❌ Parse `keyboard.toml` error: {err}"));
