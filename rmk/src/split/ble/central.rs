@@ -12,14 +12,15 @@ use embassy_time::{Duration, Timer, with_timeout};
 use trouble_host::prelude::*;
 
 use super::GattSplitMessage;
-use crate::ble::adv::Adv;
-use crate::ble::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
-use crate::ble::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
+use crate::ble_stack::adv::Adv;
+use crate::ble_stack::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
+use crate::ble_stack::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
 use crate::event::{EventSubscriber, SleepStateEvent, SubscribableEvent};
 use crate::sleep::report_activity;
-use crate::split::ble::PeerAddress;
-use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter, set_peripheral_connected};
+use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
+use crate::state::set_peripheral_connected;
+use crate::storage::schema::PeerAddress;
 use crate::storage::{StorageItem, StorageKey, StorageValue, read, store_unchecked};
 
 static PERIPHERAL_FOUND: Signal<crate::RawMutex, (u8, BdAddr)> = Signal::new();
@@ -225,7 +226,7 @@ pub(crate) async fn run_peripheral_sessions<
     matrix_configs: &[PeripheralMatrixConfig; crate::NUM_SPLIT_PERIPHERALS],
 ) -> ! {
     trace!("SPLIT_MESSAGE_MAX_SIZE: {}", SPLIT_MESSAGE_MAX_SIZE);
-    let mut sessions = crate::ble::array_from_fn::<_, { crate::NUM_SPLIT_PERIPHERALS }>(|id| {
+    let mut sessions = crate::ble_stack::array_from_fn::<_, { crate::NUM_SPLIT_PERIPHERALS }>(|id| {
         async move {
             loop {
                 let conn = conns[id].receive().await;

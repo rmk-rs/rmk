@@ -9,17 +9,18 @@ use postcard::experimental::max_size::MaxSize;
 use rmk_types::connection::ConnectionStatus;
 use trouble_host::prelude::*;
 
-#[cfg(feature = "storage")]
-use super::PeerAddress;
 use super::{GattSplitMessage, SplitMessage};
-use crate::ble::ExtAdvCmds;
-use crate::ble::adv::{Adv, advertise};
+use crate::ble_stack::ExtAdvCmds;
+use crate::ble_stack::adv::{Adv, advertise};
 #[cfg(feature = "custom_message")]
 use crate::custom_message::{CustomMessage, CustomMessageTarget, forward};
 use crate::event::{CentralConnectedEvent, KeyboardEvent, SleepStateEvent, SubscribableEvent, publish_event};
 use crate::split::driver::{SplitDriverError, SplitReader, SplitWriter};
 use crate::split::peripheral::SplitPeripheral;
 use crate::state::update_status;
+#[cfg(feature = "storage")]
+#[cfg(feature = "storage")]
+use crate::storage::schema::PeerAddress;
 
 /// Gatt service used in split peripheral to send split message to central
 #[gatt_service(uuid = "4dd5fbaa-18e5-4b07-bf0a-353698659946")]
@@ -277,7 +278,11 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
         }
     };
 
-    join(crate::ble::ble_task(runner, &crate::ble::NoopHandler), peri_task).await;
+    join(
+        crate::ble_stack::ble_task(runner, &crate::ble_stack::NoopHandler),
+        peri_task,
+    )
+    .await;
 }
 
 /// Reconnect to the saved central, falling back to seeking any central when it

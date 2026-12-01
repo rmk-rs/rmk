@@ -1,5 +1,3 @@
-use crate::matrix::KeyState;
-
 pub mod default_debouncer;
 pub mod fast_debouncer;
 
@@ -8,8 +6,8 @@ pub trait DebouncerTrait<const ROW: usize, const COL: usize> {
         &mut self,
         row_idx: usize,
         col_idx: usize,
-        key_active: bool,     // Hardware key active signal
-        key_state: &KeyState, // Current key state
+        key_active: bool,  // Hardware key active signal
+        key_pressed: bool, // Current registered key state
     ) -> DebounceState;
 }
 

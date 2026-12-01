@@ -1,10 +1,10 @@
 use rmk_macro::processor;
 
-use crate::channel::send_hid_report;
 use crate::event::PointingEvent;
 use crate::hid::{MouseReport, Report};
 use crate::input_device::pointing::ALL_POINTING_DEVICES;
 use crate::keymap::KeyMap;
+use crate::state::send_hid_report;
 
 #[processor(subscribe = [PointingEvent])]
 pub struct JoystickProcessor<'a, const N: usize> {

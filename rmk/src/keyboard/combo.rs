@@ -1,67 +1,51 @@
 use rmk_types::action::KeyAction;
+use rmk_types::combo::Combo;
 use rmk_types::constants::MAX_COMBO_KEYS;
-
-/// Combo config instantiated with firmware's combo Vec capacity.
-pub type ComboConfig = rmk_types::combo::Combo;
 
 use crate::event::KeyboardEvent;
 
-// Combo.state is a u16 bitmask, so combos are limited to 16 keys.
+// ComboState.state is a u16 bitmask, so combos are limited to 16 keys.
 // Use core::assert! explicitly — the crate-level `assert!` macro dispatches to
 // defmt::assert! which is not const-compatible.
 const _: () = core::assert!(
     MAX_COMBO_KEYS <= 16,
-    "MAX_COMBO_KEYS exceeds 16 — Combo.state is u16 and cannot track more than 16 keys"
+    "MAX_COMBO_KEYS exceeds 16 — ComboState.state is u16 and cannot track more than 16 keys"
 );
 
-/// Runtime combo instance (config + runtime state)
-#[derive(Clone, Debug)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct Combo {
-    pub(crate) config: ComboConfig,
-    /// The state records the pressed keys of the combo
+/// Runtime state for a single combo slot, paired by index with `CombosConfig::combos`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ComboState {
+    /// Bitmask of currently pressed trigger keys in this combo.
     state: u16,
-    /// The flag indicates whether the combo is triggered
+    /// Whether this combo has been triggered and is waiting for release.
     is_triggered: bool,
 }
 
-impl Default for Combo {
-    fn default() -> Self {
-        Self::empty()
-    }
-}
-
-impl Combo {
-    pub fn new(config: ComboConfig) -> Self {
-        Self {
-            config,
-            state: 0,
-            is_triggered: false,
-        }
-    }
-
-    pub fn empty() -> Self {
-        Self::new(ComboConfig::empty())
-    }
-
+impl ComboState {
     /// Update the combo's state when a key is pressed.
     /// Returns true if the combo is updated.
-    pub(crate) fn update(&mut self, key_action: &KeyAction, key_event: KeyboardEvent, active_layer: u8) -> bool {
-        if !key_event.pressed || self.config.size() == 0 || self.is_triggered {
-            // Ignore combo that without actions
+    pub(crate) fn update(
+        &mut self,
+        config: &Combo,
+        key_action: &KeyAction,
+        key_event: KeyboardEvent,
+        active_layer: u8,
+    ) -> bool {
+        if !key_event.pressed || config.size() == 0 || self.is_triggered {
+            // Ignore combo without actions
             return false;
         }
 
-        if let Some(layer) = self.config.layer
+        if let Some(layer) = config.layer
             && layer != active_layer
         {
             return false;
         }
 
-        let action_idx = self.config.find_key_action_index(key_action);
+        let action_idx = config.find_key_action_index(key_action);
         if let Some(i) = action_idx {
             self.state |= 1 << i;
-        } else if !self.is_all_pressed() {
+        } else if !self.is_all_pressed(config) {
             self.reset();
         }
         action_idx.is_some()
@@ -76,21 +60,21 @@ impl Combo {
     ///
     /// Returns true iff this combo is triggered and `key_action` is one of its
     /// actions, i.e. the caller should swallow the press.
-    pub(crate) fn reassert_if_triggered(&mut self, key_action: &KeyAction) -> bool {
+    pub(crate) fn reassert_if_triggered(&mut self, config: &Combo, key_action: &KeyAction) -> bool {
         if !self.is_triggered {
             return false;
         }
-        if let Some(i) = self.config.find_key_action_index(key_action) {
+        if let Some(i) = config.find_key_action_index(key_action) {
             self.state |= 1 << i;
             return true;
         }
         false
     }
 
-    /// Update the combo's state when a key is released
-    /// When the combo is fully released from triggered state, this function returns true
-    pub(crate) fn update_released(&mut self, key_action: &KeyAction) -> bool {
-        if let Some(i) = self.config.find_key_action_index(key_action) {
+    /// Update the combo's state when a key is released.
+    /// When the combo is fully released from triggered state, this function returns true.
+    pub(crate) fn update_released(&mut self, config: &Combo, key_action: &KeyAction) -> bool {
+        if let Some(i) = config.find_key_action_index(key_action) {
             self.state &= !(1 << i);
         }
 
@@ -105,41 +89,32 @@ impl Combo {
         false
     }
 
-    /// Mark the combo as done, if all actions are satisfied
-    pub(crate) fn trigger(&mut self) -> KeyAction {
+    /// Mark the combo as done, if all actions are satisfied.
+    pub(crate) fn trigger(&mut self, config: &Combo) -> KeyAction {
         if self.is_triggered() {
-            return self.config.output;
+            return config.output;
         }
 
-        if self.is_all_pressed() {
+        if self.is_all_pressed(config) {
             self.is_triggered = true;
         }
-        self.config.output
+        config.output
     }
 
     /// Fully pressed but not fired yet.
-    pub(crate) fn is_pending(&self) -> bool {
-        self.is_all_pressed() && !self.is_triggered()
+    pub(crate) fn is_pending(&self, config: &Combo) -> bool {
+        self.is_all_pressed(config) && !self.is_triggered()
     }
 
-    /// Check if the combo is dispatched into key event
+    /// Check if the combo is dispatched into key event.
     pub(crate) fn is_triggered(&self) -> bool {
         self.is_triggered
     }
 
-    /// Check if all keys of this combo are pressed, but it does not mean the combo key event is sent
-    pub(crate) fn is_all_pressed(&self) -> bool {
-        let cnt = self.config.size();
-        cnt > 0 && self.keys_pressed() == cnt as u32
-    }
-
-    /// The size of the current combo
-    pub(crate) fn size(&self) -> usize {
-        self.config.size()
-    }
-
-    pub(crate) fn keys_pressed(&self) -> u32 {
-        self.state.count_ones()
+    /// Check if all keys of this combo are pressed, even if not yet dispatched.
+    pub(crate) fn is_all_pressed(&self, config: &Combo) -> bool {
+        let cnt = config.size();
+        cnt > 0 && self.state.count_ones() == cnt as u32
     }
 
     pub(crate) fn reset(&mut self) {
@@ -166,22 +141,19 @@ mod tests {
     // key such as a mouse wheel with an unpaired release that repeats forever.
     #[test]
     fn empty_output_combo_still_triggers_so_releases_are_consumed() {
-        let mut combo = Combo::new(ComboConfig::new(
-            [hid(HidKeyCode::A), hid(HidKeyCode::B)],
-            KeyAction::No,
-            None,
-        ));
+        let config = Combo::new([hid(HidKeyCode::A), hid(HidKeyCode::B)], KeyAction::No, None);
+        let mut state = ComboState::default();
         let a = hid(HidKeyCode::A);
         let b = hid(HidKeyCode::B);
 
-        assert!(combo.update(&a, KeyboardEvent::key(0, 0, true), 0));
-        assert!(combo.update(&b, KeyboardEvent::key(0, 1, true), 0));
-        assert!(combo.is_all_pressed());
+        assert!(state.update(&config, &a, KeyboardEvent::key(0, 0, true), 0));
+        assert!(state.update(&config, &b, KeyboardEvent::key(0, 1, true), 0));
+        assert!(state.is_all_pressed(&config));
 
-        let output = combo.trigger();
+        let output = state.trigger(&config);
         assert_eq!(output, KeyAction::No, "empty-output combo still emits nothing");
         assert!(
-            combo.is_triggered(),
+            state.is_triggered(),
             "a KC_NO combo must trigger so the release path consumes the releases"
         );
     }

@@ -13,11 +13,13 @@ use usbd_hid::descriptor::{AsInputReport, SerializedDescriptor};
 use super::battery_service::BatteryServices;
 use super::device_info::{DeviceConfigurationService, PnPID};
 use crate::BLE_PROFILE_NAME_SUFFIX;
-use crate::config::DeviceConfig;
 #[cfg(all(feature = "dongle", feature = "custom_message"))]
-use crate::dongle::event::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
+use crate::ble_stack::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
 #[cfg(feature = "dongle")]
-use crate::dongle::event::{DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_MAX, DONGLE_EVENT_SERVICE_UUID};
+use crate::ble_stack::{DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID};
+use crate::config::DeviceConfig;
+#[cfg(feature = "dongle")]
+use crate::event::DONGLE_EVENT_MAX;
 #[cfg(feature = "rynk")]
 use crate::hid::RynkHidReport;
 #[cfg(feature = "vial")]

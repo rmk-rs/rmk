@@ -49,7 +49,7 @@ impl Handle<GetBatteryStatus> for RynkService<'_> {
 #[cfg(feature = "split")]
 impl Handle<GetPeripheralStatus> for RynkService<'_> {
     async fn handle(&self, id: u8) -> Result<PeripheralStatus, RynkError> {
-        crate::split::driver::current_peripheral_status(id as usize).ok_or(RynkError::Invalid)
+        crate::state::current_peripheral_status(id as usize).ok_or(RynkError::Invalid)
     }
 }
 

@@ -1,4 +1,26 @@
-use rmk_macro::event;
+use postcard::experimental::max_size::MaxSize;
+use rmk_macro::{Event, event};
+use serde::{Deserialize, Serialize};
+
+#[cfg(feature = "split")]
+use crate::event::PeripheralBatteryEvent;
+use crate::event::{ActionEvent, BatteryStatusEvent, LayerChangeEvent, ModifierEvent, SleepStateEvent, WpmUpdateEvent};
+
+pub(crate) const DONGLE_EVENT_MAX: usize = DongleEvent::POSTCARD_MAX_SIZE;
+
+/// Keyboard events sent from the keyboard to the dongle (transport-agnostic).
+#[derive(Event, Serialize, Deserialize, Clone, Copy, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) enum DongleEvent {
+    Action(ActionEvent),
+    Modifier(ModifierEvent),
+    Layer(LayerChangeEvent),
+    Wpm(WpmUpdateEvent),
+    Sleep(SleepStateEvent),
+    Battery(BatteryStatusEvent),
+    #[cfg(feature = "split")]
+    PeripheralBattery(PeripheralBatteryEvent),
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]

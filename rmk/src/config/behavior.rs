@@ -1,11 +1,11 @@
 use embassy_time::Duration;
 use heapless::Vec;
+use rmk_types::combo::Combo;
 use rmk_types::fork::Fork;
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::keycode::KeyCode;
 use rmk_types::morse::{Morse, MorseMode, MorseProfile};
 
-use crate::keyboard::combo::Combo;
 use crate::{
     MAX_AUTO_MOUSE_LAYERS, MAX_COMBOS, MAX_FORKS, MAX_MORSE_PROFILES, MAX_MORSES, MOUSE_KEY_INTERVAL,
     MOUSE_WHEEL_INTERVAL,

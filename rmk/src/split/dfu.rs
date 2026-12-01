@@ -2,7 +2,7 @@ use embassy_futures::select::{Either, select};
 
 use super::SplitMessage;
 use super::driver::{PeripheralManager, SplitReader, SplitWriter};
-use crate::event::{DfuCmdEvent, publish_event};
+use crate::event::{DfuCmd, DfuCmdEvent, DfuTarget, publish_event};
 
 /// Defines how the central decides whether to flash a peripheral.
 #[derive(Clone, Copy)]
@@ -49,15 +49,13 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         use embassy_time::{Duration, Instant, Timer};
 
         match cmd_event.0 {
-            crate::dfu::DfuCmd::UnlockRequest => {}
-            crate::dfu::DfuCmd::Start(crate::dfu::DfuTarget::ForwardPeripheral(id)) if id == self.id as u8 => {
+            DfuCmd::UnlockRequest => {}
+            DfuCmd::Start(DfuTarget::ForwardPeripheral(id)) if id == self.id as u8 => {
                 self.passthrough_crc = crate::crc32::Crc32::new();
                 self.dfu_aborted = false;
                 info!("dfu_split: DFU download started for peripheral {}", self.id);
             }
-            crate::dfu::DfuCmd::Write(crate::dfu::DfuTarget::ForwardPeripheral(id), base_offset, data)
-                if id == self.id as u8 =>
-            {
+            DfuCmd::Write(DfuTarget::ForwardPeripheral(id), base_offset, data) if id == self.id as u8 => {
                 if self.dfu_aborted {
                     return;
                 }
@@ -148,7 +146,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                     }
                 }
             }
-            crate::dfu::DfuCmd::Finish(crate::dfu::DfuTarget::ForwardPeripheral(id)) if id == self.id as u8 => {
+            DfuCmd::Finish(DfuTarget::ForwardPeripheral(id)) if id == self.id as u8 => {
                 if self.dfu_aborted {
                     return;
                 }
@@ -223,7 +221,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                     }
                 }
             }
-            crate::dfu::DfuCmd::SystemReset(crate::dfu::DfuTarget::ForwardPeripheral(id)) if id == self.id as u8 => {
+            DfuCmd::SystemReset(DfuTarget::ForwardPeripheral(id)) if id == self.id as u8 => {
                 self.dfu_aborted = false;
                 info!("dfu_split: forwarding system reset to peripheral {}", self.id);
                 if self.send(&SplitMessage::SystemReset).await.is_err() {

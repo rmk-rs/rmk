@@ -4,7 +4,6 @@ use embassy_time::Instant;
 
 use super::{DebounceState, DebouncerTrait};
 use crate::DEBOUNCE_THRESHOLD;
-use crate::matrix::KeyState;
 
 /// Fast per-key debouncer.
 pub struct FastDebouncer<const ROW: usize, const COL: usize> {
@@ -33,7 +32,7 @@ impl<const ROW: usize, const COL: usize> DebouncerTrait<ROW, COL> for FastDeboun
         row_idx: usize,
         col_idx: usize,
         key_active: bool,
-        key_state: &KeyState,
+        key_pressed: bool,
     ) -> DebounceState {
         if let Some(started_at) = self.started_at[col_idx][row_idx] {
             // Current key is in debouncing state
@@ -46,7 +45,7 @@ impl<const ROW: usize, const COL: usize> DebouncerTrait<ROW, COL> for FastDeboun
                 // Still in a debouncing progress
                 DebounceState::InProgress
             }
-        } else if key_state.pressed != key_active {
+        } else if key_pressed != key_active {
             // If current key isn't in debouncing state, and a key change is detected
             // Trigger the key immediately and record current tick
             let now = Instant::now().as_millis() as u16;
@@ -70,22 +69,20 @@ mod tests {
         MockDriver::get().advance(Duration::from_millis(1));
 
         let mut debouncer = FastDebouncer::<1, 2>::new();
-        let released = KeyState::new();
         assert!(matches!(
-            debouncer.detect_change_with_debounce(0, 0, true, &released),
+            debouncer.detect_change_with_debounce(0, 0, true, false),
             DebounceState::Debounced
         ));
 
         MockDriver::get().advance(Duration::from_millis((DEBOUNCE_THRESHOLD - 1).into()));
         assert!(matches!(
-            debouncer.detect_change_with_debounce(0, 1, true, &released),
+            debouncer.detect_change_with_debounce(0, 1, true, false),
             DebounceState::Debounced
         ));
 
         MockDriver::get().advance(Duration::from_millis(2));
-        let pressed = KeyState { pressed: true };
         assert!(matches!(
-            debouncer.detect_change_with_debounce(0, 0, false, &pressed),
+            debouncer.detect_change_with_debounce(0, 0, false, true),
             DebounceState::Ignored
         ));
     }

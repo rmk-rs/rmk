@@ -6,6 +6,8 @@ mod device;
 mod lock;
 mod positional;
 mod storage;
+#[cfg(feature = "vial")]
+pub(crate) mod via_keycode;
 mod vial;
 
 pub use behavior::{

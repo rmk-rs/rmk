@@ -12,7 +12,6 @@ use rmk_types::morse::{Morse, MorseProfile};
 use rmk_types::protocol::rynk::BehaviorConfig;
 
 use crate::event::KeyboardEventSource;
-use crate::keyboard::combo::Combo;
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
 use crate::storage::{StorageItem, store};
@@ -111,8 +110,8 @@ impl<'a> KeyboardContext<'a> {
         Ok(())
     }
 
-    pub fn with_combos<R>(&self, f: impl FnOnce(&[Option<Combo>]) -> R) -> R {
-        self.keymap.with_combos(f)
+    pub fn with_combos<R>(&self, f: impl FnOnce(&[Option<ComboConfig>]) -> R) -> R {
+        self.keymap.with_combos(|combos| f(combos))
     }
 
     /// Replace the combo at `idx` with `config` (or remove it if `config` is
@@ -126,7 +125,7 @@ impl<'a> KeyboardContext<'a> {
             combos[idx as usize] = if config.actions.is_empty() && config.output == KeyAction::No {
                 None
             } else {
-                Some(Combo::new(config.clone()))
+                Some(config.clone())
             };
             true
         });
@@ -266,7 +265,7 @@ impl<'a> KeyboardContext<'a> {
     }
 
     pub fn led_indicator(&self) -> LedIndicator {
-        crate::keyboard::current_led_indicator()
+        crate::state::current_led_indicator()
     }
 
     pub fn connection_status(&self) -> ConnectionStatus {

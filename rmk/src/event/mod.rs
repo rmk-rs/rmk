@@ -61,13 +61,17 @@ pub use action::ActionEvent;
 pub use battery::{BatteryAdcEvent, BatteryStatusEvent, ChargingStateEvent};
 pub use connection::{ConnectionStatus, ConnectionStatusChangeEvent, ConnectionType};
 #[cfg(feature = "_dfu")]
-pub use dfu::{DfuCmdEvent, DfuStatusEvent};
+pub use dfu::{BLOCK_SIZE_DFU, DfuCmdEvent, DfuStatusEvent};
+#[cfg(feature = "_dfu")]
+pub(crate) use dfu::{DfuCmd, DfuTarget, MAX_DFU_ALTS};
+#[cfg(feature = "dongle")]
+pub(crate) use dongle::{DONGLE_EVENT_MAX, DongleEvent};
 #[cfg(feature = "dongle")]
 pub use dongle::{DongleState, DongleStateEvent};
 pub use input::{
-    Axis, AxisEvent, AxisValType, KeyPos, KeyboardEvent, KeyboardEventSource, ModifierEvent, PointingEvent,
-    PointingProcessorEvent, PointingSetCpiEvent, RotaryEncoderPos, TOUCH_MAX_CONTACTS, TouchContact, TouchEvent,
-    TouchPos, TouchpadEvent,
+    Axis, AxisEvent, AxisValType, CaretConfig, CursorConfig, Direction, KeyPos, KeyboardEvent, KeyboardEventSource,
+    ModifierEvent, PointingEvent, PointingMode, PointingProcessorEvent, PointingSetCpiEvent, RotaryEncoderPos,
+    ScrollAxis, ScrollConfig, SniperConfig, TOUCH_MAX_CONTACTS, TouchContact, TouchEvent, TouchPos, TouchpadEvent,
 };
 #[cfg(all(feature = "split", feature = "_ble"))]
 pub use split::ClearPeerEvent;

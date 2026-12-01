@@ -15,6 +15,7 @@ use rmk_types::connection::{ConnectionType, UsbState};
 use static_cell::StaticCell;
 use usbd_hid::descriptor::AsInputReport;
 
+use self::led::UsbLedReader;
 use crate::RawMutex;
 use crate::channel::USB_REPORT_CHANNEL;
 use crate::config::DeviceConfig;
@@ -23,15 +24,14 @@ use crate::core_traits::Runnable;
 use crate::hid::StenoReport;
 use crate::hid::{
     CompositeReport, CompositeReportType, HidError, HidWriterTrait, KeyboardReport, MOUSE_REPORT_SIZE, Report,
-    run_led_reader,
 };
-use crate::light::UsbLedReader;
-use crate::state::{current_usb_state, set_usb_state};
+use crate::state::{current_usb_state, run_led_reader, set_usb_state};
 
 #[cfg(feature = "_dfu")]
 pub(crate) mod dfu;
 #[cfg(feature = "dongle")]
 pub(crate) mod dfu_detach;
+mod led;
 // The Rynk vendor interface serves the keyboard's Rynk session and the dongle's router.
 #[cfg(any(feature = "rynk", all(feature = "dongle", not(feature = "vial"))))]
 pub(crate) mod rynk;

@@ -1,4 +1,22 @@
-use embedded_hal::digital::StatefulOutputPin;
+use embedded_hal::digital::{InputPin, StatefulOutputPin};
+#[cfg(feature = "async_matrix")]
+use embedded_hal_async::digital::Wait;
+
+/// An input pin that is scanned for key or encoder state.
+///
+/// With the `async_matrix` feature the pin must also be able to wait for a level change.
+#[cfg(not(feature = "async_matrix"))]
+pub trait MatrixInputPin: InputPin {}
+#[cfg(not(feature = "async_matrix"))]
+impl<T: InputPin> MatrixInputPin for T {}
+
+/// An input pin that is scanned for key or encoder state.
+///
+/// With the `async_matrix` feature the pin must also be able to wait for a level change.
+#[cfg(feature = "async_matrix")]
+pub trait MatrixInputPin: InputPin + Wait {}
+#[cfg(feature = "async_matrix")]
+impl<T: InputPin + Wait> MatrixInputPin for T {}
 
 /// The gpio driver is a wrapper for the embedded-hal digital output pin trait.
 /// It wraps the low-active and high-active pins, and provides a way to set the pin state

@@ -4,14 +4,13 @@ use embedded_io_async::{Read, Write};
 use rmk_types::protocol::vial::{VIA_FIRMWARE_VERSION, VIA_PROTOCOL_VERSION, ViaCommand, ViaKeyboardInfo};
 use vial::process_vial;
 
+use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
 use crate::config::{RmkConfig, VialConfig};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
-use crate::host::via::keycode_convert::{from_via_keycode, to_via_keycode};
 use crate::keymap::KeyMap;
 use crate::{MACRO_SPACE_SIZE, MAX_MACROS, boot};
 
-pub(crate) mod keycode_convert;
 mod vial;
 
 pub struct VialService<'a> {
@@ -170,10 +169,7 @@ impl<'a> VialService<'a> {
                         .keymap
                         .macros(|m| m.write(offset, &report.output_data[4..4 + size]));
                     #[cfg(feature = "storage")]
-                    if crate::keyboard::macros::persist(self.ctx.keymap, changed)
-                        .await
-                        .is_err()
-                    {
+                    if crate::keymap::macros::persist(self.ctx.keymap, changed).await.is_err() {
                         error!("Failed to save the macros");
                     }
                     #[cfg(not(feature = "storage"))]
@@ -187,10 +183,7 @@ impl<'a> VialService<'a> {
             ViaCommand::DynamicKeymapMacroReset => {
                 let changed = self.ctx.keymap.macros(|m| m.clear());
                 #[cfg(feature = "storage")]
-                if crate::keyboard::macros::persist(self.ctx.keymap, changed)
-                    .await
-                    .is_err()
-                {
+                if crate::keymap::macros::persist(self.ctx.keymap, changed).await.is_err() {
                     error!("Failed to save the macros");
                 }
                 #[cfg(not(feature = "storage"))]

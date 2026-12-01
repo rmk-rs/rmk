@@ -75,7 +75,7 @@ impl Handle<GetCapabilities> for RynkService<'_> {
             },
             max_connections: constants::NUM_HOST_LINKS as u8,
             #[cfg(all(feature = "_ble", feature = "dongle"))]
-            dongle_profile: Some(crate::ble::profile::DONGLE_PROFILE),
+            dongle_profile: Some(crate::channel::DONGLE_PROFILE),
             #[cfg(not(all(feature = "_ble", feature = "dongle")))]
             dongle_profile: None,
 

@@ -1,3 +1,5 @@
+pub(crate) mod schema;
+
 use core::fmt::Debug;
 use core::future::{Future, poll_fn};
 
@@ -7,30 +9,17 @@ use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embedded_storage::nor_flash::{NorFlash, NorFlashError, NorFlashErrorKind};
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
-use rmk_types::connection::ConnectionType;
-use rmk_types::morse::MorseProfile;
+pub use schema::USER_DATA_MAX_SIZE;
+pub(crate) use schema::{SCHEMA_HASH, StorageItem, StorageKey, StorageValue};
 use sequential_storage::Error as SSError;
 use sequential_storage::cache::Cache;
 use sequential_storage::cache::key_pointers::ArrayKeyPointers;
 use sequential_storage::cache::page_pointers::ArrayPagePointers;
 use sequential_storage::cache::page_states::CalculatedPageStates;
-use sequential_storage::map::{Key as MapKey, MapConfig, MapStorage, PostcardValue, SerializationError};
-#[cfg(feature = "host")]
-use {
-    crate::keyboard::combo::ComboConfig,
-    rmk_types::action::{EncoderAction, KeyAction},
-    rmk_types::constants::MACRO_CHUNK_SIZE,
-    rmk_types::fork::Fork,
-    rmk_types::morse::Morse,
-};
+use sequential_storage::map::{MapConfig, MapStorage};
 
-#[cfg(feature = "_ble")]
-use crate::ble::profile::ProfileInfo;
 use crate::boot::reboot_keyboard;
-use crate::config;
 use crate::config::StorageConfig;
-#[cfg(all(feature = "_ble", feature = "split"))]
-use crate::split::ble::PeerAddress;
 
 /// An operation request to the `Storage` task.
 #[allow(clippy::large_enum_variant)]
@@ -98,10 +87,6 @@ pub(crate) fn reset() -> impl Future<Output = ()> {
     FLASH_CHANNEL.send((FlashOperationMessage::Reset, None))
 }
 
-/// The most one user slot holds. Changing it reframes stored values, but the new
-/// commit also changes [`SCHEMA_HASH`], so the next boot reinitializes on its own.
-pub const USER_DATA_MAX_SIZE: usize = 16;
-
 /// Persist user-defined `bytes` in board-defined slot `slot`. RMK never looks inside one.
 ///
 /// `Err` when `bytes` is longer than [`USER_DATA_MAX_SIZE`].
@@ -121,212 +106,6 @@ pub async fn read_user_data(slot: u8) -> Option<heapless::Vec<u8, USER_DATA_MAX_
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) enum StorageKey {
-    StorageConfig,
-    DefaultLayer,
-    LayoutOption,
-    BehaviorConfig,
-    ConnectionType,
-    /// One `MACRO_CHUNK_SIZE`-byte piece of the macro buffer, keyed by its index.
-    #[cfg(feature = "host")]
-    MacroChunk(u8),
-    #[cfg(feature = "host")]
-    Keymap {
-        layer: u8,
-        row: u8,
-        col: u8,
-    },
-    #[cfg(feature = "host")]
-    Encoder {
-        layer: u8,
-        idx: u8,
-    },
-    #[cfg(feature = "host")]
-    Combo(u8),
-    #[cfg(feature = "host")]
-    Fork(u8),
-    #[cfg(feature = "host")]
-    Morse(u8),
-    #[cfg(all(feature = "_ble", feature = "split"))]
-    PeerAddress(u8),
-    #[cfg(feature = "_ble")]
-    ActiveBleProfile,
-    #[cfg(feature = "_ble")]
-    BondInfo(u8),
-    /// A slot the board defines, see [`store_user_data`].
-    UserData(u8),
-}
-
-/// A Storage item is actually a storage (key, value) pair.
-#[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug)]
-pub(crate) enum StorageItem {
-    StorageConfig(u32),
-    DefaultLayer(u8),
-    LayoutOption(u32),
-    BehaviorConfig(BehaviorConfig),
-    ConnectionType(ConnectionType),
-    #[cfg(feature = "host")]
-    MacroChunk {
-        idx: u8,
-        bytes: [u8; MACRO_CHUNK_SIZE],
-    },
-    #[cfg(feature = "host")]
-    Keymap {
-        layer: u8,
-        row: u8,
-        col: u8,
-        action: KeyAction,
-    },
-    #[cfg(feature = "host")]
-    Encoder {
-        layer: u8,
-        idx: u8,
-        action: EncoderAction,
-    },
-    #[cfg(feature = "host")]
-    Combo {
-        idx: u8,
-        config: ComboConfig,
-    },
-    #[cfg(feature = "host")]
-    Fork {
-        idx: u8,
-        fork: Fork,
-    },
-    #[cfg(feature = "host")]
-    Morse {
-        idx: u8,
-        morse: Morse,
-    },
-    #[cfg(all(feature = "_ble", feature = "split"))]
-    PeerAddress(PeerAddress),
-    #[cfg(feature = "_ble")]
-    BondInfo(ProfileInfo),
-    #[cfg(feature = "_ble")]
-    ActiveBleProfile(u8),
-    UserData {
-        slot: u8,
-        data: heapless::Vec<u8, USER_DATA_MAX_SIZE>,
-    },
-}
-
-impl StorageItem {
-    fn split(self) -> (StorageKey, StorageValue) {
-        match self {
-            Self::StorageConfig(v) => (StorageKey::StorageConfig, StorageValue::StorageConfig(v)),
-            Self::DefaultLayer(v) => (StorageKey::DefaultLayer, StorageValue::DefaultLayer(v)),
-            Self::LayoutOption(v) => (StorageKey::LayoutOption, StorageValue::LayoutOption(v)),
-            Self::BehaviorConfig(v) => (StorageKey::BehaviorConfig, StorageValue::BehaviorConfig(v)),
-            Self::ConnectionType(v) => (StorageKey::ConnectionType, StorageValue::ConnectionType(v)),
-            #[cfg(feature = "host")]
-            Self::MacroChunk { idx, bytes } => (StorageKey::MacroChunk(idx), StorageValue::MacroChunk(bytes)),
-            #[cfg(feature = "host")]
-            Self::Keymap {
-                layer,
-                row,
-                col,
-                action,
-            } => (StorageKey::Keymap { layer, row, col }, StorageValue::KeyAction(action)),
-            #[cfg(feature = "host")]
-            Self::Encoder { layer, idx, action } => {
-                (StorageKey::Encoder { layer, idx }, StorageValue::EncoderAction(action))
-            }
-            #[cfg(feature = "host")]
-            Self::Combo { idx, config } => (StorageKey::Combo(idx), StorageValue::Combo(config)),
-            #[cfg(feature = "host")]
-            Self::Fork { idx, fork } => (StorageKey::Fork(idx), StorageValue::Fork(fork)),
-            #[cfg(feature = "host")]
-            Self::Morse { idx, morse } => (StorageKey::Morse(idx), StorageValue::Morse(morse)),
-            #[cfg(all(feature = "_ble", feature = "split"))]
-            Self::PeerAddress(v) => (StorageKey::PeerAddress(v.peer_id), StorageValue::PeerAddress(v)),
-            #[cfg(feature = "_ble")]
-            Self::BondInfo(v) => (StorageKey::BondInfo(v.profile), StorageValue::BondInfo(v)),
-            #[cfg(feature = "_ble")]
-            Self::ActiveBleProfile(v) => (StorageKey::ActiveBleProfile, StorageValue::ActiveBleProfile(v)),
-            Self::UserData { slot, data } => (StorageKey::UserData(slot), StorageValue::UserData(data)),
-        }
-    }
-}
-
-impl MapKey for StorageKey {
-    fn serialize_into(&self, buffer: &mut [u8]) -> Result<usize, SerializationError> {
-        postcard::to_slice(self, buffer)
-            .map(|used| used.len())
-            .map_err(Into::into)
-    }
-
-    fn deserialize_from(buffer: &[u8]) -> Result<(Self, usize), SerializationError> {
-        let (key, rest): (Self, &[u8]) = postcard::take_from_bytes(buffer).map_err(SerializationError::from)?;
-        Ok((key, buffer.len() - rest.len()))
-    }
-
-    fn get_len(buffer: &[u8]) -> Result<usize, SerializationError> {
-        Self::deserialize_from(buffer).map(|(_, len)| len)
-    }
-}
-
-#[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) enum StorageValue {
-    /// The [`SCHEMA_HASH`] of the firmware that wrote this storage.
-    StorageConfig(u32),
-    DefaultLayer(u8),
-    LayoutOption(u32),
-    BehaviorConfig(BehaviorConfig),
-    ConnectionType(ConnectionType),
-    #[cfg(feature = "host")]
-    MacroChunk([u8; MACRO_CHUNK_SIZE]),
-    #[cfg(feature = "host")]
-    KeyAction(KeyAction),
-    #[cfg(feature = "host")]
-    EncoderAction(EncoderAction),
-    #[cfg(feature = "host")]
-    Combo(ComboConfig),
-    #[cfg(feature = "host")]
-    Fork(Fork),
-    #[cfg(feature = "host")]
-    Morse(Morse),
-    #[cfg(all(feature = "_ble", feature = "split"))]
-    PeerAddress(PeerAddress),
-    #[cfg(feature = "_ble")]
-    BondInfo(ProfileInfo),
-    #[cfg(feature = "_ble")]
-    ActiveBleProfile(u8),
-    UserData(heapless::Vec<u8, USER_DATA_MAX_SIZE>),
-}
-
-impl<'a> PostcardValue<'a> for StorageValue {}
-
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) struct BehaviorConfig {
-    // Timeouts and intervals are stored as milliseconds.
-    pub(crate) prior_idle_time: u16,
-    pub(crate) morse_default_profile: MorseProfile,
-    pub(crate) combo_timeout: u16,
-    pub(crate) one_shot_timeout: u16,
-    pub(crate) tap_interval: u16,
-    // macOS treats capslock specially, so tapping it needs its own interval
-    pub(crate) tap_capslock_interval: u16,
-}
-
-impl From<&config::BehaviorConfig> for BehaviorConfig {
-    fn from(behavior: &config::BehaviorConfig) -> Self {
-        // default_layer persists under its own key (restored in `read_layout`), not here.
-        Self {
-            prior_idle_time: behavior.morse.prior_idle_time.as_millis() as u16,
-            morse_default_profile: behavior.morse.default_profile,
-            combo_timeout: behavior.combo.timeout.as_millis() as u16,
-            one_shot_timeout: behavior.one_shot.timeout.as_millis() as u16,
-            tap_interval: behavior.tap.tap_interval,
-            tap_capslock_interval: behavior.tap.tap_capslock_interval,
-        }
-    }
-}
-
 pub fn async_flash_wrapper<F: NorFlash>(flash: F) -> BlockingAsync<F> {
     embassy_embedded_hal::adapter::BlockingAsync::new(flash)
 }
@@ -337,43 +116,13 @@ pub async fn new_storage_without_keymap<F: AsyncNorFlash>(flash: F, storage_conf
     Storage::new(flash, &storage_config).await
 }
 
-/// The FNV-1a offset basis, the seed [`SCHEMA_HASH`] folds its byte runs into.
-const FNV_OFFSET: u32 = 0x811c_9dc5;
-
-/// FNV-1a over `bytes`, continuing `hash`.
-const fn fnv_hash(mut hash: u32, bytes: &[u8]) -> u32 {
-    let mut i = 0;
-    while i < bytes.len() {
-        hash = (hash ^ bytes[i] as u32).wrapping_mul(0x0100_0193);
-        i += 1;
-    }
-    hash
-}
-
-/// FNV-1a over everything that frames stored bytes: rmk version, commit and features.
-/// A mismatch could decode an item as the wrong variant, so the storage is erased.
-pub(crate) const SCHEMA_HASH: u32 = {
-    let mut hash = fnv_hash(FNV_OFFSET, env!("CARGO_PKG_VERSION").as_bytes());
-    hash = fnv_hash(hash, env!("RMK_COMMIT").as_bytes());
-    // Features gate variants of the two enums, shifting their postcard tags.
-    hash = fnv_hash(hash, env!("RMK_FEATURES").as_bytes());
-    // `keyboard.toml` sizes decide how a stored value is framed.
-    #[cfg(feature = "host")]
-    {
-        hash = fnv_hash(hash, &(crate::MACRO_SPACE_SIZE as u32).to_le_bytes());
-        hash = fnv_hash(hash, &(crate::COMBO_SIZE as u32).to_le_bytes());
-        hash = fnv_hash(hash, &(crate::MORSE_SIZE as u32).to_le_bytes());
-    }
-    hash
-};
-
 pub struct Storage<F: AsyncNorFlash> {
-    pub(crate) flash: MapStorage<
+    flash: MapStorage<
         StorageKey,
         F,
         Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>,
     >,
-    pub(crate) buffer: [u8; BUFFER_SIZE],
+    buffer: [u8; BUFFER_SIZE],
     #[cfg(feature = "host")]
     pub(crate) clear_layout: bool,
 }
@@ -386,8 +135,32 @@ impl<F: AsyncNorFlash> Storage<F> {
             .map_err(|e| print_storage_error::<F>(e))
     }
 
+    #[cfg(feature = "host")]
+    pub(crate) async fn for_each_item(&mut self, mut f: impl FnMut(StorageKey, StorageValue)) -> Result<(), ()> {
+        let mut key_iterator = self
+            .flash
+            .fetch_all_items(&mut self.buffer)
+            .await
+            .map_err(|e| print_storage_error::<F>(e))?;
+
+        while let Some((key, value)) = key_iterator
+            .next::<StorageValue>(&mut self.buffer)
+            .await
+            .map_err(|e| print_storage_error::<F>(e))?
+        {
+            f(key, value);
+        }
+
+        Ok(())
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) async fn erase_all(&mut self) {
+        self.flash.erase_all().await.ok();
+    }
+
     // Like `store`: split first so the future holds the pair, not the pair and `item`.
-    fn put(&mut self, item: StorageItem) -> impl Future<Output = Result<(), SSError<F::Error>>> {
+    pub(crate) fn put(&mut self, item: StorageItem) -> impl Future<Output = Result<(), SSError<F::Error>>> {
         let (key, value) = item.split();
         async move {
             self.flash
@@ -467,88 +240,6 @@ impl<F: AsyncNorFlash> Storage<F> {
 
         storage
     }
-
-    /// Overwrite every item the layout owns with the compiled-in defaults, so a value a host
-    /// wrote earlier stops shadowing what was flashed. Only `clear_layout` reaches here.
-    #[cfg(feature = "host")]
-    pub(crate) async fn write_layout<
-        const ROW: usize,
-        const COL: usize,
-        const NUM_LAYER: usize,
-        const NUM_ENCODER: usize,
-        const NUM_TOUCHPAD: usize,
-    >(
-        &mut self,
-        data: &mut crate::keymap::KeymapData<ROW, COL, NUM_LAYER, NUM_ENCODER, NUM_TOUCHPAD>,
-        behavior: &config::BehaviorConfig,
-    ) {
-        let mut put = async |item| {
-            if let Err(e) = self.put(item).await {
-                print_storage_error::<F>(e);
-            }
-        };
-        put(StorageItem::BehaviorConfig(behavior.into())).await;
-        put(StorageItem::DefaultLayer(0)).await;
-        put(StorageItem::LayoutOption(0)).await;
-
-        for (layer, layer_data) in data.keymap.iter().enumerate() {
-            for (row, row_data) in layer_data.iter().enumerate() {
-                for (col, action) in row_data.iter().enumerate() {
-                    put(StorageItem::Keymap {
-                        layer: layer as u8,
-                        row: row as u8,
-                        col: col as u8,
-                        action: *action,
-                    })
-                    .await;
-                }
-            }
-        }
-        // `NUM_ENCODER == 0` leaves every inner array empty, so a keyboard without encoders
-        // writes nothing here.
-        for (layer, layer_data) in data.encoder_map.iter().enumerate() {
-            for (idx, action) in layer_data.iter().enumerate() {
-                put(StorageItem::Encoder {
-                    layer: layer as u8,
-                    idx: idx as u8,
-                    action: *action,
-                })
-                .await;
-            }
-        }
-        // An empty slot is written as an empty config, so a combo the user added over the host
-        // protocol is cleared, not left behind.
-        for (idx, combo) in behavior.combo.combos.iter().enumerate() {
-            let config = combo.as_ref().map_or_else(ComboConfig::empty, |c| c.config.clone());
-            put(StorageItem::Combo { idx: idx as u8, config }).await;
-        }
-        for (idx, fork) in behavior.fork.forks.iter().enumerate() {
-            put(StorageItem::Fork {
-                idx: idx as u8,
-                fork: *fork,
-            })
-            .await;
-        }
-        for (idx, morse) in behavior.morse.morses.iter().enumerate() {
-            put(StorageItem::Morse {
-                idx: idx as u8,
-                morse: morse.clone(),
-            })
-            .await;
-        }
-        // The whole buffer, so a macro the user wrote over the host protocol is
-        // replaced by its default or cleared.
-        crate::keyboard::macros::encode_defaults(&mut data.macros, behavior.keyboard_macros);
-        for (idx, bytes) in data.macros.as_chunks::<MACRO_CHUNK_SIZE>().0.iter().enumerate() {
-            put(StorageItem::MacroChunk {
-                idx: idx as u8,
-                bytes: *bytes,
-            })
-            .await;
-        }
-        // Flash now has every chunk, so the next save writes only what changed, zeros included.
-        data.macros_stored = true;
-    }
 }
 
 impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
@@ -621,9 +312,24 @@ mod tests {
     use core::task::{Context, Poll, Waker};
 
     use embassy_futures::select::{Either, select};
+    #[cfg(feature = "host")]
+    use rmk_types::action::{EncoderAction, KeyAction};
+    #[cfg(feature = "host")]
+    use rmk_types::combo::Combo as ComboConfig;
+    use rmk_types::connection::ConnectionType;
+    #[cfg(feature = "host")]
+    use rmk_types::constants::MACRO_CHUNK_SIZE;
+    #[cfg(feature = "host")]
+    use rmk_types::fork::Fork;
+    #[cfg(feature = "host")]
+    use rmk_types::morse::Morse;
     use sequential_storage::cache::Cache;
-    use sequential_storage::map::{MapConfig, MapStorage};
+    use sequential_storage::map::{Key as MapKey, MapConfig, MapStorage};
 
+    #[cfg(all(feature = "_ble", feature = "split"))]
+    use super::schema::PeerAddress;
+    #[cfg(feature = "_ble")]
+    use super::schema::ProfileInfo;
     use super::*;
     use crate::config::{BehaviorConfig as RuntimeBehaviorConfig, StorageConfig as RuntimeStorageConfig};
     use crate::test_support::test_block_on as block_on;
@@ -904,7 +610,7 @@ mod tests {
             let (flash, _) = storage.flash.destroy();
             let mut storage = new_storage(flash).await;
             let mut data = KeymapData::new([[[b]]]);
-            storage.read_layout(&mut data, &mut behavior).await.unwrap();
+            data.read_from_storage(&mut storage, &mut behavior).await.unwrap();
             assert_eq!(data.keymap[0][0][0], a);
 
             // `clear_layout` hands the compiled-in layout the win, and keeps the pairing.
@@ -915,10 +621,10 @@ mod tests {
             let (flash, _) = storage.flash.destroy();
             let mut storage = new_storage_configured(flash, &clear_layout).await;
             assert!(storage.clear_layout, "a matching schema arms the layout rewrite");
-            storage.write_layout(&mut KeymapData::new([[[b]]]), &behavior).await;
+            KeymapData::new([[[b]]]).write_to_storage(&mut storage, &behavior).await;
 
             let mut data = KeymapData::new([[[a]]]);
-            storage.read_layout(&mut data, &mut behavior).await.unwrap();
+            data.read_from_storage(&mut storage, &mut behavior).await.unwrap();
             assert_eq!(data.keymap[0][0][0], b);
             assert!(matches!(
                 storage.fetch(StorageKey::ConnectionType).await,
@@ -966,7 +672,7 @@ mod tests {
             crate::test_support::clear_flash_channel();
             let save = async {
                 let changed = keymap.macros(|m| m.write(0, &shorter));
-                crate::keyboard::macros::persist(&keymap, changed).await.unwrap();
+                crate::keymap::macros::persist(&keymap, changed).await.unwrap();
                 keymap.macros(|m| m.bytes().to_vec())
             };
             let saved = match select(storage.run(), save).await {
@@ -1076,7 +782,7 @@ mod tests {
 
             let mut data = KeymapData::new([[[KeyAction::No]]]);
             let mut behavior = BehaviorConfig::default();
-            storage.read_layout(&mut data, &mut behavior).await.unwrap();
+            data.read_from_storage(&mut storage, &mut behavior).await.unwrap();
 
             let positional = crate::config::PositionalConfig::<1, 1>::default();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;

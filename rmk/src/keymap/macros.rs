@@ -274,7 +274,7 @@ pub(crate) mod codec {
     use rmk_types::action::{Action, KeyAction};
     use rmk_types::keyboard_macros::MacroOp;
 
-    use crate::host::via::keycode_convert::{from_via_keycode, to_via_keycode};
+    use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
 
     /// The longest delay one Vial delay op holds: two 1-based bytes.
     const VIAL_DELAY_MAX: u16 = 254 * 255 + 254;

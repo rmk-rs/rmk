@@ -38,7 +38,7 @@ use rmk_macro::input_device;
 
 use crate::debounce::{DebounceState, DebouncerTrait};
 use crate::event::KeyboardEvent;
-use crate::matrix::{KeyState, MatrixInputPin, MatrixTrait};
+use crate::matrix::{MatrixInputPin, MatrixTrait};
 
 const SR_MAX_BYTES: usize = 4;
 const SR_CLEAR_SETTLE_US: u64 = 3;
@@ -59,7 +59,7 @@ pub struct Hc595Matrix<
     latch: LATCH,
     row_pins: [In; ROW],
     debouncer: D,
-    key_states: [[KeyState; ROW]; COL],
+    key_states: [[bool; ROW]; COL],
     scan_pos: (usize, usize),
     #[cfg(feature = "async_matrix")]
     rescan_needed: bool,
@@ -89,7 +89,7 @@ impl<
             latch,
             row_pins,
             debouncer,
-            key_states: [[KeyState::new(); ROW]; COL],
+            key_states: [[false; ROW]; COL],
             scan_pos: (0, 0),
             #[cfg(feature = "async_matrix")]
             rescan_needed: false,
@@ -138,11 +138,11 @@ impl<
                         row_idx,
                         col_idx,
                         pin_high,
-                        &self.key_states[col_idx][row_idx],
+                        self.key_states[col_idx][row_idx],
                     );
 
                     if let DebounceState::Debounced = debounce_state {
-                        self.key_states[col_idx][row_idx].toggle_pressed();
+                        self.key_states[col_idx][row_idx] = !self.key_states[col_idx][row_idx];
                         self.scan_pos = (col_idx, row_idx);
                         #[cfg(feature = "async_matrix")]
                         {
@@ -152,12 +152,12 @@ impl<
                         return KeyboardEvent::key(
                             (row_idx + ROW_OFFSET) as u8,
                             (col_idx + COL_OFFSET) as u8,
-                            self.key_states[col_idx][row_idx].pressed,
+                            self.key_states[col_idx][row_idx],
                         );
                     }
 
                     #[cfg(feature = "async_matrix")]
-                    if self.key_states[col_idx][row_idx].pressed {
+                    if self.key_states[col_idx][row_idx] {
                         self.rescan_needed = true;
                     }
                 }
