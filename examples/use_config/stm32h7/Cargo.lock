@@ -1323,6 +1323,7 @@ dependencies = [
  "panic-probe",
  "rmk",
  "static_cell",
+ "toml",
  "xz2",
 ]
 

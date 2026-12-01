@@ -18,12 +18,25 @@ use std::{env, fs};
 use const_gen::*;
 use xz2::read::XzEncoder;
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Generate vial config at the root of project
     println!("cargo:rerun-if-changed=vial.json");
     generate_vial_config();
 
-    println!("cargo:rerun-if-changed=keyboard.toml");
+    // Pass the Cargo-selected logger to the RMK keyboard macro.
+    let source = env::var_os("KEYBOARD_TOML_PATH").expect("KEYBOARD_TOML_PATH is set in .cargo/config.toml");
+    println!("cargo:rerun-if-env-changed=KEYBOARD_TOML_PATH");
+    println!("cargo:rerun-if-changed={}", Path::new(&source).display());
+    let mut keyboard: toml::Table = fs::read_to_string(source)?.parse()?;
+    keyboard
+        .entry("dependency")
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+        .as_table_mut()
+        .ok_or("[dependency] must be a table")?
+        .insert("defmt_log".into(), cfg!(feature = "rtt").into());
+    let config = Path::new(&env::var_os("OUT_DIR").unwrap()).join("keyboard.toml");
+    fs::write(&config, toml::to_string(&keyboard)?)?;
+    println!("cargo:rustc-env=KEYBOARD_TOML_PATH={}", config.display());
 
     // Specify linker arguments.
 
@@ -37,6 +50,7 @@ fn main() {
 
     // Set the extra linker script from defmt
     println!("cargo:rustc-link-arg=-Tdefmt.x");
+    Ok(())
 }
 
 fn generate_vial_config() {
