@@ -97,6 +97,14 @@ pub(crate) fn parse_split_peripheral_mod(
                 Err(error) => return quote! { compile_error!(#error); },
             };
         }
+        let suffix = format!(" (peripheral {id})");
+        if protocol.rynk_enabled {
+            let max_len = DEVICE_INFO_STRING_MAX_LEN - suffix.len();
+            identity
+                .product_name
+                .truncate(identity.product_name.floor_char_boundary(max_len));
+        }
+        identity.product_name.push_str(&suffix);
     }
 
     let (main_function, display_interrupt) = expand_split_peripheral(
@@ -479,17 +487,7 @@ fn expand_split_peripheral(
         let cols = peripheral_config.cols as u8;
         let row_offset = peripheral_config.row_offset as u8;
         let col_offset = peripheral_config.col_offset as u8;
-        let suffix = format!(" (peripheral {id})");
-        let mut name = identity.product_name.as_str();
-        if host.rynk_enabled {
-            name = &name[..name.floor_char_boundary(DEVICE_INFO_STRING_MAX_LEN - suffix.len())];
-        }
-        let product_name = format!("{name}{suffix}");
         quote! {
-            let keyboard_device_config = ::rmk::config::DeviceConfig {
-                product_name: #product_name,
-                ..keyboard_device_config
-            };
             let peripheral_config = ::rmk::config::RmkConfig {
                 device_config: keyboard_device_config,
                 #protocol_config

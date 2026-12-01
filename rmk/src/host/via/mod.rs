@@ -292,6 +292,7 @@ impl<'a> VialService<'a> {
             }
         }
     }
+
     /// Serve 32-byte requests until the connection ends.
     pub async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
         #[cfg(feature = "host_lock")]

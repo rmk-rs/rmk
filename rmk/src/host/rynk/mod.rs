@@ -63,6 +63,7 @@ impl<'a> RynkService<'a> {
             lock_config: config.lock_config,
         }
     }
+
     /// Whether `cmd` needs a storage write to persist its effect.
     fn needs_storage_write(cmd: Cmd) -> bool {
         matches!(
