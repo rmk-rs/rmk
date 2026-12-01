@@ -264,15 +264,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
-          path: bloat-artifacts
+          path: bloat-archives
           pattern: bloat-*
-          merge-multiple: true
+          # The bundled ZIP reader uses the deprecated Buffer constructor (actions/toolkit#2003).
+          skip-decompress: true
       - name: Generate report
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          mkdir -p bloat-archives bloat-artifacts
+          while IFS= read -r -d '' archive; do
+            python3 -m zipfile -e "$archive" bloat-artifacts
+          done < <(find bloat-archives -type f -print0)
           report=$(.github/ci/bloat-report.sh bloat-artifacts)
           mkdir -p bloat-comment
           echo "$PR_NUMBER" > bloat-comment/pr-number.txt
