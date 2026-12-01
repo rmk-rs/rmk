@@ -17,6 +17,7 @@ pub(crate) type HostUsbWriter<D> = HidWriter<'static, D, 32>;
 /// Build the Vial HID interface (32-byte input + 32-byte output reports).
 pub(crate) fn build_host_usb<D: Driver<'static>>(
     builder: &mut Builder<'static, D>,
+    _composite: bool,
 ) -> (HostUsbReader<D>, HostUsbWriter<D>) {
     let rw = add_usb_reader_writer!(builder, ViaReport, 32, 32, 32);
     rw.split()

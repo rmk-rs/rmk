@@ -22,7 +22,7 @@ On the wire the whole frame is COBS-encoded and terminated by a single `0x00` de
 - **Requests** use CMD `0x0000..=0x7FFF`. The response echoes CMD and SEQ and wraps its payload in postcard `Result<T, RynkError>` (`T = ()` for `Set*`).
 - **Topics** use CMD `0x8000..=0xFFFF` (server → host push, SEQ `0`, bare payload).
 
-Which commands a firmware answers depends on the RMK Cargo features it was built with: a row with no **Feature** is present once `rynk` is on, and the rest need their feature (`_ble`, `split`, …) compiled in. A command the firmware wasn't built with answers `UnknownCmd`.
+For a keyboard with a keymap, the supported commands depend on its RMK Cargo features. A row with no **Feature** is present once `rynk` is on. The remaining commands require their listed features (`_ble`, `split`, …). A command the firmware wasn't built with answers `UnknownCmd`.
 
 ## Transports
 
@@ -35,6 +35,10 @@ The same COBS-framed byte stream runs over every transport; only how a host find
 | BLE HID         | A vendor HID report (usage page `0xFF14`, usage `0x61`) alongside the keyboard's HID-over-GATT service, so a bonded keyboard is reachable through the OS HID stack (for example WebHID) without a second pairing. Each report is exactly 32 bytes: the host splits a frame across reports and zero-pads the last one, and the receiver treats padding as empty COBS frames.        |
 
 A [dongle](../features/dongle) relays these frames untouched, so a host talks to the dongle's USB interface exactly as it would to the keyboard.
+
+## Split peripheral USB updates
+
+A peripheral with [USB updates enabled](../configuration/host_config#split-usb-bootloader-entry) reports `is_split = true` and `num_layers = 0` in `GetCapabilities`. It serves `GetVersion`, `GetCapabilities`, `GetDeviceInfo`, `GetLayout`, `GetLockStatus`, `UnlockPoll`, `Lock`, `Reboot`, and `BootloaderJump`. Other commands return `UnknownCmd`, and the peripheral emits no topics. Use the lock state to guide the user through unlocking this peripheral before sending `BootloaderJump`. The bootloader request resets the device before it can reply.
 
 ## Sizing and bulk transfer
 
@@ -77,14 +81,14 @@ A request's response is postcard `Result<T, RynkError>`; the `Err` side is one o
 | `Unimplemented` | The command is recognized but its handler is not implemented yet.                                               |
 | `Invalid`       | The request decoded cleanly but is semantically invalid (out-of-range index, bad value).                        |
 | `UnknownCmd`    | The frame is well-formed but its CMD is unknown to this firmware.                                               |
-| `Locked`        | The command is gated by the lock and this connection is locked (see Lock).                                      |
+| `Locked`        | The command is gated by the lock and the device is locked (see Lock).                                           |
 | `Busy`          | Transient backpressure: the reply did not fit beside pipelined requests still queued. Retry once they complete. |
 
 ## Lock
 
-Commands that can flash firmware, wipe storage, or read the matrix sit behind a physical-presence unlock. `BootloaderJump`, `StorageReset`, `GetMatrixState`, and (with `_ble`) `ClearBleProfile` and `DisconnectBleProfile` always need an unlocked connection; every `Set*` command joins them when the firmware was built with `[host] write_requires_unlock = true`. A gated command on a locked connection answers `Locked` and does nothing. `GetLockStatus`, `UnlockPoll`, and `Lock` are never gated.
+Commands that can flash firmware, wipe storage, or read the matrix sit behind a physical-presence unlock. `BootloaderJump`, `StorageReset`, `GetMatrixState`, and (with `_ble`) `ClearBleProfile` and `DisconnectBleProfile` always need an unlocked device; every `Set*` command joins them when the firmware was built with `[host] write_requires_unlock = true`. A gated command on a locked device answers `Locked` and does nothing. `GetLockStatus`, `UnlockPoll`, and `Lock` are never gated.
 
-The lock belongs to the connection and starts locked; `Lock` or disconnection relocks it. To unlock, a host polls `UnlockPoll` while the user holds the challenge keys that `LockStatus.key_positions` reports (`[host].unlock_keys`); the connection is unlocked once `locked` clears. With no `unlock_keys` configured the challenge is empty and the gated commands can never be unlocked; a firmware built with `[host] insecure = true` starts unlocked and ignores `Lock`. See [Rynk](../features/rynk#locking-dangerous-operations) for the user-facing side.
+Each MCU starts locked and stays unlocked until it reboots or the host sends `Lock`. Protected requests and USB/BLE reconnects retain authorization; the central and each peripheral unlock independently. To unlock, a host polls `UnlockPoll` while the user holds the challenge keys that `LockStatus.key_positions` reports (`[host].unlock_keys`); the MCU is unlocked once `locked` clears. With no `unlock_keys` configured the challenge is empty and the gated commands can never be unlocked; a firmware built with `[host] insecure = true` starts unlocked and ignores `Lock`. See [Rynk](../features/rynk#locking-dangerous-operations) for the user-facing side.
 
 ## Endpoints
 
