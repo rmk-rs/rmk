@@ -13,9 +13,6 @@ fn main() {
 
     println!("cargo:rustc-link-arg-bins=-Tlinkall.x");
 
-    // esp-hal's NOLOAD flash alignment gap makes the read-only code segment appear writable.
-    println!("cargo:rustc-link-arg-bins=-Wl,--no-warn-rwx-segments");
-
     // Set the extra linker script from defmt
     // println!("cargo:rustc-link-arg=-Tdefmt.x");
 }
