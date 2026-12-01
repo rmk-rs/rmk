@@ -14,7 +14,8 @@ keycode_name = @{ loose_identifier }
 // `,` is also a valid key alias (Comma), but we only allow it in
 // contexts where it won't conflict with argument separators.
 symbol_keycode = @{ "," }
-profile_name = { strict_identifier }
+// Any TOML key can name a profile (e.g. `wheel-fast`); codegen checks that it is defined.
+profile_name = @{ loose_identifier }
 
 // Number (for layer indices)
 number = @{ ASCII_DIGIT+ }
