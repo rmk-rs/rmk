@@ -30,8 +30,7 @@ pub enum VialCustomCommand {
 /// to supply a reply or false to preserve the default unhandled behavior.
 pub type VialCustomHandler = fn(VialCustomCommand, &[u8], &mut [u8]) -> bool;
 
-/// The const flag lets peripheral firmware omit keymap handlers from its image.
-pub struct VialService<'a, const HAS_KEYMAP: bool = true> {
+pub struct VialService<'a> {
     ctx: Option<KeyboardContext<'a>>,
     #[cfg(feature = "host_lock")]
     keys: &'a dyn crate::host::lock::UnlockKeyState,
@@ -53,10 +52,8 @@ impl<'a> VialService<'a> {
             custom_handler: None,
         }
     }
-}
 
-#[cfg(all(feature = "host_lock", feature = "split", any(not(feature = "_no_usb"), test)))]
-impl<'a> VialService<'a, false> {
+    #[cfg(all(feature = "host_lock", feature = "split", any(not(feature = "_no_usb"), test)))]
     pub(crate) fn new_peripheral(keys: &'a dyn crate::host::lock::UnlockKeyState, config: &RmkConfig<'static>) -> Self {
         Self {
             ctx: None,
@@ -66,9 +63,7 @@ impl<'a> VialService<'a, false> {
             custom_handler: None,
         }
     }
-}
 
-impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
     /// Attach a board-specific handler for custom value commands.
     pub fn with_custom_handler(mut self, handler: VialCustomHandler) -> Self {
         self.custom_handler = Some(handler);
@@ -94,7 +89,7 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
                 return;
             }
             ViaCommand::Vial => {
-                process_vial::<HAS_KEYMAP>(
+                process_vial(
                     report,
                     &self.vial_config,
                     #[cfg(feature = "host_lock")]
@@ -106,7 +101,7 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
             }
             _ => {}
         }
-        if !HAS_KEYMAP {
+        let Some(ctx) = &self.ctx else {
             // Vial's editor reads layer 0 even on an update-only peripheral.
             let reply = &mut report.input_data;
             match command {
@@ -120,10 +115,6 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
                 }
                 _ => reply[0] = ViaCommand::Unhandled as u8,
             }
-            return;
-        }
-        let Some(ctx) = &self.ctx else {
-            report.input_data[0] = ViaCommand::Unhandled as u8;
             return;
         };
 
@@ -326,9 +317,6 @@ impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
             }
         }
     }
-}
-
-impl<const HAS_KEYMAP: bool> VialService<'_, HAS_KEYMAP> {
     /// Serve 32-byte requests until the connection ends.
     pub async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
         #[cfg(feature = "host_lock")]
@@ -455,7 +443,7 @@ mod tests {
     #[test]
     fn peripheral_vial_discovery_exposes_a_blank_read_only_layer() {
         let keys = crate::host::peripheral::tests::scanned_matrix();
-        let service = VialService::<false>::new_peripheral(&keys, &RmkConfig::default());
+        let service = VialService::new_peripheral(&keys, &RmkConfig::default());
 
         for (request, expected) in [
             (&[0xfe, 0x09][..], &[0xff; 32][..]),
@@ -489,10 +477,7 @@ mod tests {
         use crate::event::KeyboardEvent;
         use crate::test_support::test_block_on;
 
-        fn exchange<const HAS_KEYMAP: bool, const N: usize>(
-            service: &VialService<'_, HAS_KEYMAP>,
-            commands: [[u8; 2]; N],
-        ) -> [[u8; 32]; N] {
+        fn exchange<const N: usize>(service: &VialService<'_>, commands: [[u8; 2]; N]) -> [[u8; 32]; N] {
             let input = commands.map(|cmd| {
                 let mut packet = [0u8; 32];
                 packet[..2].copy_from_slice(&cmd);
@@ -521,7 +506,7 @@ mod tests {
             replies
         }
 
-        fn check<const HAS_KEYMAP: bool>(service: &VialService<'_, HAS_KEYMAP>) {
+        fn check(service: &VialService<'_>) {
             let before = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
             let replies = exchange(service, [[0x0b, 0], [0xfe, 7], [0x0b, 0], [0x0b, 0]]);
             assert_eq!(replies[0][0], 0xff, "a new MCU starts locked");
@@ -551,7 +536,7 @@ mod tests {
         #[cfg(feature = "split")]
         let keys = crate::host::peripheral::tests::scanned_matrix();
         #[cfg(feature = "split")]
-        let peripheral = VialService::<false>::new_peripheral(&keys, &config);
+        let peripheral = VialService::new_peripheral(&keys, &config);
         #[cfg(feature = "split")]
         check(&peripheral);
 

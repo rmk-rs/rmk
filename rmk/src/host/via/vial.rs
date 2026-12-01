@@ -13,7 +13,7 @@ use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
 
 /// Note: vial uses little endian, while via uses big endian
-pub(crate) async fn process_vial<const HAS_KEYMAP: bool>(
+pub(crate) async fn process_vial(
     report: &mut ViaReport,
     vial_config: &VialConfig<'_>,
     #[cfg(feature = "host_lock")] locker: &crate::host::lock::HostLock<'_>,
@@ -107,7 +107,7 @@ pub(crate) async fn process_vial<const HAS_KEYMAP: bool>(
         }
         _ => {}
     }
-    if !HAS_KEYMAP {
+    let Some(ctx) = ctx else {
         match vial_command {
             VialCommand::BehaviorSettingQuery => report.input_data.fill(0xFF),
             VialCommand::DynamicEntryOp
@@ -118,10 +118,6 @@ pub(crate) async fn process_vial<const HAS_KEYMAP: bool>(
             VialCommand::GetEncoder => report.input_data[..4].fill(0),
             _ => report.input_data[0] = ViaCommand::Unhandled as u8,
         }
-        return;
-    }
-    let Some(ctx) = ctx else {
-        report.input_data[0] = ViaCommand::Unhandled as u8;
         return;
     };
     match vial_command {
