@@ -14,6 +14,7 @@ use rmk::event::{
     ConnectionStatusChangeEvent, LedIndicatorEvent, SleepStateEvent, WpmUpdateEvent, publish_event_async,
 };
 use rmk::k;
+use rmk::sleep::SleepState;
 use rmk::test_support::test_block_on;
 use rmk::types::keycode::HidKeyCode;
 use rmk_types::connection::ConnectionStatus;
@@ -65,7 +66,14 @@ impl SimKeyboard {
     pub(crate) fn rynk_publish(&mut self, cmd: Cmd, json: &str) -> &mut Self {
         match cmd {
             Cmd::WpmUpdate => self.publish(publish_event_async(WpmUpdateEvent(payload(json, "topic")))),
-            Cmd::SleepState => self.publish(publish_event_async(SleepStateEvent(payload(json, "topic")))),
+            Cmd::SleepState => {
+                let state = if payload::<bool>(json, "topic") {
+                    SleepState::Sleep
+                } else {
+                    SleepState::Active
+                };
+                self.publish(publish_event_async(SleepStateEvent(state)))
+            }
             Cmd::LedIndicatorChange => self.publish(publish_event_async(LedIndicatorEvent(payload(json, "topic")))),
             Cmd::ConnectionChange => {
                 self.publish(publish_event_async(ConnectionStatusChangeEvent(payload(json, "topic"))))

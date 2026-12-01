@@ -16,6 +16,7 @@ use crate::event::{
     BatteryStatusEvent, KeyboardEvent, KeyboardEventSource, PeripheralBatteryEvent, PeripheralConnectedEvent,
     SubscribableEvent, publish_event, publish_event_async,
 };
+use crate::sleep::current_sleep_state;
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -225,7 +226,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         for message in [
             SplitMessage::ConnectionStatus(crate::state::current_connection_status()),
             SplitMessage::KeyboardIndicator(crate::keyboard::current_led_indicator().into_bits()),
-            SplitMessage::SleepState(crate::state::current_sleep_state()),
+            SplitMessage::SleepState(current_sleep_state()),
         ] {
             if self.send(&message).await.is_err() {
                 return;

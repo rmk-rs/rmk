@@ -31,4 +31,7 @@ pub struct BleStatus {
     pub state: BleState,
     /// Whether the profile holds a bond, independent of connection state. False while it re-pairs.
     pub bonded: bool,
+    /// Whether the connected host sent HID suspend. Reports are still delivered,
+    /// so routing ignores it. Only set while `Connected`.
+    pub host_suspended: bool,
 }

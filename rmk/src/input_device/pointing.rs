@@ -194,7 +194,9 @@ impl<S: PointingDriver> PointingDevice<S> {
         if self.init_state != InitState::Ready {
             return;
         }
-        if let Err(err) = self.sensor.set_low_power(e.0).await {
+        // Every state change arrives here, not only one of sleeping; the driver
+        // skips a call that changes nothing.
+        if let Err(err) = self.sensor.set_low_power(e.is_asleep()).await {
             debug!("PointingDevice {}: low power switch failed: {:?}", self.id, err);
         }
     }

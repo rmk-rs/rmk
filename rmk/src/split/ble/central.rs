@@ -16,7 +16,7 @@ use crate::ble::adv::Adv;
 use crate::ble::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
 use crate::ble::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
 use crate::event::{EventSubscriber, SleepStateEvent, SubscribableEvent};
-use crate::sleep::report_activity;
+use crate::sleep::{SleepState, current_sleep_state, report_activity};
 use crate::split::ble::PeerAddress;
 use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter, set_peripheral_connected};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
@@ -111,7 +111,7 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
                 }
                 Err(_) => {
                     // None answered.
-                    if crate::state::current_sleep_state() {
+                    if current_sleep_state().is_asleep() {
                         warn!("Connect timeout while asleep, keeping {} address(es)", pending.len());
                     } else {
                         warn!("Connect timeout, clearing {} address(es)", pending.len());
@@ -130,7 +130,7 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
         } else if peripheral_slots.iter().all(|s| matches!(s, SlotState::Connected(_))) {
             // All peripherals are connected: wait until a session ends.
             ended.ready_to_receive().await;
-        } else if crate::state::current_sleep_state() {
+        } else if current_sleep_state().is_asleep() {
             // There's empty peripheral slot, and the central is sleeping,
             // don't scanning, just wait.
             wait_until_wakeup(ended).await;
@@ -166,7 +166,7 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
 }
 
 async fn wait_until_wakeup(ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>) {
-    while crate::state::current_sleep_state() {
+    while current_sleep_state().is_asleep() {
         if with_timeout(Duration::from_secs(1), ended.ready_to_receive())
             .await
             .is_ok()
@@ -261,24 +261,25 @@ fn default_split_conn_params() -> RequestedConnParams {
     }
 }
 
-/// Connection parameters for the central <-> peripheral connection while the central sleeps.
-fn sleep_split_conn_params() -> RequestedConnParams {
-    if crate::state::active_transport().is_some() {
-        RequestedConnParams {
+/// Connection parameters for the central <-> peripheral connection in each sleep state.
+#[cfg(not(feature = "subrating"))]
+fn split_conn_params(state: SleepState) -> RequestedConnParams {
+    match state {
+        SleepState::Active | SleepState::Idle => default_split_conn_params(),
+        SleepState::Sleep => RequestedConnParams {
             min_connection_interval: Duration::from_millis(20),
             max_connection_interval: Duration::from_millis(20),
             max_latency: 200, // 4s
             supervision_timeout: Duration::from_secs(15),
             ..Default::default()
-        }
-    } else {
-        RequestedConnParams {
+        },
+        SleepState::Dormant => RequestedConnParams {
             min_connection_interval: Duration::from_millis(200),
             max_connection_interval: Duration::from_millis(200),
             max_latency: 20, // ~4s
             supervision_timeout: Duration::from_secs(15),
             ..Default::default()
-        }
+        },
     }
 }
 
@@ -324,6 +325,8 @@ pub(crate) mod subrating {
     use bt_hci::param::{ConnHandle, Duration, Error as HciError};
     use trouble_host::prelude::*;
 
+    use crate::sleep::SleepState;
+
     const SLEEP_HOST_CONN_SUBRATE: u16 = 30;
     const SLEEP_NO_HOST_SUBRATE: u16 = 100;
 
@@ -336,23 +339,21 @@ pub(crate) mod subrating {
         (250 / subrate_max) - 1
     }
 
-    /// Default subrating params when the central is awake.
-    pub(super) fn default_split_subrating_params(handle: ConnHandle) -> LeSubrateRequestParams {
-        LeSubrateRequestParams {
-            handle,
-            subrate_min: 1,
-            subrate_max: 1,
-            max_latency: 30,
-            continuation_number: 0,
-            supervision_timeout: Duration::from_secs(6),
-        }
-    }
-
-    pub(super) fn sleep_split_subrating_params(handle: ConnHandle) -> LeSubrateRequestParams {
-        let subrate = if crate::state::active_transport().is_some() {
-            SLEEP_HOST_CONN_SUBRATE
-        } else {
-            SLEEP_NO_HOST_SUBRATE
+    /// Subrating params in each sleep state.
+    pub(super) fn split_subrating_params(handle: ConnHandle, state: SleepState) -> LeSubrateRequestParams {
+        let subrate = match state {
+            SleepState::Active | SleepState::Idle => {
+                return LeSubrateRequestParams {
+                    handle,
+                    subrate_min: 1,
+                    subrate_max: 1,
+                    max_latency: 30,
+                    continuation_number: 0,
+                    supervision_timeout: Duration::from_secs(6),
+                };
+            }
+            SleepState::Sleep => SLEEP_HOST_CONN_SUBRATE,
+            SleepState::Dormant => SLEEP_NO_HOST_SUBRATE,
         };
 
         LeSubrateRequestParams {
@@ -619,43 +620,37 @@ async fn update_conn_params_on_sleep_change<
 ) -> Result<(), BleHostError<C::Error>> {
     let mut sleep_events = SleepStateEvent::subscriber();
 
-    let mut sleeping = crate::state::current_sleep_state();
-    if !sleeping {
+    let mut state = current_sleep_state();
+    if !state.is_asleep() {
         // Restart the idle timeout so service discovery isn't cut short. Asleep
         // this isn't user activity, so discovery runs on the sleep parameters.
         report_activity();
     }
 
-    let mut sleeping_conn_param_applied = false;
+    // The link starts on the awake parameters, which Idle shares with Active.
+    let mut applied = SleepState::Active;
 
     loop {
-        if sleeping != sleeping_conn_param_applied {
+        // Re-applied on every change, also while asleep (#1390).
+        let wanted = if state == SleepState::Idle {
+            SleepState::Active
+        } else {
+            state
+        };
+        if wanted != applied {
             #[cfg(not(feature = "subrating"))]
-            let sent = {
-                let params = if sleeping {
-                    sleep_split_conn_params()
-                } else {
-                    default_split_conn_params()
-                };
-                update_conn_params(stack, conn, &params).await
-            };
+            let sent = update_conn_params(stack, conn, &split_conn_params(wanted)).await;
 
             #[cfg(feature = "subrating")]
-            let sent = {
-                let params = if sleeping {
-                    subrating::sleep_split_subrating_params(conn.handle())
-                } else {
-                    subrating::default_split_subrating_params(conn.handle())
-                };
-                subrating::update_subrate_factor(stack, params).await
-            };
+            let sent =
+                subrating::update_subrate_factor(stack, subrating::split_subrating_params(conn.handle(), wanted)).await;
 
             if sent {
-                sleeping_conn_param_applied = sleeping;
+                applied = wanted;
             }
         }
 
-        sleeping = sleep_events.next_event().await.0;
+        state = sleep_events.next_event().await.0;
     }
 }
 

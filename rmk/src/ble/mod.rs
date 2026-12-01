@@ -41,14 +41,13 @@ use crate::ble::profile::{ProfileInfo, ProfileManager, set_stack_bond};
 use crate::channel::{BLE_PROFILE_CHANNEL, BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::config::{BleBatteryConfig, DeviceConfig, RmkConfig};
 use crate::core_traits::Runnable;
-use crate::event::SubscribableEvent;
 use crate::hid::{Report, run_led_reader};
-use crate::sleep::{report_activity, request_sleep};
+use crate::sleep::{report_activity, wait_for_typing};
 #[cfg(feature = "split")]
 use crate::split::PeripheralMatrixConfig;
 #[cfg(feature = "split")]
 use crate::split::ble::central::{run_peripheral_sessions, scan_and_connect_peripherals};
-use crate::state::{set_ble_state, wait_for_connection_status};
+use crate::state::{set_ble_host_suspended, set_ble_state, wait_for_connection_status};
 use crate::{TOTAL_BLE_PROFILES, poll_separately};
 
 pub(crate) mod adv;
@@ -430,10 +429,7 @@ async fn run_ble_keyboard<
                 let start = match adv_start {
                     Some(start) => start,
                     None => {
-                        let mut keys = crate::event::KeyboardEvent::subscriber();
-                        let mut pointing = crate::event::PointingEvent::subscriber();
-                        let _ = select(keys.next_message_pure(), pointing.next_message_pure()).await;
-                        report_activity();
+                        wait_for_typing().await;
                         *adv_start.insert(Instant::now())
                     }
                 };
@@ -485,7 +481,6 @@ async fn run_ble_keyboard<
                     profile_manager.set_pairing(None);
                     adv_start = None;
                     set_ble_state(profile_id, BleState::Inactive);
-                    request_sleep();
                     continue;
                 }
                 Either3::First(Err(e)) => {
@@ -810,7 +805,7 @@ async fn gatt_events_task(
                             debug!("Write GATT Event to Unknown: {:?}", event.handle());
                         }
 
-                        if control_point_write && profile_id == crate::state::current_profile() {
+                        if control_point_write {
                             info!("Write GATT Event to Control Point: {:?}", event.handle());
                             // Forward an HID Control Point write to sleep management.
                             // HID Class spec opcodes for the HID Control Point characteristic:
@@ -818,8 +813,8 @@ async fn gatt_events_task(
                             //   - 1: HID_CTRL_EXIT_SUSPEND
                             if data_len == 1 {
                                 match data[0] {
-                                    0 => request_sleep(),
-                                    1 => report_activity(),
+                                    0 => set_ble_host_suspended(profile_id, true),
+                                    1 => set_ble_host_suspended(profile_id, false),
                                     _ => {}
                                 }
                             }
@@ -846,8 +841,8 @@ async fn gatt_events_task(
                 // Update CCCD table after processing the event
                 if cccd_updated {
                     // When macOS wakes up from sleep mode, it won't send EXIT SUSPEND command
-                    // So we need to monitor the sleep state by using CCCD write event
-                    report_activity();
+                    // So we need to monitor the host's suspend by using CCCD write event
+                    set_ble_host_suspended(profile_id, false);
 
                     if let Some(table) = server.get_client_att_table(conn.raw())
                         && let Ok(bytes) = heapless::Vec::from_slice(table.raw())
@@ -1194,7 +1189,8 @@ mod tests {
     use trouble_host::prelude::characteristic;
 
     use super::fake_hci::FakeController;
-    use crate::event::{Axis, AxisEvent, AxisValType, KeyboardEvent, PointingEvent, publish_event};
+    use crate::event::publish_event;
+    use crate::sleep::{SleepState, current_sleep_state, report_activity, run_sleep_manager};
     use crate::state::current_ble_status;
     use crate::test_support::test_block_on as block_on;
 
@@ -1273,7 +1269,8 @@ mod tests {
                         .await
                         .unwrap();
                 }
-                storage.run().await;
+                // The wait after an advertising timeout follows the sleep state.
+                embassy_futures::join::join(storage.run(), run_sleep_manager()).await;
             },
             test,
         ));
@@ -1315,7 +1312,7 @@ mod tests {
             BLE_PROFILE_CHANNEL.send(BleProfileAction::Disconnect(0)).await;
             wait_for_connection_status(|s| !s.selected_profile().bonded).await;
 
-            MockDriver::get().advance(Duration::from_secs(300));
+            idle_until_advertising_times_out().await;
             let expired = wait_for_connection_status(|s| s.selected_profile().state == BleState::Inactive).await;
             assert!(expired.selected_profile().bonded);
             let Some(StorageValue::BondInfo(saved)) = read(StorageKey::BondInfo(0)).await.unwrap() else {
@@ -1399,30 +1396,11 @@ mod tests {
         with_stalled_keyboard(&[], async {
             wait_for_connection_status(|s| s.selected_profile().state == BleState::Advertising).await;
             for wake in 0..3 {
-                MockDriver::get().advance(Duration::from_secs(300));
+                idle_until_advertising_times_out().await;
                 wait_for_connection_status(|s| s.selected_profile().state == BleState::Inactive).await;
                 match wake {
-                    0 => publish_event(KeyboardEvent::key(0, 0, true)),
-                    1 => publish_event(PointingEvent {
-                        device_id: 0,
-                        axes: [
-                            AxisEvent {
-                                typ: AxisValType::Rel,
-                                axis: Axis::X,
-                                value: 1,
-                            },
-                            AxisEvent {
-                                typ: AxisValType::Rel,
-                                axis: Axis::Y,
-                                value: 0,
-                            },
-                            AxisEvent {
-                                typ: AxisValType::Rel,
-                                axis: Axis::Z,
-                                value: 0,
-                            },
-                        ],
-                    }),
+                    // Key and pointing input reach advertising as reported activity.
+                    0 | 1 => report_activity(),
                     _ if TOTAL_BLE_PROFILES > 1 => BLE_PROFILE_CHANNEL.send(BleProfileAction::Switch(1)).await,
                     _ => {
                         BLE_PROFILE_CHANNEL.send(BleProfileAction::ClearBond(Some(0))).await;
@@ -1443,9 +1421,9 @@ mod tests {
 
         with_stalled_keyboard(&[], async {
             wait_for_connection_status(|s| s.selected_profile().state == BleState::Advertising).await;
-            MockDriver::get().advance(Duration::from_secs(300));
+            idle_until_advertising_times_out().await;
             wait_for_connection_status(|s| s.selected_profile().state == BleState::Inactive).await;
-            publish_event(KeyboardEvent::key(0, 0, true));
+            report_activity();
             BLE_PROFILE_CHANNEL
                 .try_send(BleProfileAction::Switch(current_profile()))
                 .unwrap();
@@ -1494,6 +1472,17 @@ mod tests {
         bond.info.identity.addr = trouble_host::prelude::Address::random(peer);
         bond.info.security_level = trouble_host::prelude::SecurityLevel::Encrypted;
         bond
+    }
+
+    /// Let the user pause, as they would long before the 300 s advertising
+    /// period ends, then let the period end. A single 300 s jump would expire
+    /// the idle threshold and the period in the same step.
+    async fn idle_until_advertising_times_out() {
+        MockDriver::get().advance(Duration::from_secs(10));
+        while current_sleep_state() == SleepState::Active {
+            Timer::after_millis(1).await;
+        }
+        MockDriver::get().advance(Duration::from_secs(290));
     }
 
     /// Wait until advertising has started more than `starts` times.
@@ -1632,7 +1621,8 @@ mod tests {
                 current_ble_status(),
                 BleStatus {
                     state: BleState::Advertising,
-                    bonded: false
+                    bonded: false,
+                    host_suspended: false
                 }
             );
         });

@@ -5,6 +5,8 @@ use rmk_macro::event;
 use rmk_types::led_indicator::LedIndicator;
 use serde::{Deserialize, Serialize};
 
+use crate::sleep::SleepState;
+
 /// Active layer changed event
 #[event(channel_size = crate::LAYER_CHANGE_EVENT_CHANNEL_SIZE, pubs = crate::LAYER_CHANGE_EVENT_PUB_SIZE, subs = crate::LAYER_CHANGE_EVENT_SUB_SIZE)]
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
@@ -51,12 +53,12 @@ impl_payload_wrapper!(LedIndicatorEvent, LedIndicator);
 #[event(channel_size = crate::SLEEP_STATE_EVENT_CHANNEL_SIZE, pubs = crate::SLEEP_STATE_EVENT_PUB_SIZE, subs = crate::SLEEP_STATE_EVENT_SUB_SIZE)]
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct SleepStateEvent(pub bool);
+pub struct SleepStateEvent(pub SleepState);
 
 impl SleepStateEvent {
-    pub fn new(sleeping: bool) -> Self {
-        Self(sleeping)
+    pub fn new(state: SleepState) -> Self {
+        Self(state)
     }
 }
 
-impl_payload_wrapper!(SleepStateEvent, bool);
+impl_payload_wrapper!(SleepStateEvent, SleepState);
