@@ -210,7 +210,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-          components: ${{ (matrix.arm_cc || (matrix.bloat && github.event_name == 'pull_request')) && 'llvm-tools' || '' }}
+          components: ${{ matrix.bloat && github.event_name == 'pull_request' && 'llvm-tools' || '' }}
       # Caching every example exceeded 10 GiB. Keep the expensive Pico W/ARMv8
       # artifacts; other examples still share dependencies within each runner.
       - uses: Swatinem/rust-cache@v2
@@ -227,17 +227,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: cargo binstall --no-confirm --disable-strategies compile flip-link
-      - name: Configure Clang for ARM C/ASM builds
+      - name: Install newlib headers and configure cc-rs for nRF builds
         if: matrix.arm_cc
         run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends libnewlib-dev
-          llvm_bin="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin"
-          {
-            echo "TARGET_CC=${CLANG_PATH}"
-            echo "TARGET_AR=${llvm_bin}/llvm-ar"
-            echo "TARGET_CFLAGS=-idirafter /usr/include/newlib"
-          } >> "$GITHUB_ENV"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libnewlib-dev
+
+          cat >> "$GITHUB_ENV" <<EOF
+          TARGET_CC=$CLANG_PATH
+          TARGET_AR=/usr/bin/llvm-ar-21
+          TARGET_CFLAGS=-idirafter /usr/include/newlib
+          EOF
       - name: Prepare size comparison
         if: github.event_name == 'pull_request' && matrix.bloat
         run: |
