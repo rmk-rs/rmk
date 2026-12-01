@@ -74,18 +74,12 @@ pub(crate) fn expand_input_device_config(
     }
 
     // generate encoder configuration
-    let (device_initializer, processor_initializer) =
+    let device_initializer =
         expand_encoder_device(0, input_device.encoder.unwrap_or_default(), chip);
     for initializer in device_initializer {
         initialization.extend(initializer.initializer);
         let device_name = initializer.var_name;
         devices.push(quote! { #device_name });
-    }
-
-    for initializer in processor_initializer {
-        initialization.extend(initializer.initializer);
-        let processor_name = initializer.var_name;
-        processors.push(quote! { #processor_name });
     }
 
     // generate PMW3610 configuration
