@@ -324,18 +324,20 @@ jobs:
           key: ${{ steps.esp-toolchain.outputs.cache-primary-key }}
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-build-esp
+          shared-key: ci-build-esp-v2
           workspaces: |
-            examples/use_config/esp32s3_ble -> ../../../target-esp
-            examples/use_rust/esp32s3_ble -> ../../../target-esp
+            examples/use_config/esp32s3_ble -> ../../../target-esp/examples/use_config/esp32s3_ble
+            examples/use_rust/esp32s3_ble -> ../../../target-esp/examples/use_rust/esp32s3_ble
           cache-bin: false
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build ESP examples
         run: |
           source "$HOME/export-esp.sh"
-          export CARGO_TARGET_DIR="$PWD/target-esp"
+          esp_target_root="$PWD/target-esp"
           for dir in examples/use_rust/esp32s3_ble examples/use_config/esp32s3_ble; do
-            (cd "$dir" && CARGO_UNSTABLE_BUILD_STD=alloc,core cargo +esp build --release)
+            build_dir="$esp_target_root/$dir"
+            (cd "$dir" && CARGO_TARGET_DIR="$build_dir" CARGO_BUILD_BUILD_DIR="$build_dir" \
+              CARGO_UNSTABLE_BUILD_STD=alloc,core cargo +esp build --release)
           done
 
   ci:
