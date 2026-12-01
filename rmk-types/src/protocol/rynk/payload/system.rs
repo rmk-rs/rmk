@@ -98,11 +98,8 @@ pub struct DeviceInfo {
     pub rmk_version: FirmwareVersion,
     pub vendor_id: u16,
     pub product_id: u16,
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub manufacturer: String<DEVICE_INFO_STRING_MAX_LEN>,
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub product_name: String<DEVICE_INFO_STRING_MAX_LEN>,
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub serial_number: String<DEVICE_INFO_STRING_MAX_LEN>,
 }
 
@@ -119,7 +116,6 @@ pub struct LockStatus {
     pub remaining_keys: u8,
     /// The challenge itself: physical `(row, col)` the user must hold. Empty
     /// while `locked` ⇒ permanently locked (no `unlock_keys` configured).
-    #[cfg_attr(feature = "wasm", tsify(type = "[number, number][]"))]
     pub key_positions: Vec<(u8, u8), 4>,
 }
 
