@@ -163,7 +163,7 @@ sequenceDiagram
 The levels form one scale, so an extension adds a level at either end, or an input to the manager. A consumer that doesn't care about a new level maps it like its neighbor.
 
 - **`Fast`:** above `Active`, for a gaming toggle or a host request. It needs a third input, because neither activity nor the host can tell. It would map to faster split link and sensor settings.
-- **`Off`:** system off after hours, with its own timeout. Waking is a reset, so wake sources (matrix, motion pin, VBUS) must be armed first. Entry is two-phase: the manager announces it, consumers prepare (display off, sensor down, storage flushed, peer informed), then the chip sleeps.
+- **`Off`:** system off after hours, with its own timeout. Waking is a reset, so wake sources (matrix, motion pin, VBUS) must be armed first. Entry is two-phase: the manager announces it, consumers prepare (display off, sensor down, storage flushed, peer informed), then the chip sleeps. See [Deep sleep](deep-sleep-concept.md).
 - **System demand:** `require(level)` lets a task hold a minimum level or block sleep, for example during DFU or split link-up. It is a manager input, not a fake activity report.
 - **Energy:** a battery level input could cap the state, for a battery save mode.
 - **Sleeping sooner without a host:** a second user timeout. It is not the advertising timeout.
