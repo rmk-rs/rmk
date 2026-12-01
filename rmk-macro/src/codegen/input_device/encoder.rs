@@ -6,16 +6,16 @@ use super::Initializer;
 use crate::codegen::chip::gpio::convert_gpio_str_to_input_pin;
 use crate::codegen::feature::{get_rmk_features, is_feature_enabled};
 
-/// Expand encoder device, this function returns the (device_initializer, processor_initializer)
+/// Expand encoder device initializers.
 ///
 /// `id_offset` is the offset of the encoder id, it is used to distinguish the encoder id between central and peripheral
 pub(crate) fn expand_encoder_device(
     id_offset: usize,
     encoder_config: Vec<EncoderConfig>,
     chip: &ChipModel,
-) -> (Vec<Initializer>, Vec<Initializer>) {
+) -> Vec<Initializer> {
     if encoder_config.is_empty() {
-        return (Vec::new(), Vec::new());
+        return Vec::new();
     }
 
     let mut device_initializer = vec![];
@@ -77,5 +77,5 @@ pub(crate) fn expand_encoder_device(
         });
     }
 
-    (device_initializer, vec![])
+    device_initializer
 }

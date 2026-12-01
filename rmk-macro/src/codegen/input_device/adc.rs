@@ -4,12 +4,11 @@ use rmk_config::resolved::hardware::{BatteryAdcConfig, ChipSeries, JoystickConfi
 use super::Initializer;
 
 /// Expand the ADC device configuration.
-/// Returns (device initializers, processor initializers)
 pub(crate) fn expand_adc_device(
-    joystick_config: Vec<JoystickConfig>,
+    joystick_config: &[JoystickConfig],
     battery_adc: Option<&BatteryAdcConfig>,
-    chip_model: ChipSeries,
-) -> (Vec<Initializer>, Vec<Initializer>) {
+    chip_model: &ChipSeries,
+) -> Option<Initializer> {
     match chip_model {
         ChipSeries::Nrf52 => {
             let mut channel_cfg = vec![];
@@ -18,9 +17,6 @@ pub(crate) fn expand_adc_device(
             let mut default_polling_interval = 30000u16; // default 30s
             let mut light_sleep: Option<u16> = None;
             // TODO: deep sleep
-
-            let mut devices = vec![];
-            let mut processors = vec![];
 
             if let Some(adc) = battery_adc {
                 let adc_pin = &adc.pin;
@@ -48,12 +44,10 @@ pub(crate) fn expand_adc_device(
                 light_sleep = Some(350);
             }
 
-            for (joy_idx, joystick) in joystick_config.into_iter().enumerate() {
-                // Assign device id: use configured id or fall back to sequential index
-                let device_id: u8 = joystick.id.unwrap_or(joy_idx as u8);
-                event_device_ids.push(device_id);
+            for (joy_idx, joystick) in joystick_config.iter().enumerate() {
+                event_device_ids.push(joystick.device_id(joy_idx));
                 let mut cnt = 0u8;
-                for pin in [joystick.pin_x, joystick.pin_y, joystick.pin_z].iter() {
+                for pin in [&joystick.pin_x, &joystick.pin_y, &joystick.pin_z] {
                     if pin == "_" {
                         break;
                     }
@@ -67,20 +61,6 @@ pub(crate) fn expand_adc_device(
                 adc_type.push(quote! {
                     ::rmk::input_device::adc::AnalogEventType::Joystick(#cnt)
                 });
-                let joy_ident = format_ident!("joystick_processor_{}", joystick.name);
-                let JoystickConfig {
-                    transform,
-                    bias,
-                    resolution,
-                    ..
-                } = joystick;
-                let joystick_processor = Initializer {
-                    initializer: quote! {
-                        let mut #joy_ident = rmk::input_device::joystick::JoystickProcessor::new(#device_id, [#([#(#transform),*]),*], [#(#bias),*], #resolution, &keymap);
-                    },
-                    var_name: joy_ident,
-                };
-                processors.push(joystick_processor);
             }
 
             if !channel_cfg.is_empty() {
@@ -89,7 +69,7 @@ pub(crate) fn expand_adc_device(
                 } else {
                     quote! {None}
                 };
-                let adc_device = Initializer {
+                Some(Initializer {
                     initializer: quote! {
                         let mut adc_device = {
                         use embassy_time::Duration;
@@ -113,20 +93,15 @@ pub(crate) fn expand_adc_device(
                         };
                     },
                     var_name: format_ident!("adc_device"),
-                };
-                devices.push(adc_device);
-                (devices, processors)
+                })
             } else {
-                (Vec::new(), Vec::new())
+                None
             }
         }
         ChipSeries::Rp2040 => {
-            let Some(adc) = battery_adc else {
-                return (Vec::new(), Vec::new());
-            };
-            let pin = format_ident!("{}", adc.pin);
-            (
-                vec![Initializer {
+            battery_adc.map(|adc| {
+                let pin = format_ident!("{}", adc.pin);
+                Initializer {
                     initializer: quote! {
                         let mut adc_device = {
                             use ::embassy_rp::adc::{Adc, Channel, Config, InterruptHandler};
@@ -141,17 +116,13 @@ pub(crate) fn expand_adc_device(
                         };
                     },
                     var_name: format_ident!("adc_device"),
-                }],
-                Vec::new(),
-            )
+                }
+            })
         }
         ChipSeries::Esp32 => {
-            let Some(adc) = battery_adc else {
-                return (Vec::new(), Vec::new());
-            };
-            let pin = format_ident!("{}", adc.pin);
-            (
-                vec![Initializer {
+            battery_adc.map(|adc| {
+                let pin = format_ident!("{}", adc.pin);
+                Initializer {
                     initializer: quote! {
                         let mut adc_device = {
                             use ::esp_hal::analog::adc::{Adc, AdcConfig, AdcCalLine, Attenuation};
@@ -164,16 +135,15 @@ pub(crate) fn expand_adc_device(
                         };
                     },
                     var_name: format_ident!("adc_device"),
-                }],
-                Vec::new(),
-            )
+                }
+            })
         }
         _ => {
             assert!(
                 battery_adc.is_none(),
                 "Automatic battery ADC setup is not available for this chip"
             );
-            (Vec::new(), Vec::new())
+            None
         }
     }
 }

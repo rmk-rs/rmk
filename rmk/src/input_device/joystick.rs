@@ -66,22 +66,19 @@ impl<'a, const N: usize> JoystickProcessor<'a, N> {
         }
 
         debug!("JoystickProcessor::generate_report: report = {:?}", report);
-        // map to mouse
-        let buttons = self.keymap.mouse_buttons();
-        let mouse_report = MouseReport {
-            buttons,
-            x: report[0],
-            y: report[1],
-            wheel: 0,
-            pan: 0,
-        };
-
-        // Centered ADC samples keep arriving; only cursor motion is activity.
-        if mouse_report.x != 0 || mouse_report.y != 0 {
-            crate::sleep::report_activity();
+        let (x, y) = (report[0], report[1]);
+        if x == 0 && y == 0 {
+            return;
         }
 
-        // Send mouse report directly
-        send_hid_report(Report::MouseReport(mouse_report)).await;
+        crate::sleep::report_activity();
+        send_hid_report(Report::MouseReport(MouseReport {
+            buttons: self.keymap.mouse_buttons(),
+            x,
+            y,
+            wheel: 0,
+            pan: 0,
+        }))
+        .await;
     }
 }

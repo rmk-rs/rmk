@@ -1322,6 +1322,13 @@ pub struct JoystickConfig {
     pub resolution: u16,
 }
 
+impl JoystickConfig {
+    /// An omitted ID is the joystick's index on its own board.
+    pub fn device_id(&self, index: usize) -> u8 {
+        self.id.unwrap_or(index as u8)
+    }
+}
+
 /// PMW3610 optical mouse sensor configuration
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1558,6 +1565,12 @@ pub struct I2cConfig {
     /// 7-bit I2C address. Defaults to 0x3C when omitted.
     #[serde(default = "default_i2c_address")]
     pub address: u8,
+    pub tx_dma: Option<String>,
+    pub rx_dma: Option<String>,
+    pub tx_dma_irq: Option<String>,
+    pub rx_dma_irq: Option<String>,
+    pub event_irq: Option<String>,
+    pub error_irq: Option<String>,
 }
 
 const fn default_i2c_address() -> u8 {

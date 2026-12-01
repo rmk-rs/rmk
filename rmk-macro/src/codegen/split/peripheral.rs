@@ -11,13 +11,14 @@ use syn::ItemMod;
 
 use super::central::expand_serial_init;
 use crate::codegen::chip::bind_interrupt::{
-    expand_external_flash_interrupt, expand_gpio_interrupts,
+    CYW43_DMA_CHANNELS, expand_external_flash_interrupt, expand_gpio_interrupts,
+    expand_rp2040_dma_interrupt,
 };
 use crate::codegen::chip::chip_init::expand_chip_init;
 use crate::codegen::chip::comm::expand_usb_init;
 use crate::codegen::chip::flash::{expand_dfu_interface, expand_flash_init};
 use crate::codegen::chip::gpio::expand_output_initialization;
-use crate::codegen::display::{expand_display_config, expand_display_interrupt};
+use crate::codegen::display::expand_display_config;
 use crate::codegen::entry::{expand_tasks, join_all_tasks};
 use crate::codegen::feature::{get_rmk_features, is_feature_enabled};
 use crate::codegen::import::expand_custom_imports;
@@ -98,7 +99,7 @@ pub(crate) fn parse_split_peripheral_mod(
         }
     }
 
-    let main_function = expand_split_peripheral(
+    let (main_function, display_interrupt) = expand_split_peripheral(
         id,
         &identity,
         &hardware,
@@ -107,8 +108,13 @@ pub(crate) fn parse_split_peripheral_mod(
         host.as_ref(),
     );
 
-    let bind_interrupts =
-        expand_bind_interrupt_for_split_peripheral(&hardware, id, &rmk_features, host.is_some());
+    let bind_interrupts = expand_bind_interrupt_for_split_peripheral(
+        &hardware,
+        id,
+        &rmk_features,
+        &display_interrupt,
+        host.is_some(),
+    );
 
     let chip = &hardware.chip;
     let main_function_sig = if chip.series == ChipSeries::Esp32 {
@@ -168,6 +174,7 @@ fn expand_bind_interrupt_for_split_peripheral(
     hardware: &Hardware,
     peripheral_id: usize,
     rmk_features: &Option<Vec<String>>,
+    display_interrupt: &TokenStream2,
     host_enabled: bool,
 ) -> TokenStream2 {
     let chip = &hardware.chip;
@@ -177,17 +184,6 @@ fn expand_bind_interrupt_for_split_peripheral(
     // External DFU flash SPI interrupt for nRF52 — the peripheral's DFU
     // config can differ from the central's, so this uses the per-side one.
     let ext_flash_spi_interrupt = expand_external_flash_interrupt(&chip.series, dfu);
-
-    let display_interrupt = match &hardware.board {
-        BoardConfig::Split(split_config) => {
-            if let Some(display_config) = &split_config.peripheral[peripheral_id].display {
-                expand_display_interrupt(&chip.series, display_config)
-            } else {
-                quote! {}
-            }
-        }
-        _ => quote! {},
-    };
 
     let iqs5xx_config_for_irq = match &hardware.board {
         BoardConfig::Split(split_config) => split_config.peripheral[peripheral_id]
@@ -207,12 +203,16 @@ fn expand_bind_interrupt_for_split_peripheral(
         unreachable!("Expected split configuration");
     };
     let peripheral = &split_config.peripheral[peripheral_id];
+    let input_devices = peripheral.input_device.as_ref();
     let gpio_interrupts = expand_gpio_interrupts(
         chip,
         &peripheral.matrix,
-        peripheral.input_device.as_ref(),
+        input_devices,
         is_feature_enabled(rmk_features, "async_matrix"),
     );
+    let pmw33xx_config = input_devices
+        .and_then(|devices| devices.pmw33xx.as_deref())
+        .unwrap_or_default();
 
     match chip.series {
         ChipSeries::Nrf52 => {
@@ -224,23 +224,10 @@ fn expand_bind_interrupt_for_split_peripheral(
                 quote! {}
             };
 
-            // Extract PMW33xx configuration
-            let split_config = match &hardware.board {
-                BoardConfig::Split(split_config) => split_config,
-                _ => panic!("Expected split configuration"),
-            };
-
-            let pmw33xx_config = split_config.peripheral[peripheral_id]
-                .input_device
-                .clone()
-                .unwrap_or(InputDeviceConfig::default())
-                .pmw33xx
-                .unwrap_or(Vec::new());
-
             // Generate SPI interrupts for each sensor
             let mut pmw33xx_spi_interrupts = Vec::new();
 
-            for sensor in &pmw33xx_config {
+            for sensor in pmw33xx_config {
                 let instance_ident = format_ident!("{}", &sensor.spi.instance);
 
                 pmw33xx_spi_interrupts.push(quote! {
@@ -362,14 +349,21 @@ fn expand_bind_interrupt_for_split_peripheral(
             } else {
                 quote! {}
             };
-            if communication.ble_enabled() {
+            let ble_enabled = communication.ble_enabled();
+            let builtin_channels = if ble_enabled { CYW43_DMA_CHANNELS } else { &[] };
+            let dma_irq_0 = expand_rp2040_dma_interrupt(
+                builtin_channels,
+                dfu.filter(|_| dfu_enabled),
+                pmw33xx_config,
+            );
+            if ble_enabled {
                 quote! {
                     use ::embassy_rp::bind_interrupts;
                     bind_interrupts!(struct Irqs {
                         #usb_int
                         #gpio_interrupts
                         PIO0_IRQ_0 => ::embassy_rp::pio::InterruptHandler<::embassy_rp::peripherals::PIO0>;
-                        DMA_IRQ_0 => ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH0>, ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH1>, ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH2>;
+                        #dma_irq_0
                         #iqs5xx_interrupt
                         #display_interrupt
                     });
@@ -382,30 +376,14 @@ fn expand_bind_interrupt_for_split_peripheral(
                 || !display_interrupt.is_empty()
                 || !iqs5xx_interrupt.is_empty()
                 || usb_enabled
+                || !dma_irq_0.is_empty()
             {
-                // DFU external SPI flash DMA channels
-                let dfu_dma_channels = dfu
-                    .and_then(|d| d.external_flash.as_ref())
-                    .map(|ext| {
-                        let tx = format_ident!(
-                            "{}",
-                            ext.spi.tx_dma.as_ref().expect("dfu.external_flash.spi.tx_dma is required for RP2040")
-                        );
-                        let rx = format_ident!(
-                            "{}",
-                            ext.spi.rx_dma.as_ref().expect("dfu.external_flash.spi.rx_dma is required for RP2040")
-                        );
-                        quote! {
-                            DMA_IRQ_0 => ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#tx>, ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#rx>;
-                        }
-                    })
-                    .unwrap_or_default();
                 quote! {
                     use ::embassy_rp::bind_interrupts;
                     bind_interrupts!(struct Irqs {
                         #usb_int
                         #gpio_interrupts
-                        #dfu_dma_channels
+                        #dma_irq_0
                         #iqs5xx_interrupt
                         #display_interrupt
                     });
@@ -455,7 +433,7 @@ fn expand_split_peripheral(
     item_mod: ItemMod,
     rmk_features: &Option<Vec<String>>,
     host: Option<&Host>,
-) -> TokenStream2 {
+) -> (TokenStream2, TokenStream2) {
     let dfu = hardware.dfu.as_ref();
     // Check whether keyboard.toml contains split section
     let split_config = match &hardware.board {
@@ -611,47 +589,13 @@ fn expand_split_peripheral(
     let (device_initialization, devices, processors) =
         expand_peripheral_input_device_config(id, hardware);
 
-    let needs_keymap = peripheral_config
-        .input_device
-        .as_ref()
-        .map(|input| input.joystick.as_ref().is_some_and(|v| !v.is_empty()))
-        .unwrap_or(false);
-
-    // Generate minimal keymap when processors may read from it.
-    let keymap_init = if needs_keymap {
-        quote! {
-            // Create a minimal keymap for processors that may read from it.
-            // Peripheral doesn't use keymap for key processing.
-            let mut keymap_data = ::rmk::KeymapData::new([[[::rmk::types::action::KeyAction::No; 1]; 1]; 1]);
-            let mut behavior_config = ::rmk::config::BehaviorConfig::default();
-            let per_key_config = ::rmk::config::PositionalConfig::default();
-            let keymap = ::rmk::initialize_keymap(
-                &mut keymap_data,
-                &mut behavior_config,
-                &per_key_config,
-            ).await;
-        }
-    } else {
-        quote! {}
-    };
-
     // Add processor support for peripherals
     let (registered_processor_initializers, mut registered_processors) =
         expand_registered_processor_init(hardware, &item_mod);
 
-    // Display configuration for this peripheral
-    let display_init = if let Some(display_config) = &peripheral_config.display {
-        let (init, processor) = expand_display_config(&chip.series, display_config);
-        let processor_initializer = processor.initializer;
-        let processor_var = processor.var_name;
-        registered_processors.push(quote! { #processor_var.run() });
-        quote! {
-            #init
-            #processor_initializer
-        }
-    } else {
-        quote! {}
-    };
+    let (display_init, display_interrupt, display_task) =
+        expand_display_config(&chip.series, peripheral_config.display.as_ref());
+    registered_processors.extend(display_task);
 
     let (watchdog_init, watchdog_task) = expand_watchdog_init(hardware);
 
@@ -676,20 +620,20 @@ fn expand_split_peripheral(
         host.is_some(),
     );
 
-    quote! {
+    let main_function = quote! {
         #imports
         #runnable_import
         #chip_init
         #registered_processor_initializers
         #matrix_config
         #host_init
-        #keymap_init
         #output_config
         #device_initialization
         #display_init
         #watchdog_init
         #run_rmk_peripheral
-    }
+    };
+    (main_function, display_interrupt)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -813,33 +757,31 @@ pub(crate) fn expand_peripheral_input_device_config(
     let joystick = match board {
         BoardConfig::Split(split) => split.peripheral[id]
             .input_device
-            .clone()
-            .unwrap_or_default()
-            .joystick
+            .as_ref()
+            .and_then(|input| input.joystick.as_deref())
             .unwrap_or_default(),
-        _ => Vec::new(),
+        _ => &[],
     };
-    let (adc_devices, adc_processors) =
-        expand_adc_device(joystick, battery.adc.as_ref(), chip.series.clone());
+    let adc_device = expand_adc_device(joystick, battery.adc.as_ref(), &chip.series);
     let (battery_devices, battery_processors) = expand_battery_devices(chip, battery);
 
-    for initializer in adc_devices.into_iter().chain(battery_devices) {
+    for initializer in adc_device.into_iter().chain(battery_devices) {
         initializations.extend(initializer.initializer);
         let device_name = initializer.var_name;
         devices.push(quote! { #device_name });
     }
 
-    for initializer in adc_processors.into_iter().chain(battery_processors) {
+    for initializer in battery_processors {
         initializations.extend(initializer.initializer);
         let processor_name = initializer.var_name;
         processors.push(quote! { #processor_name });
     }
 
-    // generate encoder configuration, processors are ignored
+    // generate encoder configuration
     let num_encoders = hardware.board.get_num_encoder();
     // The num_encoders[0] is always the number of encoders on the central, so the offset is the sum of num_encoders[0..id + 1], where id is the index of the peripheral
     let encoder_id_offset = num_encoders[0..id + 1].iter().sum::<usize>();
-    let (encoder_devices, _encoder_processors) = match board {
+    let encoder_devices = match board {
         BoardConfig::Split(split_config) => expand_encoder_device(
             encoder_id_offset,
             split_config.peripheral[id]
@@ -850,7 +792,7 @@ pub(crate) fn expand_peripheral_input_device_config(
                 .unwrap_or(Vec::new()),
             chip,
         ),
-        _ => (vec![], vec![]),
+        _ => vec![],
     };
 
     for initializer in encoder_devices {
@@ -926,6 +868,49 @@ pub(crate) fn expand_peripheral_input_device_config(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "_simulator")]
+    #[test]
+    fn split_joysticks_are_processed_on_the_central() {
+        use crate::codegen::input_device::expand_input_device_config;
+
+        let config: rmk_config::KeyboardTomlConfig = toml::from_str(concat!(
+            include_str!("../../../../examples/use_config/nrf52840_ble_split/keyboard.toml"),
+            r#"
+[split.central.input_device]
+joystick = [{ name = "stick", id = 7, pin_x = "P0_02", pin_y = "P0_03", pin_z = "_", transform = [[80, 0], [0, 80]], bias = [200, 300], resolution = 4 }]
+
+[split.peripheral.input_device]
+joystick = [
+    { name = "stick", pin_x = "P0_31", pin_y = "P0_29", pin_z = "_", transform = [[0, -40], [20, 0]], bias = [30368, 28768], resolution = 8 },
+    { name = "other", pin_x = "P0_02", pin_y = "P0_03", pin_z = "_", transform = [[40, 0], [0, 60]], bias = [28000, 30000], resolution = 5 },
+]
+"#
+        )).unwrap();
+        let hardware = config.hardware().unwrap();
+        let (central, _, processors) = expand_input_device_config(&hardware);
+        assert_eq!(processors.len(), 4); // Three joysticks and the battery processor.
+        assert_ne!(processors[0].to_string(), processors[1].to_string());
+        let central = central.to_string();
+        let calibrated = quote! {
+            JoystickProcessor::new(0u8, [[0i16, -40i16], [20i16, 0i16]], [30368i16, 28768i16], 8u16, &keymap,)
+        };
+        assert!(central.contains(&calibrated.to_string()));
+        assert!(central.contains("JoystickProcessor :: new (7u8 ,"));
+        assert!(central.contains("JoystickProcessor :: new (1u8 ,"));
+        assert!(!central.contains("P0_31"));
+
+        let (peripheral, _, processors) = expand_peripheral_input_device_config(0, &hardware);
+        let peripheral = peripheral.to_string();
+        assert_eq!(processors.len(), 1); // The battery processor.
+        assert!(!peripheral.contains("JoystickProcessor"));
+        assert!(peripheral.contains("P0_31"));
+        assert!(peripheral.contains("[0u8 , 0u8 , 1u8]"));
+
+        let events = config.build_constants(&["split", "_ble"]).unwrap().events;
+        let pointing = events.iter().find(|event| event.name == "pointing");
+        assert_eq!(pointing.unwrap().subs, 7); // Three joysticks, two base slots, split forwarding and BLE wake.
+    }
+
     #[test]
     fn split_usb_peripherals_use_distinct_explicit_serials() {
         assert_eq!(
@@ -955,8 +940,14 @@ mod tests {
             .unwrap();
         hardware.dfu = None;
         let features = Some(vec!["usb_log".into()]);
-        let ble =
-            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &features, false).to_string();
+        let ble = expand_bind_interrupt_for_split_peripheral(
+            &hardware,
+            0,
+            &features,
+            &TokenStream2::new(),
+            false,
+        )
+        .to_string();
         assert!(ble.contains("build_sdc"));
 
         // we test serial peripheral case
@@ -973,8 +964,14 @@ mod tests {
                     hardware.communication.get_usb_info().unwrap(),
                 );
             }
-            let irqs = expand_bind_interrupt_for_split_peripheral(&hardware, 0, &features, false)
-                .to_string();
+            let irqs = expand_bind_interrupt_for_split_peripheral(
+                &hardware,
+                0,
+                &features,
+                &TokenStream2::new(),
+                false,
+            )
+            .to_string();
             assert!(irqs.contains("USBD"));
             assert!(irqs.contains("vbus_detect"));
             let init =
@@ -1003,12 +1000,24 @@ mod tests {
         );
         hardware.dfu = None;
 
-        let disabled =
-            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &None, false).to_string();
+        let disabled = expand_bind_interrupt_for_split_peripheral(
+            &hardware,
+            0,
+            &None,
+            &TokenStream2::new(),
+            false,
+        )
+        .to_string();
         assert!(disabled.is_empty());
 
-        let enabled =
-            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &None, true).to_string();
+        let enabled = expand_bind_interrupt_for_split_peripheral(
+            &hardware,
+            0,
+            &None,
+            &TokenStream2::new(),
+            true,
+        )
+        .to_string();
         assert!(enabled.contains("embassy_stm32 :: bind_interrupts"));
         assert!(enabled.contains("USB_LP_CAN_RX0"));
         assert!(enabled.contains("embassy_stm32 :: usb :: InterruptHandler"));
@@ -1039,7 +1048,7 @@ charge_led = {{ pin = "PIN_21", low_active = false }}
         std::fs::remove_file(path).unwrap();
         let mut hardware = config.hardware().unwrap();
         hardware.dfu = None;
-        let generated = expand_split_peripheral(
+        let (generated, _) = expand_split_peripheral(
             0,
             &config.identity().unwrap(),
             &hardware,
@@ -1048,8 +1057,8 @@ charge_led = {{ pin = "PIN_21", low_active = false }}
             ),
             &Some(vec!["split".into()]),
             None,
-        )
-        .to_string();
+        );
+        let generated = generated.to_string();
         assert!(generated.contains("BatteryProcessor :: charging_only"));
         assert!(
             generated.contains("run_all ! (battery_processor , charge_led_processor)"),
