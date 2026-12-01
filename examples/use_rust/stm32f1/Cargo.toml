@@ -1,5 +1,6 @@
 [package]
-name = "rmk-stm32f1"
+# Keep the build-script output separate from the TOML example in the shared build directory.
+name = "rmk-stm32f1-rust"
 version = "0.2.0"
 authors = ["Haobo Gu <haobogu@outlook.com>"]
 description = "Keyboard firmware written in Rust"
@@ -10,6 +11,7 @@ license = "MIT OR Apache-2.0"
 
 [[bin]]
 name = "rmk-stm32f1"
+path = "src/main.rs"
 test = false
 bench = false
 

@@ -126,7 +126,7 @@ jobs:
         with:
           tool: nextest@0.9
           fallback: none
-      - run: cargo install --locked cargo-expand
+      - run: cargo +stable install --locked cargo-expand
       - run: .github/ci/test.sh
 
   host:

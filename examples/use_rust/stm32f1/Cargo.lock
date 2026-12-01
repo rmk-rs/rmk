@@ -1226,7 +1226,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rmk-stm32f1"
+name = "rmk-stm32f1-rust"
 version = "0.2.0"
 dependencies = [
  "const-gen",
