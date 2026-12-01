@@ -19,7 +19,6 @@ use crate::constants::{MACRO_SPACE_SIZE, MAX_MACROS};
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub enum MacroOp {
     /// Press and release the action.
     Tap(Action),

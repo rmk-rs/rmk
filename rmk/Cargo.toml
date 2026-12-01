@@ -3,7 +3,6 @@ name = "rmk"
 version = "0.9.0"
 authors = ["Haobo Gu <haobogu@outlook.com>"]
 description = "Keyboard firmware written in Rust"
-homepage = "https://github.com/rmk-rs/rmk"
 repository = "https://github.com/rmk-rs/rmk"
 readme = "../README.md"
 edition = "2024"
@@ -60,6 +59,7 @@ storage = [
     "dep:embedded-storage",
     "dep:embedded-storage-async",
     "dep:embassy-embedded-hal",
+    "dep:sequential-storage",
 ]
 
 ## Enable defmt support
@@ -74,7 +74,7 @@ defmt = [
     "embassy-sync/defmt",
     "embassy-futures/defmt",
     "usbd-hid/defmt",
-    "sequential-storage/defmt",
+    "sequential-storage?/defmt",
     "embassy-nrf?/defmt",
     "postcard/use-defmt",
     "trouble-host?/defmt",
@@ -317,7 +317,7 @@ futures = { version = "0.3", default-features = false, features = [
 ] }
 
 heapless = "0.9"
-sequential-storage = { version = "8.0.1", features = ["postcard"] }
+sequential-storage = { version = "8.0.1", features = ["postcard"], optional = true }
 static_cell = "2"
 usbd-hid = "0.10"
 

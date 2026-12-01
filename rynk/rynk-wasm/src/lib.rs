@@ -11,6 +11,16 @@ mod transport;
 
 use wasm_bindgen::prelude::*;
 
+fn convert_vec<T, U>(
+    values: impl IntoIterator<Item = T>,
+    convert: impl Fn(&T) -> Result<U, tsify::Error>,
+) -> Result<Vec<U>, JsError> {
+    values
+        .into_iter()
+        .map(|value| convert(&value).map_err(JsError::from))
+        .collect()
+}
+
 #[wasm_bindgen(start)]
 pub fn init() {
     console_error_panic_hook::set_once();

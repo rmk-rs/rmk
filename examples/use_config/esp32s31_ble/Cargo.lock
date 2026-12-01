@@ -3470,33 +3470,3 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[patch.unused]]
-name = "embassy-boot"
-version = "0.7.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=deabd2f440033e98bfabfb7812950a4899fff4f1#deabd2f440033e98bfabfb7812950a4899fff4f1"
-
-[[patch.unused]]
-name = "embassy-boot-rp"
-version = "0.10.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=deabd2f440033e98bfabfb7812950a4899fff4f1#deabd2f440033e98bfabfb7812950a4899fff4f1"
-
-[[patch.unused]]
-name = "embassy-hal-internal"
-version = "0.5.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=deabd2f440033e98bfabfb7812950a4899fff4f1#deabd2f440033e98bfabfb7812950a4899fff4f1"
-
-[[patch.unused]]
-name = "embassy-nrf"
-version = "0.11.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=deabd2f440033e98bfabfb7812950a4899fff4f1#deabd2f440033e98bfabfb7812950a4899fff4f1"
-
-[[patch.unused]]
-name = "embassy-rp"
-version = "0.10.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=deabd2f440033e98bfabfb7812950a4899fff4f1#deabd2f440033e98bfabfb7812950a4899fff4f1"
-
-[[patch.unused]]
-name = "embassy-usb-logger"
-version = "0.6.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=deabd2f440033e98bfabfb7812950a4899fff4f1#deabd2f440033e98bfabfb7812950a4899fff4f1"

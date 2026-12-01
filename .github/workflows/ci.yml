@@ -211,12 +211,11 @@ jobs:
         with:
           targets: ${{ matrix.target }}
           components: ${{ matrix.bloat && github.event_name == 'pull_request' && 'llvm-tools' || '' }}
-      # Caching every example exceeded 10 GiB. Keep the expensive Pico W/ARMv8
-      # artifacts; other examples still share dependencies within each runner.
+      # Caching every example exceeded 10 GiB. Keep the expensive Pico W/ARMv8 artifacts.
       - uses: Swatinem/rust-cache@v2
         if: matrix.cache
         with:
-          shared-key: ci-examples-shared-v2-${{ matrix.name }}
+          shared-key: ci-examples-v3-${{ matrix.name }}
           workspaces: ${{ matrix.workspaces }}
           cache-bin: false
           save-if: ${{ github.event_name != 'pull_request' }}
@@ -265,15 +264,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@v8
         with:
-          path: bloat-artifacts
+          path: bloat-archives
           pattern: bloat-*
-          merge-multiple: true
+          # The bundled ZIP reader uses the deprecated Buffer constructor (actions/toolkit#2003).
+          skip-decompress: true
       - name: Generate report
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
+          mkdir -p bloat-archives bloat-artifacts
+          while IFS= read -r -d '' archive; do
+            python3 -m zipfile -e "$archive" bloat-artifacts
+          done < <(find bloat-archives -type f -print0)
           report=$(.github/ci/bloat-report.sh bloat-artifacts)
           mkdir -p bloat-comment
           echo "$PR_NUMBER" > bloat-comment/pr-number.txt
@@ -325,18 +329,20 @@ jobs:
           key: ${{ steps.esp-toolchain.outputs.cache-primary-key }}
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ci-build-esp
+          shared-key: ci-build-esp-v2
           workspaces: |
-            examples/use_config/esp32s3_ble -> ../../../target-esp
-            examples/use_rust/esp32s3_ble -> ../../../target-esp
+            examples/use_config/esp32s3_ble -> ../../../target-esp/examples/use_config/esp32s3_ble
+            examples/use_rust/esp32s3_ble -> ../../../target-esp/examples/use_rust/esp32s3_ble
           cache-bin: false
           save-if: ${{ github.event_name != 'pull_request' }}
       - name: Build ESP examples
         run: |
           source "$HOME/export-esp.sh"
-          export CARGO_TARGET_DIR="$PWD/target-esp"
+          esp_target_root="$PWD/target-esp"
           for dir in examples/use_rust/esp32s3_ble examples/use_config/esp32s3_ble; do
-            (cd "$dir" && CARGO_UNSTABLE_BUILD_STD=alloc,core cargo +esp build --release)
+            build_dir="$esp_target_root/$dir"
+            (cd "$dir" && CARGO_TARGET_DIR="$build_dir" CARGO_BUILD_BUILD_DIR="$build_dir" \
+              CARGO_UNSTABLE_BUILD_STD=alloc,core cargo +esp build --release)
           done
 
   ci:
