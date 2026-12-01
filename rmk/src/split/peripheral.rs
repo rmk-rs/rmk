@@ -24,10 +24,13 @@ use crate::dfu::{DfuCmd, DfuTarget, SPLIT_RESPONSE_CHANNEL, SplitResponse};
 use crate::event::DfuCmdEvent;
 use crate::event::{
     BatteryStatusEvent, EventSubscriber, KeyboardEvent, LayerChangeEvent, LedIndicatorEvent, PointingEvent,
-    SleepStateEvent, SubscribableEvent, publish_event,
+    SubscribableEvent, publish_event,
 };
 #[cfg(feature = "display")]
 use crate::event::{ModifierEvent, WpmUpdateEvent};
+use crate::sleep::follow_central;
+#[cfg(feature = "_ble")]
+use crate::sleep::run_peripheral_sleep_manager;
 #[cfg(not(feature = "_ble"))]
 use crate::split::serial::SerialSplitDriver;
 use crate::state::update_status;
@@ -73,7 +76,11 @@ pub async fn run_rmk_split_peripheral<
         let stack = trouble_host::new(controller, &mut resources)
             .set_random_address(Address::random(address))
             .build();
-        crate::split::ble::peripheral::initialize_nrf_ble_split_peripheral_and_run(id, &stack).await;
+        embassy_futures::select::select(
+            crate::split::ble::peripheral::initialize_nrf_ble_split_peripheral_and_run(id, &stack),
+            run_peripheral_sleep_manager(),
+        )
+        .await;
     }
 }
 
@@ -155,9 +162,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                                 modifier: rmk_types::modifier::ModifierCombination::from_bits(bits),
                             });
                         }
-                        SplitMessage::SleepState(sleeping) => {
-                            publish_event(SleepStateEvent::new(sleeping));
-                        }
+                        SplitMessage::SleepState(state) => follow_central(state),
                         // --- dfu_split: firmware update handlers ---
                         #[cfg(feature = "dfu_split")]
                         SplitMessage::FirmwareHashQuery => {

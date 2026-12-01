@@ -60,19 +60,32 @@ Set `split_central_sleep_timeout_seconds` in the `[rmk]` section of `keyboard.to
 split_central_sleep_timeout_seconds = 600
 ```
 
-When the keyboard falls asleep, RMK publishes a `SleepStateEvent`. Display and other device handlers can use this event to save power. Key or pointing activity wakes the keyboard up.
+When no host is listening, because none is connected or the host is suspended, the keyboard sleeps 5 seconds after the last key or pointing activity, whatever the timeout.
 
-You can call `rmk::sleep::report_activity()` explicitly to wake the keyboard or restart its idle timeout, and `rmk::sleep::request_sleep()` to request immediate sleep. A timeout of `0` disables both idle sleep and explicit sleep requests.
+On a split keyboard, a peripheral follows the central while they are connected. While disconnected it has no host, so it sleeps 5 seconds after its own last key or pointing activity.
+
+RMK publishes the keyboard's sleep state as a `SleepStateEvent` whenever it changes, and `rmk::sleep::current_sleep_state()` returns the current one:
+
+- `Active`: the user is typing.
+- `Idle`: the user paused, and a host is listening.
+- `Sleep`: the user is gone past the timeout, and a host is listening.
+- `Dormant`: the user paused, and no host is listening.
+
+The keyboard is asleep when `state.is_asleep()` is true, in `Sleep` and `Dormant`. Display and other device handlers can use this to save power. Key or pointing activity wakes the keyboard up.
+
+You can call `rmk::sleep::report_activity()` explicitly to wake the keyboard or restart its timeout. A timeout of `0` disables the timeout, but not sleeping without a host.
+
+`report_activity()` only has an effect on a unibody keyboard or a split central. On a split peripheral or a dongle it does nothing: the peripheral's activity isn't forwarded to the central. Keys and pointing motion on a peripheral still count, because they reach the central as events. A BLE peripheral that is disconnected from the central counts only its own key and pointing events.
 
 ### BLE behavior
 
-On BLE keyboards, sleep also holds battery level reports and on a split central switches the peripheral links to slower connection parameters. The BLE host's HID suspend and exit-suspend commands request sleep and wake the keyboard through the same manager.
+On BLE keyboards, sleep also holds battery level reports and on a split central switches the peripheral links to slower connection parameters. The central picks the slowest set while no host is listening: none is connected, or the host suspended over USB or with the BLE HID suspend command. It switches sets when a host connects, disconnects, suspends or resumes while the keyboard is asleep.
 
 A sleeping split central keeps its radio idle rather than scanning, so a peripheral link that drops gets a single reconnect attempt. If that attempt fails, the central keeps the peripheral's address: press a key on the central half while the peripheral is still advertising (about five minutes) and the halves relink instead of rediscovering each other. After that the peripheral stops advertising too, so it takes a key press on each half to bring the link back.
 
 Two related behaviors are always on:
 
-- When BLE advertising times out without a connection (after 5 minutes), the keyboard sleeps immediately and waits for a key or pointing event before it advertises again.
+- When BLE advertising times out without a connection (after 5 minutes), the keyboard stops advertising and waits for the next key press or pointing motion before it advertises again. If you used the keyboard in the last few seconds, it advertises again right away. Advertising timing out doesn't change whether the keyboard sleeps.
 - `NrfAdc` takes a `light_sleep` interval as its last argument. When the analog inputs have been idle for more than 1.2 seconds, the ADC polls at that interval instead of `polling_interval`. A joystick configured in `keyboard.toml` uses 350ms.
 
 ### Split central sleep using BLE Connection Subrating (tested on nrf52840 only)

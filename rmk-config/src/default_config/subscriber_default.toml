@@ -11,6 +11,25 @@
 # `count` defaults to 1 if omitted. Subscribers held per BLE host link are
 # counted in build_constants.rs from `[ble] max_connections`.
 
+# --- Always-on internal subscribers ---
+
+[[subscriber]]
+features = []
+events = [
+    # sleep.rs: the sleep manager reads the connection status
+    { name = "connection_status_change" },
+]
+
+[[subscriber]]
+features = ["split", "_ble"]
+events = [
+    # sleep.rs: a BLE split peripheral's sleep manager counts local
+    # events as activity, and stops following the central when the link drops
+    { name = "keyboard" },
+    { name = "pointing" },
+    { name = "central_connected" },
+]
+
 # --- Display-gated internal subscribers ---
 
 [[subscriber]]
@@ -52,11 +71,9 @@ events = [{ name = "battery_status" }]
 [[subscriber]]
 features = ["_ble"]
 events = [
-    # ble/mod.rs: KeyboardEvent/PointingEvent wake subscribers, created when
-    # advertising times out. Without a reserved slot they panic on boards whose
-    # permanent subscribers already fill the base count.
-    { name = "keyboard" },
-    { name = "pointing" },
+    # sleep.rs: wait_for_typing() after a BLE advertising timeout, on a
+    # keyboard or a BLE split peripheral
+    { name = "sleep_state" },
 ]
 
 # host/rynk/topics.rs: the USB Rynk connection subscribes to these topics.
@@ -123,8 +140,6 @@ events = [
 [[subscriber]]
 features = ["split", "_ble"]
 events = [
-    # split/ble/peripheral.rs: KeyboardEvent::subscriber() (temporary, on timeout)
-    { name = "keyboard" },
     # split/driver.rs: ClearPeerEvent::subscriber() (cfg _ble)
     # Covers up to 2 peripherals; for 3+ peripherals override subs in keyboard.toml
     { name = "clear_peer", count = 2 },

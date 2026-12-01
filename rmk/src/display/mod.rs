@@ -376,8 +376,12 @@ where
     }
 
     async fn on_sleep_state_event(&mut self, event: SleepStateEvent) {
-        self.ctx.sleeping = event.0;
-        self.render().await;
+        // Only sleeping (Sleep or Dormant) changes what the display does.
+        let sleeping = event.is_asleep();
+        if sleeping != self.ctx.sleeping {
+            self.ctx.sleeping = sleeping;
+            self.render().await;
+        }
     }
 
     #[cfg(feature = "_ble")]
