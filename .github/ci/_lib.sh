@@ -65,7 +65,7 @@ RMK_FEATURESETS=(
 # Behavioral coverage only; RMK_FEATURESETS remains the compile/clippy matrix.
 RMK_TEST_FEATURESETS=(
     ""
-    "split,_dfu,dfu_split,storage,async_matrix"
+    "split,storage,async_matrix"
     "vial,host_lock,_no_usb,steno,passkey_entry"
     "rynk,_ble,split,async_matrix,storage"
     "rynk,_ble,ext_adv,split,async_matrix,storage"

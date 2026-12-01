@@ -104,7 +104,7 @@ pub mod boot;
 pub mod channel;
 pub mod config;
 pub mod core_traits;
-#[cfg(feature = "dfu_split")]
+#[cfg(any(test, feature = "dfu_split"))]
 pub mod crc32;
 #[cfg(feature = "custom_message")]
 pub mod custom_message;
