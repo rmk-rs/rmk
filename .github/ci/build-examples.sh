@@ -4,13 +4,10 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 
 export CARGO_TARGET_DIR="$repo_root/target/examples"
-# BASE keeps separate final binaries while reusing build dependencies.
-export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR"
 export RUSTFLAGS="-D warnings --remap-path-prefix=$repo_root=/rmk-build --remap-path-prefix=$CARGO_TARGET_DIR=/rmk-target"
 
 if [[ "${COMPARE_BASE:-false}" == true ]]; then
-    # Each runner owns one base checkout and reuses its dependencies across
-    # the size comparisons in this group.
+    base_target_dir="$repo_root/target/base"
     base_worktree="$RUNNER_TEMP/rmk-base"
     git worktree add --detach "$base_worktree" "$BASE_SHA"
     trap 'git worktree remove --force "$base_worktree"' EXIT
@@ -19,13 +16,14 @@ fi
 
 while IFS=$'\t' read -r dir bloat bloat_bins; do
     log_section "Build $dir"
-    (cd "$dir" && cargo build --release)
+    # Cargo keys local packages by workspace-relative paths (rust-lang/cargo#12516).
+    (cd "$dir" && CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR/$dir" cargo build --release)
     [[ "${COMPARE_BASE:-false}" == true && "$bloat" == true ]] || continue
 
     base_dir="$base_worktree/$dir"
     if [[ -d "$base_dir" ]]; then
-        (cd "$base_dir" && CARGO_TARGET_DIR="$repo_root/target/base" \
-            RUSTFLAGS="--remap-path-prefix=$base_worktree=/rmk-build --remap-path-prefix=$CARGO_BUILD_BUILD_DIR=/rmk-target" cargo build --release)
+        (cd "$base_dir" && CARGO_TARGET_DIR="$base_target_dir" CARGO_BUILD_BUILD_DIR="$base_target_dir/$dir" \
+            RUSTFLAGS="--remap-path-prefix=$base_worktree=/rmk-build --remap-path-prefix=$base_target_dir=/rmk-target" cargo build --release)
     fi
 
     outdir="$repo_root/bloat-data/${dir//\//_}"
@@ -45,7 +43,7 @@ while IFS=$'\t' read -r dir bloat bloat_bins; do
         "$llvm_size" "$head_elf" > "$outdir/size-head$suffix.txt"
         read -r h_text h_data h_bss head_size < <(awk 'NR==2 {print $1, $2, $3, $4}' "$outdir/size-head$suffix.txt")
         if [[ -d "$base_dir" ]]; then
-            base_elf="$repo_root/target/base/$TARGET/release/$bin"
+            base_elf="$base_target_dir/$TARGET/release/$bin"
             "$llvm_size" "$base_elf" > "$outdir/size-base$suffix.txt"
             read -r b_text b_data b_bss base_size < <(awk 'NR==2 {print $1, $2, $3, $4}' "$outdir/size-base$suffix.txt")
             d_text=$((h_text - b_text))

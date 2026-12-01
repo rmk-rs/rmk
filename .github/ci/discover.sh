@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Discover buildable examples and emit GitHub Actions matrix JSON.
 # Outputs:
-#   stable  — target-specific groups of examples sharing one build directory
+#   stable  — target-specific groups of examples
 #   esp     — JSON array of {dir, target} for xtensa/ESP examples
 set -euo pipefail
 
@@ -80,7 +80,7 @@ done < <(list_example_manifests)
 stable+=']'
 esp+=']'
 
-# Group small builds to share dependencies and runner setup. Pico W's
+# Group small builds to share runner setup. Pico W's
 # firmware-download dependencies and ARMv8 HALs make those builds heavier;
 # bloat entries also compile BASE.
 EXAMPLES="$stable" ESP_EXAMPLES="$esp" python3 - <<'PY'
@@ -114,7 +114,7 @@ for target, target_examples in targets.items():
             "cache": target.startswith("thumbv8m") or any("pi_pico_w" in e["dir"] for e in bucket),
             "bloat": any(e["bloat"] for e in bucket),
             "workspaces": "\n".join(
-                e["dir"] + " -> " + os.path.relpath("target/examples", e["dir"])
+                e["dir"] + " -> " + os.path.relpath("target/examples/" + e["dir"], e["dir"])
                 for e in bucket
             ),
         })
