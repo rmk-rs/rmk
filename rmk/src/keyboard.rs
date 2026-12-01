@@ -31,7 +31,7 @@ use crate::keyboard::mouse::{MouseAction, MouseState};
 use crate::keyboard::oneshot::OneShotState;
 use crate::keymap::KeyMap;
 use crate::sleep::report_activity;
-use crate::{MAX_COMBOS, MAX_FORKS, boot};
+use crate::{MAX_FORKS, boot};
 
 pub(crate) mod auto_mouse_layer;
 pub mod combo;
@@ -166,6 +166,10 @@ impl Keyboard<'_> {
     }
 }
 
+// Four-byte alignment fits the full timestamp and source into 12 bytes on Cortex-M.
+#[repr(C, packed(4))]
+struct TimedEvent(KeyboardEvent, Instant);
+
 pub struct Keyboard<'a> {
     /// Keymap
     pub(crate) keymap: &'a KeyMap<'a>,
@@ -183,7 +187,7 @@ pub struct Keyboard<'a> {
     /// Buffered held keys
     pub held_buffer: HeldBuffer,
     // An admitted press reserves space for its release, even when the position is tapped again.
-    queued: Vec<(KeyboardEvent, Instant, KeyAction), { 2 * HOLD_BUFFER_SIZE }>,
+    queued: Vec<TimedEvent, { 2 * HOLD_BUFFER_SIZE }>,
     action_time: Instant,
     // Combo matching uses the original binding throughout the physical press.
     down: Vec<(KeyboardEventSource, KeyAction), HOLD_BUFFER_SIZE>,
@@ -290,10 +294,15 @@ impl<'a> Keyboard<'a> {
     /// A copy of the buffered key that times out first: a combo key waiting for
     /// its partners, or a morse key waiting out its timeout.
     pub fn next_buffered_key(&self) -> Option<HeldKey> {
+        self.buffered_timeout(None)
+    }
+
+    fn buffered_timeout(&self, replay_at: Option<Instant>) -> Option<HeldKey> {
+        let horizon = replay_at.or_else(|| self.queued.first().map(|q| q.1));
         self.held_buffer.next_timeout(|k| {
-            matches!(k.state, KeyState::WaitingCombo | KeyState::Ordered(..))
+            (replay_at.is_none() && matches!(k.state, KeyState::WaitingCombo | KeyState::Ordered(..)))
                 || (k.action.is_morse()
-                    && self.queued.first().is_none_or(|(_, at, _)| k.timeout_time <= *at)
+                    && horizon.is_none_or(|at| k.timeout_time <= at)
                     && matches!(
                         k.state,
                         KeyState::Pressed(_) | KeyState::Released(_) | KeyState::EarlyFired(_)
@@ -355,8 +364,7 @@ impl<'a> Keyboard<'a> {
                 // combo containing this key may fire.
                 let mut timeout_event = key.event;
                 timeout_event.pressed = false;
-                self.trigger_delayed_combo(&key.action, timeout_event, key.timeout_time)
-                    .await;
+                self.trigger_delayed_combo(&key.action, timeout_event, key.timeout_time);
 
                 if let Some(key) = self
                     .held_buffer
@@ -369,8 +377,9 @@ impl<'a> Keyboard<'a> {
                             .filter(|combo| !combo.is_triggered() && combo.config.contains(&key.action))
                             .for_each(Combo::reset);
                     });
-                    self.process_key_action(&key.action, key.event, key.press_time).await;
+                    self.queue(key.event, key.press_time);
                 }
+                self.replay(Instant::now(), false).await;
             }
             _ => {
                 debug!("Buffered morse key timeout");
@@ -399,15 +408,13 @@ impl<'a> Keyboard<'a> {
         #[cfg(feature = "_ble")]
         LAST_KEY_TIMESTAMP.sender().send(Instant::now().as_secs() as u32);
 
-        self.action_time = Instant::now();
+        let event_time = Instant::now();
         if let KeyboardEventSource::KeyCode(keycode) = event.source {
+            self.action_time = event_time;
             self.process_key_action_normal(Action::Key(KeyCode::Hid(keycode)), event)
                 .await;
             return;
         }
-
-        // Capture the event time once per event and thread it through.
-        let event_time = Instant::now();
 
         // Process key
         let pos = self.down.iter().position(|(source, _)| *source == event.source);
@@ -417,29 +424,32 @@ impl<'a> Keyboard<'a> {
         let key_action = &match (event.pressed, pos) {
             (true, None) if !self.full(Some(event.source)) => {
                 let action = self.keymap.get_action_with_layer_cache(event);
-                self.down.push((event.source, action)).unwrap();
+                assert!(self.down.push((event.source, action)).is_ok());
                 action
             }
-            (false, Some(i)) => self.down.swap_remove(i).1,
+            (false, Some(i)) => self.down.remove(i).1,
             _ => return,
         };
-        if !self.combo_on || self.process_combo(key_action, event, event_time).await {
-            self.process_key_action(key_action, event, event_time).await
+        if !self.combo_on || self.process_combo(key_action, event, event_time) {
+            self.queue(event, event_time)
         }
+        self.replay(event_time, false).await;
     }
 
     fn full(&self, continuation: Option<KeyboardEventSource>) -> bool {
         let keys = self.held_buffer.keys.iter();
         let patterns =
             keys.filter(|k| matches!(k.state, KeyState::Released(_)) && Some(k.event.source) != continuation);
-        let releases = self.queued.iter().filter(|(e, _, _)| !e.pressed);
+        let releases = self
+            .queued
+            .iter()
+            .filter(|q| !q.0.pressed && !matches!(q.0.source, KeyboardEventSource::Combo(_)));
         self.down.len() + releases.count() + patterns.count() >= HOLD_BUFFER_SIZE
     }
 
-    async fn process_key_action(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) {
-        let index = self.queued.partition_point(|(_, at, _)| *at <= event_time);
-        self.queued.insert(index, (event, event_time, *key_action)).unwrap();
-        self.replay(event_time, false).await;
+    fn queue(&mut self, event: KeyboardEvent, event_time: Instant) {
+        let index = self.queued.partition_point(|&TimedEvent(_, at)| at <= event_time);
+        assert!(self.queued.insert(index, TimedEvent(event, event_time)).is_ok());
     }
 
     async fn replay(&mut self, now: Instant, mut force: bool) {
@@ -450,22 +460,22 @@ impl<'a> Keyboard<'a> {
                 _ => None,
             });
             if let Some((key, mode, unilateral)) = ordered {
-                let before_term = &self.queued[..self.queued.partition_point(|(_, at, _)| *at < key.timeout_time)];
-                let own = before_term.iter().position(|(e, _, _)| e.source == key.event.source);
+                let before_term =
+                    &self.queued[..self.queued.partition_point(|&TimedEvent(_, at)| at < key.timeout_time)];
+                let own = before_term.iter().position(|q| q.0.source == key.event.source);
                 let before_release = &before_term[..own.unwrap_or(before_term.len())];
                 let on_press = mode == MorseMode::HoldOnOtherPress;
-                let other = before_release.iter().enumerate().find(|(i, (e, _, _))| {
-                    let prior = &before_release[..*i];
-                    let nested = !e.pressed && prior.iter().any(|(p, _, _)| p.pressed && p.source == e.source);
+                let other = before_release.iter().enumerate().find_map(|(i, TimedEvent(e, _))| {
+                    let prior = &before_release[..i];
+                    let nested = !e.pressed && prior.iter().any(|p| p.0.pressed && p.0.source == e.source);
                     let interrupt = if on_press { e.pressed } else { nested };
-                    e.source.is_physical() && interrupt
+                    (e.source.is_physical() && interrupt).then_some(e.source)
                 });
                 let hand = |source| match source {
                     KeyboardEventSource::Key(p) => self.keymap.hand_at(p.row as usize, p.col as usize),
                     _ => crate::config::Hand::Unknown,
                 };
-                let same = other
-                    .is_some_and(|(_, (e, _, _))| unilateral && hand(key.event.source).is_same_side(hand(e.source)));
+                let same = other.is_some_and(|src| unilateral && hand(key.event.source).is_same_side(hand(src)));
                 let tap = match mode {
                     MorseMode::HoldOnOtherPress if other.is_some() => Some(false),
                     MorseMode::PermissiveHold if other.is_some() => Some(same),
@@ -476,17 +486,13 @@ impl<'a> Keyboard<'a> {
                 if let Some(tap) = tap {
                     let action = Self::action_from_pattern(self.keymap, &key.action, if tap { TAP } else { HOLD });
                     let k = self.held_buffer.find_source_mut(key.event.source).unwrap();
-                    k.state = if tap {
-                        KeyState::FlowTapped(action)
-                    } else {
-                        KeyState::ProcessedButReleaseNotReportedYet(action)
-                    };
+                    k.state = KeyState::Reported(action, tap);
                     self.action_time = key.press_time;
                     self.process_key_action_normal(action, key.event).await;
                     force = false;
                     continue;
                 }
-                next = self.queued.iter().position(|(e, _, _)| {
+                next = self.queued.iter().position(|TimedEvent(e, _)| {
                     let morse = self.held_buffer.find_source(e.source).is_some_and(|k| {
                         k.action.is_morse() && matches!(k.state, KeyState::Pressed(_) | KeyState::Holding(_))
                     });
@@ -497,14 +503,17 @@ impl<'a> Keyboard<'a> {
                 });
             }
             let Some(index) = next else { break };
-            let (event, at, mut action) = self.queued.remove(index);
-            while let Some(k) = self.held_buffer.next_timeout(|k| {
-                let timed = matches!(
-                    k.state,
-                    KeyState::Pressed(_) | KeyState::Released(_) | KeyState::EarlyFired(_)
-                );
-                timed && k.action.is_morse() && k.timeout_time <= at
-            }) {
+            let TimedEvent(event, at) = self.queued.remove(index);
+            let mut action = KeyAction::No;
+            if matches!(event.source, KeyboardEventSource::Combo(_))
+                && let Some(i) = self.down.iter().position(|(s, _)| *s == event.source)
+            {
+                action = self.down[i].1;
+                if !event.pressed {
+                    self.down.remove(i);
+                }
+            }
+            while let Some(k) = self.buffered_timeout(Some(at)) {
                 self.handle_morse_timeout(&k).await;
             }
             if event.pressed && event.source.is_physical() {
@@ -533,7 +542,7 @@ impl<'a> Keyboard<'a> {
 
     async fn dispatch_key(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) {
         // First, make the decision for current key and held keys
-        let (decision_for_current_key, decisions) = self.make_decisions_for_keys(key_action, event);
+        let decision_for_current_key = self.make_decisions_for_keys(key_action, event);
 
         // Clean up early-fired keys that belong to a different position — their tap was already sent,
         // so they should not linger in the buffer when new events arrive.
@@ -544,7 +553,7 @@ impl<'a> Keyboard<'a> {
 
         // Fire held keys if needed
         let (keyboard_state_updated, updated_decision_for_cur_key) =
-            self.fire_held_keys(decision_for_current_key, decisions).await;
+            self.fire_held_keys(decision_for_current_key).await;
 
         // Process current key action after all held keys are resolved
         let key_action = if updated_decision_for_cur_key != KeyBehaviorDecision::Buffer
@@ -556,11 +565,10 @@ impl<'a> Keyboard<'a> {
         } else {
             key_action
         };
-        let (action, dropped) = self.try_start_forks(key_action, event);
+        let (ref key_action, dropped) = self.try_start_forks(key_action, event);
         if dropped {
             self.send_keyboard_report_with_resolved_modifiers(true).await;
         }
-        let key_action = &action;
         match updated_decision_for_cur_key {
             KeyBehaviorDecision::CleanBuffer | KeyBehaviorDecision::Release => {
                 debug!("Clean buffer, then process current key normally");
@@ -605,7 +613,7 @@ impl<'a> Keyboard<'a> {
                 self.held_buffer.push(HeldKey::new(
                     event,
                     *key_action,
-                    KeyState::FlowTapped(action),
+                    KeyState::Reported(action, true),
                     now,
                     time_out,
                 ));
@@ -613,164 +621,54 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Fire held keys according to their decisions.
-    ///
-    /// This function fires held keys according to their decisions, and returns
-    /// whether the keyboard state is updated after firing those keys and
-    /// the updated decision for current key.
     async fn fire_held_keys(
         &mut self,
         mut decision_for_current_key: KeyBehaviorDecision,
-        decisions: Vec<(KeyboardEventSource, HeldKeyDecision), 16>,
     ) -> (bool, KeyBehaviorDecision) {
+        use HeldKeyDecision::{HoldOnOtherKeyPress, Ignore, Normal, PermissiveHold, Release};
+
         let mut keyboard_state_updated = false;
-        // Fire buffered keys
-        for (source, decision) in decisions {
-            // Some decisions of held keys have been made, fire those keys
-            // debug!("✅ Decision for held key: {:?}: {:?}", source, decision)
-            match decision {
-                HeldKeyDecision::UnilateralTap | HeldKeyDecision::FlowTap => {
-                    if let Some(mut held_key) = self.held_buffer.remove_if(|k| k.event.source == source)
-                        && held_key.action.is_morse()
-                    {
-                        // Unilateral tap of the held key is triggered
-                        debug!("Cleaning buffered morse key due to unilateral tap or flow tap");
-                        match held_key.state {
-                            KeyState::Pressed(_) | KeyState::Holding(_) => {
-                                // In this state pattern is not surely finished,
-                                // however an other key is pressed so terminate the sequence
-                                // with a tap due to UnilateralTap decision; try to resolve as is
-                                let pattern = match held_key.state {
-                                    KeyState::Pressed(pattern) => pattern.followed_by_tap(), // The HeldKeyDecision turned this into tap!
-                                    KeyState::Holding(pattern) => pattern,
-                                    _ => unreachable!(),
-                                };
-                                debug!("Pattern after unilateral tap or flow tap: {:?}", pattern);
-                                let action = Self::action_from_pattern(self.keymap, &held_key.action, pattern);
-                                self.process_key_action_normal(action, held_key.event).await;
-                                held_key.state = KeyState::ProcessedButReleaseNotReportedYet(action);
-                                // Push back after triggered tap
-                                self.held_buffer.push(held_key);
-                            }
-                            KeyState::Released(pattern) => {
-                                // In this state pattern is not surely finished,
-                                // however an other key is pressed so terminate the sequence, try to resolve as is
-                                debug!("Pattern after released, unilateral tap or flow tap: {:?}", pattern);
-                                let action = Self::action_from_pattern(self.keymap, &held_key.action, pattern);
-                                held_key.event.pressed = true;
-                                self.process_key_action_tap(action, held_key.event).await;
-                                // The tap is fully fired, don't push it back to buffer again
-                                // Removing from the held buffer is like setting to an idle state
-                            }
-                            _ => (),
-                        }
-                    }
-                }
-                HeldKeyDecision::PermissiveHold | HeldKeyDecision::HoldOnOtherKeyPress => {
-                    if let Some(mut held_key) = self.held_buffer.remove_if(|k| k.event.source == source) {
-                        let action = held_key.action;
-
-                        if action.is_morse() {
-                            // Permissive hold of held key is triggered
-                            debug!("Cleaning buffered morse key due to permissive hold or hold on other key press");
-                            match held_key.state {
-                                KeyState::Pressed(_) | KeyState::Holding(_) => {
-                                    // In this state pattern is not surely finished,
-                                    // however an other key is pressed so terminate the sequence
-                                    // with a hold due to PermissiveHold/HoldOnOtherKeyPress decision; try to resolve as is
-                                    let pattern = match held_key.state {
-                                        KeyState::Pressed(pattern) => pattern.followed_by_hold(), // The HeldKeyDecision turned this into hold!
-                                        KeyState::Holding(pattern) => pattern,
-                                        _ => unreachable!(),
-                                    };
-                                    keyboard_state_updated = true;
-                                    debug!("pattern after permissive hold: {:?}", pattern);
-                                    let action = Self::action_from_pattern(self.keymap, &action, pattern);
-                                    self.process_key_action_normal(action, held_key.event).await;
-                                    held_key.state = KeyState::ProcessedButReleaseNotReportedYet(action);
-                                    // Push back after triggered hold
-                                    self.held_buffer.push(held_key);
-                                }
-                                KeyState::Released(pattern) => {
-                                    debug!("pattern after released, permissive hold: {:?}", pattern);
-                                    let action = Self::action_from_pattern(self.keymap, &action, pattern);
-                                    held_key.event.pressed = true;
-                                    self.process_key_action_tap(action, held_key.event).await;
-                                    // The tap is fully fired, don't push it back to buffer again
-                                    // Removing from the held buffer is like setting to an idle state
-                                }
-                                _ => (),
-                            }
-                        }
-                    }
-                }
-                HeldKeyDecision::Release => {
-                    // Releasing the current key, will always be tapping, because timeout isn't here
-                    let mut resolved = false;
-                    if let Some(mut held_key) = self.held_buffer.remove_if(|k| k.event.source == source) {
-                        held_key.action = self.deferred_binding(&held_key);
-                        let key_action = held_key.action;
-                        debug!("Processing current key before releasing: {:?}", held_key.event);
-                        if !key_action.is_morse() {
-                            self.process_key_action_inner(&key_action, held_key.event, held_key.press_time)
-                                .await;
-                            resolved = true;
-                        } else {
-                            match held_key.state {
-                                KeyState::Pressed(_) | KeyState::Holding(_) => {
-                                    debug!("Cleaning buffered Release key");
-
-                                    let pattern = match held_key.state {
-                                        KeyState::Pressed(pattern) => pattern.followed_by_tap(), // TODO? should we double check the timeout with Instant::now() >= held_key.timeout_time?
-                                        KeyState::Holding(pattern) => pattern,
-                                        _ => unreachable!(),
-                                    };
-
-                                    debug!("pattern by decided tap release: {:?}", pattern);
-
-                                    let final_action =
-                                        Self::try_predict_final_action(self.keymap, &key_action, pattern);
-                                    let defer_for_quick_tap = matches!(held_key.state, KeyState::Pressed(_))
-                                        && !pattern.is_empty()
-                                        && pattern.is_all_taps()
-                                        && Self::quick_tap_window(self.keymap, &key_action).is_some();
-                                    if let Some(action) = final_action
-                                        && !defer_for_quick_tap
-                                    {
-                                        debug!("tap prediction {:?} -> {:?}", pattern, action);
-                                        self.process_key_action_normal(action, held_key.event).await;
-                                        held_key.state = KeyState::ProcessedButReleaseNotReportedYet(action);
-                                        resolved = true;
-                                    }
-                                }
-                                _ => {} // For morse, the releasing will not be processed immediately, so just ignore it
-                            }
-                            // Push back after triggered hold
-                            self.held_buffer.push(held_key);
-                        }
-                    }
-
-                    // Only clean the buffer (fire buffered normal keys) when the releasing key
-                    // was actually resolved. If prediction failed for a morse key, it still needs
-                    // time to resolve (via gap timeout), so normal keys must stay buffered to
-                    // preserve correct key ordering.
-                    if resolved {
-                        decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
-                    }
-                }
-                HeldKeyDecision::Normal => {
-                    // Check if the normal keys in the buffer should be triggered.
-                    let trigger_normal = matches!(decision_for_current_key, KeyBehaviorDecision::CleanBuffer);
-
-                    if trigger_normal && let Some(held_key) = self.held_buffer.remove_if(|k| k.event.source == source) {
-                        debug!("Cleaning buffered normal key");
-                        let action = self.deferred_binding(&held_key);
-                        debug!("Tap Key {:?} now press down, action: {:?}", held_key.event, action);
-                        self.process_key_action_inner(&action, held_key.event, held_key.press_time)
-                            .await;
-                    }
-                }
-                _ => (),
+        while let Some(i) = self.held_buffer.keys.iter().position(|k| k.decision != Ignore) {
+            let key = self.held_buffer.keys[i];
+            self.held_buffer.keys[i].decision = Ignore;
+            let normal = key.decision == Normal;
+            if normal && decision_for_current_key != KeyBehaviorDecision::CleanBuffer {
+                continue;
+            }
+            let binding = self.deferred_binding(&key);
+            if normal || !binding.is_morse() {
+                self.held_buffer.keys.remove(i);
+                self.process_key_action_inner(&binding, key.event, key.press_time).await;
+                decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
+                continue;
+            }
+            let release = key.decision == Release;
+            let hold = matches!(key.decision, PermissiveHold | HoldOnOtherKeyPress);
+            let pattern = match key.state {
+                KeyState::Pressed(pattern) if hold => pattern.followed_by_hold(),
+                KeyState::Pressed(pattern) => pattern.followed_by_tap(),
+                KeyState::Released(pattern) if !release => pattern,
+                _ => continue,
+            };
+            self.held_buffer.keys[i].action = binding;
+            let action = if release {
+                let quick = pattern.is_all_taps() && Self::quick_tap_window(self.keymap, &binding).is_some();
+                let prediction = Self::try_predict_final_action(self.keymap, &binding, pattern);
+                let Some(action) = prediction.filter(|_| !quick) else {
+                    continue;
+                };
+                decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
+                action
+            } else {
+                Self::action_from_pattern(self.keymap, &binding, pattern)
+            };
+            if matches!(key.state, KeyState::Released(_)) {
+                self.held_buffer.keys.remove(i);
+                self.process_key_action_tap(action, key.event).await;
+            } else {
+                keyboard_state_updated |= hold;
+                self.held_buffer.keys[i].state = KeyState::Reported(action, false);
+                self.process_key_action_normal(action, key.event).await;
             }
         }
         (keyboard_state_updated, decision_for_current_key)
@@ -779,17 +677,9 @@ impl<'a> Keyboard<'a> {
     /// Make decisions for current key and each held key.
     ///
     /// This function iterates all held keys and makes decision for them if a special mode is triggered, such as permissive hold, etc.
-    fn make_decisions_for_keys(
-        &mut self,
-        key_action: &KeyAction,
-        event: KeyboardEvent,
-    ) -> (
-        KeyBehaviorDecision,
-        Vec<(KeyboardEventSource, HeldKeyDecision), HOLD_BUFFER_SIZE>,
-    ) {
+    fn make_decisions_for_keys(&mut self, key_action: &KeyAction, event: KeyboardEvent) -> KeyBehaviorDecision {
         // Decision of current key and held keys
         let mut decision_for_current_key = KeyBehaviorDecision::Ignore;
-        let mut decisions: Vec<(_, HeldKeyDecision), HOLD_BUFFER_SIZE> = Vec::new();
 
         // When pressing a morse key, check flow tap first.
         if event.pressed
@@ -819,13 +709,13 @@ impl<'a> Keyboard<'a> {
             for held_key in self
                 .held_buffer
                 .keys
-                .iter()
+                .iter_mut()
                 .filter(|k| matches!(k.state, KeyState::Pressed(_) | KeyState::Released(_)))
             {
                 // Releasing a key is already buffered
                 if !event.pressed && held_key.event.source == event.source {
                     debug!("Releasing a held key: {:?}", event);
-                    let _ = decisions.push((held_key.event.source, HeldKeyDecision::Release));
+                    held_key.decision = HeldKeyDecision::Release;
                     decision_for_current_key = KeyBehaviorDecision::Release;
                     continue;
                 }
@@ -833,7 +723,7 @@ impl<'a> Keyboard<'a> {
                 // Buffered normal keys should be added to the decision list,
                 // they will be processed later according to the decision of current key
                 if !held_key.action.is_morse() && matches!(held_key.state, KeyState::Pressed(_)) {
-                    let _ = decisions.push((held_key.event.source, HeldKeyDecision::Normal));
+                    held_key.decision = HeldKeyDecision::Normal;
                     continue;
                 }
 
@@ -850,7 +740,7 @@ impl<'a> Keyboard<'a> {
                         {
                             debug!("Flow tap triggered, resolve buffered morse key as tapping");
                             // If flow tap of current key is triggered, tapping all held keys
-                            let _ = decisions.push((held_key.event.source, HeldKeyDecision::FlowTap));
+                            held_key.decision = HeldKeyDecision::FlowTap;
                             continue;
                         }
 
@@ -865,7 +755,7 @@ impl<'a> Keyboard<'a> {
                                     "Trigger morse key due to hold on other key press: {:?}",
                                     held_key.action
                                 );
-                                let _ = decisions.push((held_key.event.source, HeldKeyDecision::HoldOnOtherKeyPress));
+                                held_key.decision = HeldKeyDecision::HoldOnOtherKeyPress;
                                 decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
                             }
                             MorseMode::Normal => {
@@ -884,7 +774,7 @@ impl<'a> Keyboard<'a> {
                                         debug!(
                                             "Unilateral tap on press (Normal mode): resolving HRM as tap for correct roll order"
                                         );
-                                        let _ = decisions.push((held_key.event.source, HeldKeyDecision::UnilateralTap));
+                                        held_key.decision = HeldKeyDecision::UnilateralTap;
                                         decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
                                         continue;
                                     }
@@ -908,7 +798,7 @@ impl<'a> Keyboard<'a> {
 
                             if hand1.is_same_side(hand2) {
                                 debug!("Unilateral tap triggered, resolve morse key as tapping");
-                                let _ = decisions.push((held_key.event.source, HeldKeyDecision::UnilateralTap));
+                                held_key.decision = HeldKeyDecision::UnilateralTap;
                                 continue;
                             }
                         }
@@ -918,14 +808,14 @@ impl<'a> Keyboard<'a> {
                         {
                             debug!("Permissive hold!");
                             // Check first current releasing key is in the buffer, AND after the current key
-                            let _ = decisions.push((held_key.event.source, HeldKeyDecision::PermissiveHold));
+                            held_key.decision = HeldKeyDecision::PermissiveHold;
                             decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
                         }
                     }
                 }
             }
         }
-        (decision_for_current_key, decisions)
+        decision_for_current_key
     }
 
     async fn process_key_action_inner(
@@ -1103,7 +993,7 @@ impl<'a> Keyboard<'a> {
     /// - `key_action`: The action of the key that triggered this function
     /// - `event`: The keyboard event. When pressing (interrupting), trigger any delayed combo.
     ///   When releasing, only trigger combos that contain the key_action.
-    async fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, at: Instant) {
+    fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, at: Instant) {
         let delayed = self.keymap.with_combos(|combos| {
             combos
                 .iter()
@@ -1116,7 +1006,7 @@ impl<'a> Keyboard<'a> {
                 .map(|(_, i)| i)
         });
         if let Some(idx) = delayed.filter(|_| !self.full(None)) {
-            self.fire_combo(idx, at).await;
+            self.fire_combo(idx, at);
         }
     }
 
@@ -1124,7 +1014,7 @@ impl<'a> Keyboard<'a> {
     /// - drop the chord keys from the held buffer
     /// - reset the combos it shadows
     /// - dispatch its output
-    async fn fire_combo(&mut self, idx: usize, at: Instant) {
+    fn fire_combo(&mut self, idx: usize, at: Instant) {
         let Some((output, chord)) = self
             .keymap
             .with_combos_mut(|combos| combos[idx].as_mut().map(|c| (c.trigger(), c.config.actions.clone())))
@@ -1132,13 +1022,12 @@ impl<'a> Keyboard<'a> {
             return;
         };
         debug!("[Combo] {:?} triggered", output);
-        self.down.push((KeyboardEventSource::Combo(idx as u8), output)).unwrap();
+        assert!(self.down.push((KeyboardEventSource::Combo(idx as u8), output)).is_ok());
         self.held_buffer
             .keys
             .retain(|item| item.state != KeyState::WaitingCombo || !chord.contains(&item.action));
         self.reset_shadowed_combos(&chord);
-        self.process_key_action(&output, KeyboardEvent::combo(idx as u8, true), at)
-            .await;
+        self.queue(KeyboardEvent::combo(idx as u8, true), at);
     }
 
     // Reset combos shadowed by a just-triggered combo: any *other* combo that is
@@ -1157,12 +1046,12 @@ impl<'a> Keyboard<'a> {
 
     /// Handle combos before the key is processed, returns `true` if the key
     /// should still be processed as a normal key.
-    async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
+    fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
         let current_layer = self.keymap.get_activated_layer();
 
         // First, when releasing a key, check whether there's untriggered combo, if so, triggerer it first
         if !event.pressed {
-            self.trigger_delayed_combo(key_action, event, event_time).await;
+            self.trigger_delayed_combo(key_action, event, event_time);
         }
 
         // If this is a re-press of a key belonging to an already-triggered combo
@@ -1232,7 +1121,7 @@ impl<'a> Keyboard<'a> {
                     .position(|c| c.as_ref().is_some_and(|c| c.is_pending() && c.size() == max_size))
             });
             if let Some(idx) = triggered {
-                self.fire_combo(idx, event_time).await;
+                self.fire_combo(idx, event_time);
             }
             false
         } else {
@@ -1244,7 +1133,6 @@ impl<'a> Keyboard<'a> {
                 // (e.g. `M+,` and `,+.` both sharing Comma), so collect every combo
                 // output that unwinds — not just the first — otherwise the others
                 // stay stuck on the host.
-                let mut combo_outputs: Vec<(u8, KeyAction), MAX_COMBOS> = Vec::new();
                 let mut releasing_triggered_combo = false;
 
                 self.keymap.with_combos_mut(|combos| {
@@ -1258,7 +1146,7 @@ impl<'a> Keyboard<'a> {
                             // Release the combo key, check whether the combo is fully released
                             if combo.update_released(key_action) {
                                 debug!("[Combo] {:?} is released", combo.config.output);
-                                let _ = combo_outputs.push((i as u8, combo.config.output));
+                                self.queue(KeyboardEvent::combo(i as u8, false), event_time);
                             }
                         }
                     }
@@ -1268,24 +1156,19 @@ impl<'a> Keyboard<'a> {
                 // fully unwound, in iteration order. A partial release (combo output
                 // still held) consumes the event without sending anything.
                 if releasing_triggered_combo {
-                    for (idx, output) in &combo_outputs {
-                        self.down.retain(|(src, _)| *src != KeyboardEventSource::Combo(*idx));
-                        self.process_key_action(output, KeyboardEvent::combo(*idx, false), event_time)
-                            .await;
-                    }
                     return false;
                 }
             }
 
             // When no key is updated(the combo is interruptted), or a key is released,
-            self.dispatch_combos(key_action, event, event_time).await;
+            self.dispatch_combos(key_action, event, event_time);
             true
         }
     }
 
     // Dispatch combo keys buffered in the held buffer when the combo isn't being triggered.
-    async fn dispatch_combos(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) {
-        self.trigger_delayed_combo(key_action, event, event_time).await;
+    fn dispatch_combos(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) {
+        self.trigger_delayed_combo(key_action, event, event_time);
 
         // Dispatch every waiting key, earliest press first. Dispatching one key can
         // remove and re-push others, so look the next one up again instead of
@@ -1301,7 +1184,7 @@ impl<'a> Keyboard<'a> {
         {
             let key = self.held_buffer.keys.remove(i);
             debug!("[Combo] Dispatching combo: {:?}", key);
-            self.process_key_action(&key.action, key.event, key.press_time).await;
+            self.queue(key.event, key.press_time);
         }
 
         // Keep triggered combos intact so their releases can still be matched.
@@ -2020,7 +1903,7 @@ pub enum KeyBehaviorDecision {
     FlowTap,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum HeldKeyDecision {
     // Ignore it

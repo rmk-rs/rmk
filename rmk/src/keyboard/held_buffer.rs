@@ -112,15 +112,8 @@ pub enum KeyState {
     /// remains in the buffer to allow hold_after_tap continuation.
     EarlyFired(MorsePattern),
 
-    /// After flow-tap resolved the key as a tap: the tap action's press HID report
-    /// is sent and held while the key is physically held. On release the action is
-    /// released and the key is kept as `EarlyFired` so hold_after_tap can continue.
-    FlowTapped(Action),
-
-    /// The corresponding action is already executed (so the Pressed HID report is sent),
-    /// but the release HID report is not sent yet (will be sent only when the corresponding
-    /// key is really released).
-    ProcessedButReleaseNotReportedYet(Action),
+    /// The reported action and whether its release keeps the tap available for a quick-tap or hold-after-tap.
+    Reported(Action, bool),
     // The Idle state is represented by the removal from the HeldBuffer
 }
 
@@ -131,6 +124,7 @@ pub struct HeldKey {
     pub action: KeyAction,
     /// Current state of the held key
     pub state: KeyState,
+    pub(super) decision: super::HeldKeyDecision,
     /// The press time for the key
     pub press_time: Instant,
     /// The timeout time for the key
@@ -149,6 +143,7 @@ impl HeldKey {
             event,
             action,
             state,
+            decision: super::HeldKeyDecision::Ignore,
             press_time,
             timeout_time,
         }
