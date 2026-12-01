@@ -227,12 +227,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: cargo binstall --no-confirm --disable-strategies compile flip-link
-      - name: Install ARM GCC
-        if: matrix.arm_gcc
+      - name: Install newlib headers and configure cc-rs for nRF builds
+        if: matrix.arm_cc
         run: |
-          sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-dev
+          sudo apt-get install -y --no-install-recommends libnewlib-dev
+
+          cat >> "$GITHUB_ENV" <<EOF
+          TARGET_CC=$CLANG_PATH
+          TARGET_AR=/usr/bin/llvm-ar-21
+          TARGET_CFLAGS=-idirafter /usr/include/newlib
+          EOF
       - name: Prepare size comparison
         if: github.event_name == 'pull_request' && matrix.bloat
         run: |
