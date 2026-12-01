@@ -11,9 +11,7 @@ fn main() {
     println!("cargo:rerun-if-changed=vial.json");
     generate_vial_config();
 
-    let link_script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../esp32s3-link.x");
-    println!("cargo:rerun-if-changed={}", link_script.display());
-    println!("cargo:rustc-link-arg-bins=-T{}", link_script.display());
+    println!("cargo:rustc-link-arg-bins=-Tlinkall.x");
 
     // Set the extra linker script from defmt
     // println!("cargo:rustc-link-arg=-Tdefmt.x");
