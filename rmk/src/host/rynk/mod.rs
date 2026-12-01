@@ -28,8 +28,8 @@ use crate::keymap::KeyMap;
 /// Unlock attempts live long enough for BLE WebHID round trips.
 const RYNK_UNLOCK_WINDOW: embassy_time::Duration = embassy_time::Duration::from_millis(500);
 
-/// Transport-agnostic Rynk service. The const flag omits keymap handlers on peripherals.
-pub struct RynkService<'a, const HAS_KEYMAP: bool = true> {
+/// Transport-agnostic Rynk service.
+pub struct RynkService<'a> {
     ctx: Option<KeyboardContext<'a>>,
     keys: &'a dyn UnlockKeyState,
     unlocked: Cell<bool>,
@@ -51,10 +51,8 @@ impl<'a> RynkService<'a> {
             lock_config: config.lock_config,
         }
     }
-}
 
-#[cfg(all(feature = "split", any(not(feature = "_no_usb"), test)))]
-impl<'a> RynkService<'a, false> {
+    #[cfg(all(feature = "split", any(not(feature = "_no_usb"), test)))]
     pub(crate) fn new_peripheral(keys: &'a dyn UnlockKeyState, config: &RmkConfig<'static>) -> Self {
         Self {
             ctx: None,
@@ -65,9 +63,6 @@ impl<'a> RynkService<'a, false> {
             lock_config: config.lock_config,
         }
     }
-}
-
-impl<const HAS_KEYMAP: bool> RynkService<'_, HAS_KEYMAP> {
     /// Whether `cmd` needs a storage write to persist its effect.
     fn needs_storage_write(cmd: Cmd) -> bool {
         matches!(
@@ -101,7 +96,7 @@ impl<const HAS_KEYMAP: bool> RynkService<'_, HAS_KEYMAP> {
     /// payload in place; on error the caller answers with the error envelope.
     async fn dispatch(&self, locker: &HostLock<'_>, msg: &mut RynkMessage<'_>) -> Result<(), RynkError> {
         let cmd = msg.header().cmd;
-        if (HAS_KEYMAP || cmd == Cmd::BootloaderJump) && self.requires_unlock(cmd) && !locker.is_unlocked() {
+        if (self.ctx.is_some() || cmd == Cmd::BootloaderJump) && self.requires_unlock(cmd) && !locker.is_unlocked() {
             return Err(RynkError::Locked);
         }
 
@@ -114,20 +109,21 @@ impl<const HAS_KEYMAP: bool> RynkService<'_, HAS_KEYMAP> {
             Cmd::Lock => return serve::<command::Lock, _>(locker, msg).await,
             Cmd::Reboot => return serve::<command::Reboot, _>(&self.device, msg).await,
             Cmd::BootloaderJump => return serve::<command::BootloaderJump, _>(&self.device, msg).await,
-            Cmd::GetCapabilities if !HAS_KEYMAP => {
-                msg.decode_request::<()>()?;
-                return msg.encode_response(&DeviceCapabilities {
-                    is_split: true,
-                    max_payload_size: RYNK_MAX_PAYLOAD_SIZE as u16,
-                    ..Default::default()
-                });
-            }
             _ => {}
         }
-        if !HAS_KEYMAP {
-            return Err(RynkError::UnknownCmd);
-        }
-        let ctx = self.ctx.as_ref().ok_or(RynkError::UnknownCmd)?;
+        let Some(ctx) = &self.ctx else {
+            return match cmd {
+                Cmd::GetCapabilities => {
+                    msg.decode_request::<()>()?;
+                    msg.encode_response(&DeviceCapabilities {
+                        is_split: true,
+                        max_payload_size: RYNK_MAX_PAYLOAD_SIZE as u16,
+                        ..Default::default()
+                    })
+                }
+                _ => Err(RynkError::UnknownCmd),
+            };
+        };
         match cmd {
             Cmd::GetCapabilities => serve::<command::GetCapabilities, _>(ctx, msg).await,
             Cmd::StorageReset => serve::<command::StorageReset, _>(ctx, msg).await,
@@ -219,7 +215,7 @@ impl<const HAS_KEYMAP: bool> RynkService<'_, HAS_KEYMAP> {
             self.lock_config.insecure,
             RYNK_UNLOCK_WINDOW,
         );
-        let mut topics = HAS_KEYMAP.then(TopicSubscribers::new);
+        let mut topics = self.ctx.is_some().then(TopicSubscribers::new);
         let mut df = Deframer::new();
 
         loop {
@@ -456,10 +452,7 @@ mod tests {
     fn unlock_survives_sessions_until_explicit_lock() {
         use core::sync::atomic::Ordering;
 
-        fn exchange<const HAS_KEYMAP: bool>(
-            service: &RynkService<'_, HAS_KEYMAP>,
-            commands: &[Cmd],
-        ) -> Vec<(u16, u8, Vec<u8>)> {
+        fn exchange(service: &RynkService<'_>, commands: &[Cmd]) -> Vec<(u16, u8, Vec<u8>)> {
             let mut rx = ChunkRead {
                 chunks: commands.iter().map(|cmd| req(cmd.raw(), 0)).collect(),
             };
@@ -468,7 +461,7 @@ mod tests {
             decode_frames(&tx.captured)
         }
 
-        fn check<const HAS_KEYMAP: bool>(service: &RynkService<'_, HAS_KEYMAP>) {
+        fn check(service: &RynkService<'_>) {
             let before = crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed);
             let replies = exchange(
                 service,
@@ -517,7 +510,7 @@ mod tests {
         #[cfg(feature = "split")]
         let peripheral = {
             config.lock_config.unlock_keys = &[(2, 3)];
-            let peripheral = RynkService::<false>::new_peripheral(&keys, &config);
+            let peripheral = RynkService::new_peripheral(&keys, &config);
             check(&peripheral);
             peripheral
         };

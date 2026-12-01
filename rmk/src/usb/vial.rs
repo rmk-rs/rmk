@@ -23,7 +23,7 @@ pub(crate) fn build_host_usb<D: Driver<'static>>(
     rw.split()
 }
 
-impl<const HAS_KEYMAP: bool> super::HostSession for VialService<'_, HAS_KEYMAP> {
+impl super::HostSession for VialService<'_> {
     async fn serve<R: Read, W: Write>(&self, rx: &mut R, tx: &mut W) {
         self.run(rx, tx).await
     }
@@ -31,7 +31,6 @@ impl<const HAS_KEYMAP: bool> super::HostSession for VialService<'_, HAS_KEYMAP> 
 
 #[cfg(feature = "dongle")]
 impl super::HostSession for crate::dongle::DongleRouter {
-    const IS_DONGLE: bool = true;
     async fn serve<R: Read, W: Write>(&self, rx: &mut R, tx: &mut W) {
         self.run_session(rx, tx).await
     }
