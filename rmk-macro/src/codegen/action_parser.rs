@@ -352,8 +352,7 @@ pub(crate) fn parse_action(key: &str) -> TokenStream2 {
     } else if lower.starts_with("user") {
         // Support both User(X) and UserX formats
         let number_str = if lower.starts_with("user(") {
-            key.trim_start_matches(|c: char| !c.is_ascii_digit())
-                .trim_end_matches(')')
+            strip_call(key).trim()
         } else if key[4..]
             .chars()
             .next()
@@ -769,6 +768,12 @@ mod tests {
         assert!(squash(&expand("WM(C,LCtrl)")).contains("Action::KeyWithModifier"));
         assert!(squash(&expand("MOD(LCtrl | LAlt | LGui)")).contains("Action::Modifier"));
         assert!(squash(&expand("OSM(LShift)")).contains("Action::OneShotModifier"));
+    }
+
+    #[test]
+    fn call_form_numeric_args_tolerate_inner_whitespace() {
+        assert!(squash(&expand("User( 7 )")).contains("Action::User(7u8)"));
+        assert!(squash(&expand("Macro( 3 )")).contains("Action::TriggerMacro(3u8)"));
     }
 
     #[test]
