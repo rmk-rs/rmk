@@ -103,8 +103,8 @@ pub struct DeviceInfo {
     pub serial_number: String<DEVICE_INFO_STRING_MAX_LEN>,
 }
 
-/// Device authorization and this session's unlock attempt, returned by
-/// `GetLockStatus` and `UnlockPoll`. The `Lock` endpoint returns `()`.
+/// Device authorization and this session's unlock attempt, returned by `GetLockStatus`
+/// and `UnlockPoll`. The `Lock` endpoint returns `()`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub struct LockStatus {

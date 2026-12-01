@@ -993,11 +993,11 @@ joystick = [
         hardware.dfu = None;
 
         let disabled =
-            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &None, false).to_string();
+            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &None, &TokenStream2::new(), false).to_string();
         assert!(disabled.is_empty());
 
         let enabled =
-            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &None, true).to_string();
+            expand_bind_interrupt_for_split_peripheral(&hardware, 0, &None, &TokenStream2::new(), true).to_string();
         assert!(enabled.contains("embassy_stm32 :: bind_interrupts"));
         assert!(enabled.contains("USB_LP_CAN_RX0"));
         assert!(enabled.contains("embassy_stm32 :: usb :: InterruptHandler"));
