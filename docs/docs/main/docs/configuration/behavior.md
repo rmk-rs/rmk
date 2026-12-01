@@ -237,7 +237,7 @@ The `profile` of a morse key contains all tunable configurations of this morse k
 
 A profile contains the following fields:
 
-- `unilateral_tap`: (Experimental) Enables unilateral tap mode. When enabled, tap action will be triggered when a key from "same" hand is pressed. In current experimental version, the "same" hand is calculated using the `<hand>`, which can be given in `layout.map`. This option is recommended to set to true when `enable_flow_tap` is set to true. In `normal_mode` the tap resolves when the same-hand key is pressed; in `permissive_hold` mode, when it is released. `hold_on_other_press` mode ignores this option, because the hold fires on the other key's press first.
+- `unilateral_tap` (experimental) uses the hand assignments in `layout.map`. For matrix `MT`, `LT`, and `TH` keys in `normal_mode`, reaching the hold timeout produces a tap if the first later key pressed and released before the timeout was on the same hand. In `permissive_hold`, that release resolves the tap immediately. General Morse keys in `normal_mode` can resolve on a same-hand press. In `hold_on_other_press`, the next press resolves the hold regardless of hand.
 
 - The morse mode, which can be set by enabling one of these:
   - `permissive_hold`: Enables permissive hold mode. When enabled, hold action will be triggered when a key is pressed and released during tap-hold decision. This option is recommended to set to true when `enable_flow_tap` is set to true.
@@ -249,6 +249,8 @@ A profile contains the following fields:
 - `quick_tap_timeout`: If the same morse/tap-hold key is pressed again within this window after its last release, the tap action fires immediately on press and stays held while the key is held. This lets the OS auto-repeat the tap action instead of triggering the hold action. Disabled by default. Maximum 8191ms (13-bit field).
   - Setting `quick_tap_timeout = "0ms"` explicitly disables quick-tap for that profile, even if a non-zero global default is configured. This lets you opt out on a per-profile basis. Omitting the field entirely causes the profile to inherit the global default.
   - A re-press within the window resolves as a tap even if a `double_tap` action is configured, so double-tapping faster than `quick_tap_timeout` produces two taps instead of the `double_tap` action.
+
+Matrix `MT`, `LT`, and `TH` keys resolve in press order. A following key, encoder turn, or touch gesture waits for the decision and uses the resulting layer, even if you released it during the wait. For example, hold a layer-tap and press a home-row mod that maps to `4` on that layer. When the layer activates, RMK sends `4`. Tap and hold timing still uses the original press and release times.
 
 #### Default profile for Morse/TapDance/TapHold
 

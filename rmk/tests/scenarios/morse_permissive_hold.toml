@@ -130,6 +130,20 @@ steps = [
 ]
 expect = [["Kp1"], []]
 
+# The base-layer mod-tap used to send Shift if it stayed down past both terms.
+[[test]]
+name = "held_mod_tap_uses_the_layer_activated_by_the_thumb"
+steps = [
+  { press = [1, 8] },
+  { delay = 40 },
+  { press = [1, 1] },
+  { no_report = 150 },
+  { delay = 120 },
+  { release = [1, 8] },
+  { release = [1, 1] },
+]
+expect = [["Kp2"], []]
+
 [[test]]
 name = "lt_timeout_3"
 steps = [
@@ -194,13 +208,13 @@ steps = [
   { delay = 30 },
   { press = [1, 0] },    # Press A
   { delay = 50 },
-  { release = [1, 1] },  # Resolves B and A, but not C
+  { release = [1, 1] },  # B taps while A waits for C
   { delay = 100 },
   { release = [1, 7] },
   { delay = 100 },
   { release = [1, 0] },
 ]
-expect = [["B"], ["B", "A"], ["A"], ["C", "A"], ["A"], []]
+expect = [["B"], [], ["C"], ["C", "A"], ["A"], []]
 
 [[test]]
 name = "rolling_release_order_2"
@@ -268,7 +282,7 @@ steps = [
   { release = [1, 1] },  # Release B
   { release = [1, 7] },  # Release C
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "D"], ["LShift"], [], ["C"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "D"], ["LShift"], ["LShift", "C"], ["C"], []]
 
 [[test]]
 name = "flow_tap"
@@ -329,8 +343,8 @@ steps = [
   { tap = { pos = [1, 2], duration = 50 } },  # TD(0) tap: pattern "0", gap due at +400
   { press = [1, 1] },                         # MT(B, LShift): unresolved, hold due at +250
   { press = [1, 2] },                         # TD(0) again, hold due at +100
-  { delay = 300 },                            # TD(0) hold-after-tap, then MT hold
+  { delay = 300 },                            # Shift is active when the hold-after-tap fires
   { release = [1, 2] },
   { release = [1, 1] },
 ]
-expect = [["C"], ["C", "LShift"], ["LShift"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], []]

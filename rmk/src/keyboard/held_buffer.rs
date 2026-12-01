@@ -92,6 +92,8 @@ impl HeldBuffer {
 pub enum KeyState {
     /// The current key is a component of a combo, and it's waiting for other combo components
     WaitingCombo,
+    Bound,
+    Ordered(rmk_types::morse::MorseMode, bool),
 
     /// After a press event is received.
     /// The data represents the previously completed morse pattern

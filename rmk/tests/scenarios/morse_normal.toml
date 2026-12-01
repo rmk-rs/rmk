@@ -26,9 +26,10 @@ name = "mt_1"
 steps = [
   { press = [1, 1] },  # Press MT(B, LShift)
   { tap = { pos = [1, 0], duration = 10 } },
+  { no_report = 20 },
   { release = [1, 1] },
 ]
-expect = [["A"], [], ["B"], []]
+expect = [["B"], ["B", "A"], ["B"], []]
 
 [[test]]
 name = "mt_2"
@@ -38,7 +39,7 @@ steps = [
   { release = [1, 1] },  # Release MT first -> tap
   { release = [1, 0] },
 ]
-expect = [["A"], ["A", "B"], ["A"], []]
+expect = [["B"], ["B", "A"], ["A"], []]
 
 [[test]]
 name = "mt_timeout_1"
@@ -47,12 +48,7 @@ steps = [
   { tap = { pos = [1, 0], duration = 260 } },
   { release = [1, 1] },
 ]
-expect = [
-  ["A"],
-  ["LShift", "A"],  # Timeout
-  ["LShift"],
-  [],
-]
+expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
 
 [[test]]
 name = "mt_timeout_2"
@@ -63,7 +59,7 @@ steps = [
   { release = [1, 1] },  # Release MT after timeout
   { release = [1, 0] },
 ]
-expect = [["A"], ["LShift", "A"], ["A"], []]
+expect = [["LShift"], ["LShift", "A"], ["A"], []]
 
 [[test]]
 name = "mt_timeout_8"
@@ -73,12 +69,7 @@ steps = [
   { delay = 260 },
   { release = [1, 1] },
 ]
-expect = [
-  ["A"],
-  [],
-  ["LShift"],  # Timeout
-  [],
-]
+expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
 
 [[test]]
 name = "mt_timeout_9"
@@ -103,7 +94,7 @@ steps = [
   { release = [1, 8] },  # Release LT first -> tap
   { release = [1, 0] },
 ]
-expect = [["A"], ["A", "D"], ["A"], []]
+expect = [["D"], ["D", "A"], ["A"], []]
 
 [[test]]
 name = "lt_timeout_1"
@@ -112,7 +103,7 @@ steps = [
   { tap = { pos = [1, 0], duration = 260 } },
   { release = [1, 8] },
 ]
-expect = [["A"], []]
+expect = [["Kp1"], []]
 
 [[test]]
 name = "lt_timeout_6"
@@ -175,7 +166,6 @@ steps = [
 ]
 expect = [["B"], [], ["LShift"], []]
 
-# For normal mode, each morse key is resolved independently
 [[test]]
 name = "rolling"
 steps = [
@@ -193,7 +183,7 @@ steps = [
   { delay = 150 },
   { release = [1, 7] },  # Release C (timeout)
 ]
-expect = [["A"], [], ["D"], [], ["B"], [], ["LGui"], []]
+expect = [["A"], [], ["B"], ["B", "D"], ["B"], [], ["LGui"], []]
 [[test]]
 name = "abc_c"
 steps = [
@@ -245,23 +235,21 @@ steps = [
 ]
 expect = [["R"], [], ["M"], [], ["K"], []]
 
-# Two morse keys with different hold timeouts held together: a plain key
-# pressed after them re-sorts the held buffer by press time, and the shorter
-# timeout must still fire on time, not when the longer one does.
+# The shorter mod-tap term expires while the earlier layer-tap is still undecided.
 [[test]]
-name = "shorter_hold_timeout_fires_before_longer_one"
+name = "layer_tap_precedes_a_later_shorter_term"
 behavior.morse = { unilateral_tap = false, profiles = { p0 = { hold_timeout = "100ms" } } }
 steps = [
   { press = [1, 8] },                          # LT(1, D): hold due at +250
   { press = [3, 6] },                          # MT(B, LShift, p0): hold due at +100
-  { tap = { pos = [1, 0], duration = 10 } },   # A: re-sorts the held buffer by press time
-  { delay = 150 },                             # MT hold is 70ms overdue, LT still pending
-  { tap = { pos = [1, 11], duration = 10 } },  # U: must be shifted
+  { tap = { pos = [1, 0], duration = 10 } },   # Kp1 on layer 1
+  { no_report = 150 },
+  { tap = { pos = [1, 11], duration = 10 } },  # Unbound on layer 1
   { delay = 100 },                             # LT hold fires (layer 1, no report)
   { release = [3, 6] },
   { release = [1, 8] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "U"], ["LShift"], []]
+expect = [["Kp1"], []]
 
 # MT(B, LShift)@(1,1) and MT(B, LShift, p0)@(3,6) share tap/hold actions.
 # Releasing either used to resolve both as taps, so the held key never shifted.
@@ -285,4 +273,4 @@ steps = [
   { delay = 300 },
   { release = [1, 1] },
 ]
-expect = [["B"], [], ["LShift"], []]
+expect = [["LShift"], ["LShift", "B"], ["LShift"], []]
