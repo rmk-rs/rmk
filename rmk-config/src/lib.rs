@@ -1310,6 +1310,13 @@ pub struct JoystickConfig {
     pub resolution: u16,
 }
 
+impl JoystickConfig {
+    /// An omitted ID is the joystick's index on its own board.
+    pub fn device_id(&self, index: usize) -> u8 {
+        self.id.unwrap_or(index as u8)
+    }
+}
+
 /// PMW3610 optical mouse sensor configuration
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]

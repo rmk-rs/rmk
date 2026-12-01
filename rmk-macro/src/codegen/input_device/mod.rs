@@ -5,10 +5,10 @@ use iqs5xx::expand_iqs5xx_device;
 use pmw33xx::expand_pmw33xx_device;
 use pmw3610::expand_pmw3610_device;
 use proc_macro2::{Ident, TokenStream};
-use quote::quote;
+use quote::{format_ident, quote};
 use rmk_config::PointingAccelerationConfig;
 use rmk_config::resolved::Hardware;
-use rmk_config::resolved::hardware::{BoardConfig, InputDeviceConfig};
+use rmk_config::resolved::hardware::{BoardConfig, ChipSeries, InputDeviceConfig};
 
 pub(crate) mod adc;
 pub(crate) mod battery;
@@ -50,24 +50,50 @@ pub(crate) fn expand_input_device_config(
     let board = &hardware.board;
     let chip = &hardware.chip;
     let battery = &hardware.battery;
-    let input_device = match board {
-        BoardConfig::UniBody(board) => board.input_device.clone(),
-        BoardConfig::Split(split) => split.central.input_device.clone().unwrap_or_default(),
+    let (input_device, peripherals) = match board {
+        BoardConfig::UniBody(board) => (board.input_device.clone(), &[][..]),
+        BoardConfig::Split(split) => (
+            split.central.input_device.clone().unwrap_or_default(),
+            split.peripheral.as_slice(),
+        ),
     };
-    let (adc_initializers, adc_processors) = expand_adc_device(
-        input_device.joystick.unwrap_or_default(),
-        battery.adc.as_ref(),
-        chip.series.clone(),
-    );
+    let joysticks = input_device.joystick.as_deref().unwrap_or_default();
+    let adc_device = expand_adc_device(joysticks, battery.adc.as_ref(), &chip.series);
     let (battery_devices, battery_processors) = expand_battery_devices(chip, battery);
 
-    for initializer in adc_initializers.into_iter().chain(battery_devices) {
+    for initializer in adc_device.into_iter().chain(battery_devices) {
         initialization.extend(initializer.initializer);
         let device_name = initializer.var_name;
         devices.push(quote! { #device_name });
     }
 
-    for initializer in adc_processors.into_iter().chain(battery_processors) {
+    if chip.series == ChipSeries::Nrf52 {
+        let peripheral_joysticks = peripherals
+            .iter()
+            .filter_map(|board| board.input_device.as_ref()?.joystick.as_deref());
+        let joystick_groups = std::iter::once(joysticks).chain(peripheral_joysticks);
+        for (group_index, joysticks) in joystick_groups.enumerate() {
+            for (index, joystick) in joysticks.iter().enumerate() {
+                let device_id = joystick.device_id(index);
+                let processor = if group_index == 0 {
+                    format_ident!("joystick_processor_{}", joystick.name)
+                } else {
+                    format_ident!("peripheral_joystick_processor_id{}", device_id)
+                };
+                let transform = &joystick.transform;
+                let bias = &joystick.bias;
+                let resolution = joystick.resolution;
+                initialization.extend(quote! {
+                    let mut #processor = rmk::input_device::joystick::JoystickProcessor::new(
+                        #device_id, [#([#(#transform),*]),*], [#(#bias),*], #resolution, &keymap,
+                    );
+                });
+                processors.push(quote! { #processor });
+            }
+        }
+    }
+
+    for initializer in battery_processors {
         initialization.extend(initializer.initializer);
         let processor_name = initializer.var_name;
         processors.push(quote! { #processor_name });

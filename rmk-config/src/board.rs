@@ -45,7 +45,7 @@ impl BoardConfig {
                         .iter()
                         .flatten()
                         .enumerate()
-                        .map(|(i, d)| d.id.unwrap_or(i as u8)),
+                        .map(|(i, d)| d.device_id(i)),
                 );
             for id in ids {
                 if !used.insert(id) {
