@@ -110,7 +110,7 @@ for target, target_examples in targets.items():
             "name": f"{target}-{index}",
             "target": target,
             "examples": bucket,
-            "arm_gcc": any("nrf" in e["dir"] for e in bucket),
+            "arm_cc": any("nrf" in e["dir"] for e in bucket),
             "cache": target.startswith("thumbv8m") or any("pi_pico_w" in e["dir"] for e in bucket),
             "bloat": any(e["bloat"] for e in bucket),
             "workspaces": "\n".join(

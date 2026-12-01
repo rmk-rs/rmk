@@ -50,6 +50,29 @@ scl = "PIN_3"
 sda = "PIN_2"
 ```
 
+### STM32
+
+Set `tx_dma`, `rx_dma`, `tx_dma_irq`, and `rx_dma_irq` in `[display.protocol.i2c]` using the Embassy names for your chip. This example uses I2C1 on the STM32F411.
+
+```toml
+[display]
+driver = "ssd1306"
+size = "128x64"
+
+[display.protocol.i2c]
+instance = "I2C1"
+scl = "PB6"
+sda = "PB7"
+tx_dma = "DMA1_CH6"
+rx_dma = "DMA1_CH0"
+tx_dma_irq = "DMA1_STREAM6"
+rx_dma_irq = "DMA1_STREAM0"
+```
+
+The I2C interrupts default to the instance name with the `_EV` and `_ER` suffixes. Set `event_irq` and `error_irq` in the same table if your chip uses other names. For a shared vector, use the same interrupt name for both handlers.
+
+If you use `#[Override(bind_interrupt)]`, include the I2C event and error handlers and both DMA channel handlers in your override.
+
 ## Split Keyboard Display
 
 In a split keyboard, each half can have its own display. Use `[split.central.display]` and `[split.peripheral.display]` — the fields are the same as `[display]`.

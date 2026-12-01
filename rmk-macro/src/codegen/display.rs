@@ -1,115 +1,127 @@
+use std::collections::BTreeMap;
+
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use rmk_config::resolved::hardware::{
     ChipSeries, CommunicationProtocol, DisplayConfig, DisplayDriver, I2cConfig,
 };
 
-use super::input_device::Initializer;
-
-/// Expand display configuration into initialization code + a processor.
-/// Returns (initialization_code, processor_initializer).
+/// Generate display initialization, interrupt bindings, and the processor task.
 pub(crate) fn expand_display_config(
     chip_series: &ChipSeries,
-    display_config: &DisplayConfig,
-) -> (TokenStream, Initializer) {
-    let protocol_init = expand_protocol_init(chip_series, &display_config.protocol);
-    let display_init = expand_display_driver_init(display_config);
-    let processor_init = expand_display_processor_init(display_config);
-
-    let initialization = quote! {
-        #protocol_init
-        #display_init
+    config: Option<&DisplayConfig>,
+) -> (TokenStream, TokenStream, Option<TokenStream>) {
+    let Some(config) = config else {
+        return (TokenStream::new(), TokenStream::new(), None);
+    };
+    let CommunicationProtocol::I2c(i2c) = &config.protocol else {
+        panic!("SPI display interface is not yet supported");
+    };
+    let (i2c_init, interrupts) = expand_i2c(chip_series, i2c);
+    let driver_init = expand_display_driver_init(config, i2c.address);
+    let processor_init = expand_display_processor_init(config);
+    let init = quote! {
+        #i2c_init
+        #driver_init
+        #processor_init
     };
 
-    let processor = Initializer {
-        initializer: processor_init,
-        var_name: format_ident!("display_processor"),
-    };
-
-    (initialization, processor)
+    (init, interrupts, Some(quote! { display_processor.run() }))
 }
 
-/// Generate interrupt binding tokens for the display bus.
-pub(crate) fn expand_display_interrupt(
-    chip_series: &ChipSeries,
-    display_config: &DisplayConfig,
-) -> TokenStream {
-    match &display_config.protocol {
-        CommunicationProtocol::I2c(i2c) => expand_i2c_interrupt(chip_series, i2c),
-        CommunicationProtocol::Spi(_) => panic!("SPI display interface is not yet supported"),
-    }
-}
-
-fn expand_i2c_interrupt(chip_series: &ChipSeries, i2c: &I2cConfig) -> TokenStream {
-    let instance = format_ident!("{}", i2c.instance);
-
-    match chip_series {
-        ChipSeries::Rp2040 => {
-            let irq = format_ident!("{}_IRQ", i2c.instance);
-            quote! {
-                #irq => ::embassy_rp::i2c::InterruptHandler<::embassy_rp::peripherals::#instance>;
-            }
-        }
-        ChipSeries::Nrf52 => {
-            quote! {
-                #instance => ::embassy_nrf::twim::InterruptHandler<::embassy_nrf::peripherals::#instance>;
-            }
-        }
-        ChipSeries::Stm32 => {
-            let ev_irq = format_ident!("{}_EV", i2c.instance);
-            let er_irq = format_ident!("{}_ER", i2c.instance);
-            quote! {
-                #ev_irq => ::embassy_stm32::i2c::EventInterruptHandler<::embassy_stm32::peripherals::#instance>;
-                #er_irq => ::embassy_stm32::i2c::ErrorInterruptHandler<::embassy_stm32::peripherals::#instance>;
-            }
-        }
-        ChipSeries::Esp32 => {
-            quote! {}
-        }
-    }
-}
-
-fn expand_protocol_init(chip_series: &ChipSeries, protocol: &CommunicationProtocol) -> TokenStream {
-    match protocol {
-        CommunicationProtocol::I2c(i2c) => expand_i2c_init(chip_series, i2c),
-        CommunicationProtocol::Spi(_) => panic!("SPI display interface is not yet supported"),
-    }
-}
-
-fn expand_i2c_init(chip_series: &ChipSeries, i2c: &I2cConfig) -> TokenStream {
+fn expand_i2c(chip_series: &ChipSeries, i2c: &I2cConfig) -> (TokenStream, TokenStream) {
     let instance = format_ident!("{}", i2c.instance.to_uppercase());
+    let interrupt_instance = format_ident!("{}", i2c.instance);
     let sda = format_ident!("{}", i2c.sda);
     let scl = format_ident!("{}", i2c.scl);
 
     match chip_series {
         ChipSeries::Rp2040 => {
-            quote! {
+            let irq = format_ident!("{}_IRQ", i2c.instance);
+            let init = quote! {
                 let display_i2c = ::embassy_rp::i2c::I2c::new(
                     p.#instance, p.#scl, p.#sda, Irqs, ::embassy_rp::i2c::Config::default()
                 );
-            }
+            };
+            let interrupts = quote! {
+                #irq => ::embassy_rp::i2c::InterruptHandler<::embassy_rp::peripherals::#interrupt_instance>;
+            };
+            (init, interrupts)
         }
         ChipSeries::Nrf52 => {
-            quote! {
+            let init = quote! {
                 static DISPLAY_I2C_BUF: ::static_cell::StaticCell<[u8; 256]> = ::static_cell::StaticCell::new();
                 let display_i2c_buf = DISPLAY_I2C_BUF.init([0u8; 256]);
                 let display_i2c = ::embassy_nrf::twim::Twim::new(
                     p.#instance, Irqs, p.#sda, p.#scl, ::embassy_nrf::twim::Config::default(), display_i2c_buf
                 );
-            }
+            };
+            let interrupts = quote! {
+                #interrupt_instance => ::embassy_nrf::twim::InterruptHandler<::embassy_nrf::peripherals::#interrupt_instance>;
+            };
+            (init, interrupts)
         }
         ChipSeries::Stm32 => {
-            quote! {
+            let (Some(tx_dma), Some(rx_dma), Some(tx_dma_irq), Some(rx_dma_irq)) =
+                (&i2c.tx_dma, &i2c.rx_dma, &i2c.tx_dma_irq, &i2c.rx_dma_irq)
+            else {
+                panic!(
+                    "STM32 I2C displays require `tx_dma`, `rx_dma`, `tx_dma_irq`, and `rx_dma_irq` in the display's `protocol.i2c` table"
+                );
+            };
+            let tx_dma = format_ident!("{}", tx_dma);
+            let rx_dma = format_ident!("{}", rx_dma);
+            let event_irq = i2c
+                .event_irq
+                .clone()
+                .unwrap_or_else(|| format!("{instance}_EV"));
+            let error_irq = i2c
+                .error_irq
+                .clone()
+                .unwrap_or_else(|| format!("{instance}_ER"));
+
+            let init = quote! {
                 let display_i2c = ::embassy_stm32::i2c::I2c::new(
-                    p.#instance, p.#scl, p.#sda, Irqs,
+                    p.#instance, p.#scl, p.#sda, p.#tx_dma, p.#rx_dma, Irqs,
                     ::embassy_stm32::i2c::Config::default(),
                 );
+            };
+
+            // A vector can serve multiple DMA channels or both I2C handlers.
+            let mut bindings = BTreeMap::<_, Vec<_>>::new();
+            for (irq, handler) in [
+                (
+                    &event_irq,
+                    quote! { ::embassy_stm32::i2c::EventInterruptHandler<::embassy_stm32::peripherals::#instance> },
+                ),
+                (
+                    &error_irq,
+                    quote! { ::embassy_stm32::i2c::ErrorInterruptHandler<::embassy_stm32::peripherals::#instance> },
+                ),
+                (
+                    tx_dma_irq,
+                    quote! { ::embassy_stm32::dma::InterruptHandler<::embassy_stm32::peripherals::#tx_dma> },
+                ),
+                (
+                    rx_dma_irq,
+                    quote! { ::embassy_stm32::dma::InterruptHandler<::embassy_stm32::peripherals::#rx_dma> },
+                ),
+            ] {
+                bindings.entry(irq).or_default().push(handler);
             }
+            let interrupts = bindings
+                .into_iter()
+                .map(|(irq, handlers)| {
+                    let irq = format_ident!("{}", irq);
+                    quote! { #irq => #(#handlers),*; }
+                })
+                .collect();
+            (init, interrupts)
         }
         ChipSeries::Esp32 => {
             // The display drivers need `embedded_hal_async::i2c::I2c`, which esp-hal implements for
             // the async driver only.
-            quote! {
+            let init = quote! {
                 let display_i2c = ::esp_hal::i2c::master::I2c::new(
                     p.#instance, ::esp_hal::i2c::master::Config::default()
                 )
@@ -117,20 +129,13 @@ fn expand_i2c_init(chip_series: &ChipSeries, i2c: &I2cConfig) -> TokenStream {
                 .with_sda(p.#sda)
                 .with_scl(p.#scl)
                 .into_async();
-            }
+            };
+            (init, TokenStream::new())
         }
     }
 }
 
-fn get_i2c_address(config: &DisplayConfig) -> u8 {
-    match &config.protocol {
-        CommunicationProtocol::I2c(i2c) => i2c.address,
-        CommunicationProtocol::Spi(_) => panic!("SPI display interface is not yet supported"),
-    }
-}
-
-fn expand_display_driver_init(config: &DisplayConfig) -> TokenStream {
-    let address = get_i2c_address(config);
+fn expand_display_driver_init(config: &DisplayConfig, address: u8) -> TokenStream {
     let rotation = match config.rotation {
         0 => quote! { Rotate0 },
         90 => quote! { Rotate90 },
