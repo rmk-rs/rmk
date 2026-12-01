@@ -126,7 +126,11 @@ jobs:
         with:
           tool: nextest@0.9
           fallback: none
-      - run: cargo +stable install --locked cargo-expand
+      - uses: cargo-bins/cargo-binstall@main
+      - name: Install cargo-expand
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo binstall --no-confirm --locked cargo-expand
       - run: .github/ci/test.sh
 
   host:
@@ -216,17 +220,13 @@ jobs:
           workspaces: ${{ matrix.workspaces }}
           cache-bin: false
           save-if: ${{ github.event_name != 'pull_request' }}
+      - uses: cargo-bins/cargo-binstall@main
+        if: startsWith(matrix.target, 'thumb')
       - name: Install flip-link binary
         if: startsWith(matrix.target, 'thumb')
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd "$RUNNER_TEMP"
-          asset=flip-link-x86_64-unknown-linux-gnu
-          gh release download v0.1.12 --repo knurling-rs/flip-link --pattern "$asset.tar.xz"
-          echo "cc734ee2a84a2711c3f1ae8b660b1bb3bf65b306479b8d443ed28fd8bb706171  $asset.tar.xz" | sha256sum --check
-          tar -xJf "$asset.tar.xz"
-          install "$asset/flip-link" "${CARGO_HOME:-$HOME/.cargo}/bin/flip-link"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo binstall --no-confirm --disable-strategies compile flip-link
       - name: Install newlib headers and configure cc-rs for nRF builds
         if: matrix.arm_cc
         run: |
