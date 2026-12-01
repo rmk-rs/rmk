@@ -1,15 +1,15 @@
 //! Initialize flash boilerplate of RMK, including USB or BLE
 //!
 
-#[cfg(feature = "_dfu")]
+#[cfg(any(feature = "dfu_nrf", feature = "dfu_rp"))]
 use crate::codegen::feature::is_feature_enabled;
 use proc_macro2::TokenStream as TokenStream2;
-#[cfg(feature = "_dfu")]
+#[cfg(any(feature = "dfu_nrf", feature = "dfu_rp"))]
 use quote::format_ident;
 use quote::quote;
 use rmk_config::resolved::Hardware;
 use rmk_config::resolved::hardware::{ChipSeries, DfuConfig};
-#[cfg(feature = "_dfu")]
+#[cfg(any(feature = "dfu_nrf", feature = "dfu_rp"))]
 use rmk_config::resolved::hardware::{ExternalFlashDriver, SpiConfig};
 
 pub(crate) fn expand_flash_init(hardware: &Hardware, dfu: Option<&DfuConfig>) -> TokenStream2 {
@@ -170,7 +170,7 @@ pub(crate) fn expand_flash_init(hardware: &Hardware, dfu: Option<&DfuConfig>) ->
 /// The flash mutex is a local (`let`), not a leaked `'static`: the storage
 /// partition and the DFU/state partitions all borrow it, and every consumer
 /// lives in the same main task, so no `'static` is required.
-#[cfg(feature = "_dfu")]
+#[cfg(any(feature = "dfu_nrf", feature = "dfu_rp"))]
 fn expand_dfu_partitions(
     chip_series: &ChipSeries,
     external_dfu: Option<&TokenStream2>,
@@ -204,7 +204,7 @@ fn expand_dfu_partitions(
 }
 
 /// Generate the `DFU_UNLOCK_KEYS` constant from the resolved DFU config.
-#[cfg(feature = "_dfu")]
+#[cfg(any(feature = "dfu_nrf", feature = "dfu_rp"))]
 fn expand_dfu_unlock_keys(dfu: &DfuConfig) -> TokenStream2 {
     if dfu.unlock_keys.is_empty() {
         return quote! {};
@@ -228,7 +228,7 @@ fn expand_dfu_unlock_keys(dfu: &DfuConfig) -> TokenStream2 {
 /// but the user crate lacks the `dfu_ext` cargo feature. Callers fall back to
 /// the internal-partition expansion so the build fails with this single error
 /// instead of follow-on resolution noise.
-#[cfg(feature = "_dfu")]
+#[cfg(any(feature = "dfu_nrf", feature = "dfu_rp"))]
 fn dfu_ext_misconfig_error(dfu: Option<&DfuConfig>) -> Option<TokenStream2> {
     let configured = dfu.and_then(|d| d.external_flash.as_ref()).is_some();
     let enabled = is_feature_enabled(&crate::codegen::feature::get_rmk_features(), "dfu_ext");
@@ -251,7 +251,7 @@ fn dfu_ext_misconfig_error(dfu: Option<&DfuConfig>) -> Option<TokenStream2> {
 /// configured. A configured external flash without the `dfu_ext` feature is
 /// reported by [`dfu_ext_misconfig_error`] (which also forces this function
 /// down the internal-partition path so the expansion stays consistent).
-#[cfg(feature = "_dfu")]
+#[cfg(any(feature = "dfu_nrf", feature = "dfu_rp"))]
 fn expand_external_flash_init(
     chip_series: &ChipSeries,
     dfu: Option<&DfuConfig>,
@@ -301,7 +301,7 @@ fn expand_external_flash_init(
     })
 }
 
-#[cfg(feature = "_dfu")]
+#[cfg(any(feature = "dfu_nrf", feature = "dfu_rp"))]
 fn expand_spi_init(chip_series: &ChipSeries, spi: &SpiConfig) -> TokenStream2 {
     let instance = format_ident!("{}", spi.instance);
     match chip_series {

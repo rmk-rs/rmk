@@ -9,7 +9,17 @@ mod catalog;
 mod client;
 mod transport;
 
+use serde::Serialize;
+use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
+
+fn to_ts<T: Tsify + Serialize>(value: T) -> Result<Ts<T>, tsify::Error> {
+    value.into_ts()
+}
+
+fn to_ts_vec<T: Tsify + Serialize>(values: impl IntoIterator<Item = T>) -> Result<Vec<Ts<T>>, tsify::Error> {
+    values.into_iter().map(to_ts).collect()
+}
 
 #[wasm_bindgen(start)]
 pub fn init() {

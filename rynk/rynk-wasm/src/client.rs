@@ -27,9 +27,12 @@ use rynk::rmk_types::protocol::rynk::{
     SetMorseBulkRequest, StorageResetMode,
 };
 use rynk::{Client, Driver, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
+use serde::de::DeserializeOwned;
+use tsify::{Ts, Tsify};
 use wasm_bindgen::prelude::*;
 
 use crate::transport::{JsByteLink, WasmReader, WasmWriter};
+use crate::{to_ts, to_ts_vec};
 
 /// Live Rynk client handle exposed to JavaScript.
 ///
@@ -59,8 +62,15 @@ pub async fn connect(link: JsByteLink) -> Result<RynkClient, JsValue> {
 
 /// Resolve the input route using the same rules as the firmware.
 #[wasm_bindgen]
-pub fn decide_active_connection(status: ConnectionStatus) -> Option<ConnectionType> {
-    status.decide_active()
+pub fn decide_active_connection(status: Ts<ConnectionStatus>) -> Result<Option<Ts<ConnectionType>>, JsError> {
+    Ok(status.to_rust()?.decide_active().map(to_ts).transpose()?)
+}
+
+fn from_ts_vec<T: Tsify + DeserializeOwned>(values: &[Ts<T>]) -> Result<Vec<T>, tsify::Error>
+where
+    T::JsType: Clone,
+{
+    values.iter().map(Ts::to_rust).collect()
 }
 
 impl RynkClient {
@@ -87,38 +97,43 @@ impl RynkClient {
     /// arrives; rejects when the link dies. Unrecognized topics are skipped.
     /// JS drives this in a loop, like the native `next_topic()` pull, and it
     /// runs concurrently with the request methods.
-    pub async fn next_topic(&self) -> Result<TopicEvent, JsValue> {
-        self.drive(async { Ok(self.client.next_topic().await) }).await
+    pub async fn next_topic(&self) -> Result<Ts<TopicEvent>, JsValue> {
+        let topic = self.drive(async { Ok(self.client.next_topic().await) }).await?;
+        Ok(to_ts(topic).map_err(JsError::from)?)
     }
 
     /// Replace macro `index` with `ops`; the native method takes the ops by reference.
-    pub async fn write_macro(&self, index: u8, ops: Vec<MacroOp>) -> Result<(), JsValue> {
+    pub async fn write_macro(&self, index: u8, ops: Vec<Ts<MacroOp>>) -> Result<(), JsValue> {
+        let ops = from_ts_vec(&ops).map_err(JsError::from)?;
         self.drive(self.client.write_macro(index, &ops)).await
     }
 
     /// Bytes `ops` take of the keyboard's macro memory, `macro_space_size`: their
     /// encoding behind its length, a postcard varint the way the firmware keeps a
     /// slot. More than any keyboard holds when they overflow a `Macro`.
-    pub fn macro_size(&self, ops: Vec<MacroOp>) -> usize {
-        match Macro::from_slice(&ops) {
+    pub fn macro_size(&self, ops: Vec<Ts<MacroOp>>) -> Result<usize, JsError> {
+        let ops = from_ts_vec(&ops)?;
+        Ok(match Macro::from_slice(&ops) {
             Ok(m) => m.as_bytes().len() + if m.as_bytes().len() < 0x80 { 1 } else { 2 },
             Err(_) => usize::MAX,
-        }
+        })
     }
 }
 
 /// Generate the typed wasm request methods from the native client shape.
-/// Arguments and responses are tsify wire types, so wasm-bindgen marshals them
-/// across the ABI and emits a precise `.d.ts` (no `JsValue`/`any`). Errors
-/// convert to a JS `Error` via `RynkHostError: Into<JsValue>`; a dead link
-/// surfaces from the pump arm the same way.
+/// Convert structured arguments and results at the JS boundary. Tsify retains
+/// their TypeScript types, while conversion failures surface as JS errors.
 macro_rules! endpoints {
-    ($( $name:ident ( $($arg:ident : $arg_ty:ty),* ) -> $rty:ty ),* $(,)?) => {
+    ($( $name:ident ( $($arg:ident : $arg_ty:ty $(=> $decode:path)?),* )
+        -> $rty:ty $(=> $encode:path)? ),* $(,)?) => {
         #[wasm_bindgen]
         impl RynkClient {
             $(
                 pub async fn $name(&self, $($arg: $arg_ty),*) -> Result<$rty, JsValue> {
-                    self.drive(self.client.$name($($arg),*)).await
+                    $($(let $arg = $decode(&$arg).map_err(JsError::from)?;)?)*
+                    let result = self.drive(self.client.$name($($arg),*)).await?;
+                    $(let result = $encode(result).map_err(JsError::from)?;)?
+                    Ok(result)
                 }
             )*
         }
@@ -127,59 +142,59 @@ macro_rules! endpoints {
 
 endpoints! {
     // system
-    get_version() -> ProtocolVersion,
-    get_capabilities() -> DeviceCapabilities,
-    get_device_info() -> DeviceInfo,
+    get_version() -> Ts<ProtocolVersion> => to_ts,
+    get_capabilities() -> Ts<DeviceCapabilities> => to_ts,
+    get_device_info() -> Ts<DeviceInfo> => to_ts,
     reboot() -> (),
     bootloader_jump() -> (),
-    storage_reset(mode: StorageResetMode) -> (),
+    storage_reset(mode: Ts<StorageResetMode> => Ts::to_rust) -> (),
     // lock gate
-    get_lock_status() -> LockStatus,
-    unlock_poll() -> LockStatus,
+    get_lock_status() -> Ts<LockStatus> => to_ts,
+    unlock_poll() -> Ts<LockStatus> => to_ts,
     lock() -> (),
     // keymap
-    get_key(layer: u8, row: u8, col: u8) -> KeyAction,
-    set_key(layer: u8, row: u8, col: u8, action: KeyAction) -> (),
+    get_key(layer: u8, row: u8, col: u8) -> Ts<KeyAction> => to_ts,
+    set_key(layer: u8, row: u8, col: u8, action: Ts<KeyAction> => Ts::to_rust) -> (),
     get_default_layer() -> u8,
     set_default_layer(layer: u8) -> (),
-    get_encoder(encoder_id: u8, layer: u8) -> EncoderAction,
-    set_encoder(encoder_id: u8, layer: u8, action: EncoderAction) -> (),
-    get_keymap_bulk(layer: u8, start_row: u8, start_col: u8) -> GetKeymapBulkResponse,
-    set_keymap_bulk(request: SetKeymapBulkRequest) -> (),
+    get_encoder(encoder_id: u8, layer: u8) -> Ts<EncoderAction> => to_ts,
+    set_encoder(encoder_id: u8, layer: u8, action: Ts<EncoderAction> => Ts::to_rust) -> (),
+    get_keymap_bulk(layer: u8, start_row: u8, start_col: u8) -> Ts<GetKeymapBulkResponse> => to_ts,
+    set_keymap_bulk(request: Ts<SetKeymapBulkRequest> => Ts::to_rust) -> (),
     // whole-resource pagers
-    read_all_keymap() -> Vec<KeyAction>,
-    write_all_keymap(actions: Vec<KeyAction>) -> (),
-    read_all_combos() -> Vec<Combo>,
-    write_all_combos(configs: Vec<Combo>) -> (),
-    read_all_morses() -> Vec<Morse>,
-    write_all_morses(configs: Vec<Morse>) -> (),
-    get_layout() -> LayoutInfo,
+    read_all_keymap() -> Vec<Ts<KeyAction>> => to_ts_vec,
+    write_all_keymap(actions: Vec<Ts<KeyAction>> => from_ts_vec) -> (),
+    read_all_combos() -> Vec<Ts<Combo>> => to_ts_vec,
+    write_all_combos(configs: Vec<Ts<Combo>> => from_ts_vec) -> (),
+    read_all_morses() -> Vec<Ts<Morse>> => to_ts_vec,
+    write_all_morses(configs: Vec<Ts<Morse>> => from_ts_vec) -> (),
+    get_layout() -> Ts<LayoutInfo> => to_ts,
     // combos / forks / morse / macros
-    get_combo(index: u8) -> Combo,
-    set_combo(index: u8, config: Combo) -> (),
-    get_combo_bulk(start_index: u8) -> GetComboBulkResponse,
-    set_combo_bulk(request: SetComboBulkRequest) -> (),
-    get_fork(index: u8) -> Fork,
-    set_fork(index: u8, config: Fork) -> (),
-    get_morse(index: u8) -> Morse,
-    set_morse(index: u8, config: Morse) -> (),
-    get_morse_bulk(start_index: u8) -> GetMorseBulkResponse,
-    set_morse_bulk(request: SetMorseBulkRequest) -> (),
-    read_macro(index: u8) -> Vec<MacroOp>,
+    get_combo(index: u8) -> Ts<Combo> => to_ts,
+    set_combo(index: u8, config: Ts<Combo> => Ts::to_rust) -> (),
+    get_combo_bulk(start_index: u8) -> Ts<GetComboBulkResponse> => to_ts,
+    set_combo_bulk(request: Ts<SetComboBulkRequest> => Ts::to_rust) -> (),
+    get_fork(index: u8) -> Ts<Fork> => to_ts,
+    set_fork(index: u8, config: Ts<Fork> => Ts::to_rust) -> (),
+    get_morse(index: u8) -> Ts<Morse> => to_ts,
+    set_morse(index: u8, config: Ts<Morse> => Ts::to_rust) -> (),
+    get_morse_bulk(start_index: u8) -> Ts<GetMorseBulkResponse> => to_ts,
+    set_morse_bulk(request: Ts<SetMorseBulkRequest> => Ts::to_rust) -> (),
+    read_macro(index: u8) -> Vec<Ts<MacroOp>> => to_ts_vec,
     // behavior
-    get_behavior() -> BehaviorConfig,
-    set_behavior(config: BehaviorConfig) -> (),
+    get_behavior() -> Ts<BehaviorConfig> => to_ts,
+    set_behavior(config: Ts<BehaviorConfig> => Ts::to_rust) -> (),
     // status
     get_current_layer() -> u8,
-    get_matrix_state() -> MatrixState,
-    get_battery_status() -> BatteryStatus,
+    get_matrix_state() -> Ts<MatrixState> => to_ts,
+    get_battery_status() -> Ts<BatteryStatus> => to_ts,
     get_led_indicator() -> LedIndicator,
-    get_peripheral_status(slot: u8) -> PeripheralStatus,
+    get_peripheral_status(slot: u8) -> Ts<PeripheralStatus> => to_ts,
     get_wpm() -> u16,
     get_sleep_state() -> bool,
     // connection
-    get_connection_type() -> ConnectionType,
-    get_connection_status() -> ConnectionStatus,
+    get_connection_type() -> Ts<ConnectionType> => to_ts,
+    get_connection_status() -> Ts<ConnectionStatus> => to_ts,
     switch_ble_profile(slot: u8) -> (),
     clear_ble_profile(slot: u8) -> (),
     disconnect_ble_profile(slot: u8) -> (),

@@ -3,7 +3,6 @@ name = "rmk-rp2040-dfu-split-dfu-ext"
 version = "0.1.0"
 authors = ["RMK contributors"]
 description = "RMK example: RP2040 split keyboard with dfu_split and external SPI flash DFU (dfu_ext)"
-homepage = "https://github.com/rmk-rs/rmk"
 repository = "https://github.com/rmk-rs/rmk"
 readme = "../../README.md"
 edition = "2021"
@@ -71,5 +70,4 @@ embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", 
 embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-usb-logger           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }

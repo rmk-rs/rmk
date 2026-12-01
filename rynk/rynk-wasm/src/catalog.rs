@@ -7,12 +7,15 @@
 //! `rmk-types` stays the only place a keycode is declared.
 
 use rynk::rmk_types::keycode::{ConsumerKey, HidKeyCode, SystemControlKey};
+use tsify::Ts;
 use wasm_bindgen::prelude::*;
+
+use crate::to_ts_vec;
 
 /// Every HID keycode, in wire order.
 #[wasm_bindgen]
-pub fn all_hid_keycodes() -> Vec<HidKeyCode> {
-    HidKeyCode::all().collect()
+pub fn all_hid_keycodes() -> Result<Vec<Ts<HidKeyCode>>, JsError> {
+    Ok(to_ts_vec(HidKeyCode::all())?)
 }
 
 /// The raw byte behind each entry of [`all_hid_keycodes`], in the same order.
@@ -26,12 +29,12 @@ pub fn hid_keycode_values() -> Vec<u8> {
 
 /// Every consumer-page key, in wire order.
 #[wasm_bindgen]
-pub fn all_consumer_keys() -> Vec<ConsumerKey> {
-    ConsumerKey::all().collect()
+pub fn all_consumer_keys() -> Result<Vec<Ts<ConsumerKey>>, JsError> {
+    Ok(to_ts_vec(ConsumerKey::all())?)
 }
 
 /// Every system-control key, in wire order.
 #[wasm_bindgen]
-pub fn all_system_control_keys() -> Vec<SystemControlKey> {
-    SystemControlKey::all().collect()
+pub fn all_system_control_keys() -> Result<Vec<Ts<SystemControlKey>>, JsError> {
+    Ok(to_ts_vec(SystemControlKey::all())?)
 }

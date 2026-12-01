@@ -9,7 +9,6 @@ use crate::keyboard_macros::Macro;
 /// Request payload for `SetMacro`: replace macro `index` with `macro_ops`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct SetMacroRequest {
     pub index: u8,
     #[cfg_attr(feature = "wasm", tsify(type = "MacroOp[]"))]

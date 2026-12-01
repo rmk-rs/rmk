@@ -20,7 +20,6 @@ pub(crate) struct ConfigParser;
 /// A key's outline rectangle in key-units.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct Rect {
     pub x: f32,
     pub y: f32,
@@ -33,7 +32,6 @@ pub struct Rect {
 /// values = one rigid cluster; `Key::r - deg` is the residual own-center angle.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct Region {
     pub deg: f32,
     pub px: f32,
@@ -45,7 +43,6 @@ pub struct Region {
 /// Enter). `r` rotates the whole key, `rect2` included.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct Key {
     pub row: u8,
     pub col: u8,
@@ -62,7 +59,6 @@ pub struct Key {
 /// the center; the knob itself carries no angle.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct Encoder {
     pub id: u8,
     pub x: f32,
@@ -75,7 +71,6 @@ pub struct Encoder {
 /// own encoder positions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct Variant {
     pub name: String,
     pub keys: Vec<Key>,
@@ -85,7 +80,6 @@ pub struct Variant {
 /// The decoded physical layout: one entry per render variant.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct LayoutInfo {
     pub default_variant: u8,
     pub variants: Vec<Variant>,
