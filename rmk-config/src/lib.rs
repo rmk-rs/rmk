@@ -1546,6 +1546,12 @@ pub struct I2cConfig {
     /// 7-bit I2C address. Defaults to 0x3C when omitted.
     #[serde(default = "default_i2c_address")]
     pub address: u8,
+    pub tx_dma: Option<String>,
+    pub rx_dma: Option<String>,
+    pub tx_dma_irq: Option<String>,
+    pub rx_dma_irq: Option<String>,
+    pub event_irq: Option<String>,
+    pub error_irq: Option<String>,
 }
 
 const fn default_i2c_address() -> u8 {
