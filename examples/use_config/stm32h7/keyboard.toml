@@ -58,5 +58,4 @@ scrolllock.low_active = false
 enabled = false
 
 [dependency]
-# For firmware builds, enable RTT with `cargo build --release --features rtt`.
 defmt_log = false

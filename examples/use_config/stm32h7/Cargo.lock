@@ -394,16 +394,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "defmt-rtt"
-version = "1.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05144944c117db54127a8ac17a3c9a28d55e7047bfddb950bcd20b4a94c79b10"
-dependencies = [
- "critical-section",
- "defmt",
-]
-
-[[package]]
 name = "dlv-list"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1315,7 +1305,6 @@ dependencies = [
  "cortex-m",
  "cortex-m-rt",
  "defmt",
- "defmt-rtt",
  "embassy-executor",
  "embassy-stm32",
  "embassy-time",
@@ -1323,7 +1312,6 @@ dependencies = [
  "panic-probe",
  "rmk",
  "static_cell",
- "toml",
  "xz2",
 ]
 
