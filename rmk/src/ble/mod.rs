@@ -1,5 +1,7 @@
 use core::pin::{Pin, pin};
 
+#[cfg(feature = "shorter_conn_interval")]
+use bt_hci::cmd::le::LeConnectionRateRequest;
 #[cfg(not(feature = "ext_adv"))]
 use bt_hci::cmd::le::LeSetScanParams;
 #[cfg(feature = "subrating")]
@@ -120,6 +122,33 @@ pub trait CentralCmds: ControllerCmdSync<LeSetScanParams> {}
 #[cfg(not(feature = "ext_adv"))]
 impl<T: ControllerCmdSync<LeSetScanParams>> CentralCmds for T {}
 
+#[cfg(all(feature = "shorter_conn_interval", feature = "_no_shorter_conn_interval"))]
+compile_error!("You may not enable feature `shorter_conn_interval` on unsupported platforms!");
+
+// SCI can fall back to subrating when both are enabled.
+#[cfg(all(feature = "shorter_conn_interval", feature = "subrating"))]
+pub(crate) trait RateCmds:
+    ControllerCmdSync<LeConnectionRateRequest> + ControllerCmdAsync<LeSubrateRequest>
+{
+}
+#[cfg(all(feature = "shorter_conn_interval", feature = "subrating"))]
+impl<C: ControllerCmdSync<LeConnectionRateRequest> + ControllerCmdAsync<LeSubrateRequest>> RateCmds for C {}
+
+#[cfg(all(feature = "shorter_conn_interval", not(feature = "subrating")))]
+pub(crate) trait RateCmds: ControllerCmdSync<LeConnectionRateRequest> {}
+#[cfg(all(feature = "shorter_conn_interval", not(feature = "subrating")))]
+impl<C: ControllerCmdSync<LeConnectionRateRequest>> RateCmds for C {}
+
+#[cfg(all(feature = "subrating", not(feature = "shorter_conn_interval")))]
+pub(crate) trait RateCmds: ControllerCmdAsync<LeSubrateRequest> {}
+#[cfg(all(feature = "subrating", not(feature = "shorter_conn_interval")))]
+impl<C: ControllerCmdAsync<LeSubrateRequest>> RateCmds for C {}
+
+#[cfg(not(any(feature = "subrating", feature = "shorter_conn_interval")))]
+pub(crate) trait RateCmds {}
+#[cfg(not(any(feature = "subrating", feature = "shorter_conn_interval")))]
+impl<C> RateCmds for C {}
+
 /// Simultaneous host and dongle connections, set by `[ble] max_connections`.
 #[doc(hidden)]
 pub const NUM_HOST_LINKS: usize = crate::NUM_HOST_LINKS;
@@ -193,13 +222,19 @@ pub const fn calculate_sdc_memory_size(
     } else {
         0
     };
-    let subrating = if cfg!(feature = "subrating") {
+    let subrating = if cfg!(any(feature = "subrating", feature = "shorter_conn_interval")) {
         12 + (central_links + peripheral_links) * 60
     } else {
         0
     };
+    let shorter_intervals = if cfg!(feature = "shorter_conn_interval") {
+        // SDC_MEM_EXTENDED_FEATURE_SET(links, 1) + SDC_MEM_SHORTER_CONNECTION_INTERVALS(links).
+        23 + (central_links + peripheral_links) * 95
+    } else {
+        0
+    };
     let filter_accept_list = 4 + 8 * 8; // SDC_MEM_FAL(8).
-    (links + advertising + scanning + subrating + filter_accept_list + 7) & !7
+    (links + advertising + scanning + subrating + shorter_intervals + filter_accept_list + 7) & !7
 }
 
 // Not inlined, so `trouble_host::new`'s by-value temporaries leave the stack before the BLE tasks are polled.
@@ -282,12 +317,8 @@ where
     }
 }
 
-impl<
-    'a,
-    #[cfg(not(feature = "split"))] C,
-    #[cfg(all(feature = "split", not(feature = "subrating")))] C: CentralCmds,
-    #[cfg(feature = "subrating")] C: CentralCmds + ControllerCmdAsync<LeSubrateRequest>,
-> Runnable for BleTransport<'a, C>
+impl<'a, #[cfg(not(feature = "split"))] C, #[cfg(feature = "split")] C: CentralCmds + RateCmds> Runnable
+    for BleTransport<'a, C>
 where
     C: Controller
         + ExtAdvCmds
@@ -912,8 +943,8 @@ async fn gatt_events_task(
                 supervision_timeout,
             } => {
                 info!(
-                    "[gatt] ConnectionRateChanged: {:?}ms, {:?}, {:?}, {:?}, {:?}ms",
-                    conn_interval.as_millis(),
+                    "[gatt] ConnectionRateChanged: {:?}us, {:?}, {:?}, {:?}, {:?}ms",
+                    conn_interval.as_micros(),
                     subrate_factor,
                     peripheral_latency,
                     continuation_number,
@@ -1036,6 +1067,13 @@ async fn serve_keyboard_connection<
     #[cfg(feature = "split")]
     let battery_task = join(ble_battery_server.run(), server.batteries.notify_peripherals(conn));
 
+    let conn_params_task = async {
+        // The dongle sets its link's rate when SCI is enabled.
+        if !cfg!(feature = "shorter_conn_interval") || !dongle_link {
+            set_conn_params(stack, conn).await;
+        }
+    };
+
     // A PHY request sent while the link is still being set up races the controller's own
     // link-layer setup, so wait until the connection reports itself ready.
     let phy_task = async {
@@ -1097,7 +1135,7 @@ async fn serve_keyboard_connection<
         ),
         join5(
             host_sessions,
-            set_conn_params(stack, conn),
+            conn_params_task,
             join(phy_task, battery_task),
             writer_task,
             dongle_events,
@@ -1181,6 +1219,43 @@ pub(crate) async fn update_conn_params<
     }
     warn!("[update_conn_params] controller stayed busy, giving up");
     false
+}
+
+/// Request an SCI rate and propagate the error so the split link can fall back for legacy peers.
+#[cfg(feature = "shorter_conn_interval")]
+pub(crate) async fn update_conn_rate<C: Controller + ControllerCmdSync<LeConnectionRateRequest>, P: PacketPool>(
+    stack: &Stack<'_, C, P>,
+    conn: &Connection<'_, P>,
+    params: &ConnectRateParams,
+) -> Result<(), BleHostError<C::Error>> {
+    let mut retries = 9;
+    loop {
+        let result = conn.request_connection_rate(stack, params).await;
+        match &result {
+            Err(BleHostError::BleHost(Error::Hci(error))) => {
+                if matches!(
+                    *error,
+                    HciError::CONTROLLER_BUSY | HciError::DIFFERENT_TRANSACTION_COLLISION
+                ) && retries > 0
+                {
+                    retries -= 1;
+                    info!("[update_conn_rate] controller busy, retrying: {:?}", error);
+                    embassy_time::Timer::after_millis(100).await;
+                    continue;
+                }
+                if *error != HciError::UNSUPPORTED_REMOTE_FEATURE {
+                    error!("[update_conn_rate] HCI error: {:?}", error);
+                }
+            }
+            Err(e) => {
+                #[cfg(feature = "defmt")]
+                let e = defmt::Debug2Format(e);
+                error!("[update_conn_rate] BLE host error: {:?}", e);
+            }
+            Ok(()) => {}
+        }
+        return result;
+    }
 }
 
 #[cfg(test)]
