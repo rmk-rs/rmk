@@ -600,6 +600,10 @@ impl<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> Sp
                 return Err(SplitDriverError::Disconnected);
             }
             error!("BLE message_to_peripheral_write error: {:?}", e);
+            #[cfg(feature = "split_peripheral_bootloader")]
+            if matches!(message, SplitMessage::Bootloader) {
+                return Err(SplitDriverError::BootloaderWriteError);
+            }
         }
 
         Ok(gatt_msg.len)

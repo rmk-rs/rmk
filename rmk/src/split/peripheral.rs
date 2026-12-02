@@ -106,6 +106,10 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
         let mut key_sub = KeyboardEvent::subscriber();
         let mut pointing_sub = PointingEvent::subscriber();
         let mut battery_sub = BatteryStatusEvent::subscriber();
+        #[cfg(feature = "split_peripheral_bootloader")]
+        if self.split_driver.write(&SplitMessage::PeripheralReady).await.is_err() {
+            return;
+        }
 
         loop {
             let read_message_to_send = async {
@@ -156,6 +160,11 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                         }
                         SplitMessage::SleepState(sleeping) => {
                             publish_event(SleepStateEvent::new(sleeping));
+                        }
+                        #[cfg(feature = "split_peripheral_bootloader")]
+                        SplitMessage::Bootloader => {
+                            crate::boot::jump_to_bootloader();
+                            return;
                         }
                         // --- dfu_split: firmware update handlers ---
                         #[cfg(feature = "dfu_split")]
@@ -266,5 +275,32 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "split_peripheral_bootloader"))]
+mod tests {
+    use super::*;
+    use crate::split::driver::SplitDriverError;
+
+    #[test]
+    fn peripheral_bootloader_command_ends_the_peripheral_session() {
+        struct Link(bool);
+        impl SplitReader for Link {
+            async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+                if core::mem::replace(&mut self.0, false) {
+                    Ok(SplitMessage::Bootloader)
+                } else {
+                    core::future::pending().await
+                }
+            }
+        }
+        impl SplitWriter for Link {
+            async fn write(&mut self, _: &SplitMessage) -> Result<usize, SplitDriverError> {
+                Ok(1)
+            }
+        }
+        // The native boot function returns instead of resetting the host.
+        crate::test_support::test_block_on(SplitPeripheral::new(Link(true)).run());
     }
 }

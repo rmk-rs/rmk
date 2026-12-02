@@ -369,6 +369,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn peripheral_bootloader_is_one_action_in_layers_and_tap_hold_slots() {
+        assert_eq!(
+            KeyboardTomlConfig::keymap_parser(
+                "PeripheralBootloader(0) TH(A, PeripheralBootloader(1))",
+                &HashMap::new(),
+                &HashMap::new(),
+                1,
+            ),
+            Ok(vec![
+                "PeripheralBootloader(0)".into(),
+                "TH(A, PeripheralBootloader(1))".into()
+            ])
+        );
+    }
+
+    #[test]
     fn test_unicode_alias_resolution() {
         let aliases = HashMap::from([
             ("ö".to_string(), "Kc0".to_string()),

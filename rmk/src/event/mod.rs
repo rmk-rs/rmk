@@ -75,6 +75,8 @@ pub use input::{
 };
 #[cfg(all(feature = "split", feature = "_ble"))]
 pub use split::ClearPeerEvent;
+#[cfg(feature = "split_peripheral_bootloader")]
+pub use split::PeripheralBootloaderEvent;
 #[cfg(feature = "split")]
 pub use split::{CentralConnectedEvent, PeripheralBatteryEvent, PeripheralConnectedEvent};
 pub use state::{LayerChangeEvent, LedIndicatorEvent, SleepStateEvent, WpmUpdateEvent};

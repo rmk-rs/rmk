@@ -334,6 +334,15 @@ pub(crate) fn parse_action(key: &str) -> TokenStream2 {
     } else if lower.starts_with("macro(") {
         let index = parse_numeric_arg(strip_call(key), "macro");
         return quote! { ::rmk::types::action::Action::TriggerMacro(#index) };
+    } else if lower.starts_with("peripheralbootloader(") {
+        let id = parse_numeric_arg(strip_call(key), "peripheral");
+        return quote! {
+            ::rmk::types::action::Action::KeyboardControl(
+                ::rmk::types::action::KeyboardAction::PeripheralBootloader(#id)
+            )
+        };
+    } else if lower == "peripheralbootloader" {
+        panic!("\n❌ keyboard.toml: use PeripheralBootloader(id) with a zero-based peripheral id");
     } else if lower.starts_with("shifted(") {
         let internal = strip_call(key);
         if internal.is_empty() {
@@ -682,6 +691,25 @@ mod tests {
     // assertions can match the structure without being brittle about spacing.
     fn squash(s: &str) -> String {
         s.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    #[test]
+    fn peripheral_bootloader_accepts_an_explicit_target_in_key_and_morse_actions() {
+        let expected = "::rmk::types::action::Action::KeyboardControl(::rmk::types::action::KeyboardAction::PeripheralBootloader(1u8))";
+        assert_eq!(
+            squash(&parse_action("PeripheralBootloader(1)").to_string()),
+            expected
+        );
+        assert_eq!(
+            squash(&expand("PeripheralBootloader(1)")),
+            format!("::rmk::types::action::KeyAction::Single({expected})")
+        );
+    }
+
+    #[test]
+    #[should_panic]
+    fn peripheral_bootloader_rejects_an_out_of_range_target() {
+        parse_action("PeripheralBootloader(256)");
     }
 
     #[test]

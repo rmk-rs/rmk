@@ -145,6 +145,9 @@ split = [
     "rmk-types/split",
 ]
 
+## Allow explicit PeripheralBootloader(id) actions over the split link.
+split_peripheral_bootloader = ["split", "rmk-types/split_peripheral_bootloader"]
+
 ## Enable feature to use rp2040 specific features, like PIO and bootrom
 rp2040 = [
     "dep:embassy-rp",
