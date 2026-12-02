@@ -1,0 +1,87 @@
+# B/Shift at (3,6) used to send Shift just after a tap dance or a delayed macro typed A.
+keyboard = "boards/split.toml"
+
+[behavior.morse]
+hold_timeout = "500ms"
+gap_timeout = "250ms"
+prior_idle_time = "120ms"
+
+[behavior.morse.profiles.p0]
+enable_flow_tap = true
+hold_timeout = "200ms"
+
+[behavior.macro]
+macros = [{ operations = [
+  { operation = "delay", duration = "250ms" },
+  { operation = "tap", keycode = "A" },
+] }]
+
+[[test]]
+name = "tap_dance_timeout_starts_the_flow_window"
+behavior.morse.morses = [{ tap = "A", hold = "RShift", double_tap = "D" }]
+steps = [
+  { delay = 400 },
+  { tap = { pos = [1, 2], duration = 20 } },
+  { delay = 270 },
+  { tap = { pos = [3, 6], duration = 240 } },
+]
+expect = [["A"], [], ["B"], []]
+
+[[test]]
+name = "delayed_macro_letter_starts_the_flow_window"
+steps = [
+  { delay = 400 },
+  { tap = { pos = [0, 6], duration = 20 } },
+  { delay = 270 },
+  { tap = { pos = [3, 6], duration = 240 } },
+]
+expect = [["A"], [], ["B"], []]
+
+[[test]]
+name = "deferred_mod_tap_remembers_the_preceding_macro_letter"
+steps = [
+  { delay = 1000 },
+  { tap = { pos = [0, 6], duration = 10 } },
+  { delay = 40 },
+  { press = [1, 8] }, # D/layer 1, outside the flow window of the following B/Shift
+  { delay = 220 },
+  { press = [3, 6] }, # The macro has just sent A
+  { delay = 30 },
+  { release = [1, 8] },
+  { delay = 260 },
+  { release = [3, 6] },
+]
+expect = [["A"], [], ["D"], ["D", "B"], ["B"], []]
+
+[[test]]
+name = "later_macro_letter_preserves_flow_from_an_earlier_thumb_tap"
+steps = [
+  { delay = 1000 },
+  { tap = { pos = [0, 6], duration = 10 } },
+  { delay = 170 },
+  { press = [1, 8] },
+  { delay = 40 },
+  { press = [3, 6] }, # D was pressed recently, A is still pending
+  { delay = 80 },
+  { release = [1, 8] },
+  { delay = 260 },
+  { release = [3, 6] },
+]
+expect = [["A"], [], ["D"], ["D", "B"], ["B"], []]
+
+[[test]]
+name = "deferred_mod_tap_uses_the_updated_flow_window"
+features = ["rynk"]
+steps = [
+  { delay = 800 },
+  { tap = { pos = [1, 0], duration = 10 } },
+  { delay = 15 },
+  { press = [1, 7] }, # MT(C, LGui) keeps the next position waiting
+  { delay = 50 },
+  { press = [3, 6] }, # A is inside the original 120 ms window
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, oneshot_timeout_ms = 1000, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = { mode = "Normal", hold_timeout_ms = 500 }, morse_prior_idle_time_ms = 10 } } },
+  { delay = 550 },
+  { release = [3, 6] },
+  { release = [1, 7] },
+]
+expect = [["A"], [], ["LGui"], ["LGui", "LShift"], ["LGui"], []]

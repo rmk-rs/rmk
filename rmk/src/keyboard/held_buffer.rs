@@ -47,7 +47,7 @@ impl HeldBuffer {
     fn binding_index(&self, source: KeyboardEventSource) -> Option<usize> {
         self.keys
             .iter()
-            .position(|k| k.event.source == source && !matches!(k.state, KeyState::WaitingCombo))
+            .position(|k| k.event.source == source && !matches!(k.state, KeyState::WaitingCombo(_)))
     }
 
     pub(super) fn binding(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
@@ -111,10 +111,11 @@ impl HeldBuffer {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
-    /// The current key is a component of a combo, and it's waiting for other combo components
-    WaitingCombo,
+    /// A pending combo member and its position in the physical press history.
+    WaitingCombo(u8),
     Bound,
-    Ordered(rmk_types::morse::MorseMode, bool),
+    /// Mode, unilateral setting, and physical press position for equal-tick ordering.
+    Ordered(rmk_types::morse::MorseMode, bool, u8),
 
     /// After a press event is received.
     /// The data represents the previously completed morse pattern

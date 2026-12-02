@@ -10,7 +10,8 @@ use crate::keymap::KeyMap;
 // 'morse' is an alias for the superset of tap dance and tap hold keys, since their handling have many similarities
 impl<'a> Keyboard<'a> {
     // When a morse key reaches timeout after press / release
-    pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey) {
+    pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey, origin: (Instant, u8)) {
+        self.action_time = origin;
         assert!(key.action.is_morse());
 
         match key.state {
@@ -120,7 +121,7 @@ impl<'a> Keyboard<'a> {
             {
                 let mode = Self::tap_hold_mode(self.keymap, key_action);
                 let unilateral = Self::is_unilateral_tap_enabled(self.keymap, key_action);
-                key.state = KeyState::Ordered(mode, unilateral);
+                key.state = KeyState::Ordered(mode, unilateral, self.action_time.1);
             }
         } else {
             // Release a morse key, which is in the held buffer
@@ -215,6 +216,7 @@ impl<'a> Keyboard<'a> {
         {
             debug!("Trigger non-morse key: {:?}", key);
             key.action = self.deferred_binding(&key);
+            self.action_time = (key.press_time, 0);
             match key.action {
                 KeyAction::Single(action) => self.process_key_action_normal(action, key.event).await,
                 KeyAction::Tap(action) => self.process_key_action_tap(action, key.event).await,
