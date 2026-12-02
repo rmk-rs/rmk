@@ -274,6 +274,29 @@ fn direct_keycodes_bypass_keymap_combos_and_forks() {
 }
 
 #[test]
+fn replacing_a_held_combo_does_not_swallow_the_new_combos_keys() {
+    block_on(async {
+        let mut behavior = BehaviorConfig::default();
+        behavior.combo.combos[0] = Some(Combo::new(combo::ComboConfig::new([k!(J), k!(K)], k!(Escape), None)));
+        let mut keyboard = create_test_keyboard_with_config(behavior);
+        let (j, k, d) = ((2, 7), (2, 8), (2, 3));
+
+        // Trigger J+K, then let the host replace the slot with J+L while it is held.
+        keyboard.process_inner(KeyboardEvent::key(j.0, j.1, true)).await;
+        keyboard.process_inner(KeyboardEvent::key(k.0, k.1, true)).await;
+        let new_combo = Combo::new(combo::ComboConfig::new([k!(J), k!(L)], k!(Escape), None));
+        assert!(keyboard.keymap.set_combo(0, Some(new_combo)));
+        keyboard.process_inner(KeyboardEvent::key(j.0, j.1, false)).await;
+        keyboard.process_inner(KeyboardEvent::key(k.0, k.1, false)).await;
+
+        // J then D: D interrupts the pending J+L combo, so J must reach the host.
+        keyboard.process_inner(KeyboardEvent::key(j.0, j.1, true)).await;
+        keyboard.process_inner(KeyboardEvent::key(d.0, d.1, true)).await;
+        assert!(keyboard.held_keycodes().contains(&HidKeyCode::J));
+    });
+}
+
+#[test]
 fn repeated_direct_presses_do_not_release_physical_keys() {
     block_on(async {
         let mut keyboard = create_test_keyboard();

@@ -1,3 +1,4 @@
+pub(crate) mod combo;
 pub(crate) mod macros;
 #[cfg(all(feature = "storage", feature = "host"))]
 mod storage;
@@ -14,6 +15,7 @@ use {
     embedded_storage_async::nor_flash::NorFlash,
 };
 
+use self::combo::ComboState;
 use self::macros::Macros;
 use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, Hand, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
@@ -204,6 +206,8 @@ struct KeyMapInner<'a> {
     touch_layer_cache: &'a mut [u8],
     /// Behavior configuration
     behavior: &'a mut BehaviorConfig,
+    /// Press state of each combo slot in `behavior.combo.combos`, by index
+    combo_states: [ComboState; crate::MAX_COMBOS],
     /// Hand info: row * col (read-only)
     hand: &'a [Hand],
     /// Mouse button state
@@ -499,6 +503,7 @@ impl<'a> KeyMap<'a> {
                 encoder_layer_cache,
                 touch_layer_cache,
                 behavior,
+                combo_states: [ComboState::default(); crate::MAX_COMBOS],
                 hand,
                 mouse_buttons: 0,
                 layout_option: data.layout_option,
@@ -830,9 +835,26 @@ impl<'a> KeyMap<'a> {
         f(&inner.behavior.combo.combos)
     }
 
-    pub(crate) fn with_combos_mut<R>(&self, f: impl FnOnce(&mut [Option<Combo>]) -> R) -> R {
+    /// Combo slots paired by index with their press state.
+    pub(crate) fn with_combo_states<R>(
+        &self,
+        f: impl FnOnce(&[Option<Combo>; crate::MAX_COMBOS], &mut [ComboState; crate::MAX_COMBOS]) -> R,
+    ) -> R {
         let mut inner = self.inner.borrow_mut();
-        f(&mut inner.behavior.combo.combos)
+        let inner = &mut *inner;
+        f(&inner.behavior.combo.combos, &mut inner.combo_states)
+    }
+
+    /// Replace combo slot `idx` and clear its press state, so the new combo doesn't
+    /// inherit keys held for the old one. Returns `false` if `idx` is out of range.
+    pub(crate) fn set_combo(&self, idx: usize, combo: Option<Combo>) -> bool {
+        if idx >= crate::MAX_COMBOS {
+            return false;
+        }
+        let mut inner = self.inner.borrow_mut();
+        inner.behavior.combo.combos[idx] = combo;
+        inner.combo_states[idx].reset();
+        true
     }
 
     pub(crate) fn macros<R>(&self, f: impl FnOnce(&mut Macros<'a>) -> R) -> R {

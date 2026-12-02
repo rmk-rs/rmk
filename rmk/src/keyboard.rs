@@ -21,7 +21,6 @@ use crate::event::{
 };
 use crate::hid::{KeyboardReport, Report};
 use crate::keyboard::caps_word::CapsWordState;
-use crate::keyboard::combo::ComboState;
 use crate::keyboard::fork::ActiveFork;
 use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
 use crate::keyboard::mouse::{MouseAction, MouseState};
@@ -139,9 +138,6 @@ pub struct Keyboard<'a> {
     /// Internal media report buf
     media_report: MediaKeyboardReport,
 
-    /// Runtime state for each combo slot (paired by index with `CombosConfig::combos`).
-    combo_states: [ComboState; MAX_COMBOS],
-
     /// Used for temporarily disabling combos
     combo_on: bool,
 
@@ -175,7 +171,6 @@ impl<'a> Keyboard<'a> {
             mouse: MouseState::new(),
             media_report: MediaKeyboardReport { usage_id: 0 },
             last_key_code: HidKeyCode::No,
-            combo_states: [ComboState::default(); MAX_COMBOS],
             combo_on: true,
             #[cfg(feature = "steno")]
             steno: crate::keyboard::steno::StenoChord::new(),
@@ -267,13 +262,13 @@ impl<'a> Keyboard<'a> {
                     .held_buffer
                     .remove_if(|k| k.event.source == key.event.source && k.state == KeyState::WaitingCombo)
                 {
-                    self.keymap.with_combos(|combos| {
+                    self.keymap.with_combo_states(|combos, states| {
                         for i in 0..MAX_COMBOS {
                             if let Some(Combo(combo)) = &combos[i]
-                                && !self.combo_states[i].is_triggered()
+                                && !states[i].is_triggered()
                                 && combo.contains(&key.action)
                             {
-                                self.combo_states[i].reset();
+                                states[i].reset();
                             }
                         }
                     });
@@ -933,12 +928,11 @@ impl<'a> Keyboard<'a> {
     /// - `event`: The keyboard event. When pressing (interrupting), trigger any delayed combo.
     ///   When releasing, only trigger combos that contain the key_action.
     async fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
-        let delayed = self.keymap.with_combos(|combos| {
+        let delayed = self.keymap.with_combo_states(|combos, states| {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
                     let Combo(c) = combos[i].as_ref()?;
-                    (self.combo_states[i].is_pending(c) && (event.pressed || c.contains(key_action)))
-                        .then_some((c.size(), i))
+                    (states[i].is_pending(c) && (event.pressed || c.contains(key_action))).then_some((c.size(), i))
                 })
                 .max_by_key(|&(size, _)| size)
                 .map(|(_, i)| i)
@@ -953,9 +947,9 @@ impl<'a> Keyboard<'a> {
     /// - reset the combos it shadows
     /// - dispatch its output
     async fn fire_combo(&mut self, idx: usize, at: Instant) {
-        let Some((output, chord)) = self.keymap.with_combos(|combos| {
+        let Some((output, chord)) = self.keymap.with_combo_states(|combos, states| {
             let Combo(c) = combos.get(idx)?.as_ref()?;
-            Some((self.combo_states.get_mut(idx)?.trigger(c), c.actions.clone()))
+            Some((states.get_mut(idx)?.trigger(c), c.actions.clone()))
         }) else {
             return;
         };
@@ -972,14 +966,14 @@ impl<'a> Keyboard<'a> {
     // fully pressed but not yet triggered and shares at least one key with the
     // triggered combo.
     fn reset_shadowed_combos(&mut self, triggered_actions: &[KeyAction]) {
-        self.keymap.with_combos(|combos| {
+        self.keymap.with_combo_states(|combos, states| {
             for i in 0..MAX_COMBOS {
                 if let Some(Combo(c)) = &combos[i]
-                    && self.combo_states[i].is_pending(c)
+                    && states[i].is_pending(c)
                     && c.actions.iter().any(|a| triggered_actions.contains(a))
                 {
                     info!("Resetting shadowed combo: {:?}", c);
-                    self.combo_states[i].reset();
+                    states[i].reset();
                 }
             }
         });
@@ -1001,11 +995,11 @@ impl<'a> Keyboard<'a> {
         // press: its release is consumed by the combo below, so dispatching the
         // press would leave the key stuck on the host.
         if event.pressed {
-            let reasserted = self.keymap.with_combos(|combos| {
+            let reasserted = self.keymap.with_combo_states(|combos, states| {
                 let mut any = false;
                 for i in 0..MAX_COMBOS {
                     if let Some(Combo(c)) = &combos[i] {
-                        any |= self.combo_states[i].reassert_if_triggered(c, key_action);
+                        any |= states[i].reassert_if_triggered(c, key_action);
                     }
                 }
                 any
@@ -1026,11 +1020,11 @@ impl<'a> Keyboard<'a> {
         let max_size_of_updated_combo = if skip_combo {
             0
         } else {
-            self.keymap.with_combos(|combos| {
+            self.keymap.with_combo_states(|combos, states| {
                 let mut max_size = 0;
                 for i in 0..MAX_COMBOS {
                     if let Some(Combo(c)) = &combos[i]
-                        && self.combo_states[i].update(c, key_action, event, current_layer)
+                        && states[i].update(c, key_action, event, current_layer)
                     {
                         info!("Updated combo: {:?}", c);
                         max_size = max_size.max(c.size());
@@ -1051,11 +1045,11 @@ impl<'a> Keyboard<'a> {
             ));
 
             // Only one combo is updated, and triggered
-            let triggered = self.keymap.with_combos(|combos| {
+            let triggered = self.keymap.with_combo_states(|combos, states| {
                 (0..MAX_COMBOS).find(|&i| {
-                    combos[i].as_ref().is_some_and(|Combo(c)| {
-                        self.combo_states[i].is_pending(c) && c.size() == max_size_of_updated_combo
-                    })
+                    combos[i]
+                        .as_ref()
+                        .is_some_and(|Combo(c)| states[i].is_pending(c) && c.size() == max_size_of_updated_combo)
                 })
             });
             if let Some(idx) = triggered {
@@ -1074,16 +1068,16 @@ impl<'a> Keyboard<'a> {
                 let mut combo_outputs: Vec<(u8, KeyAction), MAX_COMBOS> = Vec::new();
                 let mut releasing_triggered_combo = false;
 
-                self.keymap.with_combos(|combos| {
+                self.keymap.with_combo_states(|combos, states| {
                     for i in 0..MAX_COMBOS {
                         let Some(Combo(combo)) = &combos[i] else { continue };
                         if combo.contains(key_action) {
                             // Releasing a combo key in triggered combo
-                            releasing_triggered_combo |= self.combo_states[i].is_triggered();
+                            releasing_triggered_combo |= states[i].is_triggered();
                             info!("[Combo] releasing: {:?}", combo);
 
                             // Release the combo key, check whether the combo is fully released
-                            if self.combo_states[i].update_released(combo, key_action) {
+                            if states[i].update_released(combo, key_action) {
                                 debug!("[Combo] {:?} is released", combo.output);
                                 let _ = combo_outputs.push((i as u8, combo.output));
                             }
@@ -1131,11 +1125,13 @@ impl<'a> Keyboard<'a> {
         }
 
         // Keep triggered combos intact so their releases can still be matched.
-        for state in &mut self.combo_states {
-            if !state.is_triggered() {
-                state.reset();
+        self.keymap.with_combo_states(|_, states| {
+            for state in states {
+                if !state.is_triggered() {
+                    state.reset();
+                }
             }
-        }
+        });
     }
 
     async fn process_key_action_normal(&mut self, action: Action, event: KeyboardEvent) {

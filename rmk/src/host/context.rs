@@ -119,18 +119,12 @@ impl<'a> KeyboardContext<'a> {
     /// empty) and persist. No-op if `idx` is out of range.
     /// `Ok(false)` when `idx` is out of range (no slot written).
     pub async fn set_combo(&self, idx: u8, config: ComboConfig) -> Result<bool, ()> {
-        let valid = self.keymap.with_combos_mut(|combos| {
-            if (idx as usize) >= combos.len() {
-                return false;
-            }
-            combos[idx as usize] = if config.actions.is_empty() && config.output == KeyAction::No {
-                None
-            } else {
-                Some(Combo::new(config.clone()))
-            };
-            true
-        });
-        if !valid {
+        let combo = if config.actions.is_empty() && config.output == KeyAction::No {
+            None
+        } else {
+            Some(Combo::new(config.clone()))
+        };
+        if !self.keymap.set_combo(idx as usize, combo) {
             return Ok(false);
         }
         #[cfg(feature = "storage")]
