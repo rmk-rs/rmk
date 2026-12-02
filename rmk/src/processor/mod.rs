@@ -2,7 +2,7 @@
 //!
 //! Use `#[processor]` to generate event handling and the run loop.
 //! Implement [`DeadlineProcessor`] to supply deadline behavior.
-//! Implement [`Runnable`] yourself when you need a different run loop.
+//! Implement [`Runnable`](crate::core_traits::Runnable) yourself when you need a different run loop.
 
 pub mod builtin;
 
