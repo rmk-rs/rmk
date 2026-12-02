@@ -35,41 +35,20 @@ impl HeldBuffer {
 
     /// Find a held key by the KeyboardEventSource
     pub fn find_source(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
-        self.keys.iter().find(|x| x.event.source == source)
+        self.keys.iter().find(|x| x.event.source == source && x.is_held())
     }
 
     /// Find a mutable held key by the KeyboardEventSource
     pub fn find_source_mut(&mut self, source: KeyboardEventSource) -> Option<&mut HeldKey> {
-        self.keys.iter_mut().find(|x| x.event.source == source)
-    }
-
-    // A later physical press can be waiting for a combo while an earlier press of the same source is replayed.
-    fn binding_index(&self, source: KeyboardEventSource) -> Option<usize> {
-        self.keys
-            .iter()
-            .position(|k| k.event.source == source && !matches!(k.state, KeyState::WaitingCombo(_)))
-    }
-
-    pub(super) fn binding(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
-        self.binding_index(source).map(|i| &self.keys[i])
-    }
-
-    pub(super) fn binding_mut(&mut self, source: KeyboardEventSource) -> Option<&mut HeldKey> {
-        self.binding_index(source).map(|i| &mut self.keys[i])
-    }
-
-    pub(super) fn remove_binding(&mut self, source: KeyboardEventSource) {
-        if let Some(i) = self.binding_index(source) {
-            self.keys.remove(i);
-        }
+        self.keys.iter_mut().find(|x| x.event.source == source && x.is_held())
     }
 
     /// Remove a held key from the buffer, keep the order
-    pub fn remove_if<P>(&mut self, predicate: P) -> Option<HeldKey>
+    pub fn remove_if<P>(&mut self, mut predicate: P) -> Option<HeldKey>
     where
         P: FnMut(&HeldKey) -> bool,
     {
-        if let Some(i) = self.keys.iter().position(predicate) {
+        if let Some(i) = self.keys.iter().position(|k| k.is_held() && predicate(k)) {
             Some(self.keys.remove(i))
         } else {
             None
@@ -111,11 +90,11 @@ impl HeldBuffer {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
-    /// A pending combo member and its position in the physical press history.
-    WaitingCombo(u8),
-    Bound,
-    /// Mode, unilateral setting, and physical press position for equal-tick ordering.
-    Ordered(rmk_types::morse::MorseMode, bool, u8),
+    /// Input that happened at `press_time` and waits to be processed in time order
+    Queued,
+
+    /// The current key is a component of a combo, and it's waiting for other combo components
+    WaitingCombo,
 
     /// After a press event is received.
     /// The data represents the previously completed morse pattern
@@ -134,8 +113,15 @@ pub enum KeyState {
     /// remains in the buffer to allow hold_after_tap continuation.
     EarlyFired(MorsePattern),
 
-    /// The reported action and whether its release keeps the tap available for a quick-tap or hold-after-tap.
-    Reported(Action, bool),
+    /// After flow-tap resolved the key as a tap: the tap action's press HID report
+    /// is sent and held while the key is physically held. On release the action is
+    /// released and the key is kept as `EarlyFired` so hold_after_tap can continue.
+    FlowTapped(Action),
+
+    /// The corresponding action is already executed (so the Pressed HID report is sent),
+    /// but the release HID report is not sent yet (will be sent only when the corresponding
+    /// key is really released).
+    ProcessedButReleaseNotReportedYet(Action),
     // The Idle state is represented by the removal from the HeldBuffer
 }
 
@@ -146,7 +132,6 @@ pub struct HeldKey {
     pub action: KeyAction,
     /// Current state of the held key
     pub state: KeyState,
-    pub(super) decision: super::HeldKeyDecision,
     /// The press time for the key
     pub press_time: Instant,
     /// The timeout time for the key
@@ -165,9 +150,13 @@ impl HeldKey {
             event,
             action,
             state,
-            decision: super::HeldKeyDecision::Ignore,
             press_time,
             timeout_time,
         }
+    }
+
+    /// Input that is queued or waiting for a combo isn't held yet.
+    fn is_held(&self) -> bool {
+        !matches!(self.state, KeyState::Queued | KeyState::WaitingCombo)
     }
 }

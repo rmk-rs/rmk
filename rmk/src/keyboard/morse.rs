@@ -2,7 +2,7 @@ use embassy_time::{Duration, Instant};
 use rmk_types::action::{Action, KeyAction};
 use rmk_types::morse::{HOLD, MorseMode, MorsePattern, MorseProfile, TAP};
 
-use crate::event::{KeyboardEvent, KeyboardEventSource};
+use crate::event::KeyboardEvent;
 use crate::keyboard::Keyboard;
 use crate::keyboard::held_buffer::{HeldKey, KeyState};
 use crate::keymap::KeyMap;
@@ -10,8 +10,7 @@ use crate::keymap::KeyMap;
 // 'morse' is an alias for the superset of tap dance and tap hold keys, since their handling have many similarities
 impl<'a> Keyboard<'a> {
     // When a morse key reaches timeout after press / release
-    pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey, origin: (Instant, u8)) {
-        self.action_time = origin;
+    pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey) {
         assert!(key.action.is_morse());
 
         match key.state {
@@ -24,13 +23,13 @@ impl<'a> Keyboard<'a> {
                 if let Some(action) = final_action {
                     debug!("hold prediction {:?} -> {:?}", pattern, action);
                     self.process_key_action_normal(action, key.event).await;
-                    if let Some(k) = self.held_buffer.binding_mut(key.event.source) {
-                        k.state = KeyState::Reported(action, false);
+                    if let Some(k) = self.held_buffer.find_source_mut(key.event.source) {
+                        k.state = KeyState::ProcessedButReleaseNotReportedYet(action);
                     }
                 } else {
                     // Expect a possible longer morse pattern (or idle timeout after release), so can not finish yet...
                     // Update the state so this test will not run again until the next keypress.
-                    if let Some(k) = self.held_buffer.binding_mut(key.event.source) {
+                    if let Some(k) = self.held_buffer.find_source_mut(key.event.source) {
                         k.state = KeyState::Holding(pattern);
                     }
                 }
@@ -39,11 +38,11 @@ impl<'a> Keyboard<'a> {
                 // The time since the key release is longer than the timeout, trigger the action
                 let action = Self::action_from_pattern(self.keymap, &key.action, pattern);
                 self.process_key_action_tap(action, key.event).await;
-                self.held_buffer.remove_binding(key.event.source);
+                let _ = self.held_buffer.remove_if(|k| k.event.source == key.event.source);
             }
             KeyState::EarlyFired(_) => {
                 // Tap was already fired early, just clean up
-                self.held_buffer.remove_binding(key.event.source);
+                let _ = self.held_buffer.remove_if(|k| k.event.source == key.event.source);
             }
             _ => unreachable!(),
         };
@@ -69,7 +68,7 @@ impl<'a> Keyboard<'a> {
         if event.pressed {
             // Pressed, check the held buffer, update the tap state
             let timeout_time = event_time + Self::morse_timeout(self.keymap, key_action, true);
-            match self.held_buffer.binding_mut(event.source) {
+            match self.held_buffer.find_source_mut(event.source) {
                 Some(k) => {
                     // The current key is already in the buffer, update its state
                     match k.state {
@@ -84,8 +83,12 @@ impl<'a> Keyboard<'a> {
                                 let tap_action = Self::action_from_pattern(self.keymap, key_action, TAP);
                                 if tap_action != Action::No {
                                     debug!("Quick-tap fire: {:?}", tap_action);
-                                    k.state =
-                                        KeyState::Reported(tap_action, matches!(key_action, KeyAction::TapHold(..)));
+                                    // A tap-hold's release keeps the tap available for the next quick tap.
+                                    k.state = if matches!(key_action, KeyAction::TapHold(..)) {
+                                        KeyState::FlowTapped(tap_action)
+                                    } else {
+                                        KeyState::ProcessedButReleaseNotReportedYet(tap_action)
+                                    };
                                     k.press_time = event_time;
                                     k.timeout_time = timeout_time;
                                     self.process_key_action_normal(tap_action, event).await;
@@ -116,24 +119,16 @@ impl<'a> Keyboard<'a> {
                     ));
                 }
             }
-            if let (KeyAction::TapHold(..), KeyboardEventSource::Key(_)) = (key_action, event.source)
-                && let Some(key) = self.held_buffer.binding_mut(event.source)
-            {
-                let mode = Self::tap_hold_mode(self.keymap, key_action);
-                let unilateral = Self::is_unilateral_tap_enabled(self.keymap, key_action);
-                key.state = KeyState::Ordered(mode, unilateral, self.action_time.1);
-            }
         } else {
             // Release a morse key, which is in the held buffer
             // If there's no possible longer morse pattern, trigger it immediately
             // Otherwise, update the state, wait for the either the next press event or the idle timeout
-            if let Some(k) = self.held_buffer.binding_mut(event.source) {
+            if let Some(k) = self.held_buffer.find_source_mut(event.source) {
                 debug!("Releasing morse key: {:?}", k);
-                let hold = event_time >= k.timeout_time;
-                k.press_time = event_time;
-                k.timeout_time = event_time + Self::morse_timeout(self.keymap, &k.action, false);
                 match k.state {
                     KeyState::Pressed(pattern) => {
+                        let hold = event_time >= k.timeout_time;
+
                         let pattern = if hold {
                             debug!("pattern after hold release: {:?}", pattern);
                             pattern.followed_by_hold()
@@ -162,16 +157,25 @@ impl<'a> Keyboard<'a> {
                         };
 
                         let final_action = Self::try_predict_final_action(self.keymap, &k.action, pattern);
+                        // A tap that a quick re-press can repeat fires now, and the key stays for that re-press.
                         let quick = Self::quick_tap_window(self.keymap, &k.action).filter(|_| {
                             !hold && pattern.is_all_taps() && final_action.is_some_and(|a| a != Action::No)
                         });
+                        // Without a final action, the tap fires early if the hold continuation has the same action.
                         let action = final_action.or_else(|| Self::check_early_fire(self.keymap, &k.action, pattern));
                         let keep = quick.is_some() || final_action.is_none();
                         if keep {
-                            k.state = action.map_or(KeyState::Released(pattern), |_| KeyState::EarlyFired(pattern));
-                            k.timeout_time = k.timeout_time.max(event_time + quick.unwrap_or_default());
+                            k.state = if action.is_some() {
+                                KeyState::EarlyFired(pattern)
+                            } else {
+                                KeyState::Released(pattern)
+                            };
+                            // The release time stands in for the press time from now on
+                            k.press_time = event_time;
+                            k.timeout_time = event_time
+                                + Self::morse_timeout(self.keymap, &k.action, false).max(quick.unwrap_or_default());
                         } else {
-                            self.held_buffer.remove_binding(event.source);
+                            self.held_buffer.remove_if(|k| k.event.source == event.source);
                         }
                         if let Some(action) = action {
                             let mut press_event = event;
@@ -185,18 +189,25 @@ impl<'a> Keyboard<'a> {
                     KeyState::Holding(pattern) => {
                         // The try_predict_final_action => None is already decided, when we entered in Holding mode
                         // So, just expect a possible longer morse pattern (or idle timeout), update the state
+                        let released_time = event_time;
                         k.state = KeyState::Released(pattern);
+                        // Use current release time for `IdleAfterTap` state
+                        k.press_time = released_time; // Use release time as the "press_time"
+                        k.timeout_time = k.press_time + Self::morse_timeout(self.keymap, &k.action, false);
                     }
-                    KeyState::Reported(action, continue_tap) => {
+                    KeyState::ProcessedButReleaseNotReportedYet(action) | KeyState::FlowTapped(action) => {
+                        // A tap stays buffered as early-fired, so a re-press within the timeout can quick-tap or
+                        // continue into hold-after-tap instead of starting a fresh hold.
                         let quick = Self::quick_tap_window(self.keymap, key_action);
-                        let continuation = Self::action_from_pattern(self.keymap, key_action, TAP.followed_by_hold());
-                        if continue_tap && (quick.is_some() || continuation != Action::No) {
+                        let continues =
+                            Self::action_from_pattern(self.keymap, key_action, TAP.followed_by_hold()) != Action::No;
+                        if matches!(k.state, KeyState::FlowTapped(_)) && (quick.is_some() || continues) {
                             k.state = KeyState::EarlyFired(TAP);
-                            k.timeout_time = k
-                                .timeout_time
-                                .max(event_time + quick.unwrap_or_default() + Duration::from_ticks(1));
+                            k.press_time = event_time;
+                            k.timeout_time = event_time
+                                + Self::morse_timeout(self.keymap, key_action, false).max(quick.unwrap_or_default());
                         } else {
-                            self.held_buffer.remove_binding(event.source);
+                            let _ = self.held_buffer.remove_if(|k| k.event.source == event.source);
                         }
                         self.process_key_action_normal(action, event).await;
                     }
@@ -210,20 +221,18 @@ impl<'a> Keyboard<'a> {
         self.held_buffer.sort_by_press_time();
 
         // Trigger all non morse keys in the buffer
-        while let Some(mut key) = self
-            .held_buffer
-            .remove_if(|k| !k.action.is_morse() && matches!(k.state, KeyState::Pressed(_)))
-        {
+        while let Some(key) = self.held_buffer.remove_if(|k| !k.action.is_morse()) {
             debug!("Trigger non-morse key: {:?}", key);
-            key.action = self.deferred_binding(&key);
-            self.action_time = (key.press_time, 0);
-            match key.action {
+            let action = if key.event.source.is_physical() {
+                self.keymap.get_action_with_layer_cache(key.event)
+            } else {
+                key.action
+            };
+            match action {
                 KeyAction::Single(action) => self.process_key_action_normal(action, key.event).await,
                 KeyAction::Tap(action) => self.process_key_action_tap(action, key.event).await,
-                _ => key.action = KeyAction::No,
+                _ => (),
             }
-            key.state = KeyState::Bound;
-            self.held_buffer.push(key);
         }
     }
 
