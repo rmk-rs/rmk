@@ -8,29 +8,28 @@ use embedded_io_async::{Read, Write};
 use futures::FutureExt;
 #[cfg(feature = "_ble")]
 use trouble_host::prelude::*;
-#[cfg(all(feature = "_ble", feature = "storage"))]
-use {
-    super::ble::PeerAddress,
-    crate::storage::{StorageItem, store_unchecked},
-};
 
 use super::SplitMessage;
 use super::driver::{SplitReader, SplitWriter};
 #[cfg(feature = "_ble")]
-use crate::ble::ExtAdvCmds;
+use crate::ble_stack::ExtAdvCmds;
 #[cfg(feature = "dfu_split")]
-use crate::dfu::{DfuCmd, DfuTarget, SPLIT_RESPONSE_CHANNEL, SplitResponse};
-#[cfg(feature = "dfu_split")]
-use crate::event::DfuCmdEvent;
+use crate::dfu::{SPLIT_RESPONSE_CHANNEL, SplitResponse};
 use crate::event::{
     BatteryStatusEvent, EventSubscriber, KeyboardEvent, LayerChangeEvent, LedIndicatorEvent, PointingEvent,
     SleepStateEvent, SubscribableEvent, publish_event,
 };
+#[cfg(feature = "dfu_split")]
+use crate::event::{DfuCmd, DfuCmdEvent, DfuTarget};
 #[cfg(feature = "display")]
 use crate::event::{ModifierEvent, WpmUpdateEvent};
 #[cfg(not(feature = "_ble"))]
 use crate::split::serial::SerialSplitDriver;
 use crate::state::update_status;
+#[cfg(all(feature = "_ble", feature = "storage"))]
+use crate::storage::schema::{PeerAddress, StorageItem};
+#[cfg(all(feature = "_ble", feature = "storage"))]
+use crate::storage::store_unchecked;
 
 /// Run the split peripheral service. On BLE builds this owns the peripheral's
 /// whole BLE stack, sized to its single link (the central) — nothing else
@@ -67,7 +66,7 @@ pub async fn run_rmk_split_peripheral<
 
     #[cfg(feature = "_ble")]
     {
-        crate::ble::rng::init(&controller).await;
+        crate::ble_stack::rng::init(&controller).await;
         // One central connection; ATT/SMP/signalling do not need dynamic L2CAP slots.
         let mut resources: HostResources<DefaultPacketPool, 1, 0> = HostResources::new();
         let stack = trouble_host::new(controller, &mut resources)
@@ -172,7 +171,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                         SplitMessage::FirmwareChunk { offset, len, data } => {
                             let actual_len = (len as usize).min(data.0.len());
                             let chunk_data = &data.0[..actual_len];
-                            let mut buf: heapless::Vec<u8, { crate::dfu::BLOCK_SIZE_DFU }> = heapless::Vec::new();
+                            let mut buf: heapless::Vec<u8, { crate::event::BLOCK_SIZE_DFU }> = heapless::Vec::new();
                             if buf.extend_from_slice(chunk_data).is_err() {
                                 error!("dfu_split: chunk too large for DFU command buffer");
                                 continue;

@@ -70,11 +70,11 @@ use embassy_futures::select::{Either, select};
 #[cfg(feature = "dfu_split")]
 use embassy_sync::channel::Channel;
 use embedded_storage_async::nor_flash::NorFlash;
-use heapless;
 use rmk_types::dfu::DfuStatus;
 
 use crate::core_traits::Runnable;
-use crate::event::{DfuCmdEvent, DfuStatusEvent, SubscribableEvent, publish_event};
+pub use crate::event::BLOCK_SIZE_DFU;
+use crate::event::{DfuCmd, DfuCmdEvent, DfuStatusEvent, DfuTarget, SubscribableEvent, publish_event};
 
 /// Total flash size passed to the embassy-rp Flash const generic.
 ///
@@ -86,11 +86,6 @@ use crate::event::{DfuCmdEvent, DfuStatusEvent, SubscribableEvent, publish_event
 /// overshooting the const generic is safe.
 #[cfg(feature = "dfu_rp")]
 pub const FLASH_SIZE: usize = 16 * 1024 * 1024;
-
-/// Block size of a DFU download transferred per USB control request.
-/// Larger values speed up firmware downloads. Must match the USB control
-/// buffer size used by the host.
-pub const BLOCK_SIZE_DFU: usize = 512;
 
 /// Partition layout read from the DFU symbols in `memory.x`.
 /// The offsets are flash-relative and come from the `__bootloader_*` symbols
@@ -191,75 +186,6 @@ mod split;
 #[cfg(feature = "dfu_split")]
 pub use self::split::{get_firmware_update_data, read_embedded_firmware_hash, set_firmware_update_data};
 
-/// Identifies the target of a DFU command — local central firmware or a
-/// specific split peripheral.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) enum DfuTarget {
-    Central,
-    /// Commands from the split peripheral to its own FlashDfuHandler.
-    /// Only used on the peripheral side — the central never publishes this target.
-    Local,
-    ForwardPeripheral(u8),
-}
-
-/// A command forwarded from the USB DFU proxy to the async updater task.
-///
-/// # Flow targets
-///
-/// | Variant                         | Publisher                  | Target Subscriber           | Meaning                                          |
-/// |---------------------------------|----------------------------|-----------------------------|--------------------------------------------------|
-/// | `Start(Central)`                | USB proxy (`usb/dfu.rs`)   | `FlashDfuHandler` Runnable  | Host started DFU download for alt 0 (central)    |
-/// | `Start(ForwardPeripheral(n))`   | USB proxy                  | `PeripheralManager`         | Host started DFU download for alt n (passthrough)|
-/// | `Start(Local)`                  | *(reserved)*               | `FlashDfuHandler` Runnable  | Peripheral starts DFU on its own flash           |
-/// | `Write(Central, …)`             | USB proxy                  | `FlashDfuHandler` Runnable  | Chunk of firmware data for central flash         |
-/// | `Write(ForwardPeripheral(n), …)`| USB proxy                  | `PeripheralManager`         | Chunk forwarded to peripheral via UART           |
-/// | `Write(Local, …)`               | `run_rmk_split_peripheral` | `FlashDfuHandler` Runnable  | Peripheral writes chunk to its own flash         |
-/// | `Finish(Central)`               | USB proxy                  | `FlashDfuHandler` Runnable  | Host completed DFU download for central          |
-/// | `Finish(ForwardPeripheral(n))`  | USB proxy                  | `PeripheralManager`         | Host completed DFU download for peripheral       |
-/// | `Finish(Local)`                 | `run_rmk_split_peripheral` | `FlashDfuHandler` Runnable  | Peripheral verifies CRC + resets                 |
-/// | `SystemReset(Central)`          | USB proxy                  | `FlashDfuHandler` Runnable  | Host requests central reboot                     |
-/// | `SystemReset(ForwardPeripheral(n))` | USB proxy              | `PeripheralManager`         | Host requests peripheral reboot via UART         |
-/// | `SystemReset(Local)`            | *(reserved)*               | `FlashDfuHandler` Runnable  | Peripheral reboots itself                        |
-/// | `UnlockRequest`                 | `dfu_lock_check()`         | `DfuLock` Runnable          | Wake-up to start key-combination polling         |
-/// | `ComputeCrc`                    | `run_rmk_split_peripheral` | `FlashDfuHandler` Runnable  | Peripheral requests CRC over its DFU partition   |
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) enum DfuCmd {
-    Start(DfuTarget),
-    /// `Write(target, offset, data)` — offset is the flash byte offset.
-    Write(DfuTarget, u32, heapless::Vec<u8, { BLOCK_SIZE_DFU }>),
-    Finish(DfuTarget),
-    SystemReset(DfuTarget),
-    /// Wake-up signal from `dfu_lock_check()` to the `DfuLock` unlock state machine.
-    UnlockRequest,
-    /// Peripheral requests end-to-end CRC verification (no target).
-    #[cfg(feature = "dfu_split")]
-    ComputeCrc,
-}
-
-impl DfuCmd {
-    /// The target (central or peripheral) of this command, if applicable.
-    pub(crate) fn target(&self) -> Option<DfuTarget> {
-        match self {
-            DfuCmd::Start(t) | DfuCmd::Write(t, _, _) | DfuCmd::Finish(t) | DfuCmd::SystemReset(t) => Some(*t),
-            DfuCmd::UnlockRequest => None,
-            #[cfg(feature = "dfu_split")]
-            DfuCmd::ComputeCrc => None,
-        }
-    }
-
-    /// Returns `true` when this command is for the central flash updater.
-    pub(crate) fn is_central(&self) -> bool {
-        matches!(self.target(), Some(DfuTarget::Central))
-    }
-
-    /// Returns `true` when this command targets a known peripheral (valid id range).
-    pub(crate) fn is_valid_peripheral(&self) -> bool {
-        matches!(self.target(), Some(DfuTarget::ForwardPeripheral(id)) if (id as usize) < MAX_DFU_ALTS)
-    }
-}
-
 /// Set to `true` by the [`FlashDfuHandler`] when a flash write fails.
 /// The USB proxy reads this flag to reject subsequent `DFU_DNLOAD` / `DFU_UPLOAD`
 /// requests with `ERR_WRITE` instead of forwarding corrupted data.
@@ -294,10 +220,6 @@ pub(crate) fn dfu_lock_check() -> Result<(), embassy_usb::class::dfu::device::co
     }
     Ok(())
 }
-
-/// Max DFU alternate settings on a single DFU interface.
-/// Alt 0 is always the central; the remaining slots are split peripherals.
-pub(crate) const MAX_DFU_ALTS: usize = crate::NUM_SPLIT_PERIPHERALS + 1;
 
 /// Flash-side DFU updater.
 ///

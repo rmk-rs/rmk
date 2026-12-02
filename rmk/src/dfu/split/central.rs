@@ -2,7 +2,7 @@ use core::cell::RefCell;
 
 use embassy_sync::blocking_mutex::Mutex;
 
-use crate::dfu::MAX_DFU_ALTS;
+use crate::event::MAX_DFU_ALTS;
 
 /// A firmware binary reference and its pre-computed CRC-32.
 struct FirmwareSlot {

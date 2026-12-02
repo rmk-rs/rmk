@@ -3,8 +3,9 @@ use rmk_macro::input_device;
 #[cfg(feature = "async_matrix")]
 use {core::future::pending, embassy_futures::select::select_array, embassy_time::Instant};
 
-use super::{KeyState, MatrixInputPin, MatrixTrait};
-use crate::debounce::{DebounceState, DebouncerTrait};
+use super::MatrixTrait;
+use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
+use crate::driver::gpio::MatrixInputPin;
 use crate::event::KeyboardEvent;
 
 /// DirectPinMartex only has input pins.
@@ -22,7 +23,7 @@ pub struct DirectPinMatrix<
     direct_pins: [[Option<In>; COL]; ROW],
     /// Debouncer
     debouncer: D,
-    /// Key state matrix
+    /// Pressed state for each key
     key_states: [[KeyState; COL]; ROW],
     /// Start scanning — used by async-matrix wait gating only.
     #[cfg(feature = "async_matrix")]
@@ -98,13 +99,13 @@ impl<
 
                         if let DebounceState::Debounced = debounce_state {
                             self.key_states[row_idx][col_idx].toggle_pressed();
-                            let key_state = self.key_states[row_idx][col_idx];
+                            let pressed = self.key_states[row_idx][col_idx].pressed;
 
                             self.scan_pos = (row_idx, col_idx);
                             return KeyboardEvent::key(
                                 (row_idx + ROW_OFFSET) as u8,
                                 (col_idx + COL_OFFSET) as u8,
-                                key_state.pressed,
+                                pressed,
                             );
                         }
 

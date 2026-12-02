@@ -25,12 +25,11 @@ use rmk_types::modifier::ModifierCombination;
 
 use crate::MAX_AUTO_MOUSE_LAYERS;
 use crate::config::AutoMouseLayerConfig;
-use crate::core_traits::Runnable;
+use crate::core_traits::{Processor, Runnable};
 use crate::event::{
     ActionEvent, Axis, AxisValType, EventSubscriber, LayerChangeEvent, PointingEvent, SubscribableEvent,
 };
 use crate::keymap::KeyMap;
-use crate::processor::Processor;
 
 /// [`Runnable`] for the auto mouse layer task.
 ///

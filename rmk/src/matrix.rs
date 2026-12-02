@@ -1,127 +1,27 @@
+#[cfg(feature = "async_matrix")]
+use embassy_futures::select::select_array;
 use embassy_time::Timer;
 use embedded_hal::digital::{InputPin, OutputPin};
 use rmk_macro::input_device;
-#[cfg(feature = "async_matrix")]
-use {embassy_futures::select::select_array, embedded_hal_async::digital::Wait};
 
 use crate::core_traits::Runnable;
+pub use crate::debounce::KeyState;
 use crate::debounce::{DebounceState, DebouncerTrait};
+pub use crate::driver::gpio::MatrixInputPin;
 use crate::event::{KeyboardEvent, publish_event_async};
 use crate::input_device::InputDevice;
+#[cfg(feature = "host_lock")]
+pub use crate::keymap::MatrixState;
 pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;
 
-/// Recording the matrix pressed state
-#[cfg(feature = "host_lock")]
-pub struct MatrixState {
-    // 30 bytes is the limit by Vial and 240 keys is enough for most keyboards
-    state: [u8; 30],
-    row: usize,
-    col: usize,
-    row_len: usize,
-}
-
-#[cfg(feature = "host_lock")]
-impl MatrixState {
-    pub fn new(row: usize, col: usize) -> Self {
-        let row_len = col.div_ceil(8);
-        assert!(row * row_len <= 30, "Matrix too large for MatrixState");
-        Self {
-            state: [0; 30],
-            row,
-            col,
-            row_len,
-        }
-    }
-    pub fn update(&mut self, event: &KeyboardEvent) {
-        use crate::event::{KeyPos, KeyboardEventSource};
-        if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
-            if row as usize >= self.row || col as usize >= self.col {
-                warn!("Matrix read out of bounds");
-                return;
-            }
-            let pressed = event.pressed;
-            let index = row as usize * self.row_len * 8 + col as usize;
-            let byte_index = index / 8;
-            let bit_index = index % 8;
-            self.state[byte_index] = self.state[byte_index] & !(1 << bit_index) | ((pressed as u8) << bit_index);
-        }
-    }
-    /// Copy the bitmap out in natural row-major order (bit 0 = col 0,
-    /// low byte first within a row) — the Rynk `MatrixState` wire order.
-    pub fn read_all(&self, target: &mut [u8]) {
-        let n = (self.row * self.row_len).min(target.len());
-        target[..n].copy_from_slice(&self.state[..n]);
-    }
-    pub fn read(&self, row: u8, col: u8) -> bool {
-        if row as usize >= self.row || col as usize >= self.col {
-            warn!("Matrix read out of bounds");
-            return false;
-        }
-        let index = row as usize * self.row_len * 8 + col as usize;
-        let byte_index = index / 8;
-        let bit_index = index % 8;
-        self.state[byte_index] & (1 << bit_index) != 0
-    }
-}
-
-/// An input pin that is scanned for key or encoder state.
-///
-/// With the `async_matrix` feature the pin must also be able to wait for a level change.
-#[cfg(not(feature = "async_matrix"))]
-pub trait MatrixInputPin: InputPin {}
-#[cfg(not(feature = "async_matrix"))]
-impl<T: InputPin> MatrixInputPin for T {}
-
-/// An input pin that is scanned for key or encoder state.
-///
-/// With the `async_matrix` feature the pin must also be able to wait for a level change.
-#[cfg(feature = "async_matrix")]
-pub trait MatrixInputPin: InputPin + Wait {}
-#[cfg(feature = "async_matrix")]
-impl<T: InputPin + Wait> MatrixInputPin for T {}
-
 /// MatrixTrait is the trait for keyboard matrix.
 ///
-/// The keyboard matrix is a 2D matrix of keys, the matrix does the scanning and saves the result to each key's `KeyState`.
+/// The keyboard matrix is a 2D matrix of keys that scans physical switches and tracks pressed states.
 pub trait MatrixTrait<const ROW: usize, const COL: usize>: InputDevice {
     #[cfg(feature = "async_matrix")]
     async fn wait_for_key(&mut self);
-}
-
-/// KeyState represents the state of a key.
-#[derive(Copy, Clone, Debug)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct KeyState {
-    // True if the key is pressed
-    pub pressed: bool,
-    // True if the key's state is just changed
-    // pub changed: bool,
-}
-
-impl Default for KeyState {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl KeyState {
-    pub fn new() -> Self {
-        KeyState { pressed: false }
-    }
-
-    pub fn toggle_pressed(&mut self) {
-        self.pressed = !self.pressed;
-    }
-
-    pub fn is_releasing(&self) -> bool {
-        !self.pressed
-    }
-
-    pub fn is_pressing(&self) -> bool {
-        self.pressed
-    }
 }
 
 pub trait RowPins<const COL2ROW: bool> {
@@ -163,7 +63,7 @@ pub struct Matrix<
     col_pins: <Self as ColPins<COL2ROW>>::ColPinsType,
     /// Debouncer
     debouncer: D,
-    /// Key state matrix
+    /// Pressed state for each key
     key_states: [[KeyState; ROW]; COL],
     /// Current scan pos: (out_idx, in_idx)
     scan_pos: (usize, usize),

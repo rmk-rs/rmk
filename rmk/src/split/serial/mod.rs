@@ -1,8 +1,9 @@
 use embedded_io_async::{Read, Write};
 
 use super::driver::SplitDriverError;
-use crate::split::driver::{PeripheralManager, SplitReader, SplitWriter, set_peripheral_connected};
+use crate::split::driver::{PeripheralManager, SplitReader, SplitWriter};
 use crate::split::{SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
+use crate::state::set_peripheral_connected;
 
 /// Run a split peripheral manager over an asynchronous serial port.
 ///

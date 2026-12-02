@@ -146,7 +146,7 @@ pub fn processor_impl(
     // PollingProcessor impl when poll_interval is set
     let polling_processor_impl = if let Some(interval_ms) = config.poll_interval_ms {
         quote! {
-            impl #impl_generics ::rmk::processor::PollingProcessor for #struct_name #deduped_ty_generics #where_clause {
+            impl #impl_generics ::rmk::core_traits::PollingProcessor for #struct_name #deduped_ty_generics #where_clause {
                 fn interval(&self) -> ::embassy_time::Duration {
                     ::embassy_time::Duration::from_millis(#interval_ms)
                 }
@@ -217,7 +217,7 @@ pub fn processor_impl(
         #event_enum_def
         #event_subscriber_impl
 
-        impl #impl_generics ::rmk::processor::Processor for #struct_name #deduped_ty_generics #where_clause {
+        impl #impl_generics ::rmk::core_traits::Processor for #struct_name #deduped_ty_generics #where_clause {
             type Event = #event_type_tokens;
 
             fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
