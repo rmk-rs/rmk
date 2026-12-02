@@ -277,8 +277,8 @@ where
 /// Restore the persisted preferred connection at startup, falling back to `Ble`
 /// when USB is disabled or `Usb` otherwise.
 async fn restore_preferred_connection() {
-    if let Ok(Some(crate::storage::StorageValue::ConnectionType(c))) =
-        crate::storage::read(crate::storage::StorageKey::ConnectionType).await
+    if let Ok(Some(crate::storage::schema::StorageValue::ConnectionType(c))) =
+        crate::storage::read(crate::storage::schema::StorageKey::ConnectionType).await
     {
         crate::state::set_preferred_connection(c);
         return;

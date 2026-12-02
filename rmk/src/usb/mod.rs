@@ -227,7 +227,7 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 
     // Control buffer must be large enough for the largest DFU transfer block.
     #[cfg(feature = "_dfu")]
-    const CONTROL_BUF_SIZE: usize = crate::dfu::BLOCK_SIZE_DFU;
+    const CONTROL_BUF_SIZE: usize = crate::event::BLOCK_SIZE_DFU;
     #[cfg(not(feature = "_dfu"))]
     const CONTROL_BUF_SIZE: usize = DEFAULT_CONFIG_DESC_SIZE;
 

@@ -104,7 +104,7 @@ pub struct KeymapData<
     touch_layer_cache: [[u8; TouchGesture::COUNT]; NUM_TOUCHPAD],
     /// VIA/Vial layout options; persisted via `LayoutOption`
     pub(crate) layout_option: u32,
-    /// The macro buffer, see [`crate::keyboard::macros`].
+    /// The macro buffer, see [`crate::keymap::macros`].
     #[cfg(feature = "host")]
     pub(crate) macros: [u8; crate::MACRO_SPACE_SIZE],
     /// Whether flash holds the buffer; otherwise it is seeded from the defaults.

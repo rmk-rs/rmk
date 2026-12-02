@@ -19,7 +19,6 @@ use crate::split::driver::{SplitDriverError, SplitReader, SplitWriter};
 use crate::split::peripheral::SplitPeripheral;
 use crate::state::update_status;
 #[cfg(feature = "storage")]
-#[cfg(feature = "storage")]
 use crate::storage::schema::PeerAddress;
 
 /// Gatt service used in split peripheral to send split message to central
@@ -213,8 +212,8 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
     let runner = stack.runner();
 
     // First, read central address from storage
-    let mut central_addr = match crate::storage::read(crate::storage::StorageKey::PeerAddress(0)).await {
-        Ok(Some(crate::storage::StorageValue::PeerAddress(a))) if a.is_valid => Some(a.address),
+    let mut central_addr = match crate::storage::read(crate::storage::schema::StorageKey::PeerAddress(0)).await {
+        Ok(Some(crate::storage::schema::StorageValue::PeerAddress(a))) if a.is_valid => Some(a.address),
         _ => None,
     };
 
@@ -238,7 +237,7 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
                         info!("Saving central address to storage");
                         // RAM only follows flash here: a peer we cannot persist must be
                         // rediscovered after a reboot rather than silently trusted.
-                        if crate::storage::store(crate::storage::StorageItem::PeerAddress(PeerAddress::new(
+                        if crate::storage::store(crate::storage::schema::StorageItem::PeerAddress(PeerAddress::new(
                             0, true, new_addr,
                         )))
                         .await

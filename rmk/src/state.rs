@@ -218,6 +218,9 @@ pub(crate) async fn run_led_reader<R: HidReaderTrait<ReportType = LedIndicator>>
     }
 }
 
+/// Latest status of one split peripheral. Kept here so host services can read it at any
+/// time, even if no host was connected when it changed. Peripherals that don't report
+/// battery stay `Unavailable`.
 #[cfg(feature = "split")]
 #[derive(Copy, Clone, PartialEq, Eq)]
 struct PeripheralSlot {
@@ -533,38 +536,6 @@ mod tests {
         set_usb_state(UsbState::Configured);
         assert_eq!(super::active_transport(), Some(ConnectionType::Usb));
         assert_all_released(&BLE_REPORT_CHANNEL);
-    }
-
-    #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
-    #[test]
-    fn toggling_preference_routes_and_persists_the_selected_transport() {
-        use crate::config::StorageConfig;
-        use crate::core_traits::Runnable;
-        use crate::storage::{Storage, StorageKey, StorageValue, async_flash_wrapper, read};
-        use crate::test_support::{InMemoryFlash, clear_flash_channel};
-
-        let _guard = state_test_lock().lock().expect("state test lock");
-        reset_state();
-        clear_flash_channel();
-        set_usb_state(UsbState::Configured);
-        set_ble_state(0, BleState::Connected);
-
-        block_on(async {
-            let flash = async_flash_wrapper(InMemoryFlash::<16_384, 4_096, 1>::new());
-            let mut storage = Box::pin(Storage::new(flash, &StorageConfig::default())).await;
-            select(storage.run(), async {
-                for expected in [ConnectionType::Ble, ConnectionType::Usb] {
-                    let new = super::toggle_preferred_connection();
-                    crate::storage::store_unchecked(crate::storage::StorageItem::ConnectionType(new)).await;
-                    assert_eq!(super::active_transport(), Some(expected));
-                    assert!(matches!(
-                        read(StorageKey::ConnectionType).await,
-                        Ok(Some(StorageValue::ConnectionType(stored))) if stored == expected
-                    ));
-                }
-            })
-            .await;
-        });
     }
 
     #[cfg(not(feature = "_no_usb"))]

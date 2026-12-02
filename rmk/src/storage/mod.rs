@@ -10,7 +10,7 @@ use embassy_sync::signal::Signal;
 use embedded_storage::nor_flash::{NorFlash, NorFlashError, NorFlashErrorKind};
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
 pub use schema::USER_DATA_MAX_SIZE;
-pub(crate) use schema::{SCHEMA_HASH, StorageItem, StorageKey, StorageValue};
+use schema::{SCHEMA_HASH, StorageItem, StorageKey, StorageValue};
 use sequential_storage::Error as SSError;
 use sequential_storage::cache::Cache;
 use sequential_storage::cache::key_pointers::ArrayKeyPointers;
@@ -763,8 +763,8 @@ mod tests {
         }
     }
 
-    // A stored LayoutOption must reach the Vial GUI after a power cycle: `read_layout` restores it
-    // into `KeymapData`, `KeyMap::new` copies it where `GetKeyboardValue` reads. Drop either, get 0.
+    // A stored LayoutOption must reach the Vial GUI after a power cycle: `KeymapData::read_from_storage`
+    // restores it, `KeyMap::new` copies it where `GetKeyboardValue` reads. Drop either, get 0.
     #[cfg(feature = "vial")]
     #[test]
     fn layout_option_restored_from_storage() {

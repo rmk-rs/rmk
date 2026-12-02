@@ -15,7 +15,9 @@ use crate::config::behavior::Combo;
 use crate::event::KeyboardEventSource;
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
-use crate::storage::{StorageItem, store};
+use crate::storage::schema::StorageItem;
+#[cfg(feature = "storage")]
+use crate::storage::store;
 
 /// Context shared between Vial and Rynk host services.
 pub(crate) struct KeyboardContext<'a> {

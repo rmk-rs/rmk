@@ -27,7 +27,9 @@ use crate::event::{ModifierEvent, WpmUpdateEvent};
 use crate::split::serial::SerialSplitDriver;
 use crate::state::update_status;
 #[cfg(all(feature = "_ble", feature = "storage"))]
-use crate::storage::{StorageItem, schema::PeerAddress, store_unchecked};
+use crate::storage::schema::{PeerAddress, StorageItem};
+#[cfg(all(feature = "_ble", feature = "storage"))]
+use crate::storage::store_unchecked;
 
 /// Run the split peripheral service. On BLE builds this owns the peripheral's
 /// whole BLE stack, sized to its single link (the central) — nothing else
@@ -169,7 +171,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                         SplitMessage::FirmwareChunk { offset, len, data } => {
                             let actual_len = (len as usize).min(data.0.len());
                             let chunk_data = &data.0[..actual_len];
-                            let mut buf: heapless::Vec<u8, { crate::dfu::BLOCK_SIZE_DFU }> = heapless::Vec::new();
+                            let mut buf: heapless::Vec<u8, { crate::event::BLOCK_SIZE_DFU }> = heapless::Vec::new();
                             if buf.extend_from_slice(chunk_data).is_err() {
                                 error!("dfu_split: chunk too large for DFU command buffer");
                                 continue;

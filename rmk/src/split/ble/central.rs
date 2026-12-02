@@ -20,8 +20,8 @@ use crate::sleep::report_activity;
 use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
 use crate::state::set_peripheral_connected;
-use crate::storage::schema::PeerAddress;
-use crate::storage::{StorageItem, StorageKey, StorageValue, read, store_unchecked};
+use crate::storage::schema::{PeerAddress, StorageItem, StorageKey, StorageValue};
+use crate::storage::{read, store_unchecked};
 
 static PERIPHERAL_FOUND: Signal<crate::RawMutex, (u8, BdAddr)> = Signal::new();
 

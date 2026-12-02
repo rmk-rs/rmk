@@ -24,7 +24,14 @@ pub(crate) enum DfuTarget {
     ForwardPeripheral(u8),
 }
 
-/// A command forwarded from the USB DFU proxy to the async updater task.
+/// A DFU step, published as a `DfuCmdEvent`. The target picks the handler:
+///
+/// - `Central`: the central's `FlashDfuHandler` writes its own flash.
+/// - `ForwardPeripheral(n)`: `PeripheralManager` forwards it to peripheral `n`.
+/// - `Local`: a peripheral's own `FlashDfuHandler` writes its flash.
+///
+/// The USB DFU proxy (`usb/dfu.rs`) publishes `Central` and `ForwardPeripheral` commands.
+/// `run_rmk_split_peripheral` publishes `Local` commands and `ComputeCrc`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) enum DfuCmd {

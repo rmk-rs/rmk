@@ -13,8 +13,8 @@ use trouble_host::prelude::*;
 use crate::channel::{BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::event::{LedIndicatorEvent, publish_event};
 use crate::state::{LOCK_LED_STATES, active_transport, current_profile, select_ble_profile, set_ble_bonded};
-use crate::storage::schema::{CCCD_TABLE_SIZE, ProfileInfo};
-use crate::storage::{StorageItem, StorageKey, StorageValue, read, store};
+use crate::storage::schema::{CCCD_TABLE_SIZE, ProfileInfo, StorageItem, StorageKey, StorageValue};
+use crate::storage::{read, store};
 
 /// A fixed profile address that preserves the base address's random-address type bits.
 pub(crate) fn profile_address(base: [u8; 6], profile: u8) -> [u8; 6] {
@@ -231,7 +231,8 @@ mod tests {
 
         use crate::config::StorageConfig;
         use crate::core_traits::Runnable;
-        use crate::storage::{Storage, StorageItem, async_flash_wrapper, store};
+        use crate::storage::schema::StorageItem;
+        use crate::storage::{Storage, async_flash_wrapper, store};
         use crate::test_support::{InMemoryFlash, clear_flash_channel, reset_connection_status};
 
         clear_flash_channel();

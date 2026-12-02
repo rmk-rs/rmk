@@ -53,7 +53,8 @@ fn with_keyboard(hci: FakeController, bonds: &[ProfileInfo], test: impl core::fu
     use super::{CONNECTIONS_MAX, DefaultPacketPool, HostResources, L2CAP_CHANNELS_MAX, TOTAL_BLE_PROFILES};
     use crate::config::{BleBatteryConfig, DeviceConfig};
     use crate::core_traits::Runnable;
-    use crate::storage::{Storage, StorageItem, async_flash_wrapper};
+    use crate::storage::schema::StorageItem;
+    use crate::storage::{Storage, async_flash_wrapper};
     use crate::test_support::InMemoryFlash;
 
     let _guard = ble_status_test_lock().lock().unwrap();
@@ -89,8 +90,8 @@ fn with_keyboard(hci: FakeController, bonds: &[ProfileInfo], test: impl core::fu
 fn pairing_current_profile_restores_bond_when_reselected_or_on_timeout() {
     use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
     use crate::state::wait_for_connection_status;
-    use crate::storage::schema::ProfileInfo;
-    use crate::storage::{StorageKey, StorageValue, read};
+    use crate::storage::read;
+    use crate::storage::schema::{ProfileInfo, StorageKey, StorageValue};
 
     let bond = ProfileInfo {
         cccd_table: heapless::Vec::from_slice(&[1, 2]).unwrap(),
@@ -152,7 +153,8 @@ fn cycling_uses_available_host_profiles() {
 fn forgetting_the_selected_profile_advertises_for_a_new_host() {
     use crate::ble_stack::profile::ProfileManager;
     use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
-    use crate::storage::{StorageKey, StorageValue, read};
+    use crate::storage::read;
+    use crate::storage::schema::{StorageKey, StorageValue};
 
     let hci = FakeController::default();
     with_keyboard(hci.clone(), &[bond(0, HOST_A)], async {

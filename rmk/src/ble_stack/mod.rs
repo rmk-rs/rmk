@@ -130,6 +130,8 @@ pub(crate) async fn update_ble_phy<P: PacketPool>(
     for _ in 0..10 {
         match conn.set_phy(stack, phy).await {
             Err(BleHostError::BleHost(Error::Hci(error))) => {
+                // A connection runs one link-layer control procedure at a time, so this
+                // request fails until the one in progress finishes.
                 if error == HciError::CONTROLLER_BUSY || error == HciError::DIFFERENT_TRANSACTION_COLLISION {
                     info!("[update_ble_phy] controller busy, retrying: {:?}", error);
                     embassy_time::Timer::after_millis(100).await;
@@ -166,6 +168,8 @@ pub(crate) async fn update_conn_params<
     for _ in 0..10 {
         match conn.update_connection_params(stack, params).await {
             Err(BleHostError::BleHost(Error::Hci(error))) => {
+                // A connection runs one link-layer control procedure at a time, so this
+                // request fails until the one in progress finishes.
                 if error == HciError::CONTROLLER_BUSY || error == HciError::DIFFERENT_TRANSACTION_COLLISION {
                     info!("[update_conn_params] controller busy, retrying: {:?}", error);
                     embassy_time::Timer::after_millis(100).await;

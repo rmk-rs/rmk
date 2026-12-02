@@ -37,8 +37,9 @@ use embedded_hal_async::spi::SpiDevice;
 use rmk_macro::input_device;
 
 use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
+use crate::driver::gpio::MatrixInputPin;
 use crate::event::KeyboardEvent;
-use crate::matrix::{MatrixInputPin, MatrixTrait};
+use crate::matrix::MatrixTrait;
 
 const SR_MAX_BYTES: usize = 4;
 const SR_CLEAR_SETTLE_US: u64 = 3;

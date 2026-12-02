@@ -153,8 +153,6 @@ pub mod split;
 
 pub mod helper_macro;
 pub mod layout_macro;
-/// Legacy module path for keyboard lighting.
-pub mod light {}
 
 // Test-only helpers for `#[cfg(test)]` modules under `src/` and for the
 // simulator harness in `tests/integration/simulator`; never part of a firmware

@@ -3,8 +3,9 @@ use rmk_macro::input_device;
 #[cfg(feature = "async_matrix")]
 use {core::future::pending, embassy_futures::select::select_array, embassy_time::Instant};
 
-use super::{MatrixInputPin, MatrixTrait};
+use super::MatrixTrait;
 use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
+use crate::driver::gpio::MatrixInputPin;
 use crate::event::KeyboardEvent;
 
 /// DirectPinMartex only has input pins.

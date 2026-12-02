@@ -258,7 +258,7 @@ pub(crate) async fn persist(keymap: &crate::keymap::KeyMap<'_>, changed: Range<u
         if !stored && idx > 0 && bytes == [0; MACRO_CHUNK_SIZE] {
             continue;
         }
-        crate::storage::store(crate::storage::StorageItem::MacroChunk { idx: idx as u8, bytes }).await?;
+        crate::storage::store(crate::storage::schema::StorageItem::MacroChunk { idx: idx as u8, bytes }).await?;
     }
     keymap.macros(|m| m.stored = true);
     Ok(())

@@ -6,6 +6,10 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::ble::BLE_ADV_NAME_MAX_LEN;
 use rmk_types::led_indicator::LedIndicator;
+#[cfg(feature = "rynk")]
+use rmk_types::protocol::rynk::{
+    RYNK_BLE_CHUNK_SIZE, RYNK_HID_REPORT_SIZE, RYNK_INPUT_CHAR_UUID, RYNK_OUTPUT_CHAR_UUID, RYNK_SERVICE_UUID,
+};
 use trouble_host::att::{AttClient, AttReq};
 use trouble_host::prelude::*;
 use usbd_hid::descriptor::{AsInputReport, SerializedDescriptor};
@@ -25,15 +29,6 @@ use crate::hid::RynkHidReport;
 #[cfg(feature = "vial")]
 use crate::hid::ViaReport;
 use crate::hid::{BleCompositeReport, CompositeReportType, MOUSE_REPORT_SIZE, Report};
-
-// Used for saving the client attribute (CCCD) table. Tracks the trouble-host
-// per-connection client-specific attribute buffer size.
-pub(crate) const CCCD_TABLE_SIZE: usize = trouble_host::config::CLIENT_ATT_TABLE_SIZE;
-
-#[cfg(feature = "rynk")]
-use rmk_types::protocol::rynk::{
-    RYNK_BLE_CHUNK_SIZE, RYNK_HID_REPORT_SIZE, RYNK_INPUT_CHAR_UUID, RYNK_OUTPUT_CHAR_UUID, RYNK_SERVICE_UUID,
-};
 
 /// Keep GAP/GATT first and append other services to preserve bonded hosts' cached handles.
 #[gatt_server(mutex_type = NoopRawMutex, connections_max = crate::ble::NUM_HOST_LINKS)]
@@ -164,7 +159,7 @@ impl Server<'_> {
     }
 }
 
-/// One postcard-encoded [`crate::dongle::event::DongleEvent`] per notification.
+/// One postcard-encoded [`crate::event::DongleEvent`] per notification.
 #[cfg(feature = "dongle")]
 #[gatt_service(uuid = DONGLE_EVENT_SERVICE_UUID)]
 pub(crate) struct DongleEventService {

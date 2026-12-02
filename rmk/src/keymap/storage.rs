@@ -6,7 +6,8 @@ use rmk_types::constants::MACRO_CHUNK_SIZE;
 use crate::config::BehaviorConfig;
 use crate::config::behavior::Combo;
 use crate::keymap::KeymapData;
-use crate::storage::{Storage, StorageItem, StorageKey, StorageValue, print_storage_error};
+use crate::storage::schema::{StorageItem, StorageKey, StorageValue};
+use crate::storage::{Storage, print_storage_error};
 
 impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCODER: usize, const NUM_TOUCHPAD: usize>
     KeymapData<ROW, COL, NUM_LAYER, NUM_ENCODER, NUM_TOUCHPAD>
@@ -106,6 +107,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 .await;
             }
         }
+        // Write empty slots too, so a combo added over the host protocol is cleared.
         for (idx, combo) in behavior.combo.combos.iter().enumerate() {
             let config = combo.as_ref().map_or_else(ComboConfig::empty, |Combo(c)| c.clone());
             put(StorageItem::Combo { idx: idx as u8, config }).await;
@@ -124,6 +126,8 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             })
             .await;
         }
+        // Write the whole buffer, so a macro written over the host protocol is reset to its
+        // default or cleared.
         super::macros::encode_defaults(&mut self.macros, behavior.keyboard_macros);
         for (idx, bytes) in self.macros.as_chunks::<MACRO_CHUNK_SIZE>().0.iter().enumerate() {
             put(StorageItem::MacroChunk {
@@ -132,6 +136,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             })
             .await;
         }
+        // Every chunk is in flash now, so later saves write only the chunks that changed.
         self.macros_stored = true;
     }
 }

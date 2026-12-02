@@ -436,7 +436,7 @@ mod tests {
 
     use super::*;
     use crate::MAX_COMBO_KEYS;
-    use crate::storage::StorageValue;
+    use crate::storage::schema::StorageValue;
     #[test]
     fn test_combo_serialization_deserialization() {
         let mut actions = heapless::Vec::<KeyAction, MAX_COMBO_KEYS>::new();

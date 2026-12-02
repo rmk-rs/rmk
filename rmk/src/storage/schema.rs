@@ -24,6 +24,8 @@ use crate::config;
 /// commit also changes [`SCHEMA_HASH`], so the next boot reinitializes on its own.
 pub const USER_DATA_MAX_SIZE: usize = 16;
 
+/// Size of a bonded peer's saved client attribute (CCCD) table. Matches trouble-host's
+/// per-connection client attribute buffer.
 #[cfg(feature = "_ble")]
 pub(crate) const CCCD_TABLE_SIZE: usize = trouble_host::config::CLIENT_ATT_TABLE_SIZE;
 
@@ -290,7 +292,7 @@ pub(crate) struct BehaviorConfig {
 
 impl From<&config::BehaviorConfig> for BehaviorConfig {
     fn from(behavior: &config::BehaviorConfig) -> Self {
-        // default_layer persists under its own key (restored in `read_layout`), not here.
+        // default_layer persists under its own key (restored in `KeymapData::read_from_storage`), not here.
         Self {
             prior_idle_time: behavior.morse.prior_idle_time.as_millis() as u16,
             morse_default_profile: behavior.morse.default_profile,

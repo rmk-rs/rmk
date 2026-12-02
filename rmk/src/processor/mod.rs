@@ -17,8 +17,7 @@ mod tests {
     use futures::poll;
     use rmk_macro::processor;
 
-    use super::DeadlineProcessor;
-    use crate::core_traits::Runnable;
+    use crate::core_traits::{DeadlineProcessor, Runnable};
     use crate::test_support::test_block_on;
 
     #[processor(poll_interval = 100, deadline)]
