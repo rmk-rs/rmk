@@ -455,8 +455,8 @@ impl<'a> Keyboard<'a> {
     async fn replay(&mut self, now: Instant, mut force: bool) {
         loop {
             let mut next = (!self.queued.is_empty()).then_some(0);
-            let ordered = self.held_buffer.keys.iter().find_map(|k| match k.state {
-                KeyState::Ordered(mode, unilateral) => Some((*k, mode, unilateral)),
+            let ordered = self.held_buffer.keys.iter_mut().find_map(|k| match k.state {
+                KeyState::Ordered(mode, unilateral) => Some((k, mode, unilateral)),
                 _ => None,
             });
             if let Some((key, mode, unilateral)) = ordered {
@@ -485,10 +485,10 @@ impl<'a> Keyboard<'a> {
                 };
                 if let Some(tap) = tap {
                     let action = Self::action_from_pattern(self.keymap, &key.action, if tap { TAP } else { HOLD });
-                    let k = self.held_buffer.find_source_mut(key.event.source).unwrap();
-                    k.state = KeyState::Reported(action, tap);
+                    key.state = KeyState::Reported(action, tap);
                     self.action_time = key.press_time;
-                    self.process_key_action_normal(action, key.event).await;
+                    let event = key.event;
+                    self.process_key_action_normal(action, event).await;
                     force = false;
                     continue;
                 }
@@ -565,59 +565,40 @@ impl<'a> Keyboard<'a> {
         } else {
             key_action
         };
-        let (ref key_action, dropped) = self.try_start_forks(key_action, event);
+        let (key_action, dropped) = self.try_start_forks(key_action, event);
         if dropped {
             self.send_keyboard_report_with_resolved_modifiers(true).await;
         }
         match updated_decision_for_cur_key {
-            KeyBehaviorDecision::CleanBuffer | KeyBehaviorDecision::Release => {
-                debug!("Clean buffer, then process current key normally");
-                self.process_key_action_inner(key_action, event, event_time).await
+            KeyBehaviorDecision::Buffer if key_action.is_morse() => {
+                self.process_key_action_morse(&key_action, event, event_time).await;
             }
-            KeyBehaviorDecision::Buffer => {
-                debug!("Current key is buffered");
-                if key_action.is_morse() {
-                    // A morse key may already have an entry here, and the morse press path
-                    // continues that pattern. Pushing would leave two entries for one key.
-                    self.process_key_action_morse(key_action, event, event_time).await;
-                } else {
-                    self.held_buffer.push(HeldKey::new(
-                        event,
-                        *key_action,
-                        KeyState::Pressed(MorsePattern::default()),
-                        event_time,
-                        event_time,
-                    ));
-                }
-            }
-            KeyBehaviorDecision::Ignore => {
-                debug!("Current key is ignored or not buffered, process normally: {:?}", event);
-                // Process current key normally
-                self.process_key_action_inner(key_action, event, event_time).await
-            }
-            KeyBehaviorDecision::FlowTap => {
-                if !key_action.is_morse() || !Self::is_flow_tap_enabled(self.keymap, key_action) {
-                    self.process_key_action_inner(key_action, event, event_time).await;
-                    return;
-                }
-
-                let action = Self::action_from_pattern(self.keymap, key_action, TAP); //tap action
+            KeyBehaviorDecision::Buffer => self.held_buffer.push(HeldKey::new(
+                event,
+                key_action,
+                KeyState::Pressed(MorsePattern::default()),
+                event_time,
+                event_time,
+            )),
+            KeyBehaviorDecision::FlowTap
+                if key_action.is_morse() && Self::is_flow_tap_enabled(self.keymap, &key_action) =>
+            {
+                let action = Self::action_from_pattern(self.keymap, &key_action, TAP); //tap action
                 self.process_key_action_normal(action, event).await;
                 // Drop any existing held entry at this position (e.g. an EarlyFired entry left by
                 // a previous quick tap) before inserting the new one. The held buffer assumes one
                 // entry per position; without this the release handler would find the stale entry
                 // first via find_source_mut, skip the release report, and leave the key stuck down.
                 self.held_buffer.remove_if(|k| k.event.source == event.source);
-                let now = event_time;
-                let time_out = now + Self::morse_timeout(self.keymap, key_action, true);
                 self.held_buffer.push(HeldKey::new(
                     event,
-                    *key_action,
+                    key_action,
                     KeyState::Reported(action, true),
-                    now,
-                    time_out,
+                    event_time,
+                    event_time + Self::morse_timeout(self.keymap, &key_action, true),
                 ));
             }
+            _ => self.process_key_action_inner(key_action, event, event_time).await,
         }
     }
 
@@ -638,7 +619,7 @@ impl<'a> Keyboard<'a> {
             let binding = self.deferred_binding(&key);
             if normal || !binding.is_morse() {
                 self.held_buffer.keys.remove(i);
-                self.process_key_action_inner(&binding, key.event, key.press_time).await;
+                self.process_key_action_inner(binding, key.event, key.press_time).await;
                 decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
                 continue;
             }
@@ -818,13 +799,7 @@ impl<'a> Keyboard<'a> {
         decision_for_current_key
     }
 
-    async fn process_key_action_inner(
-        &mut self,
-        original_key_action: &KeyAction,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) {
-        let key_action = *original_key_action;
+    async fn process_key_action_inner(&mut self, key_action: KeyAction, event: KeyboardEvent, event_time: Instant) {
         if !key_action.is_morse() {
             if event.pressed {
                 self.held_buffer
