@@ -4,6 +4,7 @@ use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
 
 use crate::config::BehaviorConfig;
+use crate::config::behavior::Combo;
 use crate::keymap::KeymapData;
 use crate::storage::{Storage, StorageItem, StorageKey, StorageValue, print_storage_error};
 
@@ -49,7 +50,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
             (StorageKey::Combo(idx), StorageValue::Combo(config)) => {
                 if let Some(slot) = behavior.combo.combos.get_mut(idx as usize) {
-                    *slot = Some(config);
+                    *slot = Some(Combo::new(config));
                 }
             }
             (StorageKey::Fork(idx), StorageValue::Fork(fork)) => {
@@ -106,7 +107,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
         }
         for (idx, combo) in behavior.combo.combos.iter().enumerate() {
-            let config = combo.as_ref().map_or_else(ComboConfig::empty, Clone::clone);
+            let config = combo.as_ref().map_or_else(ComboConfig::empty, |Combo(c)| c.clone());
             put(StorageItem::Combo { idx: idx as u8, config }).await;
         }
         for (idx, fork) in behavior.fork.forks.iter().enumerate() {

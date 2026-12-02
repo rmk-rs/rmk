@@ -167,7 +167,7 @@ fn expand_combos(
             Some(layer) => quote! { ::core::option::Option::Some(#layer) },
             None => quote! { ::core::option::Option::None },
         };
-        quote! { ::rmk::types::combo::Combo::new([#(#actions),*], #output, #layer) }
+        quote! { ::rmk::keyboard::combo::Combo::new(::rmk::keyboard::combo::ComboConfig::new([#(#actions),*], #output, #layer)) }
     });
 
     quote! {

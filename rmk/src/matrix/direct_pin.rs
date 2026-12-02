@@ -4,7 +4,7 @@ use rmk_macro::input_device;
 use {core::future::pending, embassy_futures::select::select_array, embassy_time::Instant};
 
 use super::{MatrixInputPin, MatrixTrait};
-use crate::debounce::{DebounceState, DebouncerTrait};
+use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
 use crate::event::KeyboardEvent;
 
 /// DirectPinMartex only has input pins.
@@ -23,7 +23,7 @@ pub struct DirectPinMatrix<
     /// Debouncer
     debouncer: D,
     /// Pressed state for each key
-    key_states: [[bool; COL]; ROW],
+    key_states: [[KeyState; COL]; ROW],
     /// Start scanning — used by async-matrix wait gating only.
     #[cfg(feature = "async_matrix")]
     scan_start: Option<Instant>,
@@ -48,7 +48,7 @@ impl<
         DirectPinMatrix {
             direct_pins,
             debouncer,
-            key_states: [[false; COL]; ROW],
+            key_states: [[KeyState::new(); COL]; ROW],
             #[cfg(feature = "async_matrix")]
             scan_start: None,
             low_active,
@@ -93,12 +93,12 @@ impl<
                             row_idx,
                             col_idx,
                             pin_state,
-                            self.key_states[row_idx][col_idx],
+                            &self.key_states[row_idx][col_idx],
                         );
 
                         if let DebounceState::Debounced = debounce_state {
-                            self.key_states[row_idx][col_idx] = !self.key_states[row_idx][col_idx];
-                            let pressed = self.key_states[row_idx][col_idx];
+                            self.key_states[row_idx][col_idx].toggle_pressed();
+                            let pressed = self.key_states[row_idx][col_idx].pressed;
 
                             self.scan_pos = (row_idx, col_idx);
                             return KeyboardEvent::key(
@@ -110,7 +110,7 @@ impl<
 
                         // If there's key still pressed, always refresh the self.scan_start
                         #[cfg(feature = "async_matrix")]
-                        if self.key_states[row_idx][col_idx] {
+                        if self.key_states[row_idx][col_idx].pressed {
                             self.scan_start = Some(Instant::now());
                         }
                     }

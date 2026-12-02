@@ -1,4 +1,4 @@
-mod behavior;
+pub(crate) mod behavior;
 #[cfg(feature = "_ble")]
 mod ble_battery;
 mod device;

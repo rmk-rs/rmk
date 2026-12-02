@@ -11,6 +11,7 @@ use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
 
+use crate::config::behavior::Combo;
 use crate::event::KeyboardEventSource;
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
@@ -110,7 +111,7 @@ impl<'a> KeyboardContext<'a> {
         Ok(())
     }
 
-    pub fn with_combos<R>(&self, f: impl FnOnce(&[Option<ComboConfig>]) -> R) -> R {
+    pub fn with_combos<R>(&self, f: impl FnOnce(&[Option<Combo>]) -> R) -> R {
         self.keymap.with_combos(|combos| f(combos))
     }
 
@@ -125,7 +126,7 @@ impl<'a> KeyboardContext<'a> {
             combos[idx as usize] = if config.actions.is_empty() && config.output == KeyAction::No {
                 None
             } else {
-                Some(config.clone())
+                Some(Combo::new(config.clone()))
             };
             true
         });

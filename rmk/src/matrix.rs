@@ -5,10 +5,13 @@ use embedded_hal::digital::{InputPin, OutputPin};
 use rmk_macro::input_device;
 
 use crate::core_traits::Runnable;
+pub use crate::debounce::KeyState;
 use crate::debounce::{DebounceState, DebouncerTrait};
 pub use crate::driver::gpio::MatrixInputPin;
 use crate::event::{KeyboardEvent, publish_event_async};
 use crate::input_device::InputDevice;
+#[cfg(feature = "host_lock")]
+pub use crate::keymap::MatrixState;
 pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;
@@ -61,7 +64,7 @@ pub struct Matrix<
     /// Debouncer
     debouncer: D,
     /// Pressed state for each key
-    key_states: [[bool; ROW]; COL],
+    key_states: [[KeyState; ROW]; COL],
     /// Current scan pos: (out_idx, in_idx)
     scan_pos: (usize, usize),
     /// Re-scan needed flag
@@ -236,7 +239,7 @@ where
             row_pins,
             col_pins,
             debouncer,
-            key_states: [[false; ROW]; COL],
+            key_states: [[KeyState::new(); ROW]; COL],
             scan_pos: (0, 0),
             #[cfg(feature = "async_matrix")]
             rescan_needed: false,
@@ -287,11 +290,11 @@ where
                         row_idx,
                         col_idx,
                         in_pin_state,
-                        self.key_states[col_idx][row_idx],
+                        &self.key_states[col_idx][row_idx],
                     );
 
                     if let DebounceState::Debounced = debounce_state {
-                        self.key_states[col_idx][row_idx] = !self.key_states[col_idx][row_idx];
+                        self.key_states[col_idx][row_idx].toggle_pressed();
                         self.scan_pos = (out_idx, in_idx);
                         #[cfg(feature = "async_matrix")]
                         {
@@ -304,13 +307,14 @@ where
                         return KeyboardEvent::key(
                             (row_idx + ROW_OFFSET) as u8,
                             (col_idx + COL_OFFSET) as u8,
-                            self.key_states[col_idx][row_idx],
+                            self.key_states[col_idx][row_idx].pressed,
                         );
                     }
 
                     // If there's key still pressed, always refresh the self.scan_start
                     #[cfg(feature = "async_matrix")]
-                    if self.key_states[col_idx][row_idx] || matches!(debounce_state, DebounceState::InProgress) {
+                    if self.key_states[col_idx][row_idx].pressed || matches!(debounce_state, DebounceState::InProgress)
+                    {
                         self.rescan_needed = true;
                     }
                 }

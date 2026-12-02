@@ -6,6 +6,7 @@ use trouble_host::types::gatt_traits::AsGatt;
 
 use super::SplitMessage;
 use super::driver::SplitDriverError;
+pub use crate::storage::schema::PeerAddress;
 
 #[derive(Clone)]
 pub(crate) struct GattSplitMessage {

@@ -1,7 +1,7 @@
 use embassy_time::Timer;
 use rmk_macro::input_device;
 
-use crate::debounce::{DebounceState, DebouncerTrait};
+use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
 use crate::driver::flex_pin::FlexPin;
 use crate::event::KeyboardEvent;
 use crate::matrix::MatrixTrait;
@@ -25,7 +25,7 @@ pub struct BidirectionalMatrix<
     /// Debouncer
     debouncer: D,
     /// Pressed state for each key
-    key_state: [[bool; COL]; ROW],
+    key_state: [[KeyState; COL]; ROW],
     /// Current scan pos: (row_idx, col_idx)
     scan_pos: (usize, usize),
     /// Scan map
@@ -40,7 +40,7 @@ impl<Pin: FlexPin, D: DebouncerTrait<ROW, COL>, const PIN_NUM: usize, const ROW:
         BidirectionalMatrix {
             pins,
             debouncer,
-            key_state: [[false; COL]; ROW],
+            key_state: [[KeyState::new(); COL]; ROW],
             scan_pos: (0, 0),
             scan_map,
         }
@@ -72,10 +72,10 @@ impl<Pin: FlexPin, D: DebouncerTrait<ROW, COL>, const PIN_NUM: usize, const ROW:
                             scan_y_idx,
                             scan_x_idx,
                             in_pin.is_high().ok().unwrap_or_default(),
-                            self.key_state[scan_y_idx][scan_x_idx],
+                            &self.key_state[scan_y_idx][scan_x_idx],
                         );
                         if let DebounceState::Debounced = debounce_state {
-                            self.key_state[scan_y_idx][scan_x_idx] = !self.key_state[scan_y_idx][scan_x_idx];
+                            self.key_state[scan_y_idx][scan_x_idx].toggle_pressed();
                             self.scan_pos = (scan_y_idx, scan_x_idx);
                             // Pull output pin back to low before returning
                             out_pin.set_low().ok();
@@ -83,7 +83,7 @@ impl<Pin: FlexPin, D: DebouncerTrait<ROW, COL>, const PIN_NUM: usize, const ROW:
                             return KeyboardEvent::key(
                                 scan_y_idx as u8,
                                 scan_x_idx as u8,
-                                self.key_state[scan_y_idx][scan_x_idx],
+                                self.key_state[scan_y_idx][scan_x_idx].pressed,
                             );
                         }
 

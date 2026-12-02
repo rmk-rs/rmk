@@ -8,6 +8,7 @@ use trouble_host::prelude::{DefaultPacketPool, GattConnection, GattConnectionEve
 pub use crate::channel::{
     PASSKEY_ENTRY_MODE, PASSKEY_RESPONSE, PasskeyCleanupGuard, begin_passkey_entry_session, end_passkey_entry_session,
 };
+pub use crate::keyboard::passkey::{PASSKEY_LENGTH, PasskeyAction, PasskeyEntryState, hid_keycode_to_digit};
 
 #[doc(hidden)]
 pub fn passkey_entry_enabled() -> bool {

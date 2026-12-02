@@ -13,6 +13,7 @@ use rmk_types::morse::{MorseMode, MorsePattern, TAP};
 use rmk_types::mouse_button::MouseButtons;
 use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
+use crate::config::behavior::Combo;
 use crate::core_traits::Runnable;
 use crate::event::{
     ActionEvent, KeyboardEvent, KeyboardEventSource, ModifierEvent, SubscribableEvent, publish_event,
@@ -31,7 +32,7 @@ use crate::{MAX_COMBOS, MAX_FORKS, boot};
 
 pub(crate) mod auto_mouse_layer;
 mod caps_word;
-pub(crate) mod combo;
+pub mod combo;
 pub(crate) mod fork;
 pub(crate) mod held_buffer;
 pub(crate) mod morse;
@@ -268,7 +269,7 @@ impl<'a> Keyboard<'a> {
                 {
                     self.keymap.with_combos(|combos| {
                         for i in 0..MAX_COMBOS {
-                            if let Some(combo) = &combos[i]
+                            if let Some(Combo(combo)) = &combos[i]
                                 && !self.combo_states[i].is_triggered()
                                 && combo.contains(&key.action)
                             {
@@ -935,7 +936,7 @@ impl<'a> Keyboard<'a> {
         let delayed = self.keymap.with_combos(|combos| {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
-                    let c = combos[i].as_ref()?;
+                    let Combo(c) = combos[i].as_ref()?;
                     (self.combo_states[i].is_pending(c) && (event.pressed || c.contains(key_action)))
                         .then_some((c.size(), i))
                 })
@@ -953,7 +954,7 @@ impl<'a> Keyboard<'a> {
     /// - dispatch its output
     async fn fire_combo(&mut self, idx: usize, at: Instant) {
         let Some((output, chord)) = self.keymap.with_combos(|combos| {
-            let c = combos.get(idx)?.as_ref()?;
+            let Combo(c) = combos.get(idx)?.as_ref()?;
             Some((self.combo_states.get_mut(idx)?.trigger(c), c.actions.clone()))
         }) else {
             return;
@@ -973,7 +974,7 @@ impl<'a> Keyboard<'a> {
     fn reset_shadowed_combos(&mut self, triggered_actions: &[KeyAction]) {
         self.keymap.with_combos(|combos| {
             for i in 0..MAX_COMBOS {
-                if let Some(c) = &combos[i]
+                if let Some(Combo(c)) = &combos[i]
                     && self.combo_states[i].is_pending(c)
                     && c.actions.iter().any(|a| triggered_actions.contains(a))
                 {
@@ -1003,7 +1004,7 @@ impl<'a> Keyboard<'a> {
             let reasserted = self.keymap.with_combos(|combos| {
                 let mut any = false;
                 for i in 0..MAX_COMBOS {
-                    if let Some(c) = &combos[i] {
+                    if let Some(Combo(c)) = &combos[i] {
                         any |= self.combo_states[i].reassert_if_triggered(c, key_action);
                     }
                 }
@@ -1028,7 +1029,7 @@ impl<'a> Keyboard<'a> {
             self.keymap.with_combos(|combos| {
                 let mut max_size = 0;
                 for i in 0..MAX_COMBOS {
-                    if let Some(c) = &combos[i]
+                    if let Some(Combo(c)) = &combos[i]
                         && self.combo_states[i].update(c, key_action, event, current_layer)
                     {
                         info!("Updated combo: {:?}", c);
@@ -1052,9 +1053,9 @@ impl<'a> Keyboard<'a> {
             // Only one combo is updated, and triggered
             let triggered = self.keymap.with_combos(|combos| {
                 (0..MAX_COMBOS).find(|&i| {
-                    combos[i]
-                        .as_ref()
-                        .is_some_and(|c| self.combo_states[i].is_pending(c) && c.size() == max_size_of_updated_combo)
+                    combos[i].as_ref().is_some_and(|Combo(c)| {
+                        self.combo_states[i].is_pending(c) && c.size() == max_size_of_updated_combo
+                    })
                 })
             });
             if let Some(idx) = triggered {
@@ -1075,7 +1076,7 @@ impl<'a> Keyboard<'a> {
 
                 self.keymap.with_combos(|combos| {
                     for i in 0..MAX_COMBOS {
-                        let Some(combo) = &combos[i] else { continue };
+                        let Some(Combo(combo)) = &combos[i] else { continue };
                         if combo.contains(key_action) {
                             // Releasing a combo key in triggered combo
                             releasing_triggered_combo |= self.combo_states[i].is_triggered();

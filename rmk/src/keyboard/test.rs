@@ -230,7 +230,11 @@ fn a_transparent_touch_gesture_takes_the_action_below() {
 fn direct_keycodes_bypass_keymap_combos_and_forks() {
     block_on(async {
         let mut behavior = BehaviorConfig::default();
-        behavior.combo.combos[0] = Some(rmk_types::combo::Combo::new([k!(Right), k!(Up)], k!(Escape), None));
+        behavior.combo.combos[0] = Some(Combo::new(combo::ComboConfig::new(
+            [k!(Right), k!(Up)],
+            k!(Escape),
+            None,
+        )));
         behavior
             .fork
             .forks

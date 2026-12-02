@@ -100,7 +100,7 @@ Vial's macro memory is `macro_space_size` bytes. Vial can't show a pause for rel
 Combos can trigger macros, so pressing a few keys together types a whole word. Here `T`+`Y` types `type`, and `G` right after turns it into `typing`. The combos only work on layer 1, so rolling over `T` and `Y` while typing doesn't fire them:
 
 ```rust
-use rmk::types::combo::Combo;
+use rmk::keyboard::combo::{Combo, ComboConfig};
 
 const MACROS: &[&[MacroOp]] = &[
     &text!("type"),
@@ -115,8 +115,8 @@ const _: () = assert!(validate_default_macros(MACROS));
 
 // `combos` is a `[Option<Combo>; MAX_COMBOS]` array; unused slots stay `None`.
 let mut combo_config = CombosConfig::default();
-combo_config.combos[0] = Some(Combo::new([k!(T), k!(Y)], macros!(0), Some(1)));
-combo_config.combos[1] = Some(Combo::new([k!(G)], macros!(1), Some(1)));
+combo_config.combos[0] = Some(Combo::new(ComboConfig::new([k!(T), k!(Y)], macros!(0), Some(1))));
+combo_config.combos[1] = Some(Combo::new(ComboConfig::new([k!(G)], macros!(1), Some(1))));
 ```
 
 ### Capitalize with Shift
