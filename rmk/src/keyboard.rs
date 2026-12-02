@@ -552,7 +552,7 @@ impl<'a> Keyboard<'a> {
 
         // Fire held keys if needed
         let (keyboard_state_updated, updated_decision_for_cur_key) =
-            self.fire_held_keys(decision_for_current_key, decisions).await;
+            self.fire_held_keys(decision_for_current_key, &decisions).await;
 
         // Process current key action after all held keys are resolved
         let key_action = if updated_decision_for_cur_key != KeyBehaviorDecision::Buffer
@@ -623,79 +623,185 @@ impl<'a> Keyboard<'a> {
     async fn fire_held_keys(
         &mut self,
         mut decision_for_current_key: KeyBehaviorDecision,
-        decisions: Vec<(KeyboardEventSource, HeldKeyDecision), 16>,
+        decisions: &[(KeyboardEventSource, HeldKeyDecision)],
     ) -> (bool, KeyBehaviorDecision) {
-        use HeldKeyDecision::{HoldOnOtherKeyPress, Normal, PermissiveHold, Release};
-
         let mut keyboard_state_updated = false;
-        for (source, decision) in decisions {
-            let normal = decision == Normal;
-            // Buffered normal keys fire only once the held keys before them resolved
-            if normal && decision_for_current_key != KeyBehaviorDecision::CleanBuffer {
-                continue;
-            }
-            let Some(mut held_key) = self.held_buffer.remove_if(|k| k.event.source == source) else {
-                continue;
-            };
-            let release = decision == Release;
-            let hold = matches!(decision, PermissiveHold | HoldOnOtherKeyPress);
-            // A physical key takes its action from the current layers: a hold may have changed them.
-            let action = if held_key.event.source.is_physical() && (hold || release || normal && keyboard_state_updated)
-            {
-                self.keymap.get_action_with_layer_cache(held_key.event)
-            } else {
-                held_key.action
-            };
-            keyboard_state_updated |= release && action != held_key.action;
-            if normal {
-                self.process_key_action_inner(&action, held_key.event, held_key.press_time)
-                    .await;
-                continue;
-            }
-            if !action.is_morse() {
-                // A released normal key fires now; a tap or hold decision drops it.
-                if release {
-                    match action {
-                        KeyAction::Single(action) => self.process_key_action_normal(action, held_key.event).await,
-                        _ => self.process_key_action_tap(action.to_action(), held_key.event).await,
-                    }
-                    decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
-                }
-                continue;
-            }
-            let pattern = match held_key.state {
-                KeyState::Pressed(pattern) if hold => pattern.followed_by_hold(),
-                KeyState::Pressed(pattern) => pattern.followed_by_tap(),
-                KeyState::Released(pattern) if !release => pattern,
-                _ => {
-                    self.held_buffer.push(held_key);
-                    continue;
-                }
-            };
-            let action = if release {
-                // A tap that a quick re-press may still extend stays pending.
-                let quick = pattern.is_all_taps() && Self::quick_tap_window(self.keymap, &action).is_some();
-                match Self::try_predict_final_action(self.keymap, &action, pattern) {
-                    Some(action) if !quick => action,
-                    _ => {
-                        self.held_buffer.push(held_key);
-                        continue;
+        // Fire buffered keys
+        for &(source, ref decision) in decisions {
+            // Some decisions of held keys have been made, fire those keys
+            // debug!("✅ Decision for held key: {:?}: {:?}", source, decision)
+            match decision {
+                HeldKeyDecision::UnilateralTap | HeldKeyDecision::FlowTap => {
+                    if let Some(mut held_key) = self.held_buffer.remove_if(|k| k.event.source == source)
+                        && held_key.action.is_morse()
+                    {
+                        // Unilateral tap of the held key is triggered
+                        debug!("Cleaning buffered morse key due to unilateral tap or flow tap");
+                        match held_key.state {
+                            KeyState::Pressed(_) | KeyState::Holding(_) => {
+                                // In this state pattern is not surely finished,
+                                // however an other key is pressed so terminate the sequence
+                                // with a tap due to UnilateralTap decision; try to resolve as is
+                                let pattern = match held_key.state {
+                                    KeyState::Pressed(pattern) => pattern.followed_by_tap(), // The HeldKeyDecision turned this into tap!
+                                    KeyState::Holding(pattern) => pattern,
+                                    _ => unreachable!(),
+                                };
+                                debug!("Pattern after unilateral tap or flow tap: {:?}", pattern);
+                                let action = Self::action_from_pattern(self.keymap, &held_key.action, pattern);
+                                self.process_key_action_normal(action, held_key.event).await;
+                                held_key.state = KeyState::ProcessedButReleaseNotReportedYet(action);
+                                // Push back after triggered tap
+                                self.held_buffer.push(held_key);
+                            }
+                            KeyState::Released(pattern) => {
+                                // In this state pattern is not surely finished,
+                                // however an other key is pressed so terminate the sequence, try to resolve as is
+                                debug!("Pattern after released, unilateral tap or flow tap: {:?}", pattern);
+                                let action = Self::action_from_pattern(self.keymap, &held_key.action, pattern);
+                                held_key.event.pressed = true;
+                                self.process_key_action_tap(action, held_key.event).await;
+                                // The tap is fully fired, don't push it back to buffer again
+                                // Removing from the held buffer is like setting to an idle state
+                            }
+                            _ => (),
+                        }
                     }
                 }
-            } else {
-                Self::action_from_pattern(self.keymap, &action, pattern)
-            };
-            if release {
-                decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
-            }
-            if let KeyState::Released(_) = held_key.state {
-                held_key.event.pressed = true;
-                self.process_key_action_tap(action, held_key.event).await;
-            } else {
-                keyboard_state_updated |= hold;
-                self.process_key_action_normal(action, held_key.event).await;
-                held_key.state = KeyState::ProcessedButReleaseNotReportedYet(action);
-                self.held_buffer.push(held_key);
+                HeldKeyDecision::PermissiveHold | HeldKeyDecision::HoldOnOtherKeyPress => {
+                    if let Some(mut held_key) = self.held_buffer.remove_if(|k| k.event.source == source) {
+                        let action = if held_key.event.source.is_physical() {
+                            self.keymap.get_action_with_layer_cache(held_key.event)
+                        } else {
+                            held_key.action
+                        };
+
+                        if action.is_morse() {
+                            // Permissive hold of held key is triggered
+                            debug!("Cleaning buffered morse key due to permissive hold or hold on other key press");
+                            match held_key.state {
+                                KeyState::Pressed(_) | KeyState::Holding(_) => {
+                                    // In this state pattern is not surely finished,
+                                    // however an other key is pressed so terminate the sequence
+                                    // with a hold due to PermissiveHold/HoldOnOtherKeyPress decision; try to resolve as is
+                                    let pattern = match held_key.state {
+                                        KeyState::Pressed(pattern) => pattern.followed_by_hold(), // The HeldKeyDecision turned this into hold!
+                                        KeyState::Holding(pattern) => pattern,
+                                        _ => unreachable!(),
+                                    };
+                                    keyboard_state_updated = true;
+                                    debug!("pattern after permissive hold: {:?}", pattern);
+                                    let action = Self::action_from_pattern(self.keymap, &action, pattern);
+                                    self.process_key_action_normal(action, held_key.event).await;
+                                    held_key.state = KeyState::ProcessedButReleaseNotReportedYet(action);
+                                    // Push back after triggered hold
+                                    self.held_buffer.push(held_key);
+                                }
+                                KeyState::Released(pattern) => {
+                                    debug!("pattern after released, permissive hold: {:?}", pattern);
+                                    let action = Self::action_from_pattern(self.keymap, &action, pattern);
+                                    held_key.event.pressed = true;
+                                    self.process_key_action_tap(action, held_key.event).await;
+                                    // The tap is fully fired, don't push it back to buffer again
+                                    // Removing from the held buffer is like setting to an idle state
+                                }
+                                _ => (),
+                            }
+                        }
+                    }
+                }
+                HeldKeyDecision::Release => {
+                    // Releasing the current key, will always be tapping, because timeout isn't here
+                    let mut resolved = false;
+                    if let Some(mut held_key) = self.held_buffer.remove_if(|k| k.event.source == source) {
+                        // Always re-evaluate a physical key based on current layer state.
+                        // A prior layer change (e.g. permissive hold activating a layer)
+                        // may have changed what action this key maps to.
+                        let key_action = if held_key.event.source.is_physical() {
+                            self.keymap.get_action_with_layer_cache(held_key.event)
+                        } else {
+                            held_key.action
+                        };
+                        if key_action != held_key.action {
+                            keyboard_state_updated = true;
+                        }
+                        debug!("Processing current key before releasing: {:?}", held_key.event);
+                        if !key_action.is_morse() {
+                            match key_action {
+                                KeyAction::Single(action) => {
+                                    self.process_key_action_normal(action, held_key.event).await;
+                                }
+                                KeyAction::Tap(action) => {
+                                    self.process_key_action_tap(action, held_key.event).await;
+                                }
+                                KeyAction::No => {
+                                    self.process_key_action_tap(key_action.to_action(), held_key.event)
+                                        .await;
+                                }
+                                _ => unreachable!(),
+                            }
+                            resolved = true;
+                        } else {
+                            match held_key.state {
+                                KeyState::Pressed(_) | KeyState::Holding(_) => {
+                                    debug!("Cleaning buffered Release key");
+
+                                    let pattern = match held_key.state {
+                                        KeyState::Pressed(pattern) => pattern.followed_by_tap(), // TODO? should we double check the timeout with Instant::now() >= held_key.timeout_time?
+                                        KeyState::Holding(pattern) => pattern,
+                                        _ => unreachable!(),
+                                    };
+
+                                    debug!("pattern by decided tap release: {:?}", pattern);
+
+                                    let final_action =
+                                        Self::try_predict_final_action(self.keymap, &key_action, pattern);
+                                    let defer_for_quick_tap = matches!(held_key.state, KeyState::Pressed(_))
+                                        && !pattern.is_empty()
+                                        && pattern.is_all_taps()
+                                        && Self::quick_tap_window(self.keymap, &key_action).is_some();
+                                    if let Some(action) = final_action
+                                        && !defer_for_quick_tap
+                                    {
+                                        debug!("tap prediction {:?} -> {:?}", pattern, action);
+                                        self.process_key_action_normal(action, held_key.event).await;
+                                        held_key.state = KeyState::ProcessedButReleaseNotReportedYet(action);
+                                        resolved = true;
+                                    }
+                                }
+                                _ => {} // For morse, the releasing will not be processed immediately, so just ignore it
+                            }
+                            // Push back after triggered hold
+                            self.held_buffer.push(held_key);
+                        }
+                    }
+
+                    // Only clean the buffer (fire buffered normal keys) when the releasing key
+                    // was actually resolved. If prediction failed for a morse key, it still needs
+                    // time to resolve (via gap timeout), so normal keys must stay buffered to
+                    // preserve correct key ordering.
+                    if resolved {
+                        decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
+                    }
+                }
+                HeldKeyDecision::Normal => {
+                    // Check if the normal keys in the buffer should be triggered.
+                    let trigger_normal = matches!(decision_for_current_key, KeyBehaviorDecision::CleanBuffer);
+
+                    if trigger_normal && let Some(held_key) = self.held_buffer.remove_if(|k| k.event.source == source) {
+                        debug!("Cleaning buffered normal key");
+                        let action = if keyboard_state_updated && held_key.event.source.is_physical() {
+                            self.keymap.get_action_with_layer_cache(held_key.event)
+                        } else {
+                            held_key.action
+                        };
+
+                        debug!("Tap Key {:?} now press down, action: {:?}", held_key.event, action);
+                        self.process_key_action_inner(&action, held_key.event, held_key.press_time)
+                            .await;
+                    }
+                }
+                _ => (),
             }
         }
         (keyboard_state_updated, decision_for_current_key)
@@ -796,29 +902,45 @@ impl<'a> Keyboard<'a> {
                                 // Normal mode: resolve a same-hand HRM as tap on press when
                                 // unilateral_tap is enabled, so the roll fires in the correct
                                 // order (HRM tap first, then the new key).
-                                if matches!(held_key.state, KeyState::Pressed(_))
-                                    && self.is_unilateral_tap(held_key, event.source)
+                                let unilateral_tap = Self::is_unilateral_tap_enabled(self.keymap, &held_key.action);
+                                if unilateral_tap
+                                    && matches!(held_key.state, KeyState::Pressed(_))
+                                    && let KeyboardEventSource::Key(pos1) = held_key.event.source
+                                    && let KeyboardEventSource::Key(pos2) = event.source
                                 {
-                                    debug!(
-                                        "Unilateral tap on press (Normal mode): resolving HRM as tap for correct roll order"
-                                    );
-                                    let _ = decisions.push((held_key.event.source, HeldKeyDecision::UnilateralTap));
-                                    decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
-                                    continue;
+                                    let hand1 = self.keymap.hand_at(pos1.row as usize, pos1.col as usize);
+                                    let hand2 = self.keymap.hand_at(pos2.row as usize, pos2.col as usize);
+                                    if hand1.is_same_side(hand2) {
+                                        debug!(
+                                            "Unilateral tap on press (Normal mode): resolving HRM as tap for correct roll order"
+                                        );
+                                        let _ = decisions.push((held_key.event.source, HeldKeyDecision::UnilateralTap));
+                                        decision_for_current_key = KeyBehaviorDecision::CleanBuffer;
+                                        continue;
+                                    }
                                 }
                             }
                         }
                     } else {
+                        let unilateral_tap = Self::is_unilateral_tap_enabled(self.keymap, &held_key.action);
+
                         // 1. Check unilateral tap of held key
                         // Note: `decision for current key == Release` means that current held key is pressed AFTER the current releasing key,
                         // releasing a key should not trigger unilateral tap of keys which are pressed AFTER the released key
-                        if event.source != held_key.event.source
+                        if unilateral_tap
+                            && event.source != held_key.event.source
                             && decision_for_current_key != KeyBehaviorDecision::Release
-                            && self.is_unilateral_tap(held_key, event.source)
+                            && let KeyboardEventSource::Key(pos1) = held_key.event.source
+                            && let KeyboardEventSource::Key(pos2) = event.source
                         {
-                            debug!("Unilateral tap triggered, resolve morse key as tapping");
-                            let _ = decisions.push((held_key.event.source, HeldKeyDecision::UnilateralTap));
-                            continue;
+                            let hand1 = self.keymap.hand_at(pos1.row as usize, pos1.col as usize);
+                            let hand2 = self.keymap.hand_at(pos2.row as usize, pos2.col as usize);
+
+                            if hand1.is_same_side(hand2) {
+                                debug!("Unilateral tap triggered, resolve morse key as tapping");
+                                let _ = decisions.push((held_key.event.source, HeldKeyDecision::UnilateralTap));
+                                continue;
+                            }
                         }
 
                         // The current key is being released, check only the held key in permissive hold mode
