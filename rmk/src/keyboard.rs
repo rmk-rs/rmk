@@ -493,7 +493,7 @@ impl<'a> Keyboard<'a> {
                     continue;
                 }
                 next = self.queued.iter().position(|TimedEvent(e, _)| {
-                    let morse = self.held_buffer.find_source(e.source).is_some_and(|k| {
+                    let morse = self.held_buffer.binding(e.source).is_some_and(|k| {
                         k.action.is_morse() && matches!(k.state, KeyState::Pressed(_) | KeyState::Holding(_))
                     });
                     let plain = self.registered.iter().any(|k| {
@@ -518,7 +518,7 @@ impl<'a> Keyboard<'a> {
             }
             if event.pressed && event.source.is_physical() {
                 action = self.keymap.get_action_with_layer_cache(event);
-                if let Some(old) = self.held_buffer.find_source(event.source).copied()
+                if let Some(old) = self.held_buffer.binding(event.source).copied()
                     && old.action != action
                     && matches!(old.state, KeyState::Released(_) | KeyState::EarlyFired(_))
                 {
@@ -585,11 +585,8 @@ impl<'a> Keyboard<'a> {
             {
                 let action = Self::action_from_pattern(self.keymap, &key_action, TAP); //tap action
                 self.process_key_action_normal(action, event).await;
-                // Drop any existing held entry at this position (e.g. an EarlyFired entry left by
-                // a previous quick tap) before inserting the new one. The held buffer assumes one
-                // entry per position; without this the release handler would find the stale entry
-                // first via find_source_mut, skip the release report, and leave the key stuck down.
-                self.held_buffer.remove_if(|k| k.event.source == event.source);
+                // Replace the previous tap history so the release finds this tap.
+                self.held_buffer.remove_binding(event.source);
                 self.held_buffer.push(HeldKey::new(
                     event,
                     key_action,
@@ -679,7 +676,7 @@ impl<'a> Keyboard<'a> {
         let check_held_buffer = event.pressed
             || self
                 .held_buffer
-                .find_source(event.source)
+                .binding(event.source)
                 .is_some_and(|k| matches!(k.state, KeyState::Pressed(_) | KeyState::Released(_)));
 
         if check_held_buffer {
@@ -805,7 +802,7 @@ impl<'a> Keyboard<'a> {
                 self.held_buffer
                     .push(HeldKey::new(event, key_action, KeyState::Bound, event_time, event_time));
             } else {
-                self.held_buffer.remove_if(|k| k.event.source == event.source);
+                self.held_buffer.remove_binding(event.source);
             }
             match key_action {
                 KeyAction::No | KeyAction::Transparent => (),
@@ -831,7 +828,7 @@ impl<'a> Keyboard<'a> {
     /// Also returns whether the fork suppresses held modifiers.
     fn try_start_forks(&mut self, key_action: &KeyAction, event: KeyboardEvent) -> (KeyAction, bool) {
         if !event.pressed {
-            let held = self.held_buffer.find_source(event.source);
+            let held = self.held_buffer.binding(event.source);
             return (held.map_or(*key_action, |k| k.action), false);
         }
         if self.keymap.forks_is_empty() {

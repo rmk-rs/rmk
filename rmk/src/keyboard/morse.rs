@@ -23,13 +23,13 @@ impl<'a> Keyboard<'a> {
                 if let Some(action) = final_action {
                     debug!("hold prediction {:?} -> {:?}", pattern, action);
                     self.process_key_action_normal(action, key.event).await;
-                    if let Some(k) = self.held_buffer.find_source_mut(key.event.source) {
+                    if let Some(k) = self.held_buffer.binding_mut(key.event.source) {
                         k.state = KeyState::Reported(action, false);
                     }
                 } else {
                     // Expect a possible longer morse pattern (or idle timeout after release), so can not finish yet...
                     // Update the state so this test will not run again until the next keypress.
-                    if let Some(k) = self.held_buffer.find_source_mut(key.event.source) {
+                    if let Some(k) = self.held_buffer.binding_mut(key.event.source) {
                         k.state = KeyState::Holding(pattern);
                     }
                 }
@@ -38,11 +38,11 @@ impl<'a> Keyboard<'a> {
                 // The time since the key release is longer than the timeout, trigger the action
                 let action = Self::action_from_pattern(self.keymap, &key.action, pattern);
                 self.process_key_action_tap(action, key.event).await;
-                let _ = self.held_buffer.remove_if(|k| k.event.source == key.event.source);
+                self.held_buffer.remove_binding(key.event.source);
             }
             KeyState::EarlyFired(_) => {
                 // Tap was already fired early, just clean up
-                let _ = self.held_buffer.remove_if(|k| k.event.source == key.event.source);
+                self.held_buffer.remove_binding(key.event.source);
             }
             _ => unreachable!(),
         };
@@ -68,7 +68,7 @@ impl<'a> Keyboard<'a> {
         if event.pressed {
             // Pressed, check the held buffer, update the tap state
             let timeout_time = event_time + Self::morse_timeout(self.keymap, key_action, true);
-            match self.held_buffer.find_source_mut(event.source) {
+            match self.held_buffer.binding_mut(event.source) {
                 Some(k) => {
                     // The current key is already in the buffer, update its state
                     match k.state {
@@ -116,7 +116,7 @@ impl<'a> Keyboard<'a> {
                 }
             }
             if let (KeyAction::TapHold(..), KeyboardEventSource::Key(_)) = (key_action, event.source)
-                && let Some(key) = self.held_buffer.find_source_mut(event.source)
+                && let Some(key) = self.held_buffer.binding_mut(event.source)
             {
                 let mode = Self::tap_hold_mode(self.keymap, key_action);
                 let unilateral = Self::is_unilateral_tap_enabled(self.keymap, key_action);
@@ -126,7 +126,7 @@ impl<'a> Keyboard<'a> {
             // Release a morse key, which is in the held buffer
             // If there's no possible longer morse pattern, trigger it immediately
             // Otherwise, update the state, wait for the either the next press event or the idle timeout
-            if let Some(k) = self.held_buffer.find_source_mut(event.source) {
+            if let Some(k) = self.held_buffer.binding_mut(event.source) {
                 debug!("Releasing morse key: {:?}", k);
                 let hold = event_time >= k.timeout_time;
                 k.press_time = event_time;
@@ -170,7 +170,7 @@ impl<'a> Keyboard<'a> {
                             k.state = action.map_or(KeyState::Released(pattern), |_| KeyState::EarlyFired(pattern));
                             k.timeout_time = k.timeout_time.max(event_time + quick.unwrap_or_default());
                         } else {
-                            self.held_buffer.remove_if(|k| k.event.source == event.source);
+                            self.held_buffer.remove_binding(event.source);
                         }
                         if let Some(action) = action {
                             let mut press_event = event;
@@ -195,7 +195,7 @@ impl<'a> Keyboard<'a> {
                                 .timeout_time
                                 .max(event_time + quick.unwrap_or_default() + Duration::from_ticks(1));
                         } else {
-                            self.held_buffer.remove_if(|k| k.event.source == event.source);
+                            self.held_buffer.remove_binding(event.source);
                         }
                         self.process_key_action_normal(action, event).await;
                     }

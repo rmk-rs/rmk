@@ -43,6 +43,27 @@ impl HeldBuffer {
         self.keys.iter_mut().find(|x| x.event.source == source)
     }
 
+    // A later physical press can be waiting for a combo while an earlier press of the same source is replayed.
+    fn binding_index(&self, source: KeyboardEventSource) -> Option<usize> {
+        self.keys
+            .iter()
+            .position(|k| k.event.source == source && !matches!(k.state, KeyState::WaitingCombo))
+    }
+
+    pub(super) fn binding(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
+        self.binding_index(source).map(|i| &self.keys[i])
+    }
+
+    pub(super) fn binding_mut(&mut self, source: KeyboardEventSource) -> Option<&mut HeldKey> {
+        self.binding_index(source).map(|i| &mut self.keys[i])
+    }
+
+    pub(super) fn remove_binding(&mut self, source: KeyboardEventSource) {
+        if let Some(i) = self.binding_index(source) {
+            self.keys.remove(i);
+        }
+    }
+
     /// Remove a held key from the buffer, keep the order
     pub fn remove_if<P>(&mut self, predicate: P) -> Option<HeldKey>
     where
