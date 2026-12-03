@@ -106,7 +106,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
         let mut key_sub = KeyboardEvent::subscriber();
         let mut pointing_sub = PointingEvent::subscriber();
         let mut battery_sub = BatteryStatusEvent::subscriber();
-        #[cfg(feature = "split_peripheral_bootloader")]
+        #[cfg(all(feature = "split_peripheral_bootloader", not(feature = "_ble")))]
         if self.split_driver.write(&SplitMessage::PeripheralReady).await.is_err() {
             return;
         }
@@ -280,27 +280,44 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
 
 #[cfg(all(test, feature = "split_peripheral_bootloader"))]
 mod tests {
+    use core::cell::RefCell;
+
     use super::*;
     use crate::split::driver::SplitDriverError;
 
     #[test]
-    fn peripheral_bootloader_command_ends_the_peripheral_session() {
-        struct Link(bool);
-        impl SplitReader for Link {
+    fn peripheral_bootloader_announces_only_serial_sessions_before_exiting() {
+        struct Link<'a> {
+            command_pending: bool,
+            writes: &'a RefCell<std::vec::Vec<SplitMessage>>,
+        }
+        impl SplitReader for Link<'_> {
             async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
-                if core::mem::replace(&mut self.0, false) {
+                if core::mem::replace(&mut self.command_pending, false) {
                     Ok(SplitMessage::Bootloader)
                 } else {
                     core::future::pending().await
                 }
             }
         }
-        impl SplitWriter for Link {
-            async fn write(&mut self, _: &SplitMessage) -> Result<usize, SplitDriverError> {
+        impl SplitWriter for Link<'_> {
+            async fn write(&mut self, message: &SplitMessage) -> Result<usize, SplitDriverError> {
+                self.writes.borrow_mut().push(message.clone());
                 Ok(1)
             }
         }
+        let writes = RefCell::new(std::vec::Vec::new());
         // The native boot function returns instead of resetting the host.
-        crate::test_support::test_block_on(SplitPeripheral::new(Link(true)).run());
+        crate::test_support::test_block_on(
+            SplitPeripheral::new(Link {
+                command_pending: true,
+                writes: &writes,
+            })
+            .run(),
+        );
+        #[cfg(feature = "_ble")]
+        assert!(writes.borrow().is_empty(), "BLE uses its existing connection lifecycle");
+        #[cfg(not(feature = "_ble"))]
+        assert!(matches!(writes.borrow().last(), Some(SplitMessage::PeripheralReady)));
     }
 }

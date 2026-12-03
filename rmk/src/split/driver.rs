@@ -157,11 +157,14 @@ mod tests {
                 incoming.send(SplitMessage::Key(KeyboardEvent::key(1, 1, true))).await;
                 embassy_futures::yield_now().await;
                 assert_eq!(received.borrow().len(), 40);
-                // A wired manager stays alive and resumes after the flashed application starts.
-                incoming.send(SplitMessage::PeripheralReady).await;
-                incoming.send(SplitMessage::Key(KeyboardEvent::key(2, 2, true))).await;
-                while received.borrow().len() < 41 {
-                    embassy_futures::yield_now().await;
+                #[cfg(not(feature = "_ble"))]
+                {
+                    // A wired manager stays alive and resumes after the flashed application starts.
+                    incoming.send(SplitMessage::PeripheralReady).await;
+                    incoming.send(SplitMessage::Key(KeyboardEvent::key(2, 2, true))).await;
+                    while received.borrow().len() < 41 {
+                        embassy_futures::yield_now().await;
+                    }
                 }
             },
         ));
@@ -178,8 +181,13 @@ mod tests {
             1
         );
         let received = received.into_inner();
-        assert_eq!(received.len(), 41);
-        assert_eq!(received.last(), Some(&KeyboardEvent::key(2, 7, true)));
+        #[cfg(not(feature = "_ble"))]
+        {
+            assert_eq!(received.len(), 41);
+            assert_eq!(received.last(), Some(&KeyboardEvent::key(2, 7, true)));
+        }
+        #[cfg(feature = "_ble")]
+        assert_eq!(received.len(), 40);
         for row in 0..4 {
             for col in 5..10 {
                 assert_eq!(
@@ -191,6 +199,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(all(feature = "split_peripheral_bootloader", feature = "_ble"))]
+    #[test]
+    fn peripheral_bootloader_accepts_input_on_a_new_ble_session() {
+        use super::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+        use crate::event::KeyboardEvent;
+        use crate::split::PeripheralMatrixConfig;
+
+        struct Driver;
+        impl SplitReader for Driver {
+            async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+                core::future::pending().await
+            }
+        }
+        impl SplitWriter for Driver {
+            async fn write(&mut self, _: &SplitMessage) -> Result<usize, SplitDriverError> {
+                Ok(1)
+            }
+        }
+
+        let matrix = PeripheralMatrixConfig {
+            rows: 1,
+            cols: 1,
+            row_offset: 0,
+            col_offset: 1,
+        };
+        let mut keys = KeyboardEvent::subscriber();
+        crate::test_support::test_block_on(async {
+            {
+                let mut manager = PeripheralManager::new(Driver, 0, matrix);
+                manager.send(&SplitMessage::Bootloader).await.unwrap();
+                manager
+                    .process_peripheral_message(SplitMessage::Key(KeyboardEvent::key(0, 0, true)))
+                    .await;
+                assert_eq!(keys.try_next_message_pure(), None);
+            }
+
+            // BLE reconnects create a fresh manager rather than waiting for a wire message.
+            let mut reconnected = PeripheralManager::new(Driver, 0, matrix);
+            reconnected
+                .process_peripheral_message(SplitMessage::Key(KeyboardEvent::key(0, 0, true)))
+                .await;
+        });
+        assert_eq!(keys.try_next_message_pure(), Some(KeyboardEvent::key(0, 1, true)));
     }
 
     #[cfg(feature = "split_peripheral_bootloader")]
@@ -431,7 +484,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
             return;
         }
         match split_message {
-            #[cfg(feature = "split_peripheral_bootloader")]
+            #[cfg(all(feature = "split_peripheral_bootloader", not(feature = "_ble")))]
             SplitMessage::PeripheralReady => self.booting = false,
             SplitMessage::Key(e) => match e.source {
                 KeyboardEventSource::Key(key_pos) => {

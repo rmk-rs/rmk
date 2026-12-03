@@ -160,9 +160,10 @@ disconnected are not replayed when it reconnects; serial links do not detect
 physical disconnection. Failed requests are not retried. Keep the board's
 physical bootloader-entry method available for recovery.
 Build both halves from the same RMK revision with matching split features.
-After the request, further input from that peripheral is ignored until its
-application announces a fresh session. The central keeps the link alive so
-the queued BLE request can transmit and wired input can resume after flashing.
+After the request, further input from that peripheral is ignored until BLE
+reconnects or the serial peripheral's application announces a fresh session.
+The central keeps the link alive so the queued BLE request can transmit and
+wired input can resume after flashing.
 The new action has no standard VIA/Vial keycode; configure it in TOML or Rust.
 
 ## Split keyboard DFU configuration
