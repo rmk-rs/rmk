@@ -2,24 +2,15 @@
 
 use rmk_types::action::Action;
 use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem, matches_items};
-use rmk_types::positional::{Hand, KeyPos};
+use rmk_types::key_position::{Hand, KeyPos};
 
-/// In-RAM [`KeyGroup`] handle; `slot == None` when no custom items are stored.
+/// Runtime [`KeyGroup`] handle into the shared pool; `slot == None` for built-in-only groups.
+/// This handle is not currently serialized to flash.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) struct StoredKeyGroup {
     builtin: BuiltinKeyGroup,
     slot: Option<u8>,
-}
-
-const _: () = core::assert!(core::mem::size_of::<StoredKeyGroup>() == 4);
-const _: () = core::assert!(core::mem::size_of::<Option<KeyGroupItem>>() == 3);
-
-#[cfg(test)]
-impl StoredKeyGroup {
-    pub(crate) const fn slot(self) -> Option<u8> {
-        self.slot
-    }
 }
 
 /// Flat pool storing each custom group's items as a `None`-terminated slice.
@@ -28,28 +19,24 @@ impl StoredKeyGroup {
 /// and are reused on the next allocation; freed trailing slots are trimmed immediately.
 pub(crate) struct KeyGroupPool<'a> {
     pool: &'a mut [Option<KeyGroupItem>],
-    used: usize,
-    slots: usize,
 }
 
 impl<'a> KeyGroupPool<'a> {
     pub(crate) fn new(pool: &'a mut [Option<KeyGroupItem>]) -> Self {
-        Self {
-            pool,
-            used: 0,
-            slots: 0,
-        }
+        Self { pool }
+    }
+
+    fn used_len(&self) -> usize {
+        // Interior empty slots can also produce consecutive `None` entries.
+        self.pool.iter().rposition(Option::is_some).map_or(0, |last| last + 2)
     }
 
     /// Returns `(start, end)` where `pool[start..end]` are `slot`'s items and `pool[end]` is `None`.
     fn slot_bounds(&self, slot: u8) -> Option<(usize, usize)> {
         let target = slot as usize;
-        if target >= self.slots {
-            return None;
-        }
         let mut start = 0usize;
         let mut current = 0usize;
-        for (i, entry) in self.pool[..self.used].iter().enumerate() {
+        for (i, entry) in self.pool[..self.used_len()].iter().enumerate() {
             if entry.is_none() {
                 if current == target {
                     return Some((start, i));
@@ -68,35 +55,25 @@ impl<'a> KeyGroupPool<'a> {
         }
     }
 
-    fn trim_trailing_empty_slots(&mut self) {
-        while self.slots > 0 && self.used > 0 {
-            let last_is_empty = self.used == 1 || self.pool[self.used - 2].is_none();
-            if last_is_empty {
-                self.used -= 1;
-                self.slots -= 1;
-            } else {
-                break;
-            }
-        }
-    }
-
     fn set_slot(&mut self, slot: u8, items: &[KeyGroupItem]) -> bool {
         let Some((start, old_end)) = self.slot_bounds(slot) else {
             return false;
         };
         let old_len = old_end - start;
         let new_len = items.len();
-        let new_used = self.used - old_len + new_len;
+        let used = self.used_len();
+        let new_used = used - old_len + new_len;
         if new_used > self.pool.len() {
             return false;
         }
         // Shifting from `old_end` moves this slot's `None` terminator and all later slots.
-        self.pool.copy_within(old_end..self.used, start + new_len);
+        self.pool.copy_within(old_end..used, start + new_len);
         for (dst, &item) in self.pool[start..start + new_len].iter_mut().zip(items) {
             *dst = Some(item);
         }
-        self.used = new_used;
-        self.trim_trailing_empty_slots();
+        if new_used < used {
+            self.pool[new_used..used].fill(None);
+        }
         true
     }
 
@@ -105,10 +82,11 @@ impl<'a> KeyGroupPool<'a> {
         let mut start = 0usize;
         let mut current = 0usize;
         let mut empty_slot = None;
-        for (i, entry) in self.pool[..self.used].iter().enumerate() {
+        let used = self.used_len();
+        for (i, entry) in self.pool[..used].iter().enumerate() {
             if entry.is_none() {
                 if i == start {
-                    empty_slot = Some(current as u8);
+                    empty_slot = Some(u8::try_from(current).ok()?);
                     break;
                 }
                 current += 1;
@@ -119,20 +97,15 @@ impl<'a> KeyGroupPool<'a> {
             return self.set_slot(slot, items).then_some(slot);
         }
 
-        if self.slots > u8::MAX as usize {
-            return None;
-        }
-        let end = self.used + items.len();
+        let slot = u8::try_from(current).ok()?;
+        let end = used + items.len();
         if end + 1 > self.pool.len() {
             return None;
         }
-        for (dst, &item) in self.pool[self.used..end].iter_mut().zip(items) {
+        for (dst, &item) in self.pool[used..end].iter_mut().zip(items) {
             *dst = Some(item);
         }
         self.pool[end] = None;
-        let slot = self.slots as u8;
-        self.slots += 1;
-        self.used = end + 1;
         Some(slot)
     }
 
@@ -203,6 +176,12 @@ mod tests {
 
     use super::*;
 
+    impl StoredKeyGroup {
+        const fn slot(self) -> Option<u8> {
+            self.slot
+        }
+    }
+
     fn key(hid: HidKeyCode) -> KeyGroupItem {
         KeyGroupItem::Action(Action::Key(KeyCode::Hid(hid)))
     }
@@ -219,8 +198,7 @@ mod tests {
         assert_eq!(g1.slot(), None);
         assert_eq!(g2.slot(), None);
         assert_eq!(g3.slot(), None);
-        assert_eq!(pool.used, 0);
-        assert_eq!(pool.slots, 0);
+        assert_eq!(pool.used_len(), 0);
         assert!(pool.matches(g1, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
         assert!(pool.matches(
             g2,
@@ -251,7 +229,7 @@ mod tests {
 
         assert_eq!(g0.slot(), Some(0));
         assert_eq!(g1.slot(), Some(1));
-        assert_eq!(pool.used, 6);
+        assert_eq!(pool.used_len(), 6);
 
         let asdfgj = KeyGroup::from_parts(
             BuiltinKeyGroup::EMPTY,
@@ -266,7 +244,7 @@ mod tests {
         )
         .unwrap();
         assert!(pool.update(&mut g0, &asdfgj));
-        assert_eq!(pool.used, 10);
+        assert_eq!(pool.used_len(), 10);
         assert_eq!(pool.read(g0), asdfgj);
         assert!(pool.matches(g0, Action::Key(KeyCode::Hid(HidKeyCode::J)), None, Hand::Unknown));
         assert!(pool.matches(g1, Action::LayerOn(2), Some(KeyPos { row: 1, col: 0 }), Hand::Unknown));
@@ -291,21 +269,19 @@ mod tests {
         // Clearing an interior slot leaves a single `None` placeholder so slot 1's index stays valid.
         assert!(pool.update(&mut g0, &KeyGroup::from_builtin(BuiltinKeyGroup::ALPHA)));
         assert_eq!(g0.slot(), None);
-        assert_eq!(pool.used, 4);
+        assert_eq!(pool.used_len(), 4);
         assert!(pool.matches(g1, Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)), None, Hand::Unknown));
 
         let mut g2 = pool
             .store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::Z)]).unwrap())
             .unwrap();
         assert_eq!(g2.slot(), Some(0));
-        assert_eq!(pool.used, 5);
+        assert_eq!(pool.used_len(), 5);
 
         assert!(pool.update(&mut g1, &KeyGroup::new()));
-        assert_eq!(pool.slots, 1);
-        assert_eq!(pool.used, 2);
+        assert_eq!(pool.used_len(), 2);
         assert!(pool.update(&mut g2, &KeyGroup::new()));
-        assert_eq!(pool.slots, 0);
-        assert_eq!(pool.used, 0);
+        assert_eq!(pool.used_len(), 0);
     }
 
     #[test]
@@ -340,8 +316,7 @@ mod tests {
             *slot_out = pool.store(&group).unwrap();
             assert_eq!(slot_out.slot(), Some(i as u8));
         }
-        assert_eq!(pool.slots, 20);
-        assert_eq!(pool.used, 40);
+        assert_eq!(pool.used_len(), 40);
         assert!(pool.matches(stored[19], Action::No, Some(KeyPos { row: 0, col: 19 }), Hand::Unknown));
         assert!(!pool.matches(stored[19], Action::No, Some(KeyPos { row: 0, col: 18 }), Hand::Unknown));
     }

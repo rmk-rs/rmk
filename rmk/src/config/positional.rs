@@ -1,4 +1,4 @@
-pub use rmk_types::positional::Hand;
+use rmk_types::key_position::Hand;
 
 /// Configuration that's only related to the key's position.
 ///

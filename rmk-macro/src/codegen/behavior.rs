@@ -458,7 +458,7 @@ pub(crate) fn expand_key_group(items: &[String]) -> proc_macro2::TokenStream {
                 quote! { #builtin_expr.union(::rmk::types::key_group::BuiltinKeyGroup::#ident) };
         } else if let Some((row, col)) = parse_key_pos(item) {
             custom_items.push(quote! {
-                ::rmk::types::key_group::KeyGroupItem::Pos(::rmk::types::positional::KeyPos { row: #row, col: #col })
+                ::rmk::types::key_group::KeyGroupItem::Pos(::rmk::types::key_position::KeyPos { row: #row, col: #col })
             });
         } else {
             let action = parse_action(item);
@@ -500,7 +500,7 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
             None => quote! { ::core::option::Option::None },
         };
         let deactivate_on_key = cfg.deactivate_on_key;
-        let extra_mouse_keys = expand_key_group(&cfg.extra_mouse_keys);
+        let extra_mouse_key_group = expand_key_group(&cfg.extra_mouse_keys);
         let reset_timeout_on_key = cfg.reset_timeout_on_key;
         quote! {
             ::rmk::config::AutoMouseLayerConfig {
@@ -509,7 +509,7 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
                 timeout: ::embassy_time::Duration::from_millis(#timeout_ms),
                 threshold: #threshold,
                 deactivate_on_key: #deactivate_on_key,
-                extra_mouse_keys: #extra_mouse_keys,
+                extra_mouse_key_group: #extra_mouse_key_group,
                 reset_timeout_on_key: #reset_timeout_on_key,
             }
         }

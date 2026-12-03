@@ -147,7 +147,7 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
                 &mut self.overlap_warned,
                 event.action,
                 Instant::now(),
-                |idx, action| keymap.matches_auto_mouse_extra(idx, action, event.keyboard_event.source),
+                |idx, action| keymap.matches_auto_mouse_key_group(idx, action, event.keyboard_event.source),
             )
         });
         for layer in released {
@@ -363,8 +363,8 @@ fn is_cursor_motion(event: &PointingEvent, threshold: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+    use rmk_types::key_position::{Hand, KeyPos};
     use rmk_types::modifier::ModifierCombination;
-    use rmk_types::positional::{Hand, KeyPos};
 
     use super::*;
     use crate::event::{AxisEvent, AxisValType};
@@ -402,7 +402,7 @@ mod tests {
             timeout: Duration::from_millis(100),
             threshold: 1,
             deactivate_on_key: false,
-            extra_mouse_keys: KeyGroup::empty(),
+            extra_mouse_key_group: KeyGroup::empty(),
             reset_timeout_on_key: false,
         }
     }
@@ -410,7 +410,7 @@ mod tests {
     fn deactivate_cfg(target_layer: u8, extra: &'static KeyGroup) -> AutoMouseLayerConfig {
         AutoMouseLayerConfig {
             deactivate_on_key: true,
-            extra_mouse_keys: extra,
+            extra_mouse_key_group: extra,
             ..cfg(Some(1), target_layer)
         }
     }
@@ -433,7 +433,7 @@ mod tests {
     ) -> Vec<u8, MAX_AUTO_MOUSE_LAYERS> {
         let mut warned = [false; MAX_AUTO_MOUSE_LAYERS];
         keypress_step(configs, deadlines, &mut warned, action, now, |idx, a| {
-            BuiltinKeyGroup::MOUSE.matches(a, hand) || configs[idx].extra_mouse_keys.matches(a, pos, hand)
+            BuiltinKeyGroup::MOUSE.matches(a, hand) || configs[idx].extra_mouse_key_group.matches(a, pos, hand)
         })
     }
 
@@ -654,7 +654,7 @@ mod tests {
         assert_eq!(deadlines[0], Some(at(1000) + configs[0].timeout));
     }
 
-    // ── deactivate_on_key / extra_mouse_keys ─────────────────────────────
+    // ── deactivate_on_key / extra_mouse_key_group ─────────────────────────────
 
     static LCTRL_GROUP: KeyGroup = KeyGroup::from_array(
         BuiltinKeyGroup::EMPTY,
@@ -855,7 +855,7 @@ mod tests {
     }
 
     #[test]
-    fn keypress_step_supports_hand_and_pos_in_extra_mouse_keys() {
+    fn keypress_step_supports_hand_and_pos_in_extra_mouse_key_group() {
         static GROUP: KeyGroup = KeyGroup::from_array(
             BuiltinKeyGroup::LEFT_HAND,
             [KeyGroupItem::Pos(KeyPos { row: 3, col: 2 })],

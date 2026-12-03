@@ -614,10 +614,10 @@ fn expand_key_info_row(row: &Vec<KeyInfo>) -> proc_macro2::TokenStream {
     let mut key_info = vec![];
     for key in row {
         let hand = match key.hand {
-            'l' | 'L' => quote! { rmk::config::Hand::Left },
-            'r' | 'R' => quote! { rmk::config::Hand::Right },
-            '*' => quote! { rmk::config::Hand::Bilateral },
-            _ => quote! { rmk::config::Hand::Unknown },
+            'l' | 'L' => quote! { rmk::types::key_position::Hand::Left },
+            'r' | 'R' => quote! { rmk::types::key_position::Hand::Right },
+            '*' => quote! { rmk::types::key_position::Hand::Bilateral },
+            _ => quote! { rmk::types::key_position::Hand::Unknown },
         };
         key_info.push(hand);
     }

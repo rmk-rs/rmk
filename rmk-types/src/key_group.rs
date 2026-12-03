@@ -9,14 +9,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::action::Action;
 use crate::constants::KEY_GROUP_ITEMS;
+use crate::key_position::{Hand, KeyPos};
 use crate::keycode::{HidKeyCode, KeyCode};
 use crate::modifier::ModifierCombination;
-use crate::positional::{Hand, KeyPos};
 
 /// Built-in key and hand categories packed into a `u16` bitfield.
 ///
 /// Upper bits are reserved for future categories without breaking wire compatibility.
-#[bitfield(u16, order = Lsb, debug = false)]
+#[bitfield(u16, order = Lsb, defmt = cfg(feature = "defmt"))]
 #[derive(MaxSize, Eq, PartialEq)]
 pub struct BuiltinKeyGroup {
     /// `A..=Z`
@@ -50,20 +50,7 @@ pub struct BuiltinKeyGroup {
     _reserved: u8,
 }
 
-crate::impl_debug_list!(BuiltinKeyGroup, |self| [
-    (self.alpha(), "Alpha"),
-    (self.number(), "Number"),
-    (self.symbol(), "Symbol"),
-    (self.navigation(), "Navigation"),
-    (self.modifier(), "Modifier"),
-    (self.media(), "Media"),
-    (self.mouse(), "Mouse"),
-    (self.left_hand(), "LeftHand"),
-    (self.right_hand(), "RightHand"),
-]
-.into_iter()
-.filter_map(|(enabled, label)| enabled.then_some(label)));
-
+// Named booleans for the host API; a packed u16 on the wire.
 crate::bitfield_named_serde!(BuiltinKeyGroup, u16, serialize_u16, "BuiltinKeyGroup", {
     alpha = with_alpha,
     number = with_number,
@@ -195,6 +182,7 @@ impl From<KeyPos> for KeyGroupItem {
 }
 
 impl KeyGroupItem {
+    /// Matches either the resolved action or the physical position, according to this item's variant.
     pub fn matches(self, action: Action, pos: Option<KeyPos>) -> bool {
         match self {
             Self::Action(a) => a == action,
@@ -203,7 +191,7 @@ impl KeyGroupItem {
     }
 }
 
-/// Returns `true` if any item matches `(action, pos)`, or if a non-empty
+/// Returns `true` if any item matches `action` or `pos`, or if a non-empty
 /// `Action::Modifier(mods)` has all its bits covered by modifier items.
 pub fn matches_items(items: impl IntoIterator<Item = KeyGroupItem>, action: Action, pos: Option<KeyPos>) -> bool {
     let mut covered_mods = ModifierCombination::new();
@@ -232,6 +220,9 @@ pub fn matches_items(items: impl IntoIterator<Item = KeyGroupItem>, action: Acti
 }
 
 /// A set of keys combining built-in groups with custom [`KeyGroupItem`] entries.
+///
+/// Used for configuration and API values. Runtime storage uses a compact handle
+/// into a shared item pool; this type does not define a flash storage record.
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]

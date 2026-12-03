@@ -16,6 +16,7 @@
 //! - [`keyboard_macros`] — `MacroOp`, `Macro`: keyboard macro steps
 //!
 //! ### Hardware state
+//! - [`key_position`] — `KeyPos`, `Hand`: physical matrix coordinates and hand assignment
 //! - [`modifier`] — `ModifierCombination` bitfield
 //! - [`mouse_button`] — `MouseButtons` bitfield
 //! - [`led_indicator`] — `LedIndicator` bitfield
@@ -48,13 +49,13 @@ pub mod dfu;
 pub mod fmt;
 pub mod fork;
 pub mod key_group;
+pub mod key_position;
 pub mod keyboard_macros;
 pub mod keycode;
 pub mod led_indicator;
 pub mod modifier;
 pub mod morse;
 pub mod mouse_button;
-pub mod positional;
 pub mod protocol;
 #[cfg(feature = "steno")]
 pub mod steno;

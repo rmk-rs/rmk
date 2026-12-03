@@ -587,7 +587,7 @@ subs = 1
 | `timeout`              | string           | `"500ms"` | Inactivity duration before deactivation (e.g., `"600ms"`, `"2s"`).                                                                                                                                                                                                       |
 | `threshold`            | integer          | `1`       | Minimum absolute X/Y delta to trigger motion (`>= 1`). Increase to filter sensor noise.                                                                                                                                                                                  |
 | `deactivate_on_key`    | bool             | `false`   | When `true`, pressing any non-mouse key immediately deactivates `target_layer` (ignoring `timeout`). Mouse HID keys and keys listed in `extra_mouse_keys` do NOT trigger deactivation. Keys are classified by their **resolved** keycode; see the limitation note below. |
-| `extra_mouse_keys`     | array of strings | `[]`      | Extra keycodes (e.g. `"LCtrl"`, `"Space"`) treated like mouse keys for the purpose of `deactivate_on_key`.                                                                                                                                                               |
+| `extra_mouse_keys`     | array of strings | `[]`      | Built-in groups (e.g. `"Modifier"`, `"LeftHand"`), actions (e.g. `"LCtrl"`, `"Space"`), or matrix positions (e.g. `"(3, 2)"`) treated like mouse keys for `deactivate_on_key`. A matching action or position is sufficient. |
 | `reset_timeout_on_key` | bool             | `false`   | When `true`, key presses that do NOT deactivate `target_layer` push the `timeout` deadline forward (reset it to _now + `timeout`_). When `deactivate_on_key` is `false`, every key press extends the timeout.                                                            |
 
 ::: warning
@@ -616,7 +616,9 @@ Some keys cannot be classified; they never trigger immediate deactivation (only 
 ::: note Rust API
 Configure the layer via `BehaviorConfig` and run the helper future alongside your other keyboard tasks. Subscriber slots are resolved from `keyboard.toml`'s `[event]` section at build time, so point `KEYBOARD_TOML_PATH` (set in `.cargo/config.toml`) to a `keyboard.toml` and increment `[event.pointing].subs` and `[event.layer_change].subs` by `1` there as well. When using `deactivate_on_key` / `reset_timeout_on_key`, also set `[event.action].subs` to `1` (it defaults to `0`) in that file. Otherwise the firmware panics at startup.
 
-The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override. `extra_mouse_keys` is a `&'static [KeyCode]`, so its length has no cap.
+The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override.
+
+The TOML `extra_mouse_keys` list becomes `AutoMouseLayerConfig::extra_mouse_key_group`, a `&'static KeyGroup`, in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With host configurator support, custom items share `[rmk].key_group_pool_size` entries (default `64`), including one terminator per non-empty group. Key groups are initialized from the firmware configuration and are not currently saved to flash storage.
 
 ```rust
 use embassy_time::Duration;

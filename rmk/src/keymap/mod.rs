@@ -13,6 +13,7 @@ use rmk_types::fork::Fork;
 use rmk_types::key_group::BuiltinKeyGroup;
 #[cfg(feature = "host")]
 use rmk_types::key_group::KeyGroupItem;
+use rmk_types::key_position::Hand;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
@@ -25,7 +26,7 @@ use self::combo::ComboState;
 use self::key_groups::{KeyGroupPool, StoredKeyGroup};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
-use crate::config::{BehaviorConfig, Hand, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
+use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
 use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
 
 /// Recording the matrix pressed state for host unlock and matrix queries.
@@ -52,7 +53,7 @@ impl MatrixState {
     }
 
     pub fn update(&mut self, event: &KeyboardEvent) {
-        use crate::event::{KeyPos, KeyboardEventSource};
+        use rmk_types::key_position::KeyPos;
         if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
             if row as usize >= self.row || col as usize >= self.col {
                 warn!("Matrix read out of bounds");
@@ -232,7 +233,7 @@ struct KeyMapInner<'a> {
     #[cfg(feature = "host")]
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
-    auto_mouse_extra_keys: [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
+    auto_mouse_key_groups: [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,
@@ -506,11 +507,11 @@ impl<'a> KeyMap<'a> {
         #[cfg(not(feature = "host"))]
         let macros = Macros::new(behavior.keyboard_macros, &mut [], false);
         #[cfg(feature = "host")]
-        let (key_groups, auto_mouse_extra_keys) = {
+        let (key_groups, auto_mouse_key_groups) = {
             let mut pool = KeyGroupPool::new(&mut data.key_group_pool);
             let mut groups = [StoredKeyGroup::default(); crate::MAX_AUTO_MOUSE_LAYERS];
             for (slot, cfg) in groups.iter_mut().zip(behavior.auto_mouse_layer.iter()) {
-                if let Some(stored) = pool.store(cfg.extra_mouse_keys) {
+                if let Some(stored) = pool.store(cfg.extra_mouse_key_group) {
                     *slot = stored;
                 } else {
                     warn!("auto_mouse_layer: key group pool exhausted; extra_mouse_keys ignored");
@@ -542,7 +543,7 @@ impl<'a> KeyMap<'a> {
                 #[cfg(feature = "host")]
                 key_groups,
                 #[cfg(feature = "host")]
-                auto_mouse_extra_keys,
+                auto_mouse_key_groups,
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
             }),
@@ -702,7 +703,7 @@ impl<'a> KeyMap<'a> {
         f(&self.inner.borrow().behavior.auto_mouse_layer)
     }
 
-    pub(crate) fn matches_auto_mouse_extra(&self, idx: usize, action: Action, source: KeyboardEventSource) -> bool {
+    pub(crate) fn matches_auto_mouse_key_group(&self, idx: usize, action: Action, source: KeyboardEventSource) -> bool {
         let inner = self.inner.borrow();
         let (pos, hand) = match source {
             KeyboardEventSource::Key(p) => {
@@ -719,12 +720,12 @@ impl<'a> KeyMap<'a> {
         {
             inner
                 .key_groups
-                .matches(inner.auto_mouse_extra_keys[idx], action, pos, hand)
+                .matches(inner.auto_mouse_key_groups[idx], action, pos, hand)
         }
         #[cfg(not(feature = "host"))]
         {
             inner.behavior.auto_mouse_layer[idx]
-                .extra_mouse_keys
+                .extra_mouse_key_group
                 .matches(action, pos, hand)
         }
     }
