@@ -17,8 +17,6 @@ pub(crate) enum SplitDriverError {
     SerializeError,
     BleError(u8),
     Disconnected,
-    #[cfg(feature = "split_peripheral_bootloader")]
-    BootloaderWriteError,
 }
 
 /// Split message reader from other split devices
@@ -210,7 +208,7 @@ mod tests {
         }
         impl SplitWriter for FailedWrite {
             async fn write(&mut self, _: &SplitMessage) -> Result<usize, SplitDriverError> {
-                Err(SplitDriverError::BootloaderWriteError)
+                Err(SplitDriverError::BleError(1))
             }
         }
         let mut manager = PeripheralManager::new(
