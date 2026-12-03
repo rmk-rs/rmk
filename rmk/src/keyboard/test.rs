@@ -134,9 +134,52 @@ fn tap_hold_alone_notifies_pending_battery_updates() {
 }
 
 async fn force_timeout_first_hold(keyboard: &mut Keyboard<'static>) {
-    let key = keyboard.next_buffered_key().unwrap();
-    embassy_time::Timer::at(key.timeout_time).await;
-    keyboard.fire_buffered_key_timeout(key).await;
+    embassy_time::Timer::at(keyboard.next_deadline().unwrap()).await;
+    keyboard.fire_expired().await;
+}
+
+#[test]
+fn delayed_combo_uses_release_or_deadline_time_for_its_morse_output() {
+    block_on(async {
+        for timeout in [false, true] {
+            let at = Instant::now();
+            let mut behavior = BehaviorConfig::default();
+            behavior.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new(
+                [k!(D), k!(F)],
+                th!(B, LShift),
+                None,
+            )));
+            let mut keyboard = create_test_keyboard_with_config(behavior);
+            keyboard.keymap.with_combo_states(|combos, states| {
+                let Combo(config) = combos[0].as_ref().unwrap();
+                states[0].update(config, &k!(D), KeyboardEvent::key(2, 3, true), 0);
+                states[0].update(config, &k!(F), KeyboardEvent::key(2, 4, true), 0);
+                assert!(states[0].is_pending(config));
+            });
+            embassy_time::Timer::after_millis(2).await;
+            if timeout {
+                let generation = keyboard
+                    .held_buffer
+                    .admit(KeyboardEvent::key(2, 3, true), k!(D), at, at)
+                    .unwrap()
+                    .unwrap();
+                let index = keyboard.held_buffer.generation_index(generation).unwrap();
+                keyboard.held_buffer.keys[index].state = KeyState::WaitingCombo;
+                let key = keyboard.held_buffer.keys[index];
+                keyboard.fire_buffered_key_timeout(key).await;
+            } else {
+                keyboard
+                    .process_combo(&k!(D), KeyboardEvent::key(2, 3, false), at, None)
+                    .await;
+            }
+            keyboard.drain_ordered_keys().await;
+            let output = keyboard
+                .held_buffer
+                .find_source(KeyboardEvent::combo(0, true).source)
+                .expect("delayed combo must start its Morse output");
+            assert_eq!(output.press_time, at, "timeout trigger: {timeout}");
+        }
+    });
 }
 
 fn create_test_keyboard_with_forks(fork1: Fork, fork2: Fork) -> Keyboard<'static> {
@@ -254,6 +297,7 @@ fn direct_keycodes_bypass_keymap_combos_and_forks() {
             .process_inner(KeyboardEvent::virtual_key(HidKeyCode::Right as u8, false))
             .await;
         assert!(keyboard.registered.is_empty());
+        let buffered_before_direct = keyboard.held_buffer.keys.len();
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, true))
             .await;
@@ -261,7 +305,14 @@ fn direct_keycodes_bypass_keymap_combos_and_forks() {
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Up, true))
             .await;
         assert_eq!(&keyboard.held_keycodes()[..2], &[HidKeyCode::Right, HidKeyCode::Up]);
-        assert!(keyboard.held_buffer.is_empty());
+        assert_eq!(keyboard.held_buffer.keys.len(), buffered_before_direct);
+        assert!(
+            keyboard
+                .held_buffer
+                .keys
+                .iter()
+                .all(|key| !matches!(key.event.source, KeyboardEventSource::KeyCode(_)))
+        );
         assert!(keyboard.fork_states.iter().all(Option::is_none));
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, false))
@@ -468,6 +519,7 @@ fn test_repeat_key_single() {
         // first press ever of the Again issues KeyCode:No
         keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No); // A key's HID code is 0x04
+        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
 
         // Press A key
         keyboard.process_inner(KeyboardEvent::key(2, 0, true)).await;
