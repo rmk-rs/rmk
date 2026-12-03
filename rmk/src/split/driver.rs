@@ -244,7 +244,7 @@ pub(crate) struct PeripheralManager<T: SplitReader + SplitWriter> {
     /// This peripheral's matrix size and placement in the central's keymap
     matrix_config: PeripheralMatrixConfig,
     #[cfg(feature = "split_peripheral_bootloader")]
-    pressed_keys: crate::keymap::MatrixState,
+    pressed_keys: crate::matrix_state::MatrixState,
     #[cfg(feature = "split_peripheral_bootloader")]
     booting: bool,
     #[cfg(feature = "dfu_split")]
@@ -269,7 +269,10 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
             matrix_config,
             id,
             #[cfg(feature = "split_peripheral_bootloader")]
-            pressed_keys: crate::keymap::MatrixState::new(matrix_config.rows as usize, matrix_config.cols as usize),
+            pressed_keys: crate::matrix_state::MatrixState::new(
+                matrix_config.rows as usize,
+                matrix_config.cols as usize,
+            ),
             #[cfg(feature = "split_peripheral_bootloader")]
             booting: false,
             #[cfg(feature = "dfu_split")]
