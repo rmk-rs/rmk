@@ -11,6 +11,7 @@
 //! ### Behaviors (key overrides, combos, tap-dance)
 //! - [`combo`] — `Combo`: combo trigger configuration
 //! - [`fork`] — `Fork`, `StateBits`: key-override configuration
+//! - [`key_group`] — `BuiltinKeyGroup`, `KeyGroupItem`, `KeyGroup`: key grouping
 //! - [`morse`] — `Morse`, `MorsePattern`, `MorseProfile`, `MorseMode`: tap-dance/tap-hold
 //! - [`keyboard_macros`] — `MacroOp`, `Macro`: keyboard macro steps
 //!
@@ -46,12 +47,14 @@ pub mod constants;
 pub mod dfu;
 pub mod fmt;
 pub mod fork;
+pub mod key_group;
 pub mod keyboard_macros;
 pub mod keycode;
 pub mod led_indicator;
 pub mod modifier;
 pub mod morse;
 pub mod mouse_button;
+pub mod positional;
 pub mod protocol;
 #[cfg(feature = "steno")]
 pub mod steno;

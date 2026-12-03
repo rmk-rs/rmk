@@ -63,6 +63,8 @@ pub struct BuildConstants {
     pub ble_profile_name_suffix: bool,
     pub split_central_sleep_timeout_seconds: u32,
     pub max_auto_mouse_layers: usize,
+    pub max_key_group_items: usize,
+    pub key_group_pool_size: usize,
     /// Rynk RX/TX buffer size (bytes).
     pub rynk_buffer_size: usize,
     pub dongle_pairing_window_secs: u32,
@@ -291,6 +293,13 @@ impl crate::KeyboardTomlConfig {
                 protocol_limits::MAX_MACRO_SPACE_SIZE
             ));
         }
+        if rmk.max_key_group_items > protocol_limits::MAX_KEY_GROUP_ITEMS {
+            return Err(format!(
+                "max_key_group_items ({}) exceeds protocol ceiling MAX_KEY_GROUP_ITEMS ({})",
+                rmk.max_key_group_items,
+                protocol_limits::MAX_KEY_GROUP_ITEMS
+            ));
+        }
         let max_auto_mouse_layers = rmk
             .max_auto_mouse_layers
             .unwrap_or(crate::resolved::behavior::DEFAULT_MAX_AUTO_MOUSE_LAYERS);
@@ -352,6 +361,8 @@ impl crate::KeyboardTomlConfig {
             ble_profile_name_suffix,
             split_central_sleep_timeout_seconds: rmk.split_central_sleep_timeout_seconds,
             max_auto_mouse_layers,
+            max_key_group_items: rmk.max_key_group_items,
+            key_group_pool_size: rmk.key_group_pool_size,
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
             events,

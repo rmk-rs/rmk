@@ -109,6 +109,36 @@ impl crate::KeyboardTomlConfig {
                                 "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_on_key / reset_timeout_on_key require [event.action] subs to be at least 1".to_string(),
                             );
                         }
+                        if let Some(items) = &entry.extra_mouse_keys {
+                            let mut custom_count = 0usize;
+                            for item in items {
+                                if crate::resolved::behavior::parse_builtin_key_group(item).is_some() {
+                                    continue;
+                                }
+                                if item.trim().starts_with('(') {
+                                    let Some((row, col)) = crate::resolved::behavior::parse_key_pos(item) else {
+                                        return Err(format!(
+                                            "keyboard.toml: invalid matrix position `{item}` in [[behavior.auto_mouse_layer]].extra_mouse_keys (expected `(row, col)`)"
+                                        ));
+                                    };
+                                    if let Some(layout) = &self.layout
+                                        && (row >= layout.rows || col >= layout.cols)
+                                    {
+                                        return Err(format!(
+                                            "keyboard.toml: [[behavior.auto_mouse_layer]].extra_mouse_keys position ({row}, {col}) is outside the {}x{} matrix",
+                                            layout.rows, layout.cols
+                                        ));
+                                    }
+                                }
+                                custom_count += 1;
+                            }
+                            if custom_count > self.rmk.max_key_group_items {
+                                return Err(format!(
+                                    "keyboard.toml: [[behavior.auto_mouse_layer]].extra_mouse_keys has {custom_count} custom items, exceeding [rmk] max_key_group_items ({})",
+                                    self.rmk.max_key_group_items
+                                ));
+                            }
+                        }
                         if seen_device_ids.contains(&entry.device_id) {
                             return Err(match entry.device_id {
                                 Some(id) => format!(

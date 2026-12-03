@@ -1,4 +1,6 @@
 pub(crate) mod combo;
+#[cfg(any(feature = "host", test))]
+pub(crate) mod key_groups;
 pub(crate) mod macros;
 #[cfg(all(feature = "storage", feature = "host"))]
 mod storage;
@@ -6,8 +8,11 @@ mod storage;
 use core::cell::RefCell;
 
 use embassy_time::Duration;
-use rmk_types::action::{EncoderAction, KeyAction, TouchAction, TouchGesture};
+use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
+use rmk_types::key_group::BuiltinKeyGroup;
+#[cfg(feature = "host")]
+use rmk_types::key_group::KeyGroupItem;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
@@ -16,6 +21,8 @@ use {
 };
 
 use self::combo::ComboState;
+#[cfg(feature = "host")]
+use self::key_groups::{KeyGroupPool, StoredKeyGroup};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, Hand, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
@@ -110,6 +117,9 @@ pub struct KeymapData<
     /// Whether flash holds the buffer; otherwise it is seeded from the defaults.
     #[cfg(feature = "host")]
     pub(crate) macros_stored: bool,
+    /// Shared pool of custom key group items across all features.
+    #[cfg(feature = "host")]
+    pub(crate) key_group_pool: [Option<KeyGroupItem>; crate::KEY_GROUP_POOL_SIZE],
 }
 
 impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize> KeymapData<ROW, COL, NUM_LAYER, 0> {
@@ -140,6 +150,8 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             macros: [0; crate::MACRO_SPACE_SIZE],
             #[cfg(feature = "host")]
             macros_stored: false,
+            #[cfg(feature = "host")]
+            key_group_pool: [None; crate::KEY_GROUP_POOL_SIZE],
         }
     }
 }
@@ -165,6 +177,8 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             macros: self.macros,
             #[cfg(feature = "host")]
             macros_stored: self.macros_stored,
+            #[cfg(feature = "host")]
+            key_group_pool: self.key_group_pool,
         }
     }
 }
@@ -215,6 +229,10 @@ struct KeyMapInner<'a> {
     /// VIA/Vial layout options; persisted via `LayoutOption`
     layout_option: u32,
     macros: Macros<'a>,
+    #[cfg(feature = "host")]
+    key_groups: KeyGroupPool<'a>,
+    #[cfg(feature = "host")]
+    auto_mouse_extra_keys: [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,
@@ -487,6 +505,19 @@ impl<'a> KeyMap<'a> {
         let macros = Macros::new(behavior.keyboard_macros, &mut data.macros, data.macros_stored);
         #[cfg(not(feature = "host"))]
         let macros = Macros::new(behavior.keyboard_macros, &mut [], false);
+        #[cfg(feature = "host")]
+        let (key_groups, auto_mouse_extra_keys) = {
+            let mut pool = KeyGroupPool::new(&mut data.key_group_pool);
+            let mut groups = [StoredKeyGroup::default(); crate::MAX_AUTO_MOUSE_LAYERS];
+            for (slot, cfg) in groups.iter_mut().zip(behavior.auto_mouse_layer.iter()) {
+                if let Some(stored) = pool.store(cfg.extra_mouse_keys) {
+                    *slot = stored;
+                } else {
+                    warn!("auto_mouse_layer: key group pool exhausted; extra_mouse_keys ignored");
+                }
+            }
+            (pool, groups)
+        };
 
         KeyMap {
             inner: RefCell::new(KeyMapInner {
@@ -508,6 +539,10 @@ impl<'a> KeyMap<'a> {
                 mouse_buttons: 0,
                 layout_option: data.layout_option,
                 macros,
+                #[cfg(feature = "host")]
+                key_groups,
+                #[cfg(feature = "host")]
+                auto_mouse_extra_keys,
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
             }),
@@ -663,10 +698,35 @@ impl<'a> KeyMap<'a> {
         inner.update_tri_layer();
     }
 
-    pub(crate) fn auto_mouse_layer_configs(
-        &self,
-    ) -> heapless::Vec<crate::config::AutoMouseLayerConfig, { crate::MAX_AUTO_MOUSE_LAYERS }> {
-        self.inner.borrow().behavior.auto_mouse_layer.clone()
+    pub(crate) fn with_auto_mouse_layers<R>(&self, f: impl FnOnce(&[crate::config::AutoMouseLayerConfig]) -> R) -> R {
+        f(&self.inner.borrow().behavior.auto_mouse_layer)
+    }
+
+    pub(crate) fn matches_auto_mouse_extra(&self, idx: usize, action: Action, source: KeyboardEventSource) -> bool {
+        let inner = self.inner.borrow();
+        let (pos, hand) = match source {
+            KeyboardEventSource::Key(p) => {
+                let i = inner.cache_index(p.row as usize, p.col as usize);
+                let hand = inner.hand.get(i).copied().unwrap_or(Hand::Unknown);
+                (Some(p), hand)
+            }
+            _ => (None, Hand::Unknown),
+        };
+        if BuiltinKeyGroup::MOUSE.matches(action, hand) {
+            return true;
+        }
+        #[cfg(feature = "host")]
+        {
+            inner
+                .key_groups
+                .matches(inner.auto_mouse_extra_keys[idx], action, pos, hand)
+        }
+        #[cfg(not(feature = "host"))]
+        {
+            inner.behavior.auto_mouse_layer[idx]
+                .extra_mouse_keys
+                .matches(action, pos, hand)
+        }
     }
 
     /// Whether `layer_num` is set in the layer mask.

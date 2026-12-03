@@ -267,12 +267,7 @@ impl KeyboardEventSource {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, MaxSize, Eq, PartialEq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct KeyPos {
-    pub row: u8,
-    pub col: u8,
-}
+pub use rmk_types::positional::KeyPos;
 
 /// Event for rotary encoder
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, MaxSize, Eq, PartialEq)]

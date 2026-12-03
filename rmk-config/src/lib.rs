@@ -44,6 +44,8 @@ pub mod protocol_limits {
     pub const MAX_MACRO_SPACE_SIZE: usize = super::MACRO_CHUNK_SIZE * (u8::MAX as usize + 1);
     /// Max key positions in an unlock challenge.
     pub const MAX_UNLOCK_KEYS_SIZE: usize = 4;
+    /// Max custom items per key group — ceiling for `KEY_GROUP_ITEMS`
+    pub const MAX_KEY_GROUP_ITEMS: usize = 32;
 }
 
 pub(crate) fn validate_unlock_keys(
@@ -353,6 +355,12 @@ pub(crate) struct RmkConstantsConfig {
     /// Maximum number of auto mouse layer entries; auto-derived from `[[behavior.auto_mouse_layer]]` if unset.
     #[serde(default)]
     pub max_auto_mouse_layers: Option<usize>,
+    /// Maximum custom items in a single key group
+    #[serde_inline_default(16)]
+    pub max_key_group_items: usize,
+    /// Shared pool capacity (in entries, 3 bytes each) for custom key group items
+    #[serde_inline_default(64)]
+    pub key_group_pool_size: usize,
     /// Exact RAM of each Rynk RX/TX frame buffer (bytes), payload capacity and bulk counts derive from it.
     /// Default 488 fills exactly two BLE notifications.
     #[serde_inline_default(488)]
@@ -480,6 +488,8 @@ impl Default for RmkConstantsConfig {
             num_ble_profiles: 3,
             split_central_sleep_timeout_seconds: 0,
             max_auto_mouse_layers: None,
+            max_key_group_items: 16,
+            key_group_pool_size: 64,
             rynk_buffer_size: 488,
             dongle_pairing_window_secs: 30,
         }
@@ -895,10 +905,8 @@ pub(crate) struct AutoMouseLayerConfig {
     /// Defaults to `1` (any motion). Helpful to filter out sensor noise.
     pub threshold: Option<u16>,
     /// When `true`, non-mouse key presses deactivate `target_layer` immediately (mouse HID keys and `extra_mouse_keys` excepted).
-    /// Macro-emitted keycodes, `Again`/`Repeat`, and `GraveEscape` cannot be classified and never deactivate the layer.
     pub deactivate_on_key: Option<bool>,
-    /// Extra keycodes (e.g. modifiers) that do not trigger deactivation when `deactivate_on_key` is set.
-    /// Modifier keycodes listed here also exempt modifier-only actions containing them.
+    /// Extra key group entries (built-in groups, actions, or `(row, col)` positions) spared when `deactivate_on_key` is set.
     pub extra_mouse_keys: Option<Vec<String>>,
     /// When `true`, key presses that do NOT deactivate `target_layer` extend the timeout deadline
     /// (i.e. reset it to now + `timeout`) at the moment the key's action resolves.

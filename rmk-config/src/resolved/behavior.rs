@@ -22,6 +22,34 @@ pub struct AutoMouseLayer {
     pub reset_timeout_on_key: bool,
 }
 
+/// Maps a case-insensitive built-in group name to its `BuiltinKeyGroup` constant.
+pub fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "alpha" => Some("ALPHA"),
+        "number" => Some("NUMBER"),
+        "symbol" => Some("SYMBOL"),
+        "navigation" => Some("NAVIGATION"),
+        "modifier" => Some("MODIFIER"),
+        "media" => Some("MEDIA"),
+        "mouse" => Some("MOUSE"),
+        "left_hand" | "lefthand" => Some("LEFT_HAND"),
+        "right_hand" | "righthand" => Some("RIGHT_HAND"),
+        _ => None,
+    }
+}
+
+/// Parses a matrix coordinate formatted as `(row, col)`.
+pub fn parse_key_pos(s: &str) -> Option<(u8, u8)> {
+    let inner = s.trim().strip_prefix('(')?.strip_suffix(')')?;
+    let (row_s, col_s) = inner.split_once(',')?;
+    if col_s.contains(',') {
+        return None;
+    }
+    let row = row_s.trim().parse::<u8>().ok()?;
+    let col = col_s.trim().parse::<u8>().ok()?;
+    Some((row, col))
+}
+
 /// Default idle timeout (in milliseconds) for [`AutoMouseLayer`] when not specified in `keyboard.toml`.
 pub const DEFAULT_AUTO_MOUSE_LAYER_TIMEOUT_MS: u64 = 500;
 
@@ -306,6 +334,7 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use super::{parse_builtin_key_group, parse_key_pos};
     use crate::{BehaviorConfig, KeyboardTomlConfig};
 
     #[test]
@@ -480,5 +509,63 @@ keys = "A"
         config.rmk.max_forks = 1;
         let err = config.behavior().err().unwrap();
         assert!(err.contains("max_forks"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn key_group_helpers_parse_builtins_and_positions() {
+        assert_eq!(parse_builtin_key_group("Alpha"), Some("ALPHA"));
+        assert_eq!(parse_builtin_key_group("left_hand"), Some("LEFT_HAND"));
+        assert_eq!(parse_builtin_key_group("RightHand"), Some("RIGHT_HAND"));
+        assert_eq!(parse_builtin_key_group("navigation"), Some("NAVIGATION"));
+        assert_eq!(parse_builtin_key_group("A"), None);
+
+        assert_eq!(parse_key_pos("(3, 2)"), Some((3, 2)));
+        assert_eq!(parse_key_pos("( 0 , 15 )"), Some((0, 15)));
+        assert_eq!(parse_key_pos("(3, 2, 1)"), None);
+        assert_eq!(parse_key_pos("(256, 0)"), None);
+        assert_eq!(parse_key_pos("A"), None);
+    }
+
+    #[test]
+    fn auto_mouse_layer_extra_mouse_keys_accepts_key_group_items() {
+        let toml = r#"
+[keymap]
+layers = 3
+
+[layout]
+rows = 4
+cols = 4
+map = "(0,0)"
+
+[event.action]
+channel_size = 16
+pubs = 1
+subs = 1
+
+[[behavior.auto_mouse_layer]]
+device_id = 1
+target_layer = 1
+deactivate_on_key = true
+extra_mouse_keys = ["LeftHand", "LCtrl", "MO(2)", "(3, 2)"]
+"#;
+        let config: KeyboardTomlConfig = toml::from_str(toml).unwrap();
+        let entries = config.behavior().unwrap().auto_mouse_layer;
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].deactivate_on_key);
+        assert_eq!(
+            entries[0].extra_mouse_keys,
+            vec!["LeftHand", "LCtrl", "MO(2)", "(3, 2)"]
+        );
+    }
+
+    #[test]
+    fn auto_mouse_layer_rejects_out_of_bounds_key_pos() {
+        let toml = "[keymap]\nlayers = 2\n[layout]\nrows = 2\ncols = 2\nmap = \"(0,0)\"\n[event.action]\nchannel_size = 16\npubs = 1\nsubs = 1\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\nextra_mouse_keys = [\"(5, 0)\"]\n";
+        let err = toml::from_str::<KeyboardTomlConfig>(toml)
+            .unwrap()
+            .behavior()
+            .err()
+            .unwrap();
+        assert!(err.contains("outside the 2x2 matrix"), "unexpected error: {err}");
     }
 }
