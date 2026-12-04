@@ -72,7 +72,7 @@ pub(crate) fn expand_serial_init(chip: &ChipModel, serial: Vec<SerialConfig>) ->
                     }
                     i if i.starts_with("PIO") => {
                         let uart_irq = format_ident!("{}_IRQ_0", s.instance);
-                        let drive_rx_high = s.pio_uart_drive_rx_high.unwrap_or(true);
+                        let drive_rx_high = s.pio_uart_drive_rx_high;
                         let instance_init = if s.rx_pin.eq(&s.tx_pin) {
                             quote! {
                                 let #uart_name = ::rmk::split::rp::uart::BufferedUart::new_half_duplex_with_rx_drive(
