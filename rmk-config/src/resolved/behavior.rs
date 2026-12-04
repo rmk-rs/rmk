@@ -4,7 +4,7 @@ use std::collections::HashMap;
 pub struct Behavior {
     pub tri_layer: Option<[u8; 3]>,
     pub one_shot_timeout_ms: Option<u64>,
-    pub one_shot_modifiers: Option<OneShot>,
+    pub one_shot_modifiers: OneShot,
     pub combos: Option<Combos>,
     pub macros: Option<Macros>,
     pub forks: Option<Forks>,
@@ -31,10 +31,7 @@ pub const DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD: u16 = 1;
 /// Fallback for `max_auto_mouse_layers` when no `keyboard.toml` is loaded.
 pub const DEFAULT_MAX_AUTO_MOUSE_LAYERS: usize = 2;
 
-pub struct OneShot {
-    pub activate_on_keypress: Option<bool>,
-    pub quick_release: Option<bool>,
-}
+pub type OneShot = crate::OneShotModifiersConfig;
 
 pub struct Combos {
     pub combos: Vec<Combo>,
@@ -94,9 +91,9 @@ pub struct Morse {
 pub struct MorseProfile {
     pub enable_flow_tap: Option<bool>,
     pub unilateral_tap: Option<bool>,
-    pub permissive_hold: Option<bool>,
-    pub hold_on_other_press: Option<bool>,
-    pub normal_mode: Option<bool>,
+    pub permissive_hold: bool,
+    pub hold_on_other_press: bool,
+    pub normal_mode: bool,
     pub hold_timeout_ms: Option<u64>,
     pub gap_timeout_ms: Option<u64>,
     pub quick_tap_timeout_ms: Option<u64>,
@@ -126,11 +123,6 @@ impl crate::KeyboardTomlConfig {
         let tri_layer = toml_behavior.tri_layer.map(|t| [t.upper, t.lower, t.adjust]);
 
         let one_shot_timeout_ms = toml_behavior.one_shot.and_then(|o| o.timeout.map(|t| t.0));
-
-        let one_shot_modifiers = toml_behavior.one_shot_modifiers.map(|o| OneShot {
-            activate_on_keypress: o.activate_on_keypress,
-            quick_release: o.quick_release,
-        });
 
         let combos = toml_behavior.combo.map(|c| Combos {
             combos: c
@@ -171,7 +163,7 @@ impl crate::KeyboardTomlConfig {
                         match_any: fork.match_any.clone(),
                         match_none: fork.match_none.clone(),
                         kept_modifiers: fork.kept_modifiers.clone(),
-                        bindable: fork.bindable.unwrap_or(false),
+                        bindable: fork.bindable,
                         layers,
                     })
                 })
@@ -192,7 +184,7 @@ impl crate::KeyboardTomlConfig {
             // Seeded rather than left `None` so the switch is stored and read
             // back over Rynk like the profile's other fields.
             let default_profile = MorseProfile {
-                enable_flow_tap: Some(m.enable_flow_tap.unwrap_or(false)),
+                enable_flow_tap: Some(m.enable_flow_tap),
                 unilateral_tap: m.unilateral_tap,
                 permissive_hold: m.permissive_hold,
                 hold_on_other_press: m.hold_on_other_press,
@@ -227,7 +219,7 @@ impl crate::KeyboardTomlConfig {
                 .collect();
 
             Morse {
-                enable_flow_tap: m.enable_flow_tap.unwrap_or(false),
+                enable_flow_tap: m.enable_flow_tap,
                 prior_idle_time_ms: m.prior_idle_time.map(|t| t.0).unwrap_or(120),
                 default_profile,
                 profiles,
@@ -256,16 +248,16 @@ impl crate::KeyboardTomlConfig {
                 target_layer: a.target_layer,
                 timeout_ms: a.timeout.map(|t| t.0).unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_TIMEOUT_MS),
                 threshold: a.threshold.unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD),
-                deactivate_on_key: a.deactivate_on_key.unwrap_or(false),
+                deactivate_on_key: a.deactivate_on_key,
                 extra_mouse_keys: a.extra_mouse_keys.unwrap_or_default(),
-                reset_timeout_on_key: a.reset_timeout_on_key.unwrap_or(false),
+                reset_timeout_on_key: a.reset_timeout_on_key,
             })
             .collect();
 
         Ok(Behavior {
             tri_layer,
             one_shot_timeout_ms,
-            one_shot_modifiers,
+            one_shot_modifiers: toml_behavior.one_shot_modifiers,
             combos,
             macros,
             forks,
