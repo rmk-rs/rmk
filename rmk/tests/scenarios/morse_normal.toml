@@ -112,8 +112,11 @@ steps = [
   { press = [1, 8] },  # Press LT(1, D)
   { tap = { pos = [1, 0], duration = 260 } },
   { release = [1, 8] },
+  # Release and re-press the layer-mod thumb while D/layer is undecided.
+  { press = [0, 12] }, { press = [3, 5] }, { release = [0, 12] },
+  { tap = { pos = [0, 12], duration = 40 } }, { release = [3, 5] }, { tap = { pos = [1, 0], duration = 35 } },
 ]
-expect = [["Kp1"], []]
+expect = [["Kp1"], [], ["LShift"], ["LShift", "D"], ["D"], ["LShift", "D"], ["D"], [], ["A"], []]
 
 [[test]]
 name = "lt_timeout_6"
@@ -288,15 +291,22 @@ expect = [["LShift"], ["LShift", "B"], ["LShift"], []]
 [[test]]
 name = "tap_hold_dance_selects_fork_from_its_profile"
 behavior.morse.profiles.p0 = { permissive_hold = true }
-behavior.morse.morses = [{ tap = "Z", hold = "LShift" }, { tap = "Z", hold = "LShift", profile = "p0" }]
+behavior.morse.morses = [
+  { tap = "Z", hold = "LShift" }, { tap = "Z", hold = "LShift", profile = "p0" },
+  { tap = "Z", hold = "LShift", double_tap = "X", profile = "p0" },
+]
 behavior.fork.forks = [{ trigger = "A", match_any = "LShift", positive_output = "C", negative_output = "B" }]
 steps = [
   { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },  # TD(0), Normal
   { press = [3, 8] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 8] },  # TD(1), PermissiveHold
+  { press = [3, 11] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 11] },  # Full dance, plain A
+  { press = [3, 11] }, { tap = { pos = [1, 7], duration = 45 } }, { release = [3, 11] },  # Full dance, C/GUI
 ]
 expect = [
   ["Z"], ["Z", "B"], ["Z"], [],
   ["LShift"], [], ["C"], [], ["LShift"], [],
+  ["LShift"], [], ["C"], [], ["LShift"], [],
+  ["LShift"], ["LShift", "C"], ["LShift"], [],
 ]
 
 [[test]]

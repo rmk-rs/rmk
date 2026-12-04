@@ -26,8 +26,10 @@ steps = [
   { tap = { pos = [1, 7], duration = 10 } },
   { delay = 300 },
   { release = [1, 1] },  # Release B
+  { press = [2, 0] }, { press = [1, 1] }, { tap = { pos = [1, 7], duration = 10 } },
+  { release = [1, 1] }, { release = [2, 0] },
 ]
-expect = [["X"], []]
+expect = [["X"], [], ["LShift"], ["LShift", "X"], ["LShift"], []]
 
 [[test]]
 name = "two_key_misses_window_both_held"

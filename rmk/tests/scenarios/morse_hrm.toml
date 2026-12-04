@@ -554,7 +554,7 @@ steps = [
   { release = [1, 0] },
   { release = [1, 8] },  # Release LT before the second key
   { delay = 20 },
-  { release = [1, 1] },  # Release Kp2
+  { release = [1, 1] },  # Release B
 ]
 expect = [["Kp1"], ["Kp1", "Kp2"], ["Kp2"], []]
 [[test]]

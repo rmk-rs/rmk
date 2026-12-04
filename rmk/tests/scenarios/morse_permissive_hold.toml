@@ -122,27 +122,17 @@ expect = [["Kp1"], []]
 [[test]]
 name = "lt_timeout_2"
 steps = [
+  # A mod-tap on the same layer also keeps its binding past both hold terms.
+  { press = [1, 8] }, { delay = 40 }, { press = [1, 1] },
+  { no_report = 150 },
+  { delay = 120 }, { release = [1, 8] }, { release = [1, 1] },
   { press = [1, 8] },  # Press LT(1, D)
   { press = [1, 0] },  # Press A -> timeout: Kp1 on layer 1
   { delay = 260 },
   { release = [1, 8] },
   { release = [1, 0] },
 ]
-expect = [["Kp1"], []]
-
-# The base-layer mod-tap used to send Shift if it stayed down past both terms.
-[[test]]
-name = "held_mod_tap_uses_the_layer_activated_by_the_thumb"
-steps = [
-  { press = [1, 8] },
-  { delay = 40 },
-  { press = [1, 1] },
-  { no_report = 150 },
-  { delay = 120 },
-  { release = [1, 8] },
-  { release = [1, 1] },
-]
-expect = [["Kp2"], []]
+expect = [["Kp2"], [], ["Kp1"], []]
 
 [[test]]
 name = "lt_timeout_3"
@@ -348,13 +338,6 @@ steps = [
   { release = [1, 1] },
 ]
 expect = [["LShift"], ["LShift", "C"], ["LShift"], []]
-
-[[test]]
-name = "morse_release_uses_shifted_fork"
-behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
-behavior.fork.forks = [{ trigger = "A", match_any = "LShift", positive_output = "C", negative_output = "B" }]
-steps = [{ press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] }]
-expect = [["LShift"], [], ["C"], [], ["LShift"], []]
 
 [[test]]
 name = "morse_timeout_dispatches_forked_layer_key"

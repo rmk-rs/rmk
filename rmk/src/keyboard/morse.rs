@@ -124,7 +124,6 @@ impl<'a> Keyboard<'a> {
             // If there's no possible longer morse pattern, trigger it immediately
             // Otherwise, update the state, wait for the either the next press event or the idle timeout
             if let Some(k) = self.held_buffer.find_source_mut(event.source) {
-                debug!("Releasing morse key: {:?}", k);
                 match k.state {
                     KeyState::Pressed(pattern) => {
                         let released_time = event_time;
@@ -270,7 +269,6 @@ impl<'a> Keyboard<'a> {
     }
 
     fn queue_held_non_morse_keys(&mut self) {
-        self.held_buffer.sort_by_press_time();
         for key in &mut self.held_buffer.keys {
             if matches!(key.state, KeyState::Pressed(_)) && !key.action.is_morse() {
                 key.state = KeyState::Queued;

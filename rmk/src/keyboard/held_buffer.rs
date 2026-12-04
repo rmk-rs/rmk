@@ -155,6 +155,10 @@ impl HeldKey {
         }
     }
 
+    pub(super) fn queued_from(&self, source: KeyboardEventSource) -> bool {
+        matches!(self.state, KeyState::Queued) && self.event.source == source
+    }
+
     /// Input that is queued or waiting for a combo isn't held yet.
     fn is_held(&self) -> bool {
         !matches!(self.state, KeyState::Queued | KeyState::WaitingCombo)
