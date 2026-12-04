@@ -106,11 +106,6 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
         let mut key_sub = KeyboardEvent::subscriber();
         let mut pointing_sub = PointingEvent::subscriber();
         let mut battery_sub = BatteryStatusEvent::subscriber();
-        #[cfg(all(feature = "split_peripheral_bootloader", not(feature = "_ble")))]
-        if self.split_driver.write(&SplitMessage::PeripheralReady).await.is_err() {
-            return;
-        }
-
         loop {
             let read_message_to_send = async {
                 crate::select_biased_with_feature! {
@@ -286,7 +281,7 @@ mod tests {
     use crate::split::driver::SplitDriverError;
 
     #[test]
-    fn peripheral_bootloader_announces_only_serial_sessions_before_exiting() {
+    fn peripheral_bootloader_command_does_not_send_a_ready_announcement() {
         struct Link<'a> {
             command_pending: bool,
             writes: &'a RefCell<std::vec::Vec<SplitMessage>>,
@@ -315,9 +310,15 @@ mod tests {
             })
             .run(),
         );
-        #[cfg(feature = "_ble")]
-        assert!(writes.borrow().is_empty(), "BLE uses its existing connection lifecycle");
-        #[cfg(not(feature = "_ble"))]
-        assert!(matches!(writes.borrow().last(), Some(SplitMessage::PeripheralReady)));
+        #[cfg(not(feature = "dfu_split"))]
+        assert!(
+            writes.borrow().is_empty(),
+            "bootloader entry needs no readiness handshake"
+        );
+        #[cfg(feature = "dfu_split")]
+        assert!(matches!(
+            writes.borrow().as_slice(),
+            [SplitMessage::FirmwareHashResponse(_)]
+        ));
     }
 }
