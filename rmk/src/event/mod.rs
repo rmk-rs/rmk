@@ -69,7 +69,7 @@ pub(crate) use dongle::{DONGLE_EVENT_MAX, DongleEvent};
 #[cfg(feature = "dongle")]
 pub use dongle::{DongleState, DongleStateEvent};
 pub use input::{
-    Axis, AxisEvent, AxisValType, CaretConfig, CursorConfig, Direction, KeyPos, KeyboardEvent, KeyboardEventSource,
+    Axis, AxisEvent, AxisValType, CaretConfig, CursorConfig, Direction, KeyboardEvent, KeyboardEventSource,
     ModifierEvent, PointingEvent, PointingMode, PointingProcessorEvent, PointingSetCpiEvent, RotaryEncoderPos,
     ScrollAxis, ScrollConfig, SniperConfig, TOUCH_MAX_CONTACTS, TouchContact, TouchEvent, TouchPos, TouchpadEvent,
 };

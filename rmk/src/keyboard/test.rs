@@ -1,12 +1,13 @@
 use embassy_time::Duration;
 use rmk_types::action::{KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
+use rmk_types::key_position::KeyPos;
 use rmk_types::modifier::ModifierCombination;
 use rmk_types::morse::{MorseMode, MorseProfile};
 
 use super::*;
 use crate::config::{BehaviorConfig, ForksConfig, PositionalConfig};
-use crate::event::{KeyPos, KeyboardEvent, KeyboardEventSource, TouchPos};
+use crate::event::{KeyboardEvent, KeyboardEventSource, TouchPos};
 use crate::test_support::test_block_on as block_on;
 use crate::{a, k, layer, mo, th, thp};
 

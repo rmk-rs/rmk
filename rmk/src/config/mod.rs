@@ -21,7 +21,7 @@ pub use device::rp2040_serial_number;
 pub use device::{DeviceConfig, SerialNumberInput, build_serial_number};
 #[cfg(feature = "rynk")]
 pub use lock::LockConfig;
-pub use positional::{Hand, PositionalConfig};
+pub use positional::PositionalConfig;
 pub use storage::StorageConfig;
 pub use vial::VialConfig;
 

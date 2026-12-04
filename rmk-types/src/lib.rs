@@ -11,10 +11,12 @@
 //! ### Behaviors (key overrides, combos, tap-dance)
 //! - [`combo`] — `Combo`: combo trigger configuration
 //! - [`fork`] — `Fork`, `StateBits`: key-override configuration
+//! - [`key_group`] — `BuiltinKeyGroup`, `KeyGroupItem`, `KeyGroup`: key grouping
 //! - [`morse`] — `Morse`, `MorsePattern`, `MorseProfile`, `MorseMode`: tap-dance/tap-hold
 //! - [`keyboard_macros`] — `MacroOp`, `Macro`: keyboard macro steps
 //!
 //! ### Hardware state
+//! - [`key_position`] — `KeyPos`, `Hand`: physical matrix coordinates and hand assignment
 //! - [`modifier`] — `ModifierCombination` bitfield
 //! - [`mouse_button`] — `MouseButtons` bitfield
 //! - [`led_indicator`] — `LedIndicator` bitfield
@@ -46,6 +48,8 @@ pub mod constants;
 pub mod dfu;
 pub mod fmt;
 pub mod fork;
+pub mod key_group;
+pub mod key_position;
 pub mod keyboard_macros;
 pub mod keycode;
 pub mod led_indicator;

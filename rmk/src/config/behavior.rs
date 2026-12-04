@@ -2,8 +2,8 @@ use embassy_time::Duration;
 use heapless::Vec;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::fork::Fork;
+use rmk_types::key_group::KeyGroup;
 use rmk_types::keyboard_macros::MacroOp;
-use rmk_types::keycode::KeyCode;
 use rmk_types::morse::{Morse, MorseMode, MorseProfile};
 
 use crate::{
@@ -41,7 +41,7 @@ pub struct BehaviorConfig {
 /// entries can be configured; for each incoming [`crate::event::PointingEvent`]
 /// the matching entry (or a fallback entry with `device_id == None`) drives the
 /// layer state.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct AutoMouseLayerConfig {
     /// Pointing device id this entry applies to. When `None`, the entry acts as
     /// a fallback for devices not covered by any other entry.
@@ -52,14 +52,16 @@ pub struct AutoMouseLayerConfig {
     pub timeout: Duration,
     /// Minimum absolute X/Y axis delta to be considered as motion (must be `>= 1`)
     pub threshold: u16,
-    /// When `true`, non-mouse key presses deactivate [`Self::target_layer`] immediately (mouse HID keys and [`Self::extra_mouse_keys`] excepted).
-    /// Keys are classified by their resolved action; macro-emitted keycodes, `Again`/`Repeat`,
-    /// and `GraveEscape` cannot be classified and never deactivate the layer.
-    /// Modifier-only actions (e.g. the hold side of `MT`) deactivate unless every contained
-    /// modifier is listed in [`Self::extra_mouse_keys`].
+    /// When `true`, pressing a key outside [`Self::deactivate_except`] deactivates [`Self::target_layer`] immediately.
+    ///
+    /// Layer switches, macros, one-shot modifiers, `Again`/`Repeat`, and `GraveEscape`
+    /// never trigger deactivation.
     pub deactivate_on_key: bool,
-    /// Extra keycodes (e.g. modifiers) that do not trigger deactivation when [`Self::deactivate_on_key`] is set.
-    pub extra_mouse_keys: &'static [KeyCode],
+    /// Key group (built-in groups, actions, or matrix positions) spared from deactivation
+    /// when [`Self::deactivate_on_key`] is set. Defaults to [`KeyGroup::mouse()`].
+    ///
+    /// With the `host` feature, the keymap holds the runtime copy and this stays the compiled-in default.
+    pub deactivate_except: &'static KeyGroup,
     /// When `true`, key presses that do NOT deactivate [`Self::target_layer`] extend the timeout deadline.
     pub reset_timeout_on_key: bool,
 }
@@ -72,7 +74,7 @@ impl Default for AutoMouseLayerConfig {
             timeout: Duration::from_millis(500),
             threshold: 1,
             deactivate_on_key: false,
-            extra_mouse_keys: &[],
+            deactivate_except: KeyGroup::mouse(),
             reset_timeout_on_key: false,
         }
     }
@@ -94,10 +96,10 @@ impl AutoMouseLayerConfig {
         }
     }
 
-    /// Enable [`Self::deactivate_on_key`] with `exceptions` as additional non-deactivating keycodes.
-    pub fn with_deactivate_on_key(mut self, exceptions: &'static [KeyCode]) -> Self {
+    /// Enable [`Self::deactivate_on_key`] with `deactivate_except` spared from deactivation.
+    pub fn with_deactivate_on_key(mut self, deactivate_except: &'static KeyGroup) -> Self {
         self.deactivate_on_key = true;
-        self.extra_mouse_keys = exceptions;
+        self.deactivate_except = deactivate_except;
         self
     }
 

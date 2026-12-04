@@ -1,4 +1,4 @@
-#[cfg(all(feature = "_ble", feature = "split"))]
+#[cfg(any(feature = "host", all(feature = "_ble", feature = "split")))]
 use postcard::experimental::max_size::MaxSize;
 #[cfg(feature = "host")]
 use rmk_types::action::{EncoderAction, KeyAction};
@@ -9,6 +9,8 @@ use rmk_types::connection::ConnectionType;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
 #[cfg(feature = "host")]
 use rmk_types::fork::Fork;
+#[cfg(feature = "host")]
+use rmk_types::key_group::KeyGroup;
 #[cfg(feature = "host")]
 use rmk_types::morse::Morse;
 use rmk_types::morse::MorseProfile;
@@ -134,6 +136,8 @@ pub(crate) enum StorageKey {
     BondInfo(u8),
     /// A slot the board defines, see [`crate::storage::store_user_data`].
     UserData(u8),
+    #[cfg(feature = "host")]
+    AutoMouseLayer(u8),
 }
 
 /// A Storage item is actually a storage (key, value) pair.
@@ -188,6 +192,11 @@ pub(crate) enum StorageItem {
         slot: u8,
         data: heapless::Vec<u8, USER_DATA_MAX_SIZE>,
     },
+    #[cfg(feature = "host")]
+    AutoMouseLayer {
+        idx: u8,
+        config: AutoMouseLayer,
+    },
 }
 
 impl StorageItem {
@@ -224,6 +233,10 @@ impl StorageItem {
             #[cfg(feature = "_ble")]
             Self::ActiveBleProfile(v) => (StorageKey::ActiveBleProfile, StorageValue::ActiveBleProfile(v)),
             Self::UserData { slot, data } => (StorageKey::UserData(slot), StorageValue::UserData(data)),
+            #[cfg(feature = "host")]
+            Self::AutoMouseLayer { idx, config } => {
+                (StorageKey::AutoMouseLayer(idx), StorageValue::AutoMouseLayer(config))
+            }
         }
     }
 }
@@ -273,6 +286,8 @@ pub(crate) enum StorageValue {
     #[cfg(feature = "_ble")]
     ActiveBleProfile(u8),
     UserData(heapless::Vec<u8, USER_DATA_MAX_SIZE>),
+    #[cfg(feature = "host")]
+    AutoMouseLayer(AutoMouseLayer),
 }
 
 impl<'a> PostcardValue<'a> for StorageValue {}
@@ -304,6 +319,34 @@ impl From<&config::BehaviorConfig> for BehaviorConfig {
     }
 }
 
+#[cfg(feature = "host")]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) struct AutoMouseLayer {
+    pub(crate) device_id: Option<u8>,
+    pub(crate) target_layer: u8,
+    pub(crate) timeout_ms: u32,
+    pub(crate) threshold: u16,
+    pub(crate) deactivate_on_key: bool,
+    pub(crate) deactivate_except: KeyGroup,
+    pub(crate) reset_timeout_on_key: bool,
+}
+
+#[cfg(feature = "host")]
+impl AutoMouseLayer {
+    pub(crate) fn from_config(cfg: &config::AutoMouseLayerConfig, deactivate_except: KeyGroup) -> Self {
+        Self {
+            device_id: cfg.device_id,
+            target_layer: cfg.target_layer,
+            timeout_ms: cfg.timeout.as_millis() as u32,
+            threshold: cfg.threshold,
+            deactivate_on_key: cfg.deactivate_on_key,
+            deactivate_except,
+            reset_timeout_on_key: cfg.reset_timeout_on_key,
+        }
+    }
+}
+
 /// The FNV-1a offset basis, the seed [`SCHEMA_HASH`] folds its byte runs into.
 const FNV_OFFSET: u32 = 0x811c_9dc5;
 
@@ -330,6 +373,7 @@ pub(crate) const SCHEMA_HASH: u32 = {
         hash = fnv_hash(hash, &(crate::MACRO_SPACE_SIZE as u32).to_le_bytes());
         hash = fnv_hash(hash, &(crate::COMBO_SIZE as u32).to_le_bytes());
         hash = fnv_hash(hash, &(crate::MORSE_SIZE as u32).to_le_bytes());
+        hash = fnv_hash(hash, &(crate::KEY_GROUP_ITEMS as u32).to_le_bytes());
     }
     hash
 };

@@ -18,8 +18,36 @@ pub struct AutoMouseLayer {
     pub timeout_ms: u64,
     pub threshold: u16,
     pub deactivate_on_key: bool,
-    pub extra_mouse_keys: Vec<String>,
+    pub deactivate_except: Vec<String>,
     pub reset_timeout_on_key: bool,
+}
+
+/// Maps a case-insensitive built-in group name to its `BuiltinKeyGroup` constant.
+pub fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "alpha" => Some("ALPHA"),
+        "number" => Some("NUMBER"),
+        "symbol" => Some("SYMBOL"),
+        "navigation" => Some("NAVIGATION"),
+        "modifier" => Some("MODIFIER"),
+        "media" => Some("MEDIA"),
+        "mouse" => Some("MOUSE"),
+        "left_hand" | "lefthand" => Some("LEFT_HAND"),
+        "right_hand" | "righthand" => Some("RIGHT_HAND"),
+        _ => None,
+    }
+}
+
+/// Parses a matrix coordinate formatted as `(row, col)`.
+pub fn parse_key_pos(s: &str) -> Option<(u8, u8)> {
+    let inner = s.trim().strip_prefix('(')?.strip_suffix(')')?;
+    let (row_s, col_s) = inner.split_once(',')?;
+    if col_s.contains(',') {
+        return None;
+    }
+    let row = row_s.trim().parse::<u8>().ok()?;
+    let col = col_s.trim().parse::<u8>().ok()?;
+    Some((row, col))
 }
 
 /// Default idle timeout (in milliseconds) for [`AutoMouseLayer`] when not specified in `keyboard.toml`.
@@ -257,7 +285,7 @@ impl crate::KeyboardTomlConfig {
                 timeout_ms: a.timeout.map(|t| t.0).unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_TIMEOUT_MS),
                 threshold: a.threshold.unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD),
                 deactivate_on_key: a.deactivate_on_key.unwrap_or(false),
-                extra_mouse_keys: a.extra_mouse_keys.unwrap_or_default(),
+                deactivate_except: a.deactivate_except.unwrap_or_else(|| vec!["Mouse".to_string()]),
                 reset_timeout_on_key: a.reset_timeout_on_key.unwrap_or(false),
             })
             .collect();
@@ -306,6 +334,7 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use super::{parse_builtin_key_group, parse_key_pos};
     use crate::{BehaviorConfig, KeyboardTomlConfig};
 
     #[test]
@@ -480,5 +509,93 @@ keys = "A"
         config.rmk.max_forks = 1;
         let err = config.behavior().err().unwrap();
         assert!(err.contains("max_forks"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn key_group_helpers_parse_builtins_and_positions() {
+        assert_eq!(parse_builtin_key_group("Alpha"), Some("ALPHA"));
+        assert_eq!(parse_builtin_key_group("left_hand"), Some("LEFT_HAND"));
+        assert_eq!(parse_builtin_key_group("RightHand"), Some("RIGHT_HAND"));
+        assert_eq!(parse_builtin_key_group("navigation"), Some("NAVIGATION"));
+        assert_eq!(parse_builtin_key_group("A"), None);
+
+        assert_eq!(parse_key_pos("(3, 2)"), Some((3, 2)));
+        assert_eq!(parse_key_pos("( 0 , 15 )"), Some((0, 15)));
+        assert_eq!(parse_key_pos("(3, 2, 1)"), None);
+        assert_eq!(parse_key_pos("(256, 0)"), None);
+        assert_eq!(parse_key_pos("A"), None);
+    }
+
+    #[test]
+    fn auto_mouse_layer_deactivate_except_accepts_key_group_items_and_defaults() {
+        let toml = r#"
+[rmk]
+max_auto_mouse_layers = 3
+
+[keymap]
+layers = 3
+
+[layout]
+rows = 4
+cols = 4
+map = "(0,0)"
+
+[event.action]
+channel_size = 16
+pubs = 1
+subs = 1
+
+[[behavior.auto_mouse_layer]]
+device_id = 1
+target_layer = 1
+deactivate_on_key = true
+deactivate_except = ["Mouse", "LeftHand", "LCtrl", "MO(2)", "(3, 2)"]
+
+[[behavior.auto_mouse_layer]]
+device_id = 2
+target_layer = 2
+deactivate_on_key = true
+
+[[behavior.auto_mouse_layer]]
+target_layer = 2
+deactivate_on_key = true
+deactivate_except = []
+"#;
+        let config: KeyboardTomlConfig = toml::from_str(toml).unwrap();
+        let entries = config.behavior().unwrap().auto_mouse_layer;
+        assert_eq!(entries.len(), 3);
+        assert!(entries[0].deactivate_on_key);
+        assert_eq!(
+            entries[0].deactivate_except,
+            vec!["Mouse", "LeftHand", "LCtrl", "MO(2)", "(3, 2)"]
+        );
+        assert_eq!(entries[1].deactivate_except, vec!["Mouse"]);
+        assert!(entries[2].deactivate_except.is_empty());
+    }
+
+    #[test]
+    fn auto_mouse_layer_rejects_out_of_bounds_key_pos() {
+        let toml = "[keymap]\nlayers = 2\n[layout]\nrows = 2\ncols = 2\nmap = \"(0,0)\"\n[event.action]\nchannel_size = 16\npubs = 1\nsubs = 1\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\ndeactivate_except = [\"(5, 0)\"]\n";
+        let err = toml::from_str::<KeyboardTomlConfig>(toml)
+            .unwrap()
+            .behavior()
+            .err()
+            .unwrap();
+        assert!(err.contains("outside the 2x2 matrix"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn auto_mouse_layer_rejects_groups_exceeding_the_key_group_pool() {
+        let toml = |pool: usize| {
+            format!(
+                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
+            )
+        };
+        // Two custom items plus the terminator need three entries.
+        let config: KeyboardTomlConfig = toml::from_str(&toml(3)).unwrap();
+        assert!(config.behavior().is_ok());
+        let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
+        let err = config.behavior().err().unwrap();
+        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
     }
 }

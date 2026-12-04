@@ -723,6 +723,9 @@ mod tests {
             StorageKey::ActiveBleProfile,
             #[cfg(feature = "_ble")]
             StorageKey::BondInfo(10),
+            StorageKey::UserData(11),
+            #[cfg(feature = "host")]
+            StorageKey::AutoMouseLayer(12),
         ];
         let mut buffer = [0u8; 64];
         for (tag, key) in keys.iter().enumerate() {
@@ -755,6 +758,12 @@ mod tests {
             StorageValue::BondInfo(ProfileInfo::default()),
             #[cfg(feature = "_ble")]
             StorageValue::ActiveBleProfile(0),
+            StorageValue::UserData(heapless::Vec::new()),
+            #[cfg(feature = "host")]
+            StorageValue::AutoMouseLayer(schema::AutoMouseLayer::from_config(
+                &crate::config::AutoMouseLayerConfig::default(),
+                rmk_types::key_group::KeyGroup::mouse().clone(),
+            )),
         ];
         let mut buffer = [0u8; BUFFER_SIZE];
         for (tag, item) in data.iter().enumerate() {
@@ -788,6 +797,195 @@ mod tests {
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
 
             assert_eq!(keymap.layout_option(), 42);
+        });
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn max_size_auto_mouse_layer_fits_in_storage_buffer() {
+        use rmk_types::action::Action;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::keycode::{ConsumerKey, KeyCode};
+
+        let mut deactivate_except = KeyGroup::from_builtin(BuiltinKeyGroup::MOUSE | BuiltinKeyGroup::LEFT_HAND);
+        for _ in 0..crate::KEY_GROUP_ITEMS {
+            deactivate_except
+                .keys
+                .push(KeyGroupItem::Action(Action::Key(KeyCode::Consumer(
+                    ConsumerKey::PlayPause,
+                ))))
+                .unwrap();
+        }
+        let stored = schema::AutoMouseLayer {
+            device_id: Some(u8::MAX),
+            target_layer: u8::MAX,
+            timeout_ms: u32::MAX,
+            threshold: u16::MAX,
+            deactivate_on_key: true,
+            deactivate_except,
+            reset_timeout_on_key: true,
+        };
+
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
+            storage
+                .put(StorageItem::AutoMouseLayer {
+                    idx: 0,
+                    config: stored.clone(),
+                })
+                .await
+                .unwrap();
+            let fetched = storage.fetch(StorageKey::AutoMouseLayer(0)).await.unwrap();
+            assert!(matches!(fetched, Some(StorageValue::AutoMouseLayer(v)) if v == stored));
+        });
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn auto_mouse_layer_and_deactivate_except_persist_across_reboot_and_clear_layout() {
+        use embassy_time::Duration;
+        use rmk_types::action::Action;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::key_position::{Hand, KeyPos};
+        use rmk_types::keycode::{HidKeyCode, KeyCode};
+
+        use crate::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig};
+        use crate::event::KeyboardEventSource;
+        use crate::host::context::KeyboardContext;
+        use crate::keymap::{KeyMap, KeymapData};
+
+        static DEFAULT_CUSTOM: KeyGroup = KeyGroup::from_array(
+            BuiltinKeyGroup::MOUSE,
+            [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)))],
+        );
+
+        let default_behavior = || {
+            let mut behavior = BehaviorConfig::default();
+            behavior
+                .auto_mouse_layer
+                .push(
+                    AutoMouseLayerConfig::new(Some(0), 1, Duration::from_millis(500), 1)
+                        .with_deactivate_on_key(KeyGroup::mouse()),
+                )
+                .unwrap();
+            behavior
+                .auto_mouse_layer
+                .push(
+                    AutoMouseLayerConfig::new(Some(1), 2, Duration::from_millis(600), 2)
+                        .with_deactivate_on_key(&DEFAULT_CUSTOM),
+                )
+                .unwrap();
+            behavior
+        };
+
+        let edited_deactivate_except = KeyGroup::from_parts(
+            BuiltinKeyGroup::LEFT_HAND | BuiltinKeyGroup::MODIFIER,
+            &[
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Space))),
+                KeyGroupItem::Pos(KeyPos { row: 0, col: 0 }),
+            ],
+        )
+        .unwrap();
+
+        let part = Part::new();
+        let positional = PositionalConfig { hand: [[Hand::Left]] };
+
+        // Boot 1: apply runtime edits via KeyboardContext (written to flash by storage task).
+        with_storage_task(part.clone(), async {
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let ctx = KeyboardContext::new(&keymap);
+
+            let updated_0 = AutoMouseLayerConfig::new(Some(0), 3, Duration::from_millis(900), 4);
+            assert!(
+                ctx.set_auto_mouse_layer(0, updated_0, edited_deactivate_except.clone())
+                    .await
+                    .unwrap()
+            );
+
+            // Explicitly clear entry 1's deactivate_except to empty so reboot must not restore Mouse/LCtrl.
+            let updated_1 = AutoMouseLayerConfig::new(Some(1), 2, Duration::from_millis(750), 3);
+            assert!(ctx.set_auto_mouse_layer(1, updated_1, KeyGroup::new()).await.unwrap());
+        });
+
+        // Boot 2: reboot with fresh RAM + defaults; stored values and empty deactivate_except must survive.
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+
+            let (cfg0, group0) = keymap.get_auto_mouse_layer(0).unwrap();
+            assert_eq!(cfg0.target_layer, 3);
+            assert_eq!(cfg0.timeout, Duration::from_millis(900));
+            assert_eq!(cfg0.threshold, 4);
+            assert!(!cfg0.deactivate_on_key);
+            assert!(!cfg0.reset_timeout_on_key);
+            assert_eq!(group0, edited_deactivate_except);
+            assert!(keymap.matches_auto_mouse_deactivate_except(
+                0,
+                Action::Key(KeyCode::Hid(HidKeyCode::Space)),
+                KeyboardEventSource::key_pos(1, 1),
+            ));
+            assert!(keymap.matches_auto_mouse_deactivate_except(
+                0,
+                Action::Key(KeyCode::Hid(HidKeyCode::A)),
+                KeyboardEventSource::key_pos(0, 0),
+            ));
+            assert!(!keymap.matches_auto_mouse_deactivate_except(
+                0,
+                Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)),
+                KeyboardEventSource::key_pos(1, 1),
+            ));
+
+            let (cfg1, group1) = keymap.get_auto_mouse_layer(1).unwrap();
+            assert_eq!(cfg1.timeout, Duration::from_millis(750));
+            assert_eq!(cfg1.threshold, 3);
+            assert!(group1.is_empty());
+            assert!(!keymap.matches_auto_mouse_deactivate_except(
+                1,
+                Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)),
+                KeyboardEventSource::key_pos(0, 0),
+            ));
+            assert!(!keymap.matches_auto_mouse_deactivate_except(
+                1,
+                Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)),
+                KeyboardEventSource::key_pos(0, 0),
+            ));
+        });
+
+        // Boot 3: `clear_layout` rewrites compiled-in defaults over the stored edits.
+        block_on(async {
+            let mut storage = new_storage_configured(
+                async_flash_wrapper(part.clone()),
+                &RuntimeStorageConfig {
+                    clear_layout: true,
+                    ..RuntimeStorageConfig::default()
+                },
+            )
+            .await;
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let _keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+        });
+
+        // Boot 4: normal boot after `clear_layout` sees the compiled-in defaults again.
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+
+            let (cfg0, group0) = keymap.get_auto_mouse_layer(0).unwrap();
+            assert_eq!(cfg0.target_layer, 1);
+            assert_eq!(cfg0.timeout, Duration::from_millis(500));
+            assert!(cfg0.deactivate_on_key);
+            assert_eq!(group0, *KeyGroup::mouse());
+
+            let (cfg1, group1) = keymap.get_auto_mouse_layer(1).unwrap();
+            assert_eq!(cfg1.timeout, Duration::from_millis(600));
+            assert_eq!(group1, DEFAULT_CUSTOM);
         });
     }
 }
