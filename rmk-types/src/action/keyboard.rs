@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "_codegen", derive(strum::VariantNames))]
 #[non_exhaustive]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub enum KeyboardAction {
     /// Jump to the bootloader on key release, for firmware flashing
     Bootloader,

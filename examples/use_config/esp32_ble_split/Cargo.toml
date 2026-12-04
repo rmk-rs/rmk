@@ -3,7 +3,6 @@ name = "rmk-esp32c3"
 version = "0.2.0"
 authors = ["Haobo Gu <haobogu@outlook.com>"]
 description = "Keyboard firmware written in Rust"
-homepage = "https://github.com/rmk-rs/rmk"
 repository = "https://github.com/rmk-rs/rmk"
 readme = "../../README.md"
 edition = "2024"
@@ -68,7 +67,6 @@ esp-storage = { version = "0.10", features = ["embedded-storage"] }
 [build-dependencies]
 cc = "1.2.9"
 const-gen = "1.6"
-embuild = "0.33"
 json = "0.12"
 xz2 = "0.1.7"
 
@@ -92,18 +90,12 @@ overflow-checks = false
 # Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
 
 [patch.crates-io]
-embassy-boot                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-boot-rp              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-hal-internal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-nrf                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-rp                   = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 # Use released embassy-sync for esp-hal's GenericAtomicWaker.
 embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-usb-logger           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
 embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }

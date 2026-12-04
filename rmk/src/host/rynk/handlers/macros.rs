@@ -33,7 +33,7 @@ impl Handle<SetMacro> for RynkService<'_> {
                 .keymap
                 .macros(|m| m.set_slot(r.index, r.macro_ops.as_bytes()))
                 .ok_or(RynkError::Invalid)?;
-            crate::keyboard::macros::persist(self.ctx.keymap, changed)
+            crate::keymap::macros::persist(self.ctx.keymap, changed)
                 .await
                 .map_err(|()| RynkError::StorageFault)
         }

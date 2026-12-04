@@ -42,14 +42,12 @@ impl Handle<GetBatteryStatus> for RynkService<'_> {
     }
 }
 
-/// `Cmd::GetPeripheralStatus` — payload is a peripheral slot id. The
-/// snapshot is owned by the split driver layer
-/// ([`current_peripheral_status`](crate::split::driver::current_peripheral_status)),
-/// fed at the `PeripheralConnectedEvent` / `PeripheralBatteryEvent` publish sites.
+/// `Cmd::GetPeripheralStatus` — payload is a peripheral slot id. Answers from
+/// the snapshot in [`crate::state::current_peripheral_status`].
 #[cfg(feature = "split")]
 impl Handle<GetPeripheralStatus> for RynkService<'_> {
     async fn handle(&self, id: u8) -> Result<PeripheralStatus, RynkError> {
-        crate::split::driver::current_peripheral_status(id as usize).ok_or(RynkError::Invalid)
+        crate::state::current_peripheral_status(id as usize).ok_or(RynkError::Invalid)
     }
 }
 

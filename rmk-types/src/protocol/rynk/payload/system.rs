@@ -12,7 +12,6 @@ use crate::morse::MorseProfile;
 /// Protocol version advertised during the connection handshake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct ProtocolVersion {
     pub major: u8,
     pub minor: u8,
@@ -30,7 +29,6 @@ impl ProtocolVersion {
 /// feature set, and protocol limits.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct DeviceCapabilities {
     // -- Layout --
     pub num_layers: u8,
@@ -84,7 +82,6 @@ pub struct DeviceCapabilities {
 /// version-specific behavior off the library release, not the user's app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct FirmwareVersion {
     pub major: u8,
     pub minor: u8,
@@ -97,16 +94,12 @@ pub struct FirmwareVersion {
 /// for feature gating, identity answers "which device is this".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct DeviceInfo {
     pub rmk_version: FirmwareVersion,
     pub vendor_id: u16,
     pub product_id: u16,
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub manufacturer: String<DEVICE_INFO_STRING_MAX_LEN>,
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub product_name: String<DEVICE_INFO_STRING_MAX_LEN>,
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub serial_number: String<DEVICE_INFO_STRING_MAX_LEN>,
 }
 
@@ -114,7 +107,6 @@ pub struct DeviceInfo {
 /// and `UnlockPoll`. The `Lock` endpoint returns `()`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct LockStatus {
     pub locked: bool,
     /// An unlock attempt is armed (host is polling; window not yet lapsed).
@@ -124,14 +116,12 @@ pub struct LockStatus {
     pub remaining_keys: u8,
     /// The challenge itself: physical `(row, col)` the user must hold. Empty
     /// while `locked` ⇒ permanently locked (no `unlock_keys` configured).
-    #[cfg_attr(feature = "wasm", tsify(type = "[number, number][]"))]
     pub key_positions: Vec<(u8, u8), 4>,
 }
 
 /// Storage reset mode for the `StorageReset` endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub enum StorageResetMode {
     /// Reset all stored data — including keymap and BLE bonds.
     Full,
@@ -142,7 +132,6 @@ pub enum StorageResetMode {
 /// Protocol-facing behavior configuration (global timing settings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct BehaviorConfig {
     pub combo_timeout_ms: u16,
     pub oneshot_timeout_ms: u16,

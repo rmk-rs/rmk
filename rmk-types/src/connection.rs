@@ -11,7 +11,6 @@ use crate::constants::TOTAL_BLE_PROFILES;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub enum ConnectionType {
     Usb,
     Ble,
@@ -24,7 +23,6 @@ pub enum ConnectionType {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[derive(Default)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub enum UsbState {
     #[default]
     Disabled,
@@ -39,7 +37,6 @@ pub enum UsbState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct ConnectionStatus {
     pub usb: UsbState,
     /// Every host profile, then the dongle profile when there is one, indexed by profile number.

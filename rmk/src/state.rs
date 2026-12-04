@@ -1,13 +1,44 @@
+#[cfg(feature = "split")]
+use core::cell::Cell;
 use core::cell::RefCell;
+use core::future::{Future, poll_fn};
+use core::pin::pin;
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
+#[cfg(feature = "_ble")]
+use embassy_sync::watch::Watch;
+#[cfg(feature = "split")]
+use rmk_types::battery::BatteryStatus;
 use rmk_types::ble::BleState;
 #[cfg(feature = "_ble")]
 use rmk_types::ble::BleStatus;
 use rmk_types::connection::{ConnectionStatus, ConnectionType, UsbState};
+use rmk_types::led_indicator::LedIndicator;
+#[cfg(all(feature = "split", feature = "rynk"))]
+use rmk_types::protocol::rynk::PeripheralStatus;
 
 use crate::RawMutex;
-use crate::event::{ConnectionStatusChangeEvent, publish_event};
+#[cfg(feature = "split")]
+use crate::event::{BatteryStatusEvent, PeripheralBatteryEvent, PeripheralConnectedEvent};
+use crate::event::{ConnectionStatusChangeEvent, LedIndicatorEvent, publish_event};
+use crate::hid::{HidReaderTrait, Report};
+
+/// Timestamp of the last key action, the value is the number of seconds since the boot.
+#[cfg(feature = "_ble")]
+pub(crate) static LAST_KEY_TIMESTAMP: Watch<RawMutex, u32, { crate::NUM_HOST_LINKS }> = Watch::new();
+
+/// LED states for the keyboard HID report (updated by `run_led_reader`).
+pub(crate) static LOCK_LED_STATES: AtomicU8 = AtomicU8::new(0u8);
+
+/// Latched keyboard sleep state (`true` = idle/sleeping, `false` = awake).
+pub(crate) static SLEEPING_STATE: AtomicBool = AtomicBool::new(false);
+
+/// Read the current host-driven lock LED state as a typed [`LedIndicator`].
+pub(crate) fn current_led_indicator() -> LedIndicator {
+    LedIndicator::from_bits(LOCK_LED_STATES.load(Ordering::Relaxed))
+}
 
 /// Single source of truth for transport state and routing. All writes go
 /// through the mutator helpers below so the active-output cascade runs and
@@ -33,7 +64,7 @@ pub(crate) fn current_usb_state() -> UsbState {
 
 /// Current unibody/central sleep state for host polling and split synchronization.
 pub(crate) fn current_sleep_state() -> bool {
-    crate::sleep::SLEEPING_STATE.load(core::sync::atomic::Ordering::Acquire)
+    SLEEPING_STATE.load(Ordering::Acquire)
 }
 
 /// The selected BLE profile's status, with the same subscribe-first rule as [`current_connection_status`].
@@ -106,28 +137,10 @@ pub(crate) fn set_preferred_connection(t: ConnectionType) {
     update_status(|c| c.preferred = t);
 }
 
-/// Restore the persisted preferred connection at startup.
-///
-/// Falls back to a build-time default when nothing is stored: `Ble` when USB is
-/// disabled, `Usb` otherwise.
-#[cfg(feature = "_ble")]
-pub(crate) async fn restore_preferred_connection() {
-    if let Ok(Some(crate::storage::StorageValue::ConnectionType(c))) =
-        crate::storage::read(crate::storage::StorageKey::ConnectionType).await
-    {
-        set_preferred_connection(c);
-        return;
-    }
-    let default = if cfg!(feature = "_no_usb") {
-        ConnectionType::Ble
-    } else {
-        ConnectionType::Usb
-    };
-    set_preferred_connection(default);
-}
-
+/// Flip preferred transport (USB <-> BLE) and return the new preference.
+/// Persistence is the caller's responsibility.
 #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
-pub(crate) async fn toggle_preferred() {
+pub(crate) fn toggle_preferred_connection() -> ConnectionType {
     let mut new = ConnectionType::Usb;
     update_status(|c| {
         c.preferred = match c.preferred {
@@ -136,14 +149,144 @@ pub(crate) async fn toggle_preferred() {
         };
         new = c.preferred;
     });
-    info!("Switching preferred transport to: {:?}", new);
-    crate::storage::store_unchecked(crate::storage::StorageItem::ConnectionType(new)).await;
+    new
 }
 
 /// The selected BLE profile.
 #[cfg(feature = "_ble")]
 pub(crate) fn current_profile() -> u8 {
     CONNECTION_STATUS.lock(|c| c.borrow().selected)
+}
+
+fn active_report_channel() -> Option<(ConnectionType, &'static crate::channel::ReportChannel)> {
+    let transport = active_transport()?;
+    crate::channel::report_channel(transport).map(|ch| (transport, ch))
+}
+
+/// Reports generated while no transport is selected are dropped on the floor.
+pub(crate) async fn send_hid_report(report: Report) {
+    let Some((transport, ch)) = active_report_channel() else {
+        return;
+    };
+    // A BLE profile switch keeps the transport, but the report must not reach the new host.
+    #[cfg(feature = "_ble")]
+    let profile = current_profile();
+
+    let mut send = pin!(ch.send(report));
+    poll_fn(|cx| {
+        if active_transport() != Some(transport) {
+            return Poll::Ready(());
+        }
+        #[cfg(feature = "_ble")]
+        if current_profile() != profile {
+            return Poll::Ready(());
+        }
+        send.as_mut().poll(cx)
+    })
+    .await;
+}
+
+/// Never waits for queue space, so a steno send cannot stall the keyboard
+/// task. A dropped report can lose or merge a stroke on the host; the next
+/// report still restates every held key because steno reports are absolute.
+pub(crate) fn try_send_hid_report(report: Report) {
+    if let Some((_, ch)) = active_report_channel() {
+        let _ = ch.try_send(report);
+    }
+}
+
+/// Drain LED indicator OUT reports from `reader` and republish them as
+/// [`LedIndicatorEvent`]s whenever `kind` is the active output transport.
+pub(crate) async fn run_led_reader<R: HidReaderTrait<ReportType = LedIndicator>>(
+    reader: &mut R,
+    kind: ConnectionType,
+) -> ! {
+    loop {
+        match reader.read_report().await {
+            Ok(led_indicator) => {
+                info!("Got led indicator");
+                if active_transport() == Some(kind) {
+                    LOCK_LED_STATES.store(led_indicator.into_bits(), Ordering::Relaxed);
+                    publish_event(LedIndicatorEvent::new(led_indicator));
+                }
+            }
+            Err(e) => {
+                debug!("Read HID LED indicator error: {:?}", e);
+                embassy_time::Timer::after_millis(1000).await;
+            }
+        }
+    }
+}
+
+/// Latest status of one split peripheral. Kept here so host services can read it at any
+/// time, even if no host was connected when it changed. Peripherals that don't report
+/// battery stay `Unavailable`.
+#[cfg(feature = "split")]
+#[derive(Copy, Clone, PartialEq, Eq)]
+struct PeripheralSlot {
+    connected: bool,
+    battery: BatteryStatus,
+}
+
+#[cfg(feature = "split")]
+static PERIPHERAL_SLOTS: Mutex<RawMutex, Cell<[PeripheralSlot; crate::NUM_SPLIT_PERIPHERALS]>> = Mutex::new(Cell::new(
+    [PeripheralSlot {
+        connected: false,
+        battery: BatteryStatus::Unavailable,
+    }; crate::NUM_SPLIT_PERIPHERALS],
+));
+
+#[cfg(feature = "split")]
+fn update_peripheral_slot(id: usize, f: impl FnOnce(&mut PeripheralSlot)) -> bool {
+    PERIPHERAL_SLOTS.lock(|slots| {
+        let mut all = slots.get();
+        let Some(slot) = all.get_mut(id) else {
+            return false;
+        };
+        let prev = *slot;
+        f(slot);
+        if *slot == prev {
+            return false;
+        }
+        slots.set(all);
+        true
+    })
+}
+
+/// Latch peripheral `id`'s connected state and broadcast the change.
+#[cfg(feature = "split")]
+pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
+    if update_peripheral_slot(id, |s| s.connected = connected) {
+        publish_event(PeripheralConnectedEvent { id, connected });
+    }
+}
+
+/// Latch peripheral `id`'s battery status and broadcast the change.
+#[cfg(feature = "split")]
+pub(crate) fn set_peripheral_battery(id: usize, battery: BatteryStatus) {
+    if update_peripheral_slot(id, |s| s.battery = battery) {
+        publish_event(PeripheralBatteryEvent {
+            id,
+            state: BatteryStatusEvent(battery),
+        });
+    }
+}
+
+/// Latest battery status reported by peripheral `id`.
+#[cfg(feature = "split")]
+pub(crate) fn current_peripheral_battery_status(id: usize) -> Option<BatteryStatus> {
+    PERIPHERAL_SLOTS.lock(|slots| slots.get().get(id).map(|slot| slot.battery))
+}
+
+/// Latest snapshot for peripheral `id`, or `None` when `id` is out of range.
+#[cfg(all(feature = "split", feature = "rynk"))]
+pub(crate) fn current_peripheral_status(id: usize) -> Option<PeripheralStatus> {
+    PERIPHERAL_SLOTS.lock(|slots| {
+        slots.get().get(id).map(|s| PeripheralStatus {
+            connected: s.connected,
+            battery: s.battery,
+        })
+    })
 }
 
 #[cfg(test)]
@@ -321,7 +464,8 @@ mod tests {
     fn blocked_send_drops_report_after_transport_change() {
         use embassy_futures::join::join;
 
-        use crate::channel::{USB_REPORT_CHANNEL, send_hid_report};
+        use super::send_hid_report;
+        use crate::channel::USB_REPORT_CHANNEL;
 
         let _guard = state_test_lock().lock().unwrap();
         reset_state();
@@ -350,7 +494,8 @@ mod tests {
     fn blocked_send_drops_report_after_profile_switch() {
         use embassy_futures::join::join;
 
-        use crate::channel::{BLE_REPORT_CHANNEL, send_hid_report};
+        use super::send_hid_report;
+        use crate::channel::BLE_REPORT_CHANNEL;
 
         let _guard = state_test_lock().lock().unwrap();
         reset_state();
@@ -393,43 +538,13 @@ mod tests {
         assert_all_released(&BLE_REPORT_CHANNEL);
     }
 
-    #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
-    #[test]
-    fn toggling_preference_routes_and_persists_the_selected_transport() {
-        use crate::config::StorageConfig;
-        use crate::core_traits::Runnable;
-        use crate::storage::{Storage, StorageKey, StorageValue, async_flash_wrapper, read};
-        use crate::test_support::{InMemoryFlash, clear_flash_channel};
-
-        let _guard = state_test_lock().lock().expect("state test lock");
-        reset_state();
-        clear_flash_channel();
-        set_usb_state(UsbState::Configured);
-        set_ble_state(0, BleState::Connected);
-
-        block_on(async {
-            let flash = async_flash_wrapper(InMemoryFlash::<16_384, 4_096, 1>::new());
-            let mut storage = Box::pin(Storage::new(flash, &StorageConfig::default())).await;
-            select(storage.run(), async {
-                for expected in [ConnectionType::Ble, ConnectionType::Usb] {
-                    super::toggle_preferred().await;
-                    assert_eq!(super::active_transport(), Some(expected));
-                    assert!(matches!(
-                        read(StorageKey::ConnectionType).await,
-                        Ok(Some(StorageValue::ConnectionType(stored))) if stored == expected
-                    ));
-                }
-            })
-            .await;
-        });
-    }
-
     #[cfg(not(feature = "_no_usb"))]
     #[test]
     fn blocked_send_enqueues_when_transport_stays_active() {
         use embassy_futures::join::join;
 
-        use crate::channel::{USB_REPORT_CHANNEL, send_hid_report};
+        use super::send_hid_report;
+        use crate::channel::USB_REPORT_CHANNEL;
 
         let _guard = state_test_lock().lock().unwrap();
         reset_state();

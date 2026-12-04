@@ -226,7 +226,6 @@ macro_rules! topics {
         /// re-emit a decoded topic as JSON (every payload is already a wire type).
         #[derive(Debug, Clone, serde::Serialize)]
         #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-        #[cfg_attr(feature = "wasm", tsify(into_wasm_abi))]
         pub enum TopicEvent {
             $( $(#[$meta])* $name($payload), )*
         }

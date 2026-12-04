@@ -16,7 +16,6 @@ type BulkMorses = alloc::vec::Vec<Morse>;
 /// Request payload for `SetMorse`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct SetMorseRequest {
     pub index: u8,
     pub config: Morse,
@@ -27,7 +26,6 @@ pub struct SetMorseRequest {
 /// `start_index` reaches the slot count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct GetMorseBulkRequest {
     pub start_index: u8,
 }
@@ -36,7 +34,6 @@ pub struct GetMorseBulkRequest {
 /// `start_index`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct SetMorseBulkRequest {
     pub start_index: u8,
     #[cfg_attr(feature = "wasm", tsify(type = "Morse[]"))]
@@ -53,7 +50,6 @@ impl MaxSize for SetMorseBulkRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(not(feature = "host"), derive(MaxSize))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct GetMorseBulkResponse {
     #[cfg_attr(feature = "wasm", tsify(type = "Morse[]"))]
     pub configs: BulkMorses,

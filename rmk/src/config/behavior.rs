@@ -1,11 +1,11 @@
 use embassy_time::Duration;
 use heapless::Vec;
+use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::fork::Fork;
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::keycode::KeyCode;
 use rmk_types::morse::{Morse, MorseMode, MorseProfile};
 
-use crate::keyboard::combo::Combo;
 use crate::{
     MAX_AUTO_MOUSE_LAYERS, MAX_COMBOS, MAX_FORKS, MAX_MORSE_PROFILES, MAX_MORSES, MOUSE_KEY_INTERVAL,
     MOUSE_WHEEL_INTERVAL,
@@ -173,6 +173,27 @@ pub struct OneShotModifiersConfig {
     pub activate_on_keypress: bool,
     /// If true, OSM releases on next key press (ZMK skq); if false, on next key release (ZMK skn)
     pub quick_release: bool,
+}
+
+/// A combo slot in the board's behavior configuration.
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Combo(pub(crate) ComboConfig);
+
+impl Combo {
+    pub fn new(config: ComboConfig) -> Self {
+        Self(config)
+    }
+
+    pub fn empty() -> Self {
+        Self(ComboConfig::empty())
+    }
+}
+
+impl Default for Combo {
+    fn default() -> Self {
+        Self::empty()
+    }
 }
 
 /// Config for combo behavior

@@ -5,9 +5,10 @@ use rmk_types::morse::{DOUBLE_TAP, HOLD, HOLD_AFTER_TAP, Morse, MorseMode, TAP};
 use rmk_types::protocol::vial::{SettingKey, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, VialCommand, VialDynamic};
 
 use crate::config::VialConfig;
+use crate::config::behavior::Combo;
+use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
-use crate::host::via::keycode_convert::{from_via_keycode, to_via_keycode};
 
 /// Note: vial uses little endian, while via uses big endian
 pub(crate) async fn process_vial<'a>(
@@ -327,10 +328,10 @@ pub(crate) async fn process_vial<'a>(
 
                     let combo_idx = report.output_data[3] as usize;
                     ctx.with_combos(|combos| {
-                        if let Some(Some(combo)) = combos.get(combo_idx) {
+                        if let Some(Some(Combo(combo))) = combos.get(combo_idx) {
                             // Combo components
                             for i in 0..MAX_COMBO_KEYS {
-                                let kc = combo.config.actions.get(i).copied().unwrap_or(KeyAction::No);
+                                let kc = combo.actions.get(i).copied().unwrap_or(KeyAction::No);
                                 LittleEndian::write_u16(
                                     &mut report.input_data[1 + i * 2..3 + i * 2],
                                     to_via_keycode(kc),
@@ -339,7 +340,7 @@ pub(crate) async fn process_vial<'a>(
                             // Combo output
                             LittleEndian::write_u16(
                                 &mut report.input_data[1 + MAX_COMBO_KEYS * 2..3 + MAX_COMBO_KEYS * 2],
-                                to_via_keycode(combo.config.output),
+                                to_via_keycode(combo.output),
                             );
                         } else {
                             report.input_data[1..3 + MAX_COMBO_KEYS * 2].fill(0);
@@ -435,7 +436,7 @@ mod tests {
 
     use super::*;
     use crate::MAX_COMBO_KEYS;
-    use crate::storage::StorageValue;
+    use crate::storage::schema::StorageValue;
     #[test]
     fn test_combo_serialization_deserialization() {
         let mut actions = heapless::Vec::<KeyAction, MAX_COMBO_KEYS>::new();

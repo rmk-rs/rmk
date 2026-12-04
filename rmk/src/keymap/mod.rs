@@ -1,3 +1,8 @@
+pub(crate) mod combo;
+pub(crate) mod macros;
+#[cfg(all(feature = "storage", feature = "host"))]
+mod storage;
+
 use core::cell::{Ref, RefCell};
 
 use embassy_time::Duration;
@@ -10,13 +15,68 @@ use {
     embedded_storage_async::nor_flash::NorFlash,
 };
 
+use self::combo::ComboState;
+use self::macros::Macros;
+use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, Hand, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
-use crate::event::{KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
-use crate::input_device::rotary_encoder::Direction;
-use crate::keyboard::combo::Combo;
-use crate::keyboard::macros::Macros;
+use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
+
+/// Recording the matrix pressed state for host unlock and matrix queries.
 #[cfg(feature = "host_lock")]
-use crate::matrix::MatrixState;
+pub struct MatrixState {
+    // 30 bytes is the limit by Vial and 240 keys is enough for most keyboards
+    state: [u8; 30],
+    row: usize,
+    col: usize,
+    row_len: usize,
+}
+
+#[cfg(feature = "host_lock")]
+impl MatrixState {
+    pub fn new(row: usize, col: usize) -> Self {
+        let row_len = col.div_ceil(8);
+        assert!(row * row_len <= 30, "Matrix too large for MatrixState");
+        Self {
+            state: [0; 30],
+            row,
+            col,
+            row_len,
+        }
+    }
+
+    pub fn update(&mut self, event: &KeyboardEvent) {
+        use crate::event::{KeyPos, KeyboardEventSource};
+        if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
+            if row as usize >= self.row || col as usize >= self.col {
+                warn!("Matrix read out of bounds");
+                return;
+            }
+            let pressed = event.pressed;
+            let index = row as usize * self.row_len * 8 + col as usize;
+            let byte_index = index / 8;
+            let bit_index = index % 8;
+            self.state[byte_index] = self.state[byte_index] & !(1 << bit_index) | ((pressed as u8) << bit_index);
+        }
+    }
+
+    /// Copy the bitmap out in natural row-major order (bit 0 = col 0,
+    /// low byte first within a row) — the Rynk `MatrixState` wire order.
+    pub fn read_all(&self, target: &mut [u8]) {
+        let n = (self.row * self.row_len).min(target.len());
+        target[..n].copy_from_slice(&self.state[..n]);
+    }
+
+    pub fn read(&self, row: u8, col: u8) -> bool {
+        if row as usize >= self.row || col as usize >= self.col {
+            warn!("Matrix read out of bounds");
+            return false;
+        }
+        let index = row as usize * self.row_len * 8 + col as usize;
+        let byte_index = index / 8;
+        let bit_index = index % 8;
+        self.state[byte_index] & (1 << bit_index) != 0
+    }
+}
 
 pub(crate) const HOLD_BUFFER_SIZE: usize = 16;
 
@@ -44,7 +104,7 @@ pub struct KeymapData<
     touch_layer_cache: [[u8; TouchGesture::COUNT]; NUM_TOUCHPAD],
     /// VIA/Vial layout options; persisted via `LayoutOption`
     pub(crate) layout_option: u32,
-    /// The macro buffer, see [`crate::keyboard::macros`].
+    /// The macro buffer, see [`crate::keymap::macros`].
     #[cfg(feature = "host")]
     pub(crate) macros: [u8; crate::MACRO_SPACE_SIZE],
     /// Whether flash holds the buffer; otherwise it is seeded from the defaults.
@@ -146,6 +206,8 @@ struct KeyMapInner<'a> {
     touch_layer_cache: &'a mut [u8],
     /// Behavior configuration
     behavior: &'a mut BehaviorConfig,
+    /// Press state of each combo slot in `behavior.combo.combos`, by index
+    combo_states: [ComboState; crate::MAX_COMBOS],
     /// Hand info: row * col (read-only)
     hand: &'a [Hand],
     /// Mouse button state
@@ -441,6 +503,7 @@ impl<'a> KeyMap<'a> {
                 encoder_layer_cache,
                 touch_layer_cache,
                 behavior,
+                combo_states: [ComboState::default(); crate::MAX_COMBOS],
                 hand,
                 mouse_buttons: 0,
                 layout_option: data.layout_option,
@@ -489,13 +552,13 @@ impl<'a> KeyMap<'a> {
         if let Some(storage) = storage {
             if storage.clear_layout {
                 debug!("`clear_layout` is set, rewriting the items the compiled-in layout owns.");
-                crate::poll_separately(core::pin::pin!(storage.write_layout(data, behavior))).await;
-            } else if crate::poll_separately(core::pin::pin!(storage.read_layout(data, behavior)))
+                crate::poll_separately(core::pin::pin!(data.write_to_storage(storage, behavior))).await;
+            } else if crate::poll_separately(core::pin::pin!(data.read_from_storage(storage, behavior)))
                 .await
                 .is_err()
             {
                 error!("Failed to read from storage, clearing...");
-                storage.flash.erase_all().await.ok();
+                storage.erase_all().await;
                 reboot_keyboard();
             }
         }
@@ -643,7 +706,7 @@ impl<'a> KeyMap<'a> {
     /// The behavior config as one storage item; taken after a RAM change so the
     /// next writer's snapshot includes it.
     #[cfg(feature = "storage")]
-    pub(crate) fn behavior_snapshot(&self) -> crate::storage::BehaviorConfig {
+    pub(crate) fn behavior_snapshot(&self) -> crate::storage::schema::BehaviorConfig {
         (&*self.inner.borrow().behavior).into()
     }
 
@@ -767,14 +830,31 @@ impl<'a> KeyMap<'a> {
         f(&mut inner.behavior.fork.forks)
     }
 
-    pub(crate) fn with_combos<R>(&self, f: impl FnOnce(&[Option<Combo>]) -> R) -> R {
+    pub(crate) fn with_combos<R>(&self, f: impl FnOnce(&[Option<Combo>; crate::MAX_COMBOS]) -> R) -> R {
         let inner = self.inner.borrow();
         f(&inner.behavior.combo.combos)
     }
 
-    pub(crate) fn with_combos_mut<R>(&self, f: impl FnOnce(&mut [Option<Combo>]) -> R) -> R {
+    /// Combo slots paired by index with their press state.
+    pub(crate) fn with_combo_states<R>(
+        &self,
+        f: impl FnOnce(&[Option<Combo>; crate::MAX_COMBOS], &mut [ComboState; crate::MAX_COMBOS]) -> R,
+    ) -> R {
         let mut inner = self.inner.borrow_mut();
-        f(&mut inner.behavior.combo.combos)
+        let inner = &mut *inner;
+        f(&inner.behavior.combo.combos, &mut inner.combo_states)
+    }
+
+    /// Replace combo slot `idx` and clear its press state, so the new combo doesn't
+    /// inherit keys held for the old one. Returns `false` if `idx` is out of range.
+    pub(crate) fn set_combo(&self, idx: usize, combo: Option<Combo>) -> bool {
+        if idx >= crate::MAX_COMBOS {
+            return false;
+        }
+        let mut inner = self.inner.borrow_mut();
+        inner.behavior.combo.combos[idx] = combo;
+        inner.combo_states[idx].reset();
+        true
     }
 
     pub(crate) fn macros<R>(&self, f: impl FnOnce(&mut Macros<'a>) -> R) -> R {

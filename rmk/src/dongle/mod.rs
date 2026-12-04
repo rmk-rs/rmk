@@ -11,7 +11,6 @@
 //! - `ble_task`: the trouble runner, with the scan handler below;
 //! - [`DongleCentral::run`]: find a keyboard, connect, secure, relay, repeat.
 
-pub(crate) mod event;
 #[cfg(not(feature = "vial"))]
 mod router;
 #[cfg(feature = "vial")]
@@ -37,19 +36,19 @@ use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 #[cfg(feature = "vial")]
 use vial_router as router;
 
-use crate::ble::adv::Adv;
-use crate::ble::profile::{ProfileInfo, ProfileManager, set_stack_bond};
-use crate::ble::scan::{DONGLE_SCAN_WINDOW, connect, scan_config, start_scan};
-use crate::ble::{CentralCmds, wait_for_stack_started};
-use crate::channel::send_hid_report;
-use crate::core_traits::Runnable;
+use crate::ble_stack::adv::Adv;
+use crate::ble_stack::profile::{ProfileManager, set_stack_bond};
+use crate::ble_stack::scan::{DONGLE_SCAN_WINDOW, connect, scan_config, start_scan};
 #[cfg(feature = "custom_message")]
-use crate::dongle::event::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
-use crate::dongle::event::{DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID, DongleEvent};
+use crate::ble_stack::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
+use crate::ble_stack::{CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID, wait_for_stack_started};
+use crate::core_traits::Runnable;
 use crate::event::{
-    DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent, SubscribableEvent, publish_event,
+    DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent, SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
+use crate::state::send_hid_report;
+use crate::storage::schema::ProfileInfo;
 use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex};
 
 /// The dongle relays exactly one keyboard.
@@ -187,7 +186,7 @@ where
 {
     async fn run(&mut self) -> ! {
         let controller = self.controller.take().expect("Dongle::run called twice");
-        crate::ble::rng::init(&controller).await;
+        crate::ble_stack::rng::init(&controller).await;
         let mut resources = DongleBleResources::new();
         let stack = trouble_host::new(controller, &mut resources)
             .set_random_address(Address::random(self.address))
@@ -205,7 +204,7 @@ where
         };
 
         join3(
-            crate::ble::ble_task(stack.runner(), &scan),
+            crate::ble_stack::ble_task(stack.runner(), &scan),
             central.run(),
             profile_manager.run(),
         )

@@ -9,17 +9,17 @@ use postcard::experimental::max_size::MaxSize;
 use rmk_types::connection::ConnectionStatus;
 use trouble_host::prelude::*;
 
-#[cfg(feature = "storage")]
-use super::PeerAddress;
 use super::{GattSplitMessage, SplitMessage};
-use crate::ble::ExtAdvCmds;
-use crate::ble::adv::{Adv, advertise};
+use crate::ble_stack::ExtAdvCmds;
+use crate::ble_stack::adv::{Adv, advertise};
 #[cfg(feature = "custom_message")]
 use crate::custom_message::{CustomMessage, CustomMessageTarget, forward};
 use crate::event::{CentralConnectedEvent, KeyboardEvent, SleepStateEvent, SubscribableEvent, publish_event};
 use crate::split::driver::{SplitDriverError, SplitReader, SplitWriter};
 use crate::split::peripheral::SplitPeripheral;
 use crate::state::update_status;
+#[cfg(feature = "storage")]
+use crate::storage::schema::PeerAddress;
 
 /// Gatt service used in split peripheral to send split message to central
 #[gatt_service(uuid = "4dd5fbaa-18e5-4b07-bf0a-353698659946")]
@@ -212,8 +212,8 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
     let runner = stack.runner();
 
     // First, read central address from storage
-    let mut central_addr = match crate::storage::read(crate::storage::StorageKey::PeerAddress(0)).await {
-        Ok(Some(crate::storage::StorageValue::PeerAddress(a))) if a.is_valid => Some(a.address),
+    let mut central_addr = match crate::storage::read(crate::storage::schema::StorageKey::PeerAddress(0)).await {
+        Ok(Some(crate::storage::schema::StorageValue::PeerAddress(a))) if a.is_valid => Some(a.address),
         _ => None,
     };
 
@@ -237,7 +237,7 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
                         info!("Saving central address to storage");
                         // RAM only follows flash here: a peer we cannot persist must be
                         // rediscovered after a reboot rather than silently trusted.
-                        if crate::storage::store(crate::storage::StorageItem::PeerAddress(PeerAddress::new(
+                        if crate::storage::store(crate::storage::schema::StorageItem::PeerAddress(PeerAddress::new(
                             0, true, new_addr,
                         )))
                         .await
@@ -277,7 +277,11 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
         }
     };
 
-    join(crate::ble::ble_task(runner, &crate::ble::NoopHandler), peri_task).await;
+    join(
+        crate::ble_stack::ble_task(runner, &crate::ble_stack::NoopHandler),
+        peri_task,
+    )
+    .await;
 }
 
 /// Reconnect to the saved central, falling back to seeking any central when it

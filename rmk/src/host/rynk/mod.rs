@@ -374,8 +374,7 @@ mod tests {
     #[cfg(feature = "_ble")]
     #[test]
     fn a_failed_profile_reply_leaves_the_action_queued() {
-        use crate::ble::profile::BleProfileAction;
-        use crate::channel::BLE_PROFILE_CHANNEL;
+        use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
 
         let mut behavior = BehaviorConfig::default();
         let positional: PositionalConfig<1, 1> = PositionalConfig::default();

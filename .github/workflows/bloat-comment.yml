@@ -17,7 +17,7 @@ jobs:
     steps:
       - name: Find comment data
         id: artifact
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
@@ -28,21 +28,27 @@ jobs:
             core.setOutput('present', artifacts.some(a => a.name === 'bloat-comment' && !a.expired));
       - name: Download comment data
         if: steps.artifact.outputs.present == 'true'
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: bloat-comment
+          path: comment-archive
+          skip-decompress: true
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Post PR comment
         if: steps.artifact.outputs.present == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
-            const fs = require('fs');
+            const {execFileSync} = require('node:child_process');
+            const [archive] = require('node:fs').readdirSync('comment-archive');
+            const readEntry = name => execFileSync(
+              'unzip', ['-p', `comment-archive/${archive}`, name], {encoding: 'utf8'}
+            ).trim();
 
-            const prNumber = parseInt(fs.readFileSync('pr-number.txt', 'utf8').trim());
-            const body = fs.readFileSync('report.md', 'utf8').trim();
+            const prNumber = parseInt(readEntry('pr-number.txt'), 10);
+            const body = readEntry('report.md');
 
             if (!body) {
               console.log('Empty report, skipping comment.');
