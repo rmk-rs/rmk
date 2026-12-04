@@ -31,12 +31,13 @@ impl<'a> KeyGroupPool<'a> {
         self.pool.iter().rposition(Option::is_some).map_or(0, |last| last + 2)
     }
 
-    /// Returns `(start, end)` where `pool[start..end]` are `slot`'s items and `pool[end]` is `None`.
-    fn slot_bounds(&self, slot: u8) -> Option<(usize, usize)> {
+    /// Returns `(start, end)` within `pool[..limit]` where `pool[start..end]` are `slot`'s items
+    /// and `pool[end]` is `None`.
+    fn slot_bounds(&self, slot: u8, limit: usize) -> Option<(usize, usize)> {
         let target = slot as usize;
         let mut start = 0usize;
         let mut current = 0usize;
-        for (i, entry) in self.pool[..self.used_len()].iter().enumerate() {
+        for (i, entry) in self.pool[..limit].iter().enumerate() {
             if entry.is_none() {
                 if current == target {
                     return Some((start, i));
@@ -49,19 +50,21 @@ impl<'a> KeyGroupPool<'a> {
     }
 
     fn slot_slice(&self, slot: u8) -> &[Option<KeyGroupItem>] {
-        match self.slot_bounds(slot) {
+        // Unused trailing entries are all `None` (empty slices), so reads can scan forward
+        // without calling `used_len()`.
+        match self.slot_bounds(slot, self.pool.len()) {
             Some((start, end)) => &self.pool[start..end],
             None => &[],
         }
     }
 
     fn set_slot(&mut self, slot: u8, items: &[KeyGroupItem]) -> bool {
-        let Some((start, old_end)) = self.slot_bounds(slot) else {
+        let used = self.used_len();
+        let Some((start, old_end)) = self.slot_bounds(slot, used) else {
             return false;
         };
         let old_len = old_end - start;
         let new_len = items.len();
-        let used = self.used_len();
         let new_used = used - old_len + new_len;
         if new_used > self.pool.len() {
             return false;
@@ -319,5 +322,28 @@ mod tests {
         assert_eq!(pool.used_len(), 40);
         assert!(pool.matches(stored[19], Action::No, Some(KeyPos { row: 0, col: 19 }), Hand::Unknown));
         assert!(!pool.matches(stored[19], Action::No, Some(KeyPos { row: 0, col: 18 }), Hand::Unknown));
+    }
+
+    #[test]
+    fn out_of_range_slot_reads_empty_and_cannot_be_set() {
+        let mut buf = [None; 8];
+        let mut pool = KeyGroupPool::new(&mut buf);
+
+        let g0 = pool
+            .store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::A)]).unwrap())
+            .unwrap();
+        assert_eq!(g0.slot(), Some(0));
+
+        // Slots 1 and 2 fall in the unused `None` tail; slot 20 is past the buffer end.
+        for bad_slot in [1u8, 2, 20] {
+            let stale = StoredKeyGroup {
+                builtin: BuiltinKeyGroup::EMPTY,
+                slot: Some(bad_slot),
+            };
+            assert_eq!(pool.read(stale), KeyGroup::new());
+            assert!(!pool.matches(stale, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+            assert!(!pool.set_slot(bad_slot, &[key(HidKeyCode::B)]));
+        }
+        assert_eq!(pool.used_len(), 2);
     }
 }
