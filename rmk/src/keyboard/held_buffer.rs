@@ -33,14 +33,22 @@ impl HeldBuffer {
         self.keys.iter().find(|x| x.action == *action)
     }
 
-    /// Find a held key by the KeyboardEventSource
-    pub fn find_source(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
-        self.keys.iter().find(|x| x.event.source == source && x.is_held())
+    fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
+        self.keys
+            .iter()
+            .position(|key| key.event.source == source && key.is_held())
     }
 
-    /// Find a mutable held key by the KeyboardEventSource
+    pub fn find_source(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
+        self.source_index(source).map(|i| &self.keys[i])
+    }
+
     pub fn find_source_mut(&mut self, source: KeyboardEventSource) -> Option<&mut HeldKey> {
-        self.keys.iter_mut().find(|x| x.event.source == source && x.is_held())
+        self.source_index(source).map(|i| &mut self.keys[i])
+    }
+
+    pub(super) fn remove_source(&mut self, source: KeyboardEventSource) -> Option<HeldKey> {
+        self.source_index(source).map(|i| self.keys.remove(i))
     }
 
     /// Remove a held key from the buffer, keep the order
@@ -78,10 +86,16 @@ impl HeldBuffer {
     pub fn sort_by_press_time(&mut self) {
         for i in 1..self.keys.len() {
             let mut j = i;
-            while j > 0 && self.keys[j - 1].press_time > self.keys[j].press_time {
+            while j > 0
+                && (self.keys[j - 1].press_time, self.keys[j - 1].order) > (self.keys[j].press_time, self.keys[j].order)
+            {
                 self.keys.swap(j - 1, j);
                 j -= 1;
             }
+        }
+        // Compact equal-tick order before replay. Fresh input sorts after every observed key.
+        for (order, key) in self.keys.iter_mut().enumerate() {
+            key.order = order as u8;
         }
     }
 }
@@ -134,6 +148,9 @@ pub struct HeldKey {
     pub state: KeyState,
     /// The press time for the key
     pub press_time: Instant,
+    /// The latest simple press preceding this input.
+    pub(crate) prior_press: Instant,
+    pub(super) order: u8,
     /// The timeout time for the key
     pub timeout_time: Instant,
 }
@@ -145,6 +162,8 @@ impl HeldKey {
         state: KeyState,
         press_time: Instant,
         timeout_time: Instant,
+        prior_press: Instant,
+        order: u8,
     ) -> Self {
         Self {
             event,
@@ -152,6 +171,8 @@ impl HeldKey {
             state,
             press_time,
             timeout_time,
+            prior_press,
+            order,
         }
     }
 

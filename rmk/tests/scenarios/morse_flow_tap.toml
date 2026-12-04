@@ -38,6 +38,22 @@ steps = [
 expect = [["A"], [], ["D"], ["D", "B"], ["B"], [], ["A"], [], ["D"], ["D", "B"], ["B"], []]
 
 [[test]]
+name = "later_output_cannot_turn_a_queued_shift_into_b"
+behavior.morse.morses = [{ tap = "A", hold = "RShift", double_tap = "D" }]
+steps = [
+  { delay = 1000 }, { tap = { pos = [0, 6], duration = 10 } },  # Macro A is due after B/Shift goes down.
+  { delay = 20 }, { press = [1, 8] }, { delay = 150 }, { press = [3, 6] },
+  { delay = 120 }, { release = [1, 8] }, { delay = 180 }, { tap = { pos = [1, 4], duration = 20 } }, { release = [3, 6] },
+  { delay = 1000 }, { tap = { pos = [1, 2], duration = 10 } },  # Repeat with a tap-dance gap producing A.
+  { delay = 20 }, { press = [1, 8] }, { delay = 150 }, { press = [3, 6] },
+  { delay = 120 }, { release = [1, 8] }, { delay = 180 }, { tap = { pos = [1, 4], duration = 20 } }, { release = [3, 6] },
+]
+expect = [
+  ["A"], [], ["D"], [], ["LShift"], ["LShift", "E"], ["LShift"], [],
+  ["A"], [], ["D"], [], ["LShift"], ["LShift", "E"], ["LShift"], [],
+]
+
+[[test]]
 name = "deferred_mod_tap_uses_the_updated_flow_window"
 features = ["rynk"]
 steps = [

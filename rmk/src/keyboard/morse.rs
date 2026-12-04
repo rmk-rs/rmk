@@ -38,11 +38,11 @@ impl<'a> Keyboard<'a> {
                 // The time since the key release is longer than the timeout, trigger the action
                 let action = Self::action_from_pattern(self.keymap, &key.action, pattern);
                 self.process_key_action_tap(action, key.event).await;
-                let _ = self.held_buffer.remove_if(|k| k.event.source == key.event.source);
+                let _ = self.held_buffer.remove_source(key.event.source);
             }
             KeyState::EarlyFired(_) => {
                 // Tap was already fired early, just clean up
-                let _ = self.held_buffer.remove_if(|k| k.event.source == key.event.source);
+                let _ = self.held_buffer.remove_source(key.event.source);
             }
             _ => unreachable!(),
         };
@@ -70,6 +70,7 @@ impl<'a> Keyboard<'a> {
             let timeout_time = event_time + Self::morse_timeout(self.keymap, key_action, true);
             match self.held_buffer.find_source_mut(event.source) {
                 Some(k) => {
+                    k.order = self.input_order;
                     // The current key is already in the buffer, update its state
                     match k.state {
                         KeyState::Released(pattern) | KeyState::EarlyFired(pattern) => {
@@ -116,6 +117,8 @@ impl<'a> Keyboard<'a> {
                         KeyState::Pressed(MorsePattern::default()),
                         event_time,
                         timeout_time,
+                        self.last_press_time,
+                        self.input_order,
                     ));
                 }
             }
@@ -124,6 +127,7 @@ impl<'a> Keyboard<'a> {
             // If there's no possible longer morse pattern, trigger it immediately
             // Otherwise, update the state, wait for the either the next press event or the idle timeout
             if let Some(k) = self.held_buffer.find_source_mut(event.source) {
+                k.order = self.input_order;
                 match k.state {
                     KeyState::Pressed(pattern) => {
                         let released_time = event_time;
@@ -183,7 +187,7 @@ impl<'a> Keyboard<'a> {
                         } else if let Some(action) = final_action {
                             debug!("released prediction {:?} -> {:?}", pattern, action);
                             // Reached the longest configured morse pattern, trigger the corresponding action immediately
-                            self.held_buffer.remove_if(|k| k.event.source == event.source); // Remove the key from the held buffer, is like setting to an idle state
+                            self.held_buffer.remove_source(event.source); // Remove the key from the held buffer, is like setting to an idle state
 
                             debug!(
                                 "Reached the longest configured morse pattern, trigger corresponding action {:?} immediately",
@@ -194,7 +198,7 @@ impl<'a> Keyboard<'a> {
                             let mut press_event = event;
                             press_event.pressed = true;
                             self.process_key_action_tap(action, press_event).await;
-                            self.held_buffer.remove_if(|k| k.event.source == event.source); // Remove the key from the held buffer, is like setting to an idle state
+                            self.held_buffer.remove_source(event.source); // Remove the key from the held buffer, is like setting to an idle state
                         } else {
                             // Expect a possible longer morse pattern (or idle timeout), update the state
                             let early_action = Self::check_early_fire(self.keymap, &k.action, pattern);
@@ -234,7 +238,7 @@ impl<'a> Keyboard<'a> {
                     KeyState::ProcessedButReleaseNotReportedYet(action) => {
                         // Releasing a tap-hold action whose pressed HID report is already sent
                         info!("Releasing a morse action whose pressed action is already triggered");
-                        let _ = self.held_buffer.remove_if(|k| k.event.source == event.source);
+                        let _ = self.held_buffer.remove_source(event.source);
                         // Process the release action
                         debug!("[morse] Releasing morse key: {:?}", event);
                         self.process_key_action_normal(action, event).await;
@@ -259,7 +263,7 @@ impl<'a> Keyboard<'a> {
                                 k.timeout_time = now + timeout.max(quick.unwrap_or_default());
                             }
                         } else {
-                            let _ = self.held_buffer.remove_if(|k| k.event.source == event.source);
+                            let _ = self.held_buffer.remove_source(event.source);
                         }
                     }
                     _ => {}
