@@ -904,10 +904,11 @@ pub(crate) struct AutoMouseLayerConfig {
     /// Minimum absolute axis delta required to be considered as motion.
     /// Defaults to `1` (any motion). Helpful to filter out sensor noise.
     pub threshold: Option<u16>,
-    /// When `true`, non-mouse key presses deactivate `target_layer` immediately (mouse HID keys and `extra_mouse_keys` excepted).
+    /// When `true`, pressing a key outside `keep_keys` deactivates `target_layer` immediately.
     pub deactivate_on_key: Option<bool>,
-    /// Extra key group entries (built-in groups, actions, or `(row, col)` positions) spared when `deactivate_on_key` is set.
-    pub extra_mouse_keys: Option<Vec<String>>,
+    /// Key group entries (built-in groups, actions, or `(row, col)` positions) spared when `deactivate_on_key` is set.
+    /// Defaults to `["Mouse"]`.
+    pub keep_keys: Option<Vec<String>>,
     /// When `true`, key presses that do NOT deactivate `target_layer` extend the timeout deadline
     /// (i.e. reset it to now + `timeout`) at the moment the key's action resolves.
     pub reset_timeout_on_key: Option<bool>,

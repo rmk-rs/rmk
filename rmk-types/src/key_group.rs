@@ -239,6 +239,12 @@ impl KeyGroup {
         &EMPTY
     }
 
+    /// Returns a `'static` reference to a [`KeyGroup`] matching [`BuiltinKeyGroup::MOUSE`] in `.rodata`.
+    pub fn mouse() -> &'static Self {
+        static MOUSE: KeyGroup = KeyGroup::from_builtin(BuiltinKeyGroup::MOUSE);
+        &MOUSE
+    }
+
     pub const fn new() -> Self {
         Self {
             builtin: BuiltinKeyGroup::EMPTY,

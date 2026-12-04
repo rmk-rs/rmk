@@ -560,7 +560,7 @@ To deactivate on non-mouse key presses while allowing modifier keys for Ctrl-cli
 [[behavior.auto_mouse_layer]]
 target_layer = 5
 deactivate_on_key = true
-extra_mouse_keys = ["LCtrl", "LShift", "LAlt", "LGui"]
+keep_keys = ["Mouse", "LCtrl", "LShift", "LAlt", "LGui"]
 
 [event.action]
 subs = 1
@@ -572,7 +572,7 @@ To also extend the timeout on non-deactivating key presses, allowing repeated cl
 [[behavior.auto_mouse_layer]]
 target_layer = 6
 deactivate_on_key = true
-extra_mouse_keys = ["LCtrl", "LShift", "LAlt", "LGui"]
+keep_keys = ["Mouse", "LCtrl", "LShift", "LAlt", "LGui"]
 reset_timeout_on_key = true
 
 # Required when using deactivate_on_key / reset_timeout_on_key (defaults to 0).
@@ -580,15 +580,15 @@ reset_timeout_on_key = true
 subs = 1
 ```
 
-| Field                  | Type             | Default   | Description                                                                                                                                                                                                                                                              |
-| ---------------------- | ---------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `device_id`            | integer          | —         | Pointing device id this entry applies to. Omit for a fallback that matches any device not covered by another entry. At most one fallback (and at most one entry per `device_id`) is allowed.                                                                             |
-| `target_layer`         | integer          | —         | Layer index to activate (must be `< [keymap].layers`).                                                                                                                                                                                                                   |
-| `timeout`              | string           | `"500ms"` | Inactivity duration before deactivation (e.g., `"600ms"`, `"2s"`).                                                                                                                                                                                                       |
-| `threshold`            | integer          | `1`       | Minimum absolute X/Y delta to trigger motion (`>= 1`). Increase to filter sensor noise.                                                                                                                                                                                  |
-| `deactivate_on_key`    | bool             | `false`   | When `true`, pressing any non-mouse key immediately deactivates `target_layer` (ignoring `timeout`). Mouse HID keys and keys listed in `extra_mouse_keys` do NOT trigger deactivation. Keys are classified by their **resolved** keycode; see the limitation note below. |
-| `extra_mouse_keys`     | array of strings | `[]`      | Built-in groups (e.g. `"Modifier"`, `"LeftHand"`), actions (e.g. `"LCtrl"`, `"Space"`), or matrix positions (e.g. `"(3, 2)"`) treated like mouse keys for `deactivate_on_key`. A matching action or position is sufficient. |
-| `reset_timeout_on_key` | bool             | `false`   | When `true`, key presses that do NOT deactivate `target_layer` push the `timeout` deadline forward (reset it to _now + `timeout`_). When `deactivate_on_key` is `false`, every key press extends the timeout.                                                            |
+| Field                  | Type             | Default     | Description                                                                                                                                                                                                                                                           |
+| ---------------------- | ---------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `device_id`            | integer          | —           | Pointing device id this entry applies to. Omit for a fallback that matches any device not covered by another entry. At most one fallback (and at most one entry per `device_id`) is allowed.                                                                          |
+| `target_layer`         | integer          | —           | Layer index to activate (must be `< [keymap].layers`).                                                                                                                                                                                                                |
+| `timeout`              | string           | `"500ms"`   | Inactivity duration before deactivation (e.g., `"600ms"`, `"2s"`).                                                                                                                                                                                                    |
+| `threshold`            | integer          | `1`         | Minimum absolute X/Y delta to trigger motion (`>= 1`). Increase to filter sensor noise.                                                                                                                                                                               |
+| `deactivate_on_key`    | bool             | `false`     | When `true`, pressing a key outside `keep_keys` immediately deactivates `target_layer` (ignoring `timeout`). Keys are classified by their **resolved** action; see the limitation note below.                                                                         |
+| `keep_keys`            | array of strings | `["Mouse"]` | Key group spared from `deactivate_on_key`: built-in groups (e.g. `"Mouse"`, `"Modifier"`, `"LeftHand"`), actions (e.g. `"LCtrl"`, `"Space"`), or matrix positions (e.g. `"(3, 2)"`). A matching built-in group, action, or position is sufficient.                      |
+| `reset_timeout_on_key` | bool             | `false`     | When `true`, key presses that do NOT deactivate `target_layer` push the `timeout` deadline forward (reset it to _now + `timeout`_). When `deactivate_on_key` is `false`, every key press extends the timeout.                                                         |
 
 ::: warning
 Prefer a dedicated layer that is not bound to any manual keys (like `MO` or `TG`). The auto-mouse task releases its ownership when keyboard-driven changes deactivate the layer, so transient overlap is handled cleanly. Layer state is still a single boolean, however, so pressing `TG(target_layer)` while auto-mouse is active toggles the layer off instead of pinning it on.
@@ -618,12 +618,23 @@ Configure the layer via `BehaviorConfig` and run the helper future alongside you
 
 The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override.
 
-The TOML `extra_mouse_keys` list becomes `AutoMouseLayerConfig::extra_mouse_key_group`, a `&'static KeyGroup`, in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With host configurator support, custom items share `[rmk].key_group_pool_size` entries (default `64`), including one terminator per non-empty group. Key groups are initialized from the firmware configuration and are not currently saved to flash storage.
+The TOML `keep_keys` list becomes `AutoMouseLayerConfig::keep_keys`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With host configurator support, custom items share `[rmk].key_group_pool_size` entries (default `64`), including one terminator per non-empty group. Key groups are initialized from the firmware configuration and are not currently saved to flash storage.
 
 ```rust
 use embassy_time::Duration;
 use rmk::config::{AutoMouseLayerConfig, BehaviorConfig};
 use rmk::heapless::Vec;
+use rmk::types::action::Action;
+use rmk::types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+use rmk::types::keycode::{HidKeyCode, KeyCode};
+
+static MOUSE_AND_MODS: KeyGroup = KeyGroup::from_array(
+    BuiltinKeyGroup::MOUSE,
+    [
+        KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl))),
+        KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LShift))),
+    ],
+);
 
 // Configure the auto mouse layer. Each entry targets either a specific
 // `device_id` or, when `device_id` is `None`, acts as a fallback for any
@@ -641,18 +652,13 @@ let auto_mouse_layer = Vec::from_iter([
         Duration::from_millis(500),
         5,
     ),
-    // Immediate deactivation on non-mouse keypress, with modifiers exempted:
+    // Immediate deactivation on keys outside `keep_keys`, sparing mouse keys and modifiers:
     AutoMouseLayerConfig::new(None, 5, Duration::from_millis(600), 1)
-        .with_deactivate_on_key(&[
-            rmk::types::keycode::KeyCode::Hid(rmk::types::keycode::HidKeyCode::LCtrl),
-            rmk::types::keycode::KeyCode::Hid(rmk::types::keycode::HidKeyCode::LShift),
-        ]),
+        .with_deactivate_on_key(&MOUSE_AND_MODS),
     // Extend the timeout on any non-deactivating key press so the layer stays
     // alive while the user is still interacting even without cursor motion.
     AutoMouseLayerConfig::new(None, 6, Duration::from_millis(600), 1)
-        .with_deactivate_on_key(&[
-            rmk::types::keycode::KeyCode::Hid(rmk::types::keycode::HidKeyCode::LCtrl),
-        ])
+        .with_deactivate_on_key(KeyGroup::mouse())
         .with_reset_timeout_on_key(),
 ]);
 let behavior_config = BehaviorConfig {

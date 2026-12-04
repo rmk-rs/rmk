@@ -52,15 +52,14 @@ pub struct AutoMouseLayerConfig {
     pub timeout: Duration,
     /// Minimum absolute X/Y axis delta to be considered as motion (must be `>= 1`)
     pub threshold: u16,
-    /// When `true`, non-mouse key presses deactivate [`Self::target_layer`] immediately
-    /// (mouse HID keys and [`Self::extra_mouse_key_group`] excepted).
+    /// When `true`, pressing a key outside [`Self::keep_keys`] deactivates [`Self::target_layer`] immediately.
     ///
     /// Layer switches, macros, one-shot modifiers, `Again`/`Repeat`, and `GraveEscape`
     /// never trigger deactivation.
     pub deactivate_on_key: bool,
-    /// Extra key group (built-in groups, actions, or matrix positions) spared from deactivation
-    /// when [`Self::deactivate_on_key`] is set.
-    pub extra_mouse_key_group: &'static KeyGroup,
+    /// Key group (built-in groups, actions, or matrix positions) spared from deactivation
+    /// when [`Self::deactivate_on_key`] is set. Defaults to [`KeyGroup::mouse()`].
+    pub keep_keys: &'static KeyGroup,
     /// When `true`, key presses that do NOT deactivate [`Self::target_layer`] extend the timeout deadline.
     pub reset_timeout_on_key: bool,
 }
@@ -73,7 +72,7 @@ impl Default for AutoMouseLayerConfig {
             timeout: Duration::from_millis(500),
             threshold: 1,
             deactivate_on_key: false,
-            extra_mouse_key_group: KeyGroup::empty(),
+            keep_keys: KeyGroup::mouse(),
             reset_timeout_on_key: false,
         }
     }
@@ -95,10 +94,10 @@ impl AutoMouseLayerConfig {
         }
     }
 
-    /// Enable [`Self::deactivate_on_key`] with `extra_mouse_key_group` spared from deactivation.
-    pub fn with_deactivate_on_key(mut self, extra_mouse_key_group: &'static KeyGroup) -> Self {
+    /// Enable [`Self::deactivate_on_key`] with `keep_keys` spared from deactivation.
+    pub fn with_deactivate_on_key(mut self, keep_keys: &'static KeyGroup) -> Self {
         self.deactivate_on_key = true;
-        self.extra_mouse_key_group = extra_mouse_key_group;
+        self.keep_keys = keep_keys;
         self
     }
 

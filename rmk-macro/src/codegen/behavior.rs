@@ -468,6 +468,14 @@ pub(crate) fn expand_key_group(items: &[String]) -> proc_macro2::TokenStream {
         }
     }
 
+    if custom_items.is_empty()
+        && items
+            .iter()
+            .all(|item| parse_builtin_key_group(item) == Some("MOUSE"))
+    {
+        return quote! { ::rmk::types::key_group::KeyGroup::mouse() };
+    }
+
     if custom_items.is_empty() {
         quote! {
             {
@@ -500,7 +508,7 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
             None => quote! { ::core::option::Option::None },
         };
         let deactivate_on_key = cfg.deactivate_on_key;
-        let extra_mouse_key_group = expand_key_group(&cfg.extra_mouse_keys);
+        let keep_keys = expand_key_group(&cfg.keep_keys);
         let reset_timeout_on_key = cfg.reset_timeout_on_key;
         quote! {
             ::rmk::config::AutoMouseLayerConfig {
@@ -509,7 +517,7 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
                 timeout: ::embassy_time::Duration::from_millis(#timeout_ms),
                 threshold: #threshold,
                 deactivate_on_key: #deactivate_on_key,
-                extra_mouse_key_group: #extra_mouse_key_group,
+                keep_keys: #keep_keys,
                 reset_timeout_on_key: #reset_timeout_on_key,
             }
         }
@@ -611,5 +619,8 @@ mod tests {
 
         let empty = expand_key_group(&[]).to_string();
         assert!(empty.contains("KeyGroup :: empty"), "{empty}");
+
+        let mouse = expand_key_group(&["Mouse".into()]).to_string();
+        assert!(mouse.contains("KeyGroup :: mouse"), "{mouse}");
     }
 }

@@ -147,7 +147,7 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
                 &mut self.overlap_warned,
                 event.action,
                 Instant::now(),
-                |idx, action| keymap.matches_auto_mouse_key_group(idx, action, event.keyboard_event.source),
+                |idx, action| keymap.matches_auto_mouse_keep_key(idx, action, event.keyboard_event.source),
             )
         });
         for layer in released {
@@ -402,15 +402,15 @@ mod tests {
             timeout: Duration::from_millis(100),
             threshold: 1,
             deactivate_on_key: false,
-            extra_mouse_key_group: KeyGroup::empty(),
+            keep_keys: KeyGroup::mouse(),
             reset_timeout_on_key: false,
         }
     }
 
-    fn deactivate_cfg(target_layer: u8, extra: &'static KeyGroup) -> AutoMouseLayerConfig {
+    fn deactivate_cfg(target_layer: u8, keep_keys: &'static KeyGroup) -> AutoMouseLayerConfig {
         AutoMouseLayerConfig {
             deactivate_on_key: true,
-            extra_mouse_key_group: extra,
+            keep_keys,
             ..cfg(Some(1), target_layer)
         }
     }
@@ -433,7 +433,7 @@ mod tests {
     ) -> Vec<u8, MAX_AUTO_MOUSE_LAYERS> {
         let mut warned = [false; MAX_AUTO_MOUSE_LAYERS];
         keypress_step(configs, deadlines, &mut warned, action, now, |idx, a| {
-            BuiltinKeyGroup::MOUSE.matches(a, hand) || configs[idx].extra_mouse_key_group.matches(a, pos, hand)
+            configs[idx].keep_keys.matches(a, pos, hand)
         })
     }
 
@@ -654,14 +654,14 @@ mod tests {
         assert_eq!(deadlines[0], Some(at(1000) + configs[0].timeout));
     }
 
-    // ── deactivate_on_key / extra_mouse_key_group ─────────────────────────────
+    // ── deactivate_on_key / keep_keys ─────────────────────────────────────
 
     static LCTRL_GROUP: KeyGroup = KeyGroup::from_array(
-        BuiltinKeyGroup::EMPTY,
+        BuiltinKeyGroup::MOUSE,
         [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)))],
     );
     static LCTRL_LSHIFT_GROUP: KeyGroup = KeyGroup::from_array(
-        BuiltinKeyGroup::EMPTY,
+        BuiltinKeyGroup::MOUSE,
         [
             KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl))),
             KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LShift))),
@@ -679,7 +679,7 @@ mod tests {
             HidKeyCode::Escape,
             HidKeyCode::Semicolon,
         ];
-        let configs = [deactivate_cfg(3, KeyGroup::empty())];
+        let configs = [deactivate_cfg(3, KeyGroup::mouse())];
         for hid in non_mouse_keys {
             let mut deadlines = [Some(at(1000))];
             let released = step_key(
@@ -718,7 +718,7 @@ mod tests {
             HidKeyCode::MouseAccel1,
             HidKeyCode::MouseAccel2,
         ];
-        let configs = [deactivate_cfg(3, KeyGroup::empty())];
+        let configs = [deactivate_cfg(3, KeyGroup::mouse())];
         for hid in mouse_keys {
             assert!(hid.is_mouse_key());
             let mut deadlines = [Some(at(1000))];
@@ -733,6 +733,22 @@ mod tests {
             assert!(released.is_empty(), "mouse key {:?} unexpectedly released", hid);
             assert!(deadlines[0].is_some());
         }
+    }
+
+    #[test]
+    fn keypress_step_empty_keep_keys_releases_on_mouse_key() {
+        let configs = [deactivate_cfg(3, KeyGroup::empty())];
+        let mut deadlines = [Some(at(1000))];
+        let released = step_key(
+            &configs,
+            &mut deadlines,
+            Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)),
+            None,
+            Hand::Unknown,
+            at(2000),
+        );
+        assert_eq!(released.as_slice(), &[3]);
+        assert!(deadlines[0].is_none());
     }
 
     #[test]
@@ -855,7 +871,7 @@ mod tests {
     }
 
     #[test]
-    fn keypress_step_supports_hand_and_pos_in_extra_mouse_key_group() {
+    fn keypress_step_supports_hand_and_pos_in_keep_keys() {
         static GROUP: KeyGroup = KeyGroup::from_array(
             BuiltinKeyGroup::LEFT_HAND,
             [KeyGroupItem::Pos(KeyPos { row: 3, col: 2 })],
