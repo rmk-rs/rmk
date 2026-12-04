@@ -897,7 +897,6 @@ mod tests {
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
             let ctx = KeyboardContext::new(&keymap);
 
-            // The defaults enable `deactivate_on_key`; edits turn it off, which works without an `[event.action]` slot.
             let updated_0 = AutoMouseLayerConfig::new(Some(0), 3, Duration::from_millis(900), 4);
             assert!(
                 ctx.set_auto_mouse_layer(0, updated_0, edited_deactivate_except.clone())

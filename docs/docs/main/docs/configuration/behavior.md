@@ -561,9 +561,6 @@ To deactivate on non-mouse key presses while allowing modifier keys for Ctrl-cli
 target_layer = 5
 deactivate_on_key = true
 deactivate_except = ["Mouse", "LCtrl", "LShift", "LAlt", "LGui"]
-
-[event.action]
-subs = 1
 ```
 
 To also extend the timeout on non-deactivating key presses, allowing repeated clicks without cursor movement:
@@ -574,10 +571,6 @@ target_layer = 6
 deactivate_on_key = true
 deactivate_except = ["Mouse", "LCtrl", "LShift", "LAlt", "LGui"]
 reset_timeout_on_key = true
-
-# Required when using deactivate_on_key / reset_timeout_on_key (defaults to 0).
-[event.action]
-subs = 1
 ```
 
 | Field                  | Type             | Default     | Description                                                                                                                                                                                                                                                           |
@@ -609,12 +602,12 @@ Some keys cannot be classified; they never trigger immediate deactivation (only 
 
 ::: note Event Configuration
 
-- **Subscriber Slots**: Increment `[event.pointing].subs` and `[event.layer_change].subs` by `1` each in your `keyboard.toml` to reserve slots for this task. If any entry uses `deactivate_on_key` or `reset_timeout_on_key`, also set `[event.action].subs` to `1` (it defaults to `0`), otherwise the build fails with a validation error. See [Event Configuration](./event.md).
+- **Subscriber Slots**: Increment `[event.pointing].subs` and `[event.layer_change].subs` by `1` each in your `keyboard.toml` to reserve slots for this task. `[event.action].subs` is reserved automatically whenever `[rmk].max_auto_mouse_layers` is non-zero. See [Event Configuration](./event.md).
 - **Buffer Size**: If pointing events are dropped under high-frequency input, increase `[event.pointing].channel_size` (default `8`). `[event.layer_change].channel_size` defaults to `1` and only needs raising if you burst many layer changes faster than subscribers consume them.
   :::
 
 ::: note Rust API
-Configure the layer via `BehaviorConfig` and run the helper future alongside your other keyboard tasks. Subscriber slots are resolved from `keyboard.toml`'s `[event]` section at build time, so point `KEYBOARD_TOML_PATH` (set in `.cargo/config.toml`) to a `keyboard.toml` and increment `[event.pointing].subs` and `[event.layer_change].subs` by `1` there as well. When using `deactivate_on_key` / `reset_timeout_on_key`, also set `[event.action].subs` to `1` (it defaults to `0`) in that file. Otherwise the firmware panics at startup.
+Configure the layer via `BehaviorConfig` and run the helper future alongside your other keyboard tasks. Subscriber slots are resolved from `keyboard.toml`'s `[event]` section at build time, so point `KEYBOARD_TOML_PATH` (set in `.cargo/config.toml`) to a `keyboard.toml` and increment `[event.pointing].subs` and `[event.layer_change].subs` by `1` there as well. `[event.action].subs` is reserved automatically when `[rmk].max_auto_mouse_layers` is non-zero.
 
 The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override.
 

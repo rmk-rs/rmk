@@ -762,10 +762,6 @@ impl<'a> KeyMap<'a> {
         cfg: crate::config::AutoMouseLayerConfig,
         deactivate_except: &KeyGroup,
     ) -> bool {
-        // Without an action subscriber slot, the auto-mouse task cannot honor these options.
-        if (cfg.deactivate_on_key || cfg.reset_timeout_on_key) && crate::ACTION_EVENT_SUB_SIZE == 0 {
-            return false;
-        }
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
         let Some(slot) = inner.behavior.auto_mouse_layer.get_mut(idx) else {
@@ -1099,7 +1095,7 @@ mod test {
 
     #[cfg(feature = "host")]
     #[test]
-    fn set_auto_mouse_layer_rejects_unsubscribed_options_and_releases_old_layer() {
+    fn set_auto_mouse_layer_updates_options_and_releases_old_layer() {
         use embassy_time::Duration;
         use rmk_types::key_group::KeyGroup;
 
@@ -1115,18 +1111,10 @@ mod test {
         let positional = PositionalConfig::<1, 1>::default();
         let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
 
-        // Accepted only when the firmware has an `[event.action]` subscriber slot for the auto-mouse task.
-        let has_action_sub = crate::ACTION_EVENT_SUB_SIZE != 0;
         let mut flagged = AutoMouseLayerConfig::new(None, 1, Duration::from_millis(500), 1);
         flagged.reset_timeout_on_key = true;
-        assert_eq!(
-            keymap.set_auto_mouse_layer(0, flagged, KeyGroup::mouse()),
-            has_action_sub
-        );
-        assert_eq!(
-            keymap.get_auto_mouse_layer(0).unwrap().0.reset_timeout_on_key,
-            has_action_sub
-        );
+        assert!(keymap.set_auto_mouse_layer(0, flagged, KeyGroup::mouse()));
+        assert!(keymap.get_auto_mouse_layer(0).unwrap().0.reset_timeout_on_key);
 
         // Moving the entry to another layer while its layer is on turns the old layer off.
         assert!(keymap.activate_layer_if_inactive(1));

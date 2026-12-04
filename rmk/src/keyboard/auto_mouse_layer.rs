@@ -15,7 +15,7 @@
 //! morse, and tap dance keys are therefore classified by their final result;
 //! see [`keypress_step`] for the actions that cannot be classified.
 
-use embassy_futures::select::{Either, Either3, select, select3};
+use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer};
 use heapless::Vec;
 use rmk_macro::processor;
@@ -25,22 +25,16 @@ use rmk_types::keycode::{HidKeyCode, KeyCode};
 use crate::MAX_AUTO_MOUSE_LAYERS;
 use crate::config::AutoMouseLayerConfig;
 use crate::core_traits::{Processor, Runnable};
-use crate::event::{
-    ActionEvent, Axis, AxisValType, EventSubscriber, LayerChangeEvent, PointingEvent, SubscribableEvent,
-};
+use crate::event::{ActionEvent, Axis, AxisValType, EventSubscriber, LayerChangeEvent, PointingEvent};
 use crate::keymap::KeyMap;
 
 /// [`Runnable`] for the auto mouse layer task.
 ///
-/// Always subscribes to [`PointingEvent`] and [`LayerChangeEvent`]; additionally subscribes
-/// to [`ActionEvent`] once an entry sets `deactivate_on_key` or `reset_timeout_on_key`,
-/// so `[event.action].subs` (default `0`) only needs to be raised to `1` when opting into those options.
-/// If those options are set while `[event.action].subs` resolves to `0`, the task panics; raise
-/// it via a `keyboard.toml` pointed to by `KEYBOARD_TOML_PATH`.
+/// Subscribes to [`PointingEvent`], [`LayerChangeEvent`], and [`ActionEvent`].
 /// Construct with [`AutoMouseLayerRunner::new`] and pass to `run_all!`. If the keymap has no
 /// auto mouse layer configured (or every entry's layer is out of range), [`Runnable::run`] parks
 /// forever on [`core::future::pending`] so it can sit alongside the other tasks without doing anything.
-#[processor(subscribe = [PointingEvent, LayerChangeEvent])]
+#[processor(subscribe = [PointingEvent, LayerChangeEvent, ActionEvent])]
 #[::rmk::macros::runnable_generated]
 pub struct AutoMouseLayerRunner<'a, 'k> {
     keymap: &'k KeyMap<'a>,
@@ -173,36 +167,16 @@ impl Runnable for AutoMouseLayerRunner<'_, '_> {
             core::future::pending().await
         }
         let mut sub = <Self as Processor>::subscriber();
-        let mut action_sub = None;
         loop {
-            // Host edits can turn these options on at runtime, so subscribe on first use.
-            if action_sub.is_none()
-                && self.keymap.with_auto_mouse_layers(|configs| {
-                    configs.iter().any(|c| c.deactivate_on_key || c.reset_timeout_on_key)
-                })
-            {
-                assert!(
-                    crate::ACTION_EVENT_SUB_SIZE != 0,
-                    "auto_mouse_layer: deactivate_on_key / reset_timeout_on_key need `[event.action] subs = 1`"
-                );
-                action_sub.get_or_insert_with(ActionEvent::subscriber);
-            }
-            let action_fut = async {
-                match action_sub.as_mut() {
-                    Some(action_sub) => action_sub.next_event().await,
-                    None => core::future::pending().await,
-                }
-            };
             match self.deadlines.iter().copied().flatten().min() {
-                Some(deadline) => match select3(Timer::at(deadline), sub.next_event(), action_fut).await {
-                    Either3::First(_) => self.on_deadline().await,
-                    Either3::Second(event) => self.process(event).await,
-                    Either3::Third(event) => self.on_action_event(event).await,
+                Some(deadline) => match select(Timer::at(deadline), sub.next_event()).await {
+                    Either::First(_) => self.on_deadline().await,
+                    Either::Second(event) => self.process(event).await,
                 },
-                None => match select(sub.next_event(), action_fut).await {
-                    Either::First(event) => self.process(event).await,
-                    Either::Second(event) => self.on_action_event(event).await,
-                },
+                None => {
+                    let event = sub.next_event().await;
+                    self.process(event).await;
+                }
             }
         }
     }

@@ -220,6 +220,14 @@ impl crate::KeyboardTomlConfig {
             event_config.dfu_cmd.pubs += 1; // Split-Loop as second publisher (USB-Proxy is first)
         }
 
+        let max_auto_mouse_layers = rmk
+            .max_auto_mouse_layers
+            .unwrap_or(crate::resolved::behavior::DEFAULT_MAX_AUTO_MOUSE_LAYERS);
+        if max_auto_mouse_layers > 0 {
+            // AutoMouseLayerRunner subscribes to ActionEvent unconditionally when active.
+            event_config.action.subs += 1;
+        }
+
         // Build event channels
         macro_rules! event_channels {
             ($($field:ident),* $(,)?) => {
@@ -300,25 +308,14 @@ impl crate::KeyboardTomlConfig {
                 protocol_limits::MAX_KEY_GROUP_ITEMS
             ));
         }
-        let max_auto_mouse_layers = rmk
-            .max_auto_mouse_layers
-            .unwrap_or(crate::resolved::behavior::DEFAULT_MAX_AUTO_MOUSE_LAYERS);
-        if let Some(entries) = self.behavior.as_ref().and_then(|b| b.auto_mouse_layer.as_ref()) {
-            if entries.len() > max_auto_mouse_layers {
-                return Err(format!(
-                    "number of [[behavior.auto_mouse_layer]] entries ({}) exceeds max_auto_mouse_layers ({})",
-                    entries.len(),
-                    max_auto_mouse_layers
-                ));
-            }
-            let uses_action_event = entries
-                .iter()
-                .any(|e| e.deactivate_on_key == Some(true) || e.reset_timeout_on_key == Some(true));
-            if uses_action_event && events.iter().any(|e| e.name == "action" && e.subs == 0) {
-                return Err(
-                    "[[behavior.auto_mouse_layer]].deactivate_on_key / reset_timeout_on_key require [event.action] subs to be at least 1".to_string(),
-                );
-            }
+        if let Some(entries) = self.behavior.as_ref().and_then(|b| b.auto_mouse_layer.as_ref())
+            && entries.len() > max_auto_mouse_layers
+        {
+            return Err(format!(
+                "number of [[behavior.auto_mouse_layer]] entries ({}) exceeds max_auto_mouse_layers ({})",
+                entries.len(),
+                max_auto_mouse_layers
+            ));
         }
 
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound
@@ -740,19 +737,21 @@ mod tests {
     }
 
     #[test]
-    fn deactivate_on_key_without_action_subs_is_rejected() {
-        let toml = "[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\n";
-        let err = match parse(toml).build_constants(&[]) {
-            Ok(_) => panic!("expected action subs validation failure"),
-            Err(err) => err,
-        };
-        assert!(err.contains("[event.action]"));
-    }
+    fn auto_mouse_layer_reserves_action_subscriber_slot() {
+        let disabled = parse("[rmk]\nmax_auto_mouse_layers = 0\n")
+            .build_constants(&[])
+            .unwrap();
+        assert_eq!(subscriber_count(&disabled, "action"), 0);
 
-    #[test]
-    fn deactivate_on_key_with_action_subs_set_is_accepted() {
-        let toml = "[event.action]\nchannel_size = 16\npubs = 1\nsubs = 1\n\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\n";
-        assert!(parse(toml).build_constants(&[]).is_ok());
+        let enabled = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
+            .build_constants(&[])
+            .unwrap();
+        assert_eq!(subscriber_count(&enabled, "action"), 1);
+
+        let with_dongle = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
+            .build_constants(&["dongle"])
+            .unwrap();
+        assert_eq!(subscriber_count(&with_dongle, "action"), 2);
     }
 
     #[test]

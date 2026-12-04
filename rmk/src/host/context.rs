@@ -171,8 +171,7 @@ impl<'a> KeyboardContext<'a> {
 
     /// Replace auto-mouse layer `idx` and persist. `deactivate_except` replaces the runtime group;
     /// `config.deactivate_except` is not used.
-    /// Returns `Ok(false)` when `idx` is out of range, the key group pool is full, or `config` sets
-    /// `deactivate_on_key` / `reset_timeout_on_key` while `[event.action] subs` is `0`.
+    /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
     pub async fn set_auto_mouse_layer(
         &self,
         idx: u8,
