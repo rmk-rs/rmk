@@ -66,6 +66,225 @@ mod tests {
         let decoded: SplitMessage = postcard::from_bytes(encoded).unwrap();
         assert!(matches!(decoded, SplitMessage::BatteryStatus(event) if event.0 == status));
     }
+
+    #[cfg(feature = "split_peripheral_bootloader")]
+    #[test]
+    fn peripheral_bootloader_routes_only_to_the_target_and_releases_held_keys() {
+        use core::cell::RefCell;
+
+        use embassy_futures::select::{Either3, select3};
+        use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+        use embassy_sync::channel::Channel;
+
+        use super::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+        use crate::event::{KeyboardEvent, PeripheralBootloaderEvent, publish_event};
+        use crate::split::PeripheralMatrixConfig;
+
+        struct Driver<'a> {
+            incoming: &'a Channel<NoopRawMutex, SplitMessage, 32>,
+            writes: &'a RefCell<std::vec::Vec<SplitMessage>>,
+        }
+        impl SplitReader for Driver<'_> {
+            async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+                Ok(self.incoming.receive().await)
+            }
+        }
+        impl SplitWriter for Driver<'_> {
+            async fn write(&mut self, message: &SplitMessage) -> Result<usize, SplitDriverError> {
+                self.writes.borrow_mut().push(message.clone());
+                Ok(1)
+            }
+        }
+
+        let incoming = Channel::new();
+        let writes = RefCell::new(std::vec::Vec::new());
+        // A request made while no session exists must not boot a later session.
+        publish_event(PeripheralBootloaderEvent { id: 0 });
+        let matrix = PeripheralMatrixConfig {
+            rows: 4,
+            cols: 5,
+            row_offset: 0,
+            col_offset: 5,
+        };
+        let manager = PeripheralManager::new(
+            Driver {
+                incoming: &incoming,
+                writes: &writes,
+            },
+            0,
+            matrix,
+            #[cfg(feature = "dfu_split")]
+            Default::default(),
+        );
+        let mut keys = KeyboardEvent::subscriber();
+        let received = RefCell::new(std::vec::Vec::new());
+        let result = crate::test_support::test_block_on(select3(
+            manager.run(),
+            async {
+                loop {
+                    let event = keys.next_message_pure().await;
+                    received.borrow_mut().push(event);
+                }
+            },
+            async {
+                // Manager subscriptions exist before this future is polled.
+                publish_event(PeripheralBootloaderEvent { id: 1 });
+                embassy_futures::yield_now().await;
+                assert!(!writes.borrow().iter().any(|m| matches!(m, SplitMessage::Bootloader)));
+                for row in 0..4 {
+                    for col in 0..5 {
+                        incoming
+                            .send(SplitMessage::Key(KeyboardEvent::key(row, col, true)))
+                            .await;
+                    }
+                }
+                while received.borrow().len() < 20 {
+                    embassy_futures::yield_now().await;
+                }
+                // One key is no longer down and must not receive another release.
+                incoming.send(SplitMessage::Key(KeyboardEvent::key(0, 0, false))).await;
+                while received.borrow().len() < 21 {
+                    embassy_futures::yield_now().await;
+                }
+                publish_event(PeripheralBootloaderEvent { id: 0 });
+                while !writes.borrow().iter().any(|m| matches!(m, SplitMessage::Bootloader)) {
+                    embassy_futures::yield_now().await;
+                }
+                while received.borrow().len() < 40 {
+                    embassy_futures::yield_now().await;
+                }
+                // In-flight input must not re-register a held key after cleanup.
+                incoming.send(SplitMessage::Key(KeyboardEvent::key(1, 1, true))).await;
+                embassy_futures::yield_now().await;
+                assert_eq!(received.borrow().len(), 40);
+                #[cfg(not(feature = "_ble"))]
+                {
+                    // A wired manager stays alive and resumes after the flashed application starts.
+                    incoming.send(SplitMessage::PeripheralReady).await;
+                    incoming.send(SplitMessage::Key(KeyboardEvent::key(2, 2, true))).await;
+                    while received.borrow().len() < 41 {
+                        embassy_futures::yield_now().await;
+                    }
+                }
+            },
+        ));
+        assert!(
+            matches!(result, Either3::Third(())),
+            "the link must stay alive after queuing the request"
+        );
+        assert_eq!(
+            writes
+                .borrow()
+                .iter()
+                .filter(|m| matches!(m, SplitMessage::Bootloader))
+                .count(),
+            1
+        );
+        let received = received.into_inner();
+        #[cfg(not(feature = "_ble"))]
+        {
+            assert_eq!(received.len(), 41);
+            assert_eq!(received.last(), Some(&KeyboardEvent::key(2, 7, true)));
+        }
+        #[cfg(feature = "_ble")]
+        assert_eq!(received.len(), 40);
+        for row in 0..4 {
+            for col in 5..10 {
+                assert_eq!(
+                    received
+                        .iter()
+                        .filter(|e| **e == KeyboardEvent::key(row, col, false))
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
+
+    #[cfg(all(feature = "split_peripheral_bootloader", feature = "_ble"))]
+    #[test]
+    fn peripheral_bootloader_accepts_input_on_a_new_ble_session() {
+        use super::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+        use crate::event::KeyboardEvent;
+        use crate::split::PeripheralMatrixConfig;
+
+        struct Driver;
+        impl SplitReader for Driver {
+            async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+                core::future::pending().await
+            }
+        }
+        impl SplitWriter for Driver {
+            async fn write(&mut self, _: &SplitMessage) -> Result<usize, SplitDriverError> {
+                Ok(1)
+            }
+        }
+
+        let matrix = PeripheralMatrixConfig {
+            rows: 1,
+            cols: 1,
+            row_offset: 0,
+            col_offset: 1,
+        };
+        let mut keys = KeyboardEvent::subscriber();
+        crate::test_support::test_block_on(async {
+            {
+                let mut manager = PeripheralManager::new(Driver, 0, matrix);
+                manager.send(&SplitMessage::Bootloader).await.unwrap();
+                manager
+                    .process_peripheral_message(SplitMessage::Key(KeyboardEvent::key(0, 0, true)))
+                    .await;
+                assert_eq!(keys.try_next_message_pure(), None);
+            }
+
+            // BLE reconnects create a fresh manager rather than waiting for a wire message.
+            let mut reconnected = PeripheralManager::new(Driver, 0, matrix);
+            reconnected
+                .process_peripheral_message(SplitMessage::Key(KeyboardEvent::key(0, 0, true)))
+                .await;
+        });
+        assert_eq!(keys.try_next_message_pure(), Some(KeyboardEvent::key(0, 1, true)));
+    }
+
+    #[cfg(feature = "split_peripheral_bootloader")]
+    #[test]
+    fn peripheral_bootloader_failed_write_does_not_suppress_live_input() {
+        use super::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+        use crate::event::KeyboardEvent;
+        use crate::split::PeripheralMatrixConfig;
+
+        struct FailedWrite;
+        impl SplitReader for FailedWrite {
+            async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+                core::future::pending().await
+            }
+        }
+        impl SplitWriter for FailedWrite {
+            async fn write(&mut self, _: &SplitMessage) -> Result<usize, SplitDriverError> {
+                Err(SplitDriverError::BleError(1))
+            }
+        }
+        let mut manager = PeripheralManager::new(
+            FailedWrite,
+            0,
+            PeripheralMatrixConfig {
+                rows: 1,
+                cols: 1,
+                row_offset: 0,
+                col_offset: 1,
+            },
+            #[cfg(feature = "dfu_split")]
+            Default::default(),
+        );
+        let mut keys = KeyboardEvent::subscriber();
+        crate::test_support::test_block_on(async {
+            assert!(manager.send(&SplitMessage::Bootloader).await.is_err());
+            manager
+                .process_peripheral_message(SplitMessage::Key(KeyboardEvent::key(0, 0, true)))
+                .await;
+        });
+        assert_eq!(keys.try_next_message_pure(), Some(KeyboardEvent::key(0, 1, true)));
+    }
 }
 
 /// PeripheralManager runs on the central and manages communication with one split peripheral.
@@ -77,6 +296,10 @@ pub(crate) struct PeripheralManager<T: SplitReader + SplitWriter> {
     pub(crate) id: usize,
     /// This peripheral's matrix size and placement in the central's keymap
     matrix_config: PeripheralMatrixConfig,
+    #[cfg(feature = "split_peripheral_bootloader")]
+    pressed_keys: crate::matrix_state::MatrixState,
+    #[cfg(feature = "split_peripheral_bootloader")]
+    booting: bool,
     #[cfg(feature = "dfu_split")]
     pub(crate) passthrough_crc: crate::crc32::Crc32,
     /// Whether to skip hash comparison and always flash firmware.
@@ -98,6 +321,13 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
             transceiver,
             matrix_config,
             id,
+            #[cfg(feature = "split_peripheral_bootloader")]
+            pressed_keys: crate::matrix_state::MatrixState::new(
+                matrix_config.rows as usize,
+                matrix_config.cols as usize,
+            ),
+            #[cfg(feature = "split_peripheral_bootloader")]
+            booting: false,
             #[cfg(feature = "dfu_split")]
             passthrough_crc: crate::crc32::Crc32::new(),
             #[cfg(feature = "dfu_split")]
@@ -109,9 +339,33 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
 
     /// Send a message to the peripheral, returning Err on disconnect.
     pub(crate) async fn send(&mut self, msg: &SplitMessage) -> Result<(), ()> {
+        #[cfg(feature = "split_peripheral_bootloader")]
+        if matches!(msg, SplitMessage::Bootloader) {
+            // A layer thumb may still be down when a boot gesture completes.
+            // Queue its release before the peripheral stops scanning.
+            for row in 0..self.matrix_config.rows {
+                for col in 0..self.matrix_config.cols {
+                    if self.pressed_keys.read(row, col) {
+                        self.pressed_keys.update(&KeyboardEvent::key(row, col, false));
+                        publish_event_async(KeyboardEvent::key(
+                            row + self.matrix_config.row_offset,
+                            col + self.matrix_config.col_offset,
+                            false,
+                        ))
+                        .await;
+                    }
+                }
+            }
+        }
         debug!("Sending message to peripheral {}: {:?}", self.id, msg);
         match self.transceiver.write(msg).await {
-            Ok(_) => Ok(()),
+            Ok(_) => {
+                #[cfg(feature = "split_peripheral_bootloader")]
+                if matches!(msg, SplitMessage::Bootloader) {
+                    self.booting = true;
+                }
+                Ok(())
+            }
             Err(SplitDriverError::Disconnected) => Err(()),
             Err(e) => {
                 error!("SplitDriver write error: {:?}", e);
@@ -140,6 +394,8 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         #[cfg(feature = "display")]
         let mut modifier_sub = crate::event::ModifierEvent::subscriber();
         let mut sleep_sub = crate::event::SleepStateEvent::subscriber();
+        #[cfg(feature = "split_peripheral_bootloader")]
+        let mut bootloader_sub = crate::event::PeripheralBootloaderEvent::subscriber();
         #[cfg(feature = "dfu_split")]
         let mut dfu_sub = DfuCmdEvent::subscriber();
 
@@ -174,6 +430,13 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                         SplitMessage::ClearPeer
                     },
                     e = sleep_sub.next_event().fuse() => SplitMessage::SleepState(e.0),
+                    with_feature("split_peripheral_bootloader"): _ = async {
+                        loop {
+                            if bootloader_sub.next_event().await.id as usize == self.id && !self.booting {
+                                break;
+                            }
+                        }
+                    }.fuse() => SplitMessage::Bootloader,
                     with_feature("display"): e = wpm_sub.next_event().fuse() => SplitMessage::Wpm(e.0),
                     with_feature("display"): e = modifier_sub.next_event().fuse() => SplitMessage::Modifier(e.modifier.into_bits()),
                 }
@@ -214,9 +477,15 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
     }
 
     /// Process a single message from the peripheral.
-    async fn process_peripheral_message(&self, split_message: SplitMessage) {
+    async fn process_peripheral_message(&mut self, split_message: SplitMessage) {
         trace!("Got message from peripheral: {:?}", split_message);
+        #[cfg(feature = "split_peripheral_bootloader")]
+        if self.booting && matches!(split_message, SplitMessage::Key(_) | SplitMessage::Pointing(_)) {
+            return;
+        }
         match split_message {
+            #[cfg(all(feature = "split_peripheral_bootloader", not(feature = "_ble")))]
+            SplitMessage::PeripheralReady => self.booting = false,
             SplitMessage::Key(e) => match e.source {
                 KeyboardEventSource::Key(key_pos) => {
                     // Verify the row/col
@@ -224,6 +493,8 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                         error!("Invalid peripheral row/col: {} {}", key_pos.row, key_pos.col);
                         return;
                     }
+                    #[cfg(feature = "split_peripheral_bootloader")]
+                    self.pressed_keys.update(&e);
                     publish_event_async(KeyboardEvent::key(
                         key_pos.row + self.matrix_config.row_offset,
                         key_pos.col + self.matrix_config.col_offset,

@@ -56,6 +56,36 @@ fn create_test_keyboard() -> Keyboard<'static> {
     create_test_keyboard_with_config(BehaviorConfig::default())
 }
 
+#[cfg(feature = "split_peripheral_bootloader")]
+#[test]
+fn peripheral_bootloader_requests_only_on_release_and_rejects_unknown_ids() {
+    use crate::event::{PeripheralBootloaderEvent, SubscribableEvent};
+
+    let mut keyboard = create_test_keyboard();
+    let mut requests = PeripheralBootloaderEvent::subscriber();
+    block_on(keyboard.process_key_action(
+        &crate::kbctrl!(PeripheralBootloader(0)),
+        KeyboardEvent::key(0, 0, true),
+        Instant::now(),
+    ));
+    assert!(requests.try_next_message_pure().is_none());
+    block_on(keyboard.process_key_action(
+        &crate::kbctrl!(PeripheralBootloader(0)),
+        KeyboardEvent::key(0, 0, false),
+        Instant::now(),
+    ));
+    assert_eq!(
+        requests.try_next_message_pure(),
+        Some(PeripheralBootloaderEvent { id: 0 })
+    );
+    block_on(keyboard.process_key_action(
+        &crate::kbctrl!(PeripheralBootloader(255)),
+        KeyboardEvent::key(0, 0, false),
+        Instant::now(),
+    ));
+    assert!(requests.try_next_message_pure().is_none());
+}
+
 /// The clear key must not snapshot the selected profile: a queued profile action makes that
 /// snapshot stale. It sends a clear that names no profile instead, resolved when the BLE task
 /// applies it.

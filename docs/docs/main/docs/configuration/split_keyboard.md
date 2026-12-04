@@ -134,6 +134,38 @@ serial = [
 serial = [{ instance = "PIO0", tx_pin = "PIN_0", rx_pin = "PIN_0" }]
 ```
 
+## Enter a peripheral's bootloader
+
+`Bootloader` keeps its existing behavior: it boots the central, even when the
+binding is pressed on a peripheral. To target a peripheral instead, add the
+non-default `split_peripheral_bootloader` Cargo feature to the `rmk` dependency
+on **both the central and the peripheral**, and bind `PeripheralBootloader(id)`.
+The ID is zero-based, matching the order of `[[split.peripheral]]` entries.
+
+For example, use `PeripheralBootloader(0)` in a keymap layer or as a Morse
+action to boot the first peripheral. In Rust, use
+`kbctrl!(PeripheralBootloader(0))`. The request fires on release; it never falls
+back to rebooting the central. The peripheral uses its own configured
+[bootloader support](./bootloader.mdx).
+
+The central releases that peripheral's tracked matrix keys before sending the
+request, so a held layer thumb does not leave a layer stuck. Tracking uses the
+same row-padded bitmap as host matrix queries: each peripheral must fit in
+30 bytes (`rows * ceil(cols / 8) <= 30`). Other peripherals' keys are unchanged.
+TOML configurations exceeding this limit are rejected at build time; Rust
+callers must also respect it when constructing `PeripheralMatrixConfig`.
+
+This requires a working split link. Requests made while a BLE peripheral is
+disconnected are not replayed when it reconnects; serial links do not detect
+physical disconnection. Failed requests are not retried. Keep the board's
+physical bootloader-entry method available for recovery.
+Build both halves from the same RMK revision with matching split features.
+After the request, further input from that peripheral is ignored until BLE
+reconnects or the serial peripheral's application announces a fresh session.
+The central keeps the link alive so the queued BLE request can transmit and
+wired input can resume after flashing.
+The new action has no standard VIA/Vial keycode; configure it in TOML or Rust.
+
 ## Split keyboard DFU configuration
 
 DFU (see [Bootloader Configuration](./bootloader.mdx)) is configured globally via `[dfu]`. On a split keyboard, each side can additionally define its own `[split.central.dfu]` or `[split.peripheral.dfu]` section — for example to give the central an external flash DFU partition while the peripheral keeps an internal one, since each side may use different SPI pins or flash chips.

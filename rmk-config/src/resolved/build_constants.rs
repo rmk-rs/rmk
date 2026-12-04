@@ -210,6 +210,18 @@ impl crate::KeyboardTomlConfig {
         if active_features.contains(&"custom_message") && active_features.contains(&"split") {
             event_config.custom_message_out.subs += num_split_peripherals;
         }
+        if active_features.contains(&"split_peripheral_bootloader") {
+            if let Some(split) = &self.split {
+                for (id, board) in split.peripheral.iter().enumerate() {
+                    if board.rows * board.cols.div_ceil(8) > 30 {
+                        return Err(format!(
+                            "keyboard.toml: split peripheral {id} exceeds the 30-byte matrix tracking capacity required by split_peripheral_bootloader"
+                        ));
+                    }
+                }
+            }
+            event_config.peripheral_bootloader.subs += num_split_peripherals;
+        }
 
         // Dynamically size dfu_cmd subscribers: 1 (central) + N (peripherals).
         // The base count of 1 covers the central; each peripheral adds one.
@@ -249,6 +261,7 @@ impl crate::KeyboardTomlConfig {
             central_connected,
             peripheral_battery,
             clear_peer,
+            peripheral_bootloader,
             dongle_state,
             dfu_status,
             dfu_cmd,
@@ -704,6 +717,41 @@ mod tests {
 
         assert!(!passkey.enabled);
         assert_eq!(passkey.timeout_secs, DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS);
+    }
+
+    #[test]
+    fn peripheral_bootloader_rejects_untrackable_geometry_before_firmware_startup() {
+        for (rows, cols) in [(31, 1), (16, 9)] {
+            let config = split_keyboard(
+                Default::default(),
+                vec![SplitBoardConfig {
+                    rows,
+                    cols,
+                    ..Default::default()
+                }],
+            );
+            assert!(config.build_constants(&["split"]).is_ok());
+            assert!(
+                config
+                    .build_constants(&["split", "split_peripheral_bootloader"])
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn peripheral_bootloader_reserves_one_subscriber_per_manager_only_when_enabled() {
+        let mut config: KeyboardTomlConfig = toml::from_str("").unwrap();
+        config.rmk.num_split_peripherals = 4;
+        for (features, expected) in [(&["split"][..], 0), (&["split", "split_peripheral_bootloader"][..], 4)] {
+            let constants = config.build_constants(features).unwrap();
+            let channel = constants
+                .events
+                .iter()
+                .find(|event| event.name == "peripheral_bootloader")
+                .unwrap();
+            assert_eq!(channel.subs, expected);
+        }
     }
 
     fn parse(toml: &str) -> crate::KeyboardTomlConfig {

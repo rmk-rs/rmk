@@ -24,4 +24,54 @@ pub enum KeyboardAction {
     ComboToggle,
     /// Toggle Caps Word
     CapsWordToggle,
+    /// Ask split peripheral `id` to enter its bootloader on key release.
+    /// Requires the `split_peripheral_bootloader` feature on both halves.
+    /// Host builds expose the wire type without enabling firmware execution.
+    #[cfg(any(feature = "split_peripheral_bootloader", feature = "host_no_alloc"))]
+    PeripheralBootloader(u8),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::KeyboardAction;
+
+    #[test]
+    fn existing_keyboard_actions_keep_their_wire_discriminants() {
+        for (byte, action) in [
+            KeyboardAction::Bootloader,
+            KeyboardAction::Reboot,
+            KeyboardAction::ClearEeprom,
+            KeyboardAction::ComboOn,
+            KeyboardAction::ComboOff,
+            KeyboardAction::ComboToggle,
+            KeyboardAction::CapsWordToggle,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut buffer = [0; 8];
+            assert_eq!(postcard::to_slice(&action, &mut buffer).unwrap(), &[byte as u8]);
+            assert_eq!(postcard::from_bytes::<KeyboardAction>(&[byte as u8]).unwrap(), action);
+        }
+    }
+
+    #[cfg(any(feature = "split_peripheral_bootloader", feature = "host_no_alloc"))]
+    #[test]
+    fn peripheral_bootloader_preserves_the_explicit_target_on_the_wire() {
+        let mut buffer = [0; 8];
+        assert_eq!(
+            postcard::to_slice(&KeyboardAction::PeripheralBootloader(3), &mut buffer).unwrap(),
+            &[7, 3]
+        );
+        assert_eq!(
+            postcard::from_bytes::<KeyboardAction>(&[7, 3]).unwrap(),
+            KeyboardAction::PeripheralBootloader(3)
+        );
+    }
+
+    #[cfg(not(any(feature = "split_peripheral_bootloader", feature = "host_no_alloc")))]
+    #[test]
+    fn peripheral_bootloader_cannot_be_deserialized_without_opt_in() {
+        assert!(postcard::from_bytes::<KeyboardAction>(&[7, 0]).is_err());
+    }
 }

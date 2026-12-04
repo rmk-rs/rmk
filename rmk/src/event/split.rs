@@ -38,3 +38,13 @@ pub struct PeripheralBatteryEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ClearPeerEvent;
+
+/// Request bootloader entry on one connected split peripheral.
+/// Requests are not retained for disconnected peripherals.
+#[cfg(feature = "split_peripheral_bootloader")]
+#[event(channel_size = crate::PERIPHERAL_BOOTLOADER_EVENT_CHANNEL_SIZE, pubs = crate::PERIPHERAL_BOOTLOADER_EVENT_PUB_SIZE, subs = crate::PERIPHERAL_BOOTLOADER_EVENT_SUB_SIZE)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct PeripheralBootloaderEvent {
+    pub id: u8,
+}

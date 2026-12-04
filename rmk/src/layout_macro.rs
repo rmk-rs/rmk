@@ -608,6 +608,7 @@ macro_rules! user {
 ///
 /// # Available Actions
 /// - Bootloader: Enter bootloader mode for firmware updates
+/// - PeripheralBootloader(id): Boot one split peripheral (requires `split_peripheral_bootloader`)
 /// - Reboot: Reboot the keyboard
 /// - ClearEeprom: Clear EEPROM storage (requires the `storage` feature)
 /// - ComboOn: Enable combos
@@ -622,6 +623,11 @@ macro_rules! user {
 /// ```
 #[macro_export]
 macro_rules! kbctrl {
+    (PeripheralBootloader($id: expr)) => {
+        $crate::types::action::KeyAction::Single($crate::types::action::Action::KeyboardControl(
+            $crate::types::action::KeyboardAction::PeripheralBootloader($id),
+        ))
+    };
     ($action: ident) => {
         $crate::types::action::KeyAction::Single($crate::types::action::Action::KeyboardControl(
             $crate::types::action::KeyboardAction::$action,

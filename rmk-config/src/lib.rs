@@ -560,6 +560,7 @@ define_event_config!(
     central_connected,
     peripheral_battery,
     clear_peer,
+    peripheral_bootloader,
     // Dongle events
     dongle_state,
     // DFU events

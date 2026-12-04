@@ -1417,6 +1417,12 @@ impl<'a> Keyboard<'a> {
                     boot::jump_to_bootloader();
                 }
             }
+            #[cfg(feature = "split_peripheral_bootloader")]
+            KeyboardAction::PeripheralBootloader(id) => {
+                if !event.pressed && (id as usize) < crate::NUM_SPLIT_PERIPHERALS {
+                    crate::event::publish_event(crate::event::PeripheralBootloaderEvent { id });
+                }
+            }
             KeyboardAction::Reboot => {
                 // When releasing the key, process the boot action
                 if !event.pressed {

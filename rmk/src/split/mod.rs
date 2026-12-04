@@ -103,6 +103,12 @@ pub(crate) enum SplitMessage {
     /// Central → Peripheral: request system reset.
     #[cfg(feature = "dfu_split")]
     SystemReset,
+    /// Central → Peripheral: enter the board's configured bootloader.
+    #[cfg(feature = "split_peripheral_bootloader")]
+    Bootloader,
+    /// Serial peripheral → Central: a fresh application session can forward keys again.
+    #[cfg(all(feature = "split_peripheral_bootloader", not(feature = "_ble")))]
+    PeripheralReady,
 }
 
 // -----------------------------------------------------------------------
