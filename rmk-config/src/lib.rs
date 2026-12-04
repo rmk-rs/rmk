@@ -1200,6 +1200,8 @@ pub struct SplitBoardConfig {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SerialConfig {
+    /// Actively drive PIO UART RX high at 2 mA (enabled by default).
+    pub pio_uart_drive_rx_high: Option<bool>,
     pub instance: String,
     pub tx_pin: String,
     pub rx_pin: String,
