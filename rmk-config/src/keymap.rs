@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use pest::Parser;
 
+use crate::keycode_alias::KEYCODE_ALIAS;
 use crate::layout::{ConfigParser, MapToken, Rule, parse_map};
 use crate::{KeyInfo, KeyboardTomlConfig, KeymapConfig, LayerTomlConfig};
 
@@ -78,12 +79,13 @@ impl KeyboardTomlConfig {
             );
         }
 
+        let layer_names = Self::collect_layer_names(layers)?;
+
         // Defined layers need `[layout].map`; explicitly reserved layers are transparent.
         let mut keymap = Vec::with_capacity(num_layers as usize);
         let key_info = match layout.map.as_deref() {
             Some(map) => {
                 let (sequence_to_grid, key_info) = Self::build_key_grid(map, layout.rows, layout.cols)?;
-                let layer_names = Self::collect_layer_names(layers)?;
                 let context = LayerBuildContext {
                     sequence_to_grid: &sequence_to_grid,
                     aliases: &aliases,
@@ -110,7 +112,7 @@ impl KeyboardTomlConfig {
             keymap.push(vec![vec!["_".to_string(); layout.cols as usize]; layout.rows as usize]);
         }
 
-        let encoder_map = Self::resolve_encoders(layers, &aliases)?;
+        let encoder_map = Self::resolve_encoders(layers, &aliases, &layer_names, num_layers)?;
 
         Ok((
             KeymapConfig {
@@ -185,17 +187,24 @@ impl KeyboardTomlConfig {
         Ok(grid)
     }
 
-    /// Resolve `[[keymap.layer]].encoders` (alias-expanded), one entry per layer.
+    /// Resolve `[[keymap.layer]].encoders` through the same parser as keys, one entry per layer.
     fn resolve_encoders(
         layers: &[LayerTomlConfig],
         aliases: &HashMap<String, String>,
+        layer_names: &HashMap<String, u32>,
+        num_layers: u8,
     ) -> Result<Vec<Vec<[String; 2]>>, String> {
         let mut encoder_map = Vec::with_capacity(layers.len());
-        for layer in layers {
+        for (index, layer) in layers.iter().enumerate() {
             let mut encoders = layer.encoders.clone().unwrap_or_default();
-            for [cw, ccw] in &mut encoders {
-                *cw = Self::alias_resolver(cw, aliases)?;
-                *ccw = Self::alias_resolver(ccw, aliases)?;
+            for action in encoders.iter_mut().flatten() {
+                let parsed = Self::keymap_parser(action, aliases, layer_names, num_layers).and_then(|parsed| {
+                    <[String; 1]>::try_from(parsed)
+                        .map_err(|parsed| format!("expected one action per encoder direction, got {}", parsed.len()))
+                });
+                let [resolved] = parsed
+                    .map_err(|e| format!("keyboard.toml: Error in `[[keymap.layer]]` layer {index} encoders: {e}"))?;
+                *action = resolved;
             }
             encoder_map.push(encoders);
         }
@@ -293,6 +302,7 @@ impl KeyboardTomlConfig {
     /// in the subtree, validating each against the known layer names. Numeric
     /// layer references are range-checked on the same walk — an out-of-range
     /// index would otherwise compile fine and produce a dead key at runtime.
+    /// Modifier names, which the grammar accepts as any identifier, are checked too.
     fn collect_layer_name_spans(
         pair: pest::iterators::Pair<Rule>,
         layer_names: &HashMap<String, u32>,
@@ -324,6 +334,14 @@ impl KeyboardTomlConfig {
                     ));
                 }
                 return Ok(());
+            }
+            Rule::modifier_name => {
+                const MODIFIERS: [&str; 8] = ["LShift", "LCtrl", "LAlt", "LGui", "RShift", "RCtrl", "RAlt", "RGui"];
+                let name = pair.as_str();
+                return match KEYCODE_ALIAS.get(name.to_lowercase().as_str()) {
+                    Some(resolved) if MODIFIERS.contains(resolved) => Ok(()),
+                    _ => Err(format!("Invalid modifier: {name}")),
+                };
             }
             _ => {}
         }
@@ -680,7 +698,7 @@ mod tests {
 
         // Single-action forms can appear in the tap/hold slots of
         // MT/TH/LT and is forwarded verbatim for the proc-macro to expand.
-        let keymap = "MT(WM(P, RAlt), LShift, HRM) TH(WM(A, LShift), MO(2)) LT(1, MOD(LCtrl | LGui))";
+        let keymap = "MT(WM(P, RAlt), LShift, HRM) TH(WM(A, LShift), MO(2)) LT(1, MOD(LCtrl | LGui)) TH(PageUp, PageDown, wheel-fast)";
         let result = KeyboardTomlConfig::keymap_parser(keymap, &aliases, &layer_names, 8);
 
         assert!(result.is_ok(), "{:?}", result);
@@ -690,6 +708,7 @@ mod tests {
                 "MT(WM(P, RAlt), LShift, HRM)",
                 "TH(WM(A, LShift), MO(2))",
                 "LT(1, MOD(LCtrl | LGui))",
+                "TH(PageUp, PageDown, wheel-fast)",
             ]
         );
     }
@@ -835,6 +854,76 @@ mod tests {
              [[input_device.encoder]]\npin_a = \"a0\"\npin_b = \"b0\"\n",
         );
         assert_eq!(cfg.keymap().unwrap().num_encoder, 1);
+    }
+
+    /// Two named layers, one encoder; `encoders_line` sets layer 0's encoder actions.
+    fn named_layer_encoder_config(encoders_line: &str) -> KeyboardTomlConfig {
+        config(&format!(
+            "[layout]\nrows = 1\ncols = 1\nmap = \"(0,0)\"\n\
+             [[keymap.layer]]\nname = \"base\"\nkeys = \"TO(nav)\"\n{encoders_line}\n\
+             [[keymap.layer]]\nname = \"nav\"\nkeys = \"B\"\n\
+             [[input_device.encoder]]\npin_a = \"a0\"\npin_b = \"b0\"\n"
+        ))
+    }
+
+    #[test]
+    fn encoder_layer_names_resolve_like_keys() {
+        let keymap = named_layer_encoder_config("encoders = [[\"TO(nav)\", \"MO(base)\"]]")
+            .keymap()
+            .unwrap();
+        assert_eq!(keymap.keymap[0][0][0], "TO(1)");
+        assert_eq!(keymap.encoder_map[0], vec![["TO(1)".to_string(), "MO(0)".to_string()]]);
+    }
+
+    #[test]
+    fn encoder_layer_references_are_validated_like_keys() {
+        let Err(err) = named_layer_encoder_config("encoders = [[\"TO(2)\", \"A\"]]").keymap() else {
+            panic!("out-of-range encoder layer must be rejected");
+        };
+        assert!(err.contains("out of range"), "{err}");
+        let Err(err) = named_layer_encoder_config("encoders = [[\"A\", \"MO(missing)\"]]").keymap() else {
+            panic!("unknown encoder layer name must be rejected");
+        };
+        assert!(err.contains("Invalid layer name: missing"), "{err}");
+    }
+
+    #[test]
+    fn encoders_accept_user_keys_and_modifier_aliases() {
+        let keymap = named_layer_encoder_config("encoders = [[\"User(0)\", \"LM(nav, lctl | RShift)\"]]")
+            .keymap()
+            .unwrap();
+        assert_eq!(
+            keymap.encoder_map[0],
+            vec![["User(0)".to_string(), "LM(1, lctl | RShift)".to_string()]]
+        );
+    }
+
+    #[test]
+    fn encoders_accept_hyphenated_profile_names() {
+        let keymap =
+            named_layer_encoder_config("encoders = [[\"TH(PageUp, PageDown, wheel-fast)\", \"AudioVolDown\"]]")
+                .keymap()
+                .unwrap();
+        assert_eq!(
+            keymap.encoder_map[0],
+            vec![[
+                "TH(PageUp, PageDown, wheel-fast)".to_string(),
+                "AudioVolDown".to_string()
+            ]]
+        );
+    }
+
+    #[test]
+    fn modifier_slots_reject_non_modifiers() {
+        let aliases = HashMap::new();
+        let layer_names = HashMap::new();
+        for input in ["LM(1, A)", "MT(A, LShift | Enter)", "OSM(nope)"] {
+            let err = KeyboardTomlConfig::keymap_parser(input, &aliases, &layer_names, 2).unwrap_err();
+            assert!(err.contains("Invalid modifier"), "{input}: {err}");
+        }
+        // The layer index of `LM` stays range-checked when the modifier is an alias.
+        let err = KeyboardTomlConfig::keymap_parser("LM(2, lctl)", &aliases, &layer_names, 2).unwrap_err();
+        assert!(err.contains("out of range"), "{err}");
     }
 
     #[test]
