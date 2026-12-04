@@ -618,7 +618,7 @@ Configure the layer via `BehaviorConfig` and run the helper future alongside you
 
 The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override.
 
-The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With host configurator support, custom items share `[rmk].key_group_pool_size` entries (default `64`), including one terminator per non-empty group, and runtime edits persist to flash storage alongside the rest of the auto-mouse entry.
+The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With Vial or Rynk enabled, custom items are stored in a shared pool of `[rmk].key_group_pool_size` entries (3 bytes each), and each non-empty group uses one extra entry. By default the pool fits a full group for every entry: `max_auto_mouse_layers × (max_key_group_items + 1)`.
 
 ```rust
 use embassy_time::Duration;

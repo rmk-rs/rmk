@@ -74,6 +74,7 @@ impl crate::KeyboardTomlConfig {
                         ));
                     }
                     let mut seen_device_ids: Vec<Option<u8>> = Vec::new();
+                    let mut pool_used = 0usize;
                     for entry in entries {
                         if entry.target_layer >= num_layers {
                             return Err(format!(
@@ -138,6 +139,10 @@ impl crate::KeyboardTomlConfig {
                                     self.rmk.max_key_group_items
                                 ));
                             }
+                            // A non-empty group also takes one terminator entry in the shared pool.
+                            if custom_count > 0 {
+                                pool_used += custom_count + 1;
+                            }
                         }
                         if seen_device_ids.contains(&entry.device_id) {
                             return Err(match entry.device_id {
@@ -148,6 +153,13 @@ impl crate::KeyboardTomlConfig {
                             });
                         }
                         seen_device_ids.push(entry.device_id);
+                    }
+                    if let Some(pool_size) = self.rmk.key_group_pool_size
+                        && pool_used > pool_size
+                    {
+                        return Err(format!(
+                            "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
+                        ));
                     }
                 }
                 if let Some(morse) = &behavior.morse

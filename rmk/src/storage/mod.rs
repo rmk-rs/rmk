@@ -897,9 +897,8 @@ mod tests {
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
             let ctx = KeyboardContext::new(&keymap);
 
-            let mut updated_0 = AutoMouseLayerConfig::new(Some(0), 3, Duration::from_millis(900), 4);
-            updated_0.deactivate_on_key = true;
-            updated_0.reset_timeout_on_key = true;
+            // The defaults enable `deactivate_on_key`; edits turn it off, which works without an `[event.action]` slot.
+            let updated_0 = AutoMouseLayerConfig::new(Some(0), 3, Duration::from_millis(900), 4);
             assert!(
                 ctx.set_auto_mouse_layer(0, updated_0, edited_deactivate_except.clone())
                     .await
@@ -907,8 +906,7 @@ mod tests {
             );
 
             // Explicitly clear entry 1's deactivate_except to empty so reboot must not restore Mouse/LCtrl.
-            let mut updated_1 = AutoMouseLayerConfig::new(Some(1), 2, Duration::from_millis(750), 3);
-            updated_1.deactivate_on_key = true;
+            let updated_1 = AutoMouseLayerConfig::new(Some(1), 2, Duration::from_millis(750), 3);
             assert!(ctx.set_auto_mouse_layer(1, updated_1, KeyGroup::new()).await.unwrap());
         });
 
@@ -923,8 +921,8 @@ mod tests {
             assert_eq!(cfg0.target_layer, 3);
             assert_eq!(cfg0.timeout, Duration::from_millis(900));
             assert_eq!(cfg0.threshold, 4);
-            assert!(cfg0.deactivate_on_key);
-            assert!(cfg0.reset_timeout_on_key);
+            assert!(!cfg0.deactivate_on_key);
+            assert!(!cfg0.reset_timeout_on_key);
             assert_eq!(group0, edited_deactivate_except);
             assert!(keymap.matches_auto_mouse_deactivate_except(
                 0,
@@ -983,6 +981,7 @@ mod tests {
             let (cfg0, group0) = keymap.get_auto_mouse_layer(0).unwrap();
             assert_eq!(cfg0.target_layer, 1);
             assert_eq!(cfg0.timeout, Duration::from_millis(500));
+            assert!(cfg0.deactivate_on_key);
             assert_eq!(group0, *KeyGroup::mouse());
 
             let (cfg1, group1) = keymap.get_auto_mouse_layer(1).unwrap();

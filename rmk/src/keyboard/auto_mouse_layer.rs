@@ -33,9 +33,9 @@ use crate::keymap::KeyMap;
 /// [`Runnable`] for the auto mouse layer task.
 ///
 /// Always subscribes to [`PointingEvent`] and [`LayerChangeEvent`]; additionally subscribes
-/// to [`ActionEvent`] only when an entry sets `deactivate_on_key` or `reset_timeout_on_key`,
+/// to [`ActionEvent`] once an entry sets `deactivate_on_key` or `reset_timeout_on_key`,
 /// so `[event.action].subs` (default `0`) only needs to be raised to `1` when opting into those options.
-/// If those options are set while `[event.action].subs` resolves to `0`, startup panics; raise
+/// If those options are set while `[event.action].subs` resolves to `0`, the task panics; raise
 /// it via a `keyboard.toml` pointed to by `KEYBOARD_TOML_PATH`.
 /// Construct with [`AutoMouseLayerRunner::new`] and pass to `run_all!`. If the keymap has no
 /// auto mouse layer configured (or every entry's layer is out of range), [`Runnable::run`] parks
@@ -48,17 +48,14 @@ pub struct AutoMouseLayerRunner<'a, 'k> {
     deadlines: [Option<Instant>; MAX_AUTO_MOUSE_LAYERS],
     /// Whether overlap with a manually-activated layer has already been warned per entry.
     overlap_warned: [bool; MAX_AUTO_MOUSE_LAYERS],
-    /// `true` if any valid entry has `deactivate_on_key` or `reset_timeout_on_key` set.
-    any_action_event_configured: bool,
     has_valid_entries: bool,
 }
 
 impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
     pub fn new(keymap: &'k KeyMap<'a>) -> Self {
         let num_layer = keymap.num_layer();
-        let (has_valid_entries, any_action_event_configured) = keymap.with_auto_mouse_layers(|configs| {
+        let has_valid_entries = keymap.with_auto_mouse_layers(|configs| {
             let mut has_valid = false;
-            let mut any_action = false;
             for config in configs {
                 if (config.target_layer as usize) >= num_layer {
                     warn!(
@@ -69,15 +66,13 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
                     continue;
                 }
                 has_valid = true;
-                any_action |= config.deactivate_on_key || config.reset_timeout_on_key;
             }
-            (has_valid, any_action)
+            has_valid
         });
         Self {
             keymap,
             deadlines: [None; MAX_AUTO_MOUSE_LAYERS],
             overlap_warned: [false; MAX_AUTO_MOUSE_LAYERS],
-            any_action_event_configured,
             has_valid_entries,
         }
     }
@@ -133,7 +128,7 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
     }
 
     async fn on_action_event(&mut self, event: ActionEvent) {
-        if !event.keyboard_event.pressed || !self.any_action_event_configured {
+        if !event.keyboard_event.pressed {
             return;
         }
         if !self.deadlines.iter().any(Option::is_some) {
@@ -178,12 +173,20 @@ impl Runnable for AutoMouseLayerRunner<'_, '_> {
             core::future::pending().await
         }
         let mut sub = <Self as Processor>::subscriber();
-        assert!(
-            !self.any_action_event_configured || crate::ACTION_EVENT_SUB_SIZE != 0,
-            "auto_mouse_layer: deactivate_on_key / reset_timeout_on_key need `[event.action] subs = 1`"
-        );
-        let mut action_sub = self.any_action_event_configured.then(ActionEvent::subscriber);
+        let mut action_sub = None;
         loop {
+            // Host edits can turn these options on at runtime, so subscribe on first use.
+            if action_sub.is_none()
+                && self.keymap.with_auto_mouse_layers(|configs| {
+                    configs.iter().any(|c| c.deactivate_on_key || c.reset_timeout_on_key)
+                })
+            {
+                assert!(
+                    crate::ACTION_EVENT_SUB_SIZE != 0,
+                    "auto_mouse_layer: deactivate_on_key / reset_timeout_on_key need `[event.action] subs = 1`"
+                );
+                action_sub.get_or_insert_with(ActionEvent::subscriber);
+            }
             let action_fut = async {
                 match action_sub.as_mut() {
                     Some(action_sub) => action_sub.next_event().await,

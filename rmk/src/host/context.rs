@@ -169,8 +169,10 @@ impl<'a> KeyboardContext<'a> {
         self.keymap.get_auto_mouse_layer(idx as usize)
     }
 
-    /// Replace auto-mouse layer `idx` (scalars and `deactivate_except`) and persist.
-    /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
+    /// Replace auto-mouse layer `idx` and persist. `deactivate_except` replaces the runtime group;
+    /// `config.deactivate_except` is not used.
+    /// Returns `Ok(false)` when `idx` is out of range, the key group pool is full, or `config` sets
+    /// `deactivate_on_key` / `reset_timeout_on_key` while `[event.action] subs` is `0`.
     pub async fn set_auto_mouse_layer(
         &self,
         idx: u8,

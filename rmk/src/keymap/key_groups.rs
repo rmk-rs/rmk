@@ -118,17 +118,21 @@ impl<'a> KeyGroupPool<'a> {
         Some(slot)
     }
 
-    /// Stores `group`, returning `None` if the pool is full.
-    pub(crate) fn store(&mut self, group: &KeyGroup) -> Option<StoredKeyGroup> {
+    /// Stores `group`; if the pool is full, keeps only its built-in groups.
+    pub(crate) fn store(&mut self, group: &KeyGroup) -> StoredKeyGroup {
         let slot = if group.keys.is_empty() {
             None
         } else {
-            Some(self.alloc_slot(&group.keys)?)
+            let slot = self.alloc_slot(&group.keys);
+            if slot.is_none() {
+                warn!("Key group pool exhausted; custom key group items dropped");
+            }
+            slot
         };
-        Some(StoredKeyGroup {
+        StoredKeyGroup {
             builtin: group.builtin,
             slot,
-        })
+        }
     }
 
     /// Replaces `current` in place; leaves `current` unchanged and returns `false` if the pool is full.
@@ -157,17 +161,10 @@ impl<'a> KeyGroupPool<'a> {
     }
 
     pub(crate) fn read(&self, group: StoredKeyGroup) -> KeyGroup {
-        let mut keys = heapless::Vec::new();
-        if let Some(s) = group.slot {
-            for &item in self.slot_slice(s).iter().flatten() {
-                if keys.push(item).is_err() {
-                    break;
-                }
-            }
-        }
+        let items = group.slot.map_or(&[][..], |s| self.slot_slice(s));
         KeyGroup {
             builtin: group.builtin,
-            keys,
+            keys: items.iter().flatten().copied().collect(),
         }
     }
 
@@ -200,9 +197,9 @@ mod tests {
         let mut buf = [None; 8];
         let mut pool = KeyGroupPool::new(&mut buf);
 
-        let g1 = pool.store(&KeyGroup::from_builtin(BuiltinKeyGroup::ALPHA)).unwrap();
-        let g2 = pool.store(&KeyGroup::from_builtin(BuiltinKeyGroup::MOUSE)).unwrap();
-        let g3 = pool.store(&KeyGroup::from_builtin(BuiltinKeyGroup::NUMBER)).unwrap();
+        let g1 = pool.store(&KeyGroup::from_builtin(BuiltinKeyGroup::ALPHA));
+        let g2 = pool.store(&KeyGroup::from_builtin(BuiltinKeyGroup::MOUSE));
+        let g3 = pool.store(&KeyGroup::from_builtin(BuiltinKeyGroup::NUMBER));
 
         assert_eq!(g1.slot(), None);
         assert_eq!(g2.slot(), None);
@@ -219,22 +216,36 @@ mod tests {
     }
 
     #[test]
+    fn store_keeps_builtin_groups_when_pool_is_full() {
+        let mut buf = [None; 2];
+        let mut pool = KeyGroupPool::new(&mut buf);
+
+        let group = KeyGroup::from_parts(BuiltinKeyGroup::MOUSE, &[key(HidKeyCode::A), key(HidKeyCode::S)]).unwrap();
+        let stored = pool.store(&group);
+        assert_eq!(stored.slot(), None);
+        assert!(pool.matches(
+            stored,
+            Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)),
+            None,
+            Hand::Unknown
+        ));
+        assert!(!pool.matches(stored, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+    }
+
+    #[test]
     fn pool_splices_grows_shrinks_and_reclaims_slots() {
         let mut buf = [None; 10];
         let mut pool = KeyGroupPool::new(&mut buf);
 
         let mut g0 = pool
-            .store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::A), key(HidKeyCode::S)]).unwrap())
-            .unwrap();
-        let mut g1 = pool
-            .store(
-                &KeyGroup::from_parts(
-                    BuiltinKeyGroup::MOUSE,
-                    &[key(HidKeyCode::LCtrl), KeyGroupItem::Pos(KeyPos { row: 1, col: 0 })],
-                )
-                .unwrap(),
+            .store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::A), key(HidKeyCode::S)]).unwrap());
+        let mut g1 = pool.store(
+            &KeyGroup::from_parts(
+                BuiltinKeyGroup::MOUSE,
+                &[key(HidKeyCode::LCtrl), KeyGroupItem::Pos(KeyPos { row: 1, col: 0 })],
             )
-            .unwrap();
+            .unwrap(),
+        );
 
         assert_eq!(g0.slot(), Some(0));
         assert_eq!(g1.slot(), Some(1));
@@ -281,9 +292,7 @@ mod tests {
         assert_eq!(pool.used_len(), 4);
         assert!(pool.matches(g1, Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)), None, Hand::Unknown));
 
-        let mut g2 = pool
-            .store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::Z)]).unwrap())
-            .unwrap();
+        let mut g2 = pool.store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::Z)]).unwrap());
         assert_eq!(g2.slot(), Some(0));
         assert_eq!(pool.used_len(), 5);
 
@@ -303,7 +312,7 @@ mod tests {
             &[KeyGroupItem::Action(Action::No), key(HidKeyCode::A)],
         )
         .unwrap();
-        let stored = pool.store(&group).unwrap();
+        let stored = pool.store(&group);
         assert_eq!(pool.read(stored), group);
         assert!(pool.matches(stored, Action::No, None, Hand::Unknown));
         assert!(pool.matches(stored, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
@@ -322,7 +331,7 @@ mod tests {
                 &[KeyGroupItem::Pos(KeyPos { row: 0, col: i as u8 })],
             )
             .unwrap();
-            *slot_out = pool.store(&group).unwrap();
+            *slot_out = pool.store(&group);
             assert_eq!(slot_out.slot(), Some(i as u8));
         }
         assert_eq!(pool.used_len(), 40);
@@ -335,9 +344,7 @@ mod tests {
         let mut buf = [None; 8];
         let mut pool = KeyGroupPool::new(&mut buf);
 
-        let g0 = pool
-            .store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::A)]).unwrap())
-            .unwrap();
+        let g0 = pool.store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::A)]).unwrap());
         assert_eq!(g0.slot(), Some(0));
 
         // Slots 1 and 2 fall in the unused `None` tail; slot 20 is past the buffer end.

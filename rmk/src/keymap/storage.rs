@@ -13,12 +13,12 @@ use crate::storage::{Storage, print_storage_error};
 impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCODER: usize, const NUM_TOUCHPAD: usize>
     KeymapData<ROW, COL, NUM_LAYER, NUM_ENCODER, NUM_TOUCHPAD>
 {
-    pub(crate) fn read_from_storage<'a, F: AsyncNorFlash>(
-        &'a mut self,
-        storage: &'a mut Storage<F>,
-        behavior: &'a mut BehaviorConfig,
-    ) -> impl core::future::Future<Output = Result<(), ()>> + 'a {
-        storage.for_each_item(move |key, value| match (key, value) {
+    pub(crate) async fn read_from_storage<F: AsyncNorFlash>(
+        &mut self,
+        storage: &mut Storage<F>,
+        behavior: &mut BehaviorConfig,
+    ) -> Result<(), ()> {
+        let read_items = storage.for_each_item(|key, value| match (key, value) {
             (StorageKey::Keymap { layer, row, col }, StorageValue::KeyAction(action)) => {
                 let layer = layer as usize;
                 let row = row as usize;
@@ -65,24 +65,34 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     *slot = morse;
                 }
             }
-            (StorageKey::AutoMouseLayer(idx), StorageValue::AutoMouseLayer(saved)) => {
-                let idx = idx as usize;
-                if let Some(slot) = behavior.auto_mouse_layer.get_mut(idx) {
-                    slot.device_id = saved.device_id;
-                    slot.target_layer = saved.target_layer;
-                    slot.timeout = Duration::from_millis(saved.timeout_ms as u64);
-                    slot.threshold = saved.threshold;
-                    slot.deactivate_on_key = saved.deactivate_on_key;
-                    slot.reset_timeout_on_key = saved.reset_timeout_on_key;
-                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
-                    if !pool.update(&mut self.auto_mouse_deactivate_except[idx], &saved.deactivate_except) {
-                        warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
-                    }
-                    self.auto_mouse_stored[idx] = true;
-                }
-            }
             _ => {}
-        })
+        });
+        read_items.await?;
+        // Only the newest record per entry goes into the pool: the iteration above also yields older
+        // copies, whose groups could fill the pool before another entry's record arrives.
+        let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+        for (idx, slot) in behavior.auto_mouse_layer.iter_mut().enumerate() {
+            let Some(StorageValue::AutoMouseLayer(saved)) =
+                storage.fetch(StorageKey::AutoMouseLayer(idx as u8)).await?
+            else {
+                continue;
+            };
+            if !pool.update(&mut self.auto_mouse_deactivate_except[idx], &saved.deactivate_except) {
+                warn!(
+                    "auto_mouse_layer: key group pool exhausted; entry {} keeps its default",
+                    idx
+                );
+                continue;
+            }
+            slot.device_id = saved.device_id;
+            slot.target_layer = saved.target_layer;
+            slot.timeout = Duration::from_millis(saved.timeout_ms as u64);
+            slot.threshold = saved.threshold;
+            slot.deactivate_on_key = saved.deactivate_on_key;
+            slot.reset_timeout_on_key = saved.reset_timeout_on_key;
+            self.auto_mouse_stored[idx] = true;
+        }
+        Ok(())
     }
 
     /// Overwrite every item the layout owns with the compiled-in defaults, so a value a host

@@ -59,6 +59,8 @@ pub struct AutoMouseLayerConfig {
     pub deactivate_on_key: bool,
     /// Key group (built-in groups, actions, or matrix positions) spared from deactivation
     /// when [`Self::deactivate_on_key`] is set. Defaults to [`KeyGroup::mouse()`].
+    ///
+    /// With the `host` feature, the keymap holds the runtime copy and this stays the compiled-in default.
     pub deactivate_except: &'static KeyGroup,
     /// When `true`, key presses that do NOT deactivate [`Self::target_layer`] extend the timeout deadline.
     pub reset_timeout_on_key: bool,

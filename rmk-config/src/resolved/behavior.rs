@@ -583,4 +583,19 @@ deactivate_except = []
             .unwrap();
         assert!(err.contains("outside the 2x2 matrix"), "unexpected error: {err}");
     }
+
+    #[test]
+    fn auto_mouse_layer_rejects_groups_exceeding_the_key_group_pool() {
+        let toml = |pool: usize| {
+            format!(
+                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
+            )
+        };
+        // Two custom items plus the terminator need three entries.
+        let config: KeyboardTomlConfig = toml::from_str(&toml(3)).unwrap();
+        assert!(config.behavior().is_ok());
+        let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
+        let err = config.behavior().err().unwrap();
+        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
+    }
 }
