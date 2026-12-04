@@ -22,7 +22,7 @@ use {
 
 use self::combo::ComboState;
 #[cfg(feature = "host")]
-use self::key_groups::{KeyGroupPool, StoredKeyGroup};
+use self::key_groups::{KeyGroupHandle, KeyGroupPool};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
@@ -122,7 +122,7 @@ pub struct KeymapData<
     pub(crate) key_group_pool: [Option<KeyGroupItem>; crate::KEY_GROUP_POOL_SIZE],
     /// Runtime `deactivate_except` handles for each auto-mouse layer entry.
     #[cfg(feature = "host")]
-    pub(crate) auto_mouse_deactivate_except: [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
+    pub(crate) auto_mouse_deactivate_except: [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Whether each auto-mouse entry was restored from flash; otherwise seeded from defaults.
     #[cfg(feature = "host")]
     pub(crate) auto_mouse_stored: [bool; crate::MAX_AUTO_MOUSE_LAYERS],
@@ -159,7 +159,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             #[cfg(feature = "host")]
             key_group_pool: [None; crate::KEY_GROUP_POOL_SIZE],
             #[cfg(feature = "host")]
-            auto_mouse_deactivate_except: [StoredKeyGroup::EMPTY; crate::MAX_AUTO_MOUSE_LAYERS],
+            auto_mouse_deactivate_except: [KeyGroupHandle::EMPTY; crate::MAX_AUTO_MOUSE_LAYERS],
             #[cfg(feature = "host")]
             auto_mouse_stored: [false; crate::MAX_AUTO_MOUSE_LAYERS],
         }
@@ -246,7 +246,7 @@ struct KeyMapInner<'a> {
     #[cfg(feature = "host")]
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
-    auto_mouse_deactivate_except: &'a mut [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
+    auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,

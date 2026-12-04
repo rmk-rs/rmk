@@ -7,12 +7,12 @@ use rmk_types::key_position::{Hand, KeyPos};
 /// Runtime [`KeyGroup`] handle into the shared pool; `slot == None` for built-in-only groups.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) struct StoredKeyGroup {
+pub(crate) struct KeyGroupHandle {
     builtin: BuiltinKeyGroup,
     slot: Option<u8>,
 }
 
-impl StoredKeyGroup {
+impl KeyGroupHandle {
     pub(crate) const EMPTY: Self = Self {
         builtin: BuiltinKeyGroup::EMPTY,
         slot: None,
@@ -119,7 +119,7 @@ impl<'a> KeyGroupPool<'a> {
     }
 
     /// Stores `group`; if the pool is full, keeps only its built-in groups.
-    pub(crate) fn store(&mut self, group: &KeyGroup) -> StoredKeyGroup {
+    pub(crate) fn store(&mut self, group: &KeyGroup) -> KeyGroupHandle {
         let slot = if group.keys.is_empty() {
             None
         } else {
@@ -129,14 +129,14 @@ impl<'a> KeyGroupPool<'a> {
             }
             slot
         };
-        StoredKeyGroup {
+        KeyGroupHandle {
             builtin: group.builtin,
             slot,
         }
     }
 
     /// Replaces `current` in place; leaves `current` unchanged and returns `false` if the pool is full.
-    pub(crate) fn update(&mut self, current: &mut StoredKeyGroup, new_group: &KeyGroup) -> bool {
+    pub(crate) fn update(&mut self, current: &mut KeyGroupHandle, new_group: &KeyGroup) -> bool {
         let new_slot = if new_group.keys.is_empty() {
             if let Some(slot) = current.slot {
                 self.set_slot(slot, &[]);
@@ -153,24 +153,24 @@ impl<'a> KeyGroupPool<'a> {
             };
             Some(slot)
         };
-        *current = StoredKeyGroup {
+        *current = KeyGroupHandle {
             builtin: new_group.builtin,
             slot: new_slot,
         };
         true
     }
 
-    pub(crate) fn read(&self, group: StoredKeyGroup) -> KeyGroup {
-        let items = group.slot.map_or(&[][..], |s| self.slot_slice(s));
+    pub(crate) fn read(&self, handle: KeyGroupHandle) -> KeyGroup {
+        let items = handle.slot.map_or(&[][..], |s| self.slot_slice(s));
         KeyGroup {
-            builtin: group.builtin,
+            builtin: handle.builtin,
             keys: items.iter().flatten().copied().collect(),
         }
     }
 
-    pub(crate) fn matches(&self, group: StoredKeyGroup, action: Action, pos: Option<KeyPos>, hand: Hand) -> bool {
-        group.builtin.matches(action, hand)
-            || group
+    pub(crate) fn matches(&self, handle: KeyGroupHandle, action: Action, pos: Option<KeyPos>, hand: Hand) -> bool {
+        handle.builtin.matches(action, hand)
+            || handle
                 .slot
                 .is_some_and(|s| matches_items(self.slot_slice(s).iter().flatten().copied(), action, pos))
     }
@@ -182,7 +182,7 @@ mod tests {
 
     use super::*;
 
-    impl StoredKeyGroup {
+    impl KeyGroupHandle {
         const fn slot(self) -> Option<u8> {
             self.slot
         }
@@ -221,15 +221,15 @@ mod tests {
         let mut pool = KeyGroupPool::new(&mut buf);
 
         let group = KeyGroup::from_parts(BuiltinKeyGroup::MOUSE, &[key(HidKeyCode::A), key(HidKeyCode::S)]).unwrap();
-        let stored = pool.store(&group);
-        assert_eq!(stored.slot(), None);
+        let handle = pool.store(&group);
+        assert_eq!(handle.slot(), None);
         assert!(pool.matches(
-            stored,
+            handle,
             Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)),
             None,
             Hand::Unknown
         ));
-        assert!(!pool.matches(stored, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+        assert!(!pool.matches(handle, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
     }
 
     #[test]
@@ -312,11 +312,11 @@ mod tests {
             &[KeyGroupItem::Action(Action::No), key(HidKeyCode::A)],
         )
         .unwrap();
-        let stored = pool.store(&group);
-        assert_eq!(pool.read(stored), group);
-        assert!(pool.matches(stored, Action::No, None, Hand::Unknown));
-        assert!(pool.matches(stored, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
-        assert!(!pool.matches(stored, Action::Key(KeyCode::Hid(HidKeyCode::B)), None, Hand::Unknown));
+        let handle = pool.store(&group);
+        assert_eq!(pool.read(handle), group);
+        assert!(pool.matches(handle, Action::No, None, Hand::Unknown));
+        assert!(pool.matches(handle, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+        assert!(!pool.matches(handle, Action::Key(KeyCode::Hid(HidKeyCode::B)), None, Hand::Unknown));
     }
 
     #[test]
@@ -324,8 +324,8 @@ mod tests {
         let mut buf = [None; 64];
         let mut pool = KeyGroupPool::new(&mut buf);
 
-        let mut stored = [StoredKeyGroup::default(); 20];
-        for (i, slot_out) in stored.iter_mut().enumerate() {
+        let mut handles = [KeyGroupHandle::default(); 20];
+        for (i, slot_out) in handles.iter_mut().enumerate() {
             let group = KeyGroup::from_parts(
                 BuiltinKeyGroup::EMPTY,
                 &[KeyGroupItem::Pos(KeyPos { row: 0, col: i as u8 })],
@@ -335,8 +335,8 @@ mod tests {
             assert_eq!(slot_out.slot(), Some(i as u8));
         }
         assert_eq!(pool.used_len(), 40);
-        assert!(pool.matches(stored[19], Action::No, Some(KeyPos { row: 0, col: 19 }), Hand::Unknown));
-        assert!(!pool.matches(stored[19], Action::No, Some(KeyPos { row: 0, col: 18 }), Hand::Unknown));
+        assert!(pool.matches(handles[19], Action::No, Some(KeyPos { row: 0, col: 19 }), Hand::Unknown));
+        assert!(!pool.matches(handles[19], Action::No, Some(KeyPos { row: 0, col: 18 }), Hand::Unknown));
     }
 
     #[test]
@@ -349,7 +349,7 @@ mod tests {
 
         // Slots 1 and 2 fall in the unused `None` tail; slot 20 is past the buffer end.
         for bad_slot in [1u8, 2, 20] {
-            let stale = StoredKeyGroup {
+            let stale = KeyGroupHandle {
                 builtin: BuiltinKeyGroup::EMPTY,
                 slot: Some(bad_slot),
             };
