@@ -141,7 +141,7 @@ impl<'a> KeyboardContext<'a> {
     }
 
     pub fn get_morse(&self, idx: u8) -> Option<Morse> {
-        self.keymap.get_morse(idx as usize)
+        self.keymap.get_morse(idx as usize).map(|morse| morse.clone())
     }
 
     pub fn morses_len(&self) -> usize {

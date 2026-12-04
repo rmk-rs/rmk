@@ -82,9 +82,10 @@ steps = [
 ]
 expect = [["B"], [], ["LShift"], ["LShift", "E"], ["LShift"], []]
 
-# Each release restarts the quick-tap window, so the third press can repeat B.
+# A mod-tap has no continuations, so its first release fires the tap and stashes
+# the key; the held re-press must then send the tap key rather than the modifier.
 [[test]]
-name = "consecutive_quick_taps_keep_the_letter_held"
+name = "mod_tap_re_press_fires_tap_not_modifier"
 behavior.morse = { profiles = { p0 = { quick_tap_timeout = "180ms" } } }
 steps = [
   { tap = { pos = [3, 6], duration = 50 } },

@@ -52,7 +52,7 @@ impl<'a> Keyboard<'a> {
             return;
         }
 
-        self.fire_held_non_morse_keys().await;
+        self.queue_held_non_morse_keys();
     }
 
     pub(crate) async fn process_key_action_morse(
@@ -179,7 +179,7 @@ impl<'a> Keyboard<'a> {
                                 k.timeout_time = released_time + keep_alive;
                             }
                             if !self.has_unresolved_morse_key() {
-                                self.fire_held_non_morse_keys().await;
+                                self.queue_held_non_morse_keys();
                             }
                         } else if let Some(action) = final_action {
                             debug!("released prediction {:?} -> {:?}", pattern, action);
@@ -218,7 +218,7 @@ impl<'a> Keyboard<'a> {
                                 }
 
                                 if !self.has_unresolved_morse_key() {
-                                    self.fire_held_non_morse_keys().await;
+                                    self.queue_held_non_morse_keys();
                                 }
                             }
                         }
@@ -269,21 +269,11 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    pub(crate) async fn fire_held_non_morse_keys(&mut self) {
+    fn queue_held_non_morse_keys(&mut self) {
         self.held_buffer.sort_by_press_time();
-
-        // Trigger all non morse keys in the buffer
-        while let Some(key) = self.held_buffer.remove_if(|k| !k.action.is_morse()) {
-            debug!("Trigger non-morse key: {:?}", key);
-            let action = if key.event.source.is_physical() {
-                self.keymap.get_action_with_layer_cache(key.event)
-            } else {
-                key.action
-            };
-            match action {
-                KeyAction::Single(action) => self.process_key_action_normal(action, key.event).await,
-                KeyAction::Tap(action) => self.process_key_action_tap(action, key.event).await,
-                _ => (),
+        for key in &mut self.held_buffer.keys {
+            if matches!(key.state, KeyState::Pressed(_)) && !key.action.is_morse() {
+                key.state = KeyState::Queued;
             }
         }
     }

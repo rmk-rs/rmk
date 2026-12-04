@@ -348,3 +348,20 @@ steps = [
   { release = [1, 1] },
 ]
 expect = [["LShift"], ["LShift", "C"], ["LShift"], []]
+
+[[test]]
+name = "morse_release_uses_shifted_fork"
+behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
+behavior.fork.forks = [{ trigger = "A", match_any = "LShift", positive_output = "C", negative_output = "B" }]
+steps = [{ press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] }]
+expect = [["LShift"], [], ["C"], [], ["LShift"], []]
+
+[[test]]
+name = "morse_timeout_dispatches_forked_layer_key"
+behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
+behavior.fork.forks = [{ trigger = "W", match_any = "LCtrl", positive_output = "Escape", negative_output = "MO(1)" }]
+steps = [
+  { press = [1, 2] }, { press = [1, 3] }, { delay = 300 }, { tap = { pos = [0, 2], duration = 10 } },
+  { release = [1, 3] }, { release = [1, 2] }, { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], [], ["A"], []]

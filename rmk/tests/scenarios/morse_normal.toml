@@ -48,7 +48,12 @@ steps = [
   { tap = { pos = [1, 0], duration = 260 } },
   { release = [1, 1] },
 ]
-expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [
+  ["LShift"],
+  ["LShift", "A"],  # Timeout
+  ["LShift"],
+  [],
+]
 
 [[test]]
 name = "mt_timeout_2"
@@ -69,7 +74,12 @@ steps = [
   { delay = 260 },
   { release = [1, 1] },
 ]
-expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [
+  ["LShift"],  # Timeout
+  ["LShift", "A"],
+  ["LShift"],
+  [],
+]
 
 [[test]]
 name = "mt_timeout_9"
@@ -274,3 +284,26 @@ steps = [
   { release = [1, 1] },
 ]
 expect = [["LShift"], ["LShift", "B"], ["LShift"], []]
+
+[[test]]
+name = "tap_hold_dance_selects_fork_from_its_profile"
+behavior.morse.profiles.p0 = { permissive_hold = true }
+behavior.morse.morses = [{ tap = "Z", hold = "LShift" }, { tap = "Z", hold = "LShift", profile = "p0" }]
+behavior.fork.forks = [{ trigger = "A", match_any = "LShift", positive_output = "C", negative_output = "B" }]
+steps = [
+  { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },  # TD(0), Normal
+  { press = [3, 8] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 8] },  # TD(1), PermissiveHold
+]
+expect = [
+  ["Z"], ["Z", "B"], ["Z"], [],
+  ["LShift"], [], ["C"], [], ["LShift"], [],
+]
+
+[[test]]
+name = "released_dance_toggles_layer_before_repress"
+behavior.morse = { hold_timeout = "200ms", gap_timeout = "500ms", morses = [{ tap = "TG(1)", hold = "C", double_tap = "Z" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 8] }, { press = [1, 2] },
+  { delay = 240 }, { release = [1, 2] }, { release = [1, 8] },
+]
+expect = [["C"], []]

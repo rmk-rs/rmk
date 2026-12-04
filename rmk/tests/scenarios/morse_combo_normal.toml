@@ -45,12 +45,9 @@ behavior.morse.hold_timeout = "200ms"
 behavior.combo.combos = [{ actions = ["A", "E"], output = "X" }]
 steps = [
   { press = [1, 8] },                        # LT(1, D)
-  { delay = 20 },
-  { tap = { pos = [1, 0], duration = 10 } }, # A on the base layer, Kp1 on layer 1
-  { delay = 160 },
-  { press = [1, 0] },
-  { delay = 70 },
-  { release = [1, 0] },
+  { delay = 20 }, { tap = { pos = [1, 0], duration = 10 } },  # A on the base layer, Kp1 on layer 1
+  { delay = 160 }, { press = [1, 0] },
+  { delay = 70 }, { release = [1, 0] },
   { release = [1, 8] },
   { tap = { pos = [1, 0], duration = 20 } },
 ]
@@ -62,12 +59,9 @@ behavior.morse.hold_timeout = "200ms"
 behavior.combo.combos = [{ actions = ["MT(C, LGui)", "E"], output = "X" }]
 steps = [
   { press = [1, 1] },                        # MT(B, LShift)
-  { delay = 20 },
-  { tap = { pos = [1, 7], duration = 10 } }, # MT(C, LGui)
-  { delay = 160 },
-  { press = [1, 7] },
-  { delay = 90 },
-  { release = [1, 7] },
+  { delay = 20 }, { tap = { pos = [1, 7], duration = 10 } },  # MT(C, LGui)
+  { delay = 160 }, { press = [1, 7] },
+  { delay = 90 }, { release = [1, 7] },
   { release = [1, 1] },
 ]
 expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "C"], ["LShift"], []]
