@@ -232,7 +232,7 @@ struct KeyMapInner<'a> {
     #[cfg(feature = "host")]
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
-    auto_mouse_keep_keys: [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
+    auto_mouse_deactivate_except: [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,
@@ -506,14 +506,14 @@ impl<'a> KeyMap<'a> {
         #[cfg(not(feature = "host"))]
         let macros = Macros::new(behavior.keyboard_macros, &mut [], false);
         #[cfg(feature = "host")]
-        let (key_groups, auto_mouse_keep_keys) = {
+        let (key_groups, auto_mouse_deactivate_except) = {
             let mut pool = KeyGroupPool::new(&mut data.key_group_pool);
             let mut groups = [StoredKeyGroup::default(); crate::MAX_AUTO_MOUSE_LAYERS];
             for (slot, cfg) in groups.iter_mut().zip(behavior.auto_mouse_layer.iter()) {
-                if let Some(stored) = pool.store(cfg.keep_keys) {
+                if let Some(stored) = pool.store(cfg.deactivate_except) {
                     *slot = stored;
                 } else {
-                    warn!("auto_mouse_layer: key group pool exhausted; keep_keys ignored");
+                    warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
                 }
             }
             (pool, groups)
@@ -542,7 +542,7 @@ impl<'a> KeyMap<'a> {
                 #[cfg(feature = "host")]
                 key_groups,
                 #[cfg(feature = "host")]
-                auto_mouse_keep_keys,
+                auto_mouse_deactivate_except,
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
             }),
@@ -702,7 +702,12 @@ impl<'a> KeyMap<'a> {
         f(&self.inner.borrow().behavior.auto_mouse_layer)
     }
 
-    pub(crate) fn matches_auto_mouse_keep_key(&self, idx: usize, action: Action, source: KeyboardEventSource) -> bool {
+    pub(crate) fn matches_auto_mouse_deactivate_except(
+        &self,
+        idx: usize,
+        action: Action,
+        source: KeyboardEventSource,
+    ) -> bool {
         let inner = self.inner.borrow();
         let (pos, hand) = match source {
             KeyboardEventSource::Key(p) => {
@@ -716,12 +721,12 @@ impl<'a> KeyMap<'a> {
         {
             inner
                 .key_groups
-                .matches(inner.auto_mouse_keep_keys[idx], action, pos, hand)
+                .matches(inner.auto_mouse_deactivate_except[idx], action, pos, hand)
         }
         #[cfg(not(feature = "host"))]
         {
             inner.behavior.auto_mouse_layer[idx]
-                .keep_keys
+                .deactivate_except
                 .matches(action, pos, hand)
         }
     }

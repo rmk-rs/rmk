@@ -508,7 +508,7 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
             None => quote! { ::core::option::Option::None },
         };
         let deactivate_on_key = cfg.deactivate_on_key;
-        let keep_keys = expand_key_group(&cfg.keep_keys);
+        let deactivate_except = expand_key_group(&cfg.deactivate_except);
         let reset_timeout_on_key = cfg.reset_timeout_on_key;
         quote! {
             ::rmk::config::AutoMouseLayerConfig {
@@ -517,7 +517,7 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
                 timeout: ::embassy_time::Duration::from_millis(#timeout_ms),
                 threshold: #threshold,
                 deactivate_on_key: #deactivate_on_key,
-                keep_keys: #keep_keys,
+                deactivate_except: #deactivate_except,
                 reset_timeout_on_key: #reset_timeout_on_key,
             }
         }

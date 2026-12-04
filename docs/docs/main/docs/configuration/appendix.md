@@ -235,10 +235,10 @@ target_layer = 3
 timeout = "600ms"
 # Minimum absolute X/Y delta counted as motion, defaults to 1
 threshold = 2
-# Deactivate the layer on any key press outside keep_keys; requires [event.action] subs >= 1
+# Deactivate the layer on any key press outside deactivate_except; requires [event.action] subs >= 1
 deactivate_on_key = false
 # Key group spared from deactivation when deactivate_on_key is set, defaults to ["Mouse"]
-keep_keys = ["Mouse", "LCtrl", "LShift"]
+deactivate_except = ["Mouse", "LCtrl", "LShift"]
 # Non-deactivating key presses push the timeout forward
 reset_timeout_on_key = false
 

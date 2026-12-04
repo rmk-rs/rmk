@@ -18,7 +18,7 @@ pub struct AutoMouseLayer {
     pub timeout_ms: u64,
     pub threshold: u16,
     pub deactivate_on_key: bool,
-    pub keep_keys: Vec<String>,
+    pub deactivate_except: Vec<String>,
     pub reset_timeout_on_key: bool,
 }
 
@@ -285,7 +285,7 @@ impl crate::KeyboardTomlConfig {
                 timeout_ms: a.timeout.map(|t| t.0).unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_TIMEOUT_MS),
                 threshold: a.threshold.unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD),
                 deactivate_on_key: a.deactivate_on_key.unwrap_or(false),
-                keep_keys: a.keep_keys.unwrap_or_else(|| vec!["Mouse".to_string()]),
+                deactivate_except: a.deactivate_except.unwrap_or_else(|| vec!["Mouse".to_string()]),
                 reset_timeout_on_key: a.reset_timeout_on_key.unwrap_or(false),
             })
             .collect();
@@ -527,7 +527,7 @@ keys = "A"
     }
 
     #[test]
-    fn auto_mouse_layer_keep_keys_accepts_key_group_items_and_defaults() {
+    fn auto_mouse_layer_deactivate_except_accepts_key_group_items_and_defaults() {
         let toml = r#"
 [rmk]
 max_auto_mouse_layers = 3
@@ -549,7 +549,7 @@ subs = 1
 device_id = 1
 target_layer = 1
 deactivate_on_key = true
-keep_keys = ["Mouse", "LeftHand", "LCtrl", "MO(2)", "(3, 2)"]
+deactivate_except = ["Mouse", "LeftHand", "LCtrl", "MO(2)", "(3, 2)"]
 
 [[behavior.auto_mouse_layer]]
 device_id = 2
@@ -559,23 +559,23 @@ deactivate_on_key = true
 [[behavior.auto_mouse_layer]]
 target_layer = 2
 deactivate_on_key = true
-keep_keys = []
+deactivate_except = []
 "#;
         let config: KeyboardTomlConfig = toml::from_str(toml).unwrap();
         let entries = config.behavior().unwrap().auto_mouse_layer;
         assert_eq!(entries.len(), 3);
         assert!(entries[0].deactivate_on_key);
         assert_eq!(
-            entries[0].keep_keys,
+            entries[0].deactivate_except,
             vec!["Mouse", "LeftHand", "LCtrl", "MO(2)", "(3, 2)"]
         );
-        assert_eq!(entries[1].keep_keys, vec!["Mouse"]);
-        assert!(entries[2].keep_keys.is_empty());
+        assert_eq!(entries[1].deactivate_except, vec!["Mouse"]);
+        assert!(entries[2].deactivate_except.is_empty());
     }
 
     #[test]
     fn auto_mouse_layer_rejects_out_of_bounds_key_pos() {
-        let toml = "[keymap]\nlayers = 2\n[layout]\nrows = 2\ncols = 2\nmap = \"(0,0)\"\n[event.action]\nchannel_size = 16\npubs = 1\nsubs = 1\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\nkeep_keys = [\"(5, 0)\"]\n";
+        let toml = "[keymap]\nlayers = 2\n[layout]\nrows = 2\ncols = 2\nmap = \"(0,0)\"\n[event.action]\nchannel_size = 16\npubs = 1\nsubs = 1\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\ndeactivate_except = [\"(5, 0)\"]\n";
         let err = toml::from_str::<KeyboardTomlConfig>(toml)
             .unwrap()
             .behavior()
