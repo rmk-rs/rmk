@@ -7,6 +7,7 @@ use super::{PeripheralMatrixConfig, SplitMessage};
 #[cfg(feature = "dfu_split")]
 use crate::event::DfuCmdEvent;
 use crate::event::{KeyboardEvent, KeyboardEventSource, SubscribableEvent, publish_event, publish_event_async};
+use crate::matrix_state::MatrixState;
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -106,6 +107,7 @@ mod tests {
             row_offset: 0,
             col_offset: 5,
         };
+        let mut pressed_keys = crate::matrix_state::MatrixState::new(4, 5);
         let manager = PeripheralManager::new(
             Driver {
                 incoming: &incoming,
@@ -113,8 +115,9 @@ mod tests {
             },
             0,
             matrix,
+            &mut pressed_keys,
             #[cfg(feature = "dfu_split")]
-            Default::default(),
+            crate::split::dfu::UpdatePolicy::MatchHash,
         );
         let mut keys = KeyboardEvent::subscriber();
         let received = RefCell::new(std::vec::Vec::new());
@@ -227,9 +230,10 @@ mod tests {
             col_offset: 1,
         };
         let mut keys = KeyboardEvent::subscriber();
+        let mut pressed_keys = crate::matrix_state::MatrixState::new(1, 1);
         crate::test_support::test_block_on(async {
             {
-                let mut manager = PeripheralManager::new(Driver, 0, matrix);
+                let mut manager = PeripheralManager::new(Driver, 0, matrix, &mut pressed_keys);
                 manager.send(&SplitMessage::Bootloader).await.unwrap();
                 manager
                     .process_peripheral_message(SplitMessage::Key(KeyboardEvent::key(0, 0, true)))
@@ -238,7 +242,7 @@ mod tests {
             }
 
             // BLE reconnects create a fresh manager rather than waiting for a wire message.
-            let mut reconnected = PeripheralManager::new(Driver, 0, matrix);
+            let mut reconnected = PeripheralManager::new(Driver, 0, matrix, &mut pressed_keys);
             reconnected
                 .process_peripheral_message(SplitMessage::Key(KeyboardEvent::key(0, 0, true)))
                 .await;
@@ -264,6 +268,7 @@ mod tests {
                 Err(SplitDriverError::BleError(1))
             }
         }
+        let mut pressed_keys = crate::matrix_state::MatrixState::new(1, 1);
         let mut manager = PeripheralManager::new(
             FailedWrite,
             0,
@@ -273,8 +278,9 @@ mod tests {
                 row_offset: 0,
                 col_offset: 1,
             },
+            &mut pressed_keys,
             #[cfg(feature = "dfu_split")]
-            Default::default(),
+            crate::split::dfu::UpdatePolicy::MatchHash,
         );
         let mut keys = KeyboardEvent::subscriber();
         crate::test_support::test_block_on(async {
@@ -289,15 +295,14 @@ mod tests {
 
 /// PeripheralManager runs on the central and manages communication with one split peripheral.
 /// It publishes input events from that peripheral and sends the central's state changes back.
-pub(crate) struct PeripheralManager<T: SplitReader + SplitWriter> {
+pub(crate) struct PeripheralManager<'a, T: SplitReader + SplitWriter> {
     /// Receiver
     pub(crate) transceiver: T,
     /// Peripheral id
     pub(crate) id: usize,
     /// This peripheral's matrix size and placement in the central's keymap
     matrix_config: PeripheralMatrixConfig,
-    #[cfg(feature = "split_peripheral_bootloader")]
-    pressed_keys: crate::matrix_state::MatrixState,
+    pressed_keys: &'a mut MatrixState,
     #[cfg(feature = "split_peripheral_bootloader")]
     booting: bool,
     #[cfg(feature = "dfu_split")]
@@ -310,22 +315,19 @@ pub(crate) struct PeripheralManager<T: SplitReader + SplitWriter> {
     pub(crate) dfu_aborted: bool,
 }
 
-impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
+impl<'a, T: SplitReader + SplitWriter> PeripheralManager<'a, T> {
     pub(crate) fn new(
         transceiver: T,
         id: usize,
         matrix_config: PeripheralMatrixConfig,
+        pressed_keys: &'a mut MatrixState,
         #[cfg(feature = "dfu_split")] policy: crate::split::dfu::UpdatePolicy,
     ) -> Self {
         Self {
             transceiver,
             matrix_config,
             id,
-            #[cfg(feature = "split_peripheral_bootloader")]
-            pressed_keys: crate::matrix_state::MatrixState::new(
-                matrix_config.rows as usize,
-                matrix_config.cols as usize,
-            ),
+            pressed_keys,
             #[cfg(feature = "split_peripheral_bootloader")]
             booting: false,
             #[cfg(feature = "dfu_split")]
@@ -341,21 +343,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
     pub(crate) async fn send(&mut self, msg: &SplitMessage) -> Result<(), ()> {
         #[cfg(feature = "split_peripheral_bootloader")]
         if matches!(msg, SplitMessage::Bootloader) {
-            // A layer thumb may still be down when a boot gesture completes.
-            // Queue its release before the peripheral stops scanning.
-            for row in 0..self.matrix_config.rows {
-                for col in 0..self.matrix_config.cols {
-                    if self.pressed_keys.read(row, col) {
-                        self.pressed_keys.update(&KeyboardEvent::key(row, col, false));
-                        publish_event_async(KeyboardEvent::key(
-                            row + self.matrix_config.row_offset,
-                            col + self.matrix_config.col_offset,
-                            false,
-                        ))
-                        .await;
-                    }
-                }
-            }
+            release_pressed_keys(self.pressed_keys, self.matrix_config).await;
         }
         debug!("Sending message to peripheral {}: {:?}", self.id, msg);
         match self.transceiver.write(msg).await {
@@ -493,7 +481,6 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                         error!("Invalid peripheral row/col: {} {}", key_pos.row, key_pos.col);
                         return;
                     }
-                    #[cfg(feature = "split_peripheral_bootloader")]
                     self.pressed_keys.update(&e);
                     publish_event_async(KeyboardEvent::key(
                         key_pos.row + self.matrix_config.row_offset,
@@ -520,6 +507,23 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                 info!("dfu_split: stale update confirm in event loop, ignoring");
             }
             _ => warn!("{:?} should not come from peripheral", split_message),
+        }
+    }
+}
+
+/// Release a session's matrix positions after its input-forwarding future has stopped.
+pub(crate) async fn release_pressed_keys(pressed_keys: &mut MatrixState, matrix: PeripheralMatrixConfig) {
+    for row in 0..matrix.rows {
+        for col in 0..matrix.cols {
+            if pressed_keys.read(row, col) {
+                publish_event_async(KeyboardEvent::key(
+                    row + matrix.row_offset,
+                    col + matrix.col_offset,
+                    false,
+                ))
+                .await;
+                pressed_keys.update(&KeyboardEvent::key(row, col, false));
+            }
         }
     }
 }

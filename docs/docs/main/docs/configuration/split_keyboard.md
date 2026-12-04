@@ -62,6 +62,13 @@ col_pins = ["P0_30"]
 
 Note that each board's region (`rows`/`cols` plus `row_offset`/`col_offset`) must not overlap another board's region in the whole keyboard's matrix — overlapping regions are rejected at build time.
 
+The central tracks each peripheral's held matrix keys and releases them when
+its link session ends. Each peripheral must fit in the 30-byte row-padded bitmap
+(`rows * ceil(cols / 8) <= 30`). TOML configurations exceeding this limit are
+rejected at build time; Rust callers must respect it when constructing
+`PeripheralMatrixConfig`. Serial links do not detect physical disconnection;
+their keys are released if the manager exits after a write error.
+
 Each board can configure its [battery ADC](./wireless.md#split-battery-adc-configuration). For [left/right BLE battery reporting](./wireless.md#peripheral-battery-reporting-over-ble-gatt) on a measured pair, set `central_side = "left"` or `"right"` in `[split]`.
 
 ## Split keyboard matrix configuration
@@ -148,12 +155,9 @@ action to boot the first peripheral. In Rust, use
 back to rebooting the central. The peripheral uses its own configured
 [bootloader support](./bootloader.mdx).
 
-The central releases that peripheral's tracked matrix keys before sending the
-request, so a held layer thumb does not leave a layer stuck. Tracking uses the
-same row-padded bitmap as host matrix queries: each peripheral must fit in
-30 bytes (`rows * ceil(cols / 8) <= 30`). Other peripherals' keys are unchanged.
-TOML configurations exceeding this limit are rejected at build time; Rust
-callers must also respect it when constructing `PeripheralMatrixConfig`.
+The central also releases that peripheral's tracked matrix keys before sending
+the request, so a held layer thumb does not leave a layer stuck. Other
+peripherals' keys are unchanged.
 
 This requires a working split link. Requests made while a BLE peripheral is
 disconnected are not replayed when it reconnects; serial links do not detect

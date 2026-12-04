@@ -431,12 +431,16 @@ async fn run_central_manager_task<
     info!("Updating connection parameters for peripheral");
     update_conn_params(stack, conn, &default_split_conn_params()).await;
 
+    // Keep tracking outside the futures cancelled when the BLE session ends.
+    let mut pressed_keys =
+        crate::matrix_state::MatrixState::new(matrix_config.rows as usize, matrix_config.cols as usize);
     let (Either3::First(e) | Either3::Second(e) | Either3::Third(e)) = select3(
         ble_central_task(&client, conn),
-        discover_and_run_manager(id, &client, matrix_config),
+        discover_and_run_manager(id, &client, matrix_config, &mut pressed_keys),
         update_conn_params_on_sleep_change(stack, conn),
     )
     .await;
+    crate::split::driver::release_pressed_keys(&mut pressed_keys, matrix_config).await;
     e
 }
 
@@ -467,6 +471,7 @@ async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, 
     id: usize,
     client: &GattClient<'_, C, P, 10>,
     matrix_config: PeripheralMatrixConfig,
+    pressed_keys: &mut crate::matrix_state::MatrixState,
 ) -> Result<(), BleHostError<C::Error>> {
     let services = client
         .services_by_uuid(&Uuid::new_long(SPLIT_SERVICE_UUID.to_le_bytes()))
@@ -490,7 +495,9 @@ async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, 
         client,
     };
     #[cfg(not(feature = "custom_message"))]
-    PeripheralManager::new(split_ble_driver, id, matrix_config).run().await;
+    PeripheralManager::new(split_ble_driver, id, matrix_config, pressed_keys)
+        .run()
+        .await;
     // A peripheral built without `custom_message` has no such characteristics;
     #[cfg(feature = "custom_message")]
     {
@@ -550,7 +557,7 @@ async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, 
         };
 
         select3(
-            PeripheralManager::new(split_ble_driver, id, matrix_config).run(),
+            PeripheralManager::new(split_ble_driver, id, matrix_config, pressed_keys).run(),
             from_peripheral,
             to_this_peripheral,
         )

@@ -1,6 +1,7 @@
 use embedded_io_async::{Read, Write};
 
-use super::driver::SplitDriverError;
+use super::driver::{SplitDriverError, release_pressed_keys};
+use crate::matrix_state::MatrixState;
 use crate::split::driver::{PeripheralManager, SplitReader, SplitWriter};
 use crate::split::{SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
 use crate::state::set_peripheral_connected;
@@ -15,10 +16,12 @@ pub(crate) async fn run_serial_peripheral_manager<S: Read + Write>(
     #[cfg(feature = "dfu_split")] policy: crate::split::dfu::UpdatePolicy,
 ) {
     let split_serial_driver: SerialSplitDriver<S> = SerialSplitDriver::new(receiver);
+    let mut pressed_keys = MatrixState::new(matrix_config.rows as usize, matrix_config.cols as usize);
     let peripheral_manager = PeripheralManager::new(
         split_serial_driver,
         id,
         matrix_config,
+        &mut pressed_keys,
         #[cfg(feature = "dfu_split")]
         policy,
     );
@@ -27,6 +30,8 @@ pub(crate) async fn run_serial_peripheral_manager<S: Read + Write>(
     // A wired peripheral is connected for as long as its manager runs.
     set_peripheral_connected(id, true);
     peripheral_manager.run().await;
+    set_peripheral_connected(id, false);
+    release_pressed_keys(&mut pressed_keys, matrix_config).await;
 }
 
 /// Serial driver for BOTH split central and peripheral

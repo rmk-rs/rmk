@@ -210,16 +210,18 @@ impl crate::KeyboardTomlConfig {
         if active_features.contains(&"custom_message") && active_features.contains(&"split") {
             event_config.custom_message_out.subs += num_split_peripherals;
         }
-        if active_features.contains(&"split_peripheral_bootloader") {
+        if active_features.contains(&"split") {
             if let Some(split) = &self.split {
                 for (id, board) in split.peripheral.iter().enumerate() {
                     if board.rows * board.cols.div_ceil(8) > 30 {
                         return Err(format!(
-                            "keyboard.toml: split peripheral {id} exceeds the 30-byte matrix tracking capacity required by split_peripheral_bootloader"
+                            "keyboard.toml: split peripheral {id} exceeds the 30-byte split matrix tracking capacity"
                         ));
                     }
                 }
             }
+        }
+        if active_features.contains(&"split_peripheral_bootloader") {
             event_config.peripheral_bootloader.subs += num_split_peripherals;
         }
 
@@ -720,8 +722,8 @@ mod tests {
     }
 
     #[test]
-    fn peripheral_bootloader_rejects_untrackable_geometry_before_firmware_startup() {
-        for (rows, cols) in [(31, 1), (16, 9)] {
+    fn split_validates_matrix_tracking_capacity_before_firmware_startup() {
+        for (rows, cols, valid) in [(30, 1, true), (15, 9, true), (31, 1, false), (16, 9, false)] {
             let config = split_keyboard(
                 Default::default(),
                 vec![SplitBoardConfig {
@@ -730,11 +732,12 @@ mod tests {
                     ..Default::default()
                 }],
             );
-            assert!(config.build_constants(&["split"]).is_ok());
-            assert!(
+            assert_eq!(config.build_constants(&["split"]).is_ok(), valid);
+            assert_eq!(
                 config
                     .build_constants(&["split", "split_peripheral_bootloader"])
-                    .is_err()
+                    .is_ok(),
+                valid
             );
         }
     }
