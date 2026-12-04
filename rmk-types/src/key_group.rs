@@ -221,8 +221,8 @@ pub fn matches_items(items: impl IntoIterator<Item = KeyGroupItem>, action: Acti
 
 /// A set of keys combining built-in groups with custom [`KeyGroupItem`] entries.
 ///
-/// Used for configuration and API values. Runtime storage uses a compact handle
-/// into a shared item pool; this type does not define a flash storage record.
+/// Used for configuration, host APIs, and storage records. Runtime matching uses
+/// a compact handle into a shared item pool.
 #[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]

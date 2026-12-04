@@ -11,7 +11,7 @@ use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
-use rmk_types::key_group::KeyGroupItem;
+use rmk_types::key_group::{KeyGroup, KeyGroupItem};
 use rmk_types::key_position::Hand;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
@@ -120,6 +120,12 @@ pub struct KeymapData<
     /// Shared pool of custom key group items across all features.
     #[cfg(feature = "host")]
     pub(crate) key_group_pool: [Option<KeyGroupItem>; crate::KEY_GROUP_POOL_SIZE],
+    /// Runtime `deactivate_except` handles for each auto-mouse layer entry.
+    #[cfg(feature = "host")]
+    pub(crate) auto_mouse_deactivate_except: [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
+    /// Whether each auto-mouse entry was restored from flash; otherwise seeded from defaults.
+    #[cfg(feature = "host")]
+    pub(crate) auto_mouse_stored: [bool; crate::MAX_AUTO_MOUSE_LAYERS],
 }
 
 impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize> KeymapData<ROW, COL, NUM_LAYER, 0> {
@@ -152,6 +158,10 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             macros_stored: false,
             #[cfg(feature = "host")]
             key_group_pool: [None; crate::KEY_GROUP_POOL_SIZE],
+            #[cfg(feature = "host")]
+            auto_mouse_deactivate_except: [StoredKeyGroup::EMPTY; crate::MAX_AUTO_MOUSE_LAYERS],
+            #[cfg(feature = "host")]
+            auto_mouse_stored: [false; crate::MAX_AUTO_MOUSE_LAYERS],
         }
     }
 }
@@ -179,6 +189,10 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             macros_stored: self.macros_stored,
             #[cfg(feature = "host")]
             key_group_pool: self.key_group_pool,
+            #[cfg(feature = "host")]
+            auto_mouse_deactivate_except: self.auto_mouse_deactivate_except,
+            #[cfg(feature = "host")]
+            auto_mouse_stored: self.auto_mouse_stored,
         }
     }
 }
@@ -232,7 +246,7 @@ struct KeyMapInner<'a> {
     #[cfg(feature = "host")]
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
-    auto_mouse_deactivate_except: [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
+    auto_mouse_deactivate_except: &'a mut [StoredKeyGroup; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,
@@ -508,15 +522,21 @@ impl<'a> KeyMap<'a> {
         #[cfg(feature = "host")]
         let (key_groups, auto_mouse_deactivate_except) = {
             let mut pool = KeyGroupPool::new(&mut data.key_group_pool);
-            let mut groups = [StoredKeyGroup::default(); crate::MAX_AUTO_MOUSE_LAYERS];
-            for (slot, cfg) in groups.iter_mut().zip(behavior.auto_mouse_layer.iter()) {
-                if let Some(stored) = pool.store(cfg.deactivate_except) {
-                    *slot = stored;
-                } else {
-                    warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
+            for ((slot, &stored), cfg) in data
+                .auto_mouse_deactivate_except
+                .iter_mut()
+                .zip(data.auto_mouse_stored.iter())
+                .zip(behavior.auto_mouse_layer.iter())
+            {
+                if !stored {
+                    if let Some(group) = pool.store(cfg.deactivate_except) {
+                        *slot = group;
+                    } else {
+                        warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
+                    }
                 }
             }
-            (pool, groups)
+            (pool, &mut data.auto_mouse_deactivate_except)
         };
 
         KeyMap {
@@ -729,6 +749,36 @@ impl<'a> KeyMap<'a> {
                 .deactivate_except
                 .matches(action, pos, hand)
         }
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn get_auto_mouse_layer(&self, idx: usize) -> Option<(crate::config::AutoMouseLayerConfig, KeyGroup)> {
+        let inner = self.inner.borrow();
+        let cfg = *inner.behavior.auto_mouse_layer.get(idx)?;
+        let deactivate_except = inner.key_groups.read(inner.auto_mouse_deactivate_except[idx]);
+        Some((cfg, deactivate_except))
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn set_auto_mouse_layer(
+        &self,
+        idx: usize,
+        cfg: crate::config::AutoMouseLayerConfig,
+        deactivate_except: &KeyGroup,
+    ) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        let Some(slot) = inner.behavior.auto_mouse_layer.get_mut(idx) else {
+            return false;
+        };
+        if !inner
+            .key_groups
+            .update(&mut inner.auto_mouse_deactivate_except[idx], deactivate_except)
+        {
+            return false;
+        }
+        *slot = cfg;
+        true
     }
 
     /// Whether `layer_num` is set in the layer mask.

@@ -6,16 +6,18 @@ use rmk_types::battery::BatteryStatus;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rmk_types::fork::Fork;
+use rmk_types::key_group::KeyGroup;
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
 
+use crate::config::AutoMouseLayerConfig;
 use crate::config::behavior::Combo;
 use crate::event::KeyboardEventSource;
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
-use crate::storage::schema::StorageItem;
+use crate::storage::schema::{AutoMouseLayer as StoredAutoMouseLayer, StorageItem};
 #[cfg(feature = "storage")]
 use crate::storage::store;
 
@@ -161,6 +163,35 @@ impl<'a> KeyboardContext<'a> {
             self.keymap.with_morse_mut(idx as usize, f);
         }
         Ok(())
+    }
+
+    pub fn get_auto_mouse_layer(&self, idx: u8) -> Option<(AutoMouseLayerConfig, KeyGroup)> {
+        self.keymap.get_auto_mouse_layer(idx as usize)
+    }
+
+    /// Replace auto-mouse layer `idx` (scalars and `deactivate_except`) and persist.
+    /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
+    pub async fn set_auto_mouse_layer(
+        &self,
+        idx: u8,
+        config: AutoMouseLayerConfig,
+        deactivate_except: KeyGroup,
+    ) -> Result<bool, ()> {
+        if !self
+            .keymap
+            .set_auto_mouse_layer(idx as usize, config, &deactivate_except)
+        {
+            return Ok(false);
+        }
+        #[cfg(feature = "storage")]
+        store(StorageItem::AutoMouseLayer {
+            idx,
+            config: StoredAutoMouseLayer::from_config(&config, deactivate_except),
+        })
+        .await?;
+        #[cfg(not(feature = "storage"))]
+        let _ = deactivate_except;
+        Ok(true)
     }
 
     pub fn combo_timeout(&self) -> Duration {

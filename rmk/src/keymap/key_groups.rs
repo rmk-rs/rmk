@@ -5,12 +5,18 @@ use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem, matches_item
 use rmk_types::key_position::{Hand, KeyPos};
 
 /// Runtime [`KeyGroup`] handle into the shared pool; `slot == None` for built-in-only groups.
-/// This handle is not currently serialized to flash.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) struct StoredKeyGroup {
     builtin: BuiltinKeyGroup,
     slot: Option<u8>,
+}
+
+impl StoredKeyGroup {
+    pub(crate) const EMPTY: Self = Self {
+        builtin: BuiltinKeyGroup::EMPTY,
+        slot: None,
+    };
 }
 
 /// Flat pool storing each custom group's items as a `None`-terminated slice.
