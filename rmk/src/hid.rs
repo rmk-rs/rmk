@@ -9,9 +9,10 @@ use serde::Serialize;
 use usbd_hid::descriptor::generator_prelude::*;
 use usbd_hid::descriptor::{AsInputReport, BufferOverflow, MediaKeyboardReport, SystemControlReport};
 
-/// BootKeyboardReport describes a report and its companion descriptor that can be
+/// KeyboardReport describes a report and its companion descriptor that can be
 /// used to send keyboard button presses to a host and receive the status of the
 /// keyboard LEDs.
+#[cfg(not(feature = "usb_nkro"))]
 #[gen_hid_descriptor(
     (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
         (usage_page = KEYBOARD, usage_min = 0xE0, usage_max = 0xE7) = {
@@ -31,15 +32,12 @@ use usbd_hid::descriptor::{AsInputReport, BufferOverflow, MediaKeyboardReport, S
 #[allow(dead_code)]
 #[derive(Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct BootKeyboardReport {
+pub struct KeyboardReport {
     pub modifier: u8, // ModifierCombination
     pub reserved: u8,
     pub leds: u8, // LedIndicator
     pub keycodes: [u8; 6],
 }
-
-#[cfg(not(feature = "usb_nkro"))]
-pub type KeyboardReport = BootKeyboardReport;
 
 #[cfg(feature = "usb_nkro")]
 pub(crate) const NKRO_REPORT_SIZE: usize = 29;
@@ -113,10 +111,26 @@ impl SerializedDescriptor for KeyboardReport {
     }
 }
 
-#[cfg(all(test, feature = "usb_nkro"))]
-mod usb_nkro_tests {
+#[cfg(test)]
+mod keyboard_report_tests {
     use super::*;
 
+    #[cfg(not(feature = "usb_nkro"))]
+    #[test]
+    fn default_report_keeps_the_legacy_six_key_array() {
+        let keys = KeyboardReport {
+            modifier: 2,
+            reserved: 0,
+            leds: 0,
+            keycodes: [4, 5, 6, 7, 8, 9],
+        };
+        let mut wire = [0; 8];
+        assert_eq!(AsInputReport::serialize(&keys, &mut wire).unwrap(), 8);
+        assert_eq!(wire, [2, 0, 4, 5, 6, 7, 8, 9]);
+        assert!(KeyboardReport::desc().windows(2).any(|item| item == [0x81, 0x00]));
+    }
+
+    #[cfg(feature = "usb_nkro")]
     #[test]
     fn usb_report_retains_seven_keys_and_boot_report_signals_rollover() {
         let mut keys = KeyboardReport {
