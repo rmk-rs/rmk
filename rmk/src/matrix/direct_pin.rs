@@ -7,6 +7,8 @@ use super::MatrixTrait;
 use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
 use crate::driver::gpio::MatrixInputPin;
 use crate::event::KeyboardEvent;
+#[cfg(feature = "async_matrix")]
+use crate::state::NotReadyForSystemOff;
 
 /// DirectPinMartex only has input pins.
 #[input_device(publish = KeyboardEvent)]
@@ -32,6 +34,9 @@ pub struct DirectPinMatrix<
     low_active: bool,
     /// Current scan pos: (row_idx, col_idx)
     scan_pos: (usize, usize),
+    /// Released only while `wait_for_key` waits with its pins armed.
+    #[cfg(feature = "async_matrix")]
+    not_ready: NotReadyForSystemOff,
 }
 
 impl<
@@ -54,6 +59,8 @@ impl<
             rescan_needed: false,
             low_active,
             scan_pos: (0, 0),
+            #[cfg(feature = "async_matrix")]
+            not_ready: NotReadyForSystemOff::acquire(),
         }
     }
 }
@@ -147,7 +154,7 @@ impl<
         info!("Waiting for active level");
 
         let low_active = self.low_active;
-        let futs = self.direct_pins.each_mut().map(|direct_pins_row| {
+        let wait = select_array(self.direct_pins.each_mut().map(|direct_pins_row| {
             let row_futs = direct_pins_row.each_mut().map(|direct_pin| async move {
                 match (direct_pin, low_active) {
                     (Some(direct_pin), true) => {
@@ -160,7 +167,7 @@ impl<
                 }
             });
             select_array(row_futs)
-        });
-        let _ = select_array(futs).await;
+        }));
+        self.not_ready.ready_while(wait).await;
     }
 }

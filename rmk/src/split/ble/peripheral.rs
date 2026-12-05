@@ -17,7 +17,7 @@ use crate::event::{CentralConnectedEvent, SleepState, SleepStateEvent, StateEven
 use crate::sleep::wait_for_sleep_state;
 use crate::split::driver::{SplitDriverError, SplitReader, SplitWriter};
 use crate::split::peripheral::SplitPeripheral;
-use crate::state::update_status;
+use crate::state::{NotReadyForSystemOff, update_status};
 #[cfg(feature = "storage")]
 use crate::storage::schema::PeerAddress;
 
@@ -240,6 +240,8 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
             .await
             {
                 Either::First(Ok(conn)) => {
+                    // Held until the link is down.
+                    let _not_ready = NotReadyForSystemOff::acquire();
                     info!("Connected to the central");
                     publish_event(CentralConnectedEvent { connected: true });
                     let new_addr = conn.raw().peer_address().addr.into_inner();

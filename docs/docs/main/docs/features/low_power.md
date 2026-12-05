@@ -104,6 +104,39 @@ On a split keyboard, each half leaves `Off` on its own:
 - Only a key press on the peripheral half wakes the peripheral; pointing input does not.
 - A peripheral key can't wake the central, whose radio is off, so it takes a key press on each half to bring the link back. After waking, the peripheral looks for the central for 30 seconds.
 
+### System off (nRF52)
+
+Set `system_off = true` next to `off_timeout_seconds` to power the chip itself off once the keyboard is `Off`. It needs `off_timeout_seconds > 0` and the `async_matrix` feature, and works on nRF52 chips only:
+
+```toml
+[rmk]
+off_timeout_seconds = 1800
+system_off = true
+```
+
+Firmware written with the Rust API reads these settings from the `keyboard.toml` that `KEYBOARD_TOML_PATH` in `.cargo/config.toml` points to. A file with only the `[rmk]` section above is enough.
+
+A key press wakes the chip by resetting it, so the firmware starts over: stored settings such as the default layer and BLE profile stay, while toggled layers and other runtime state are lost.
+
+The chip powers off only once every part is ready for it. Until then the keyboard stays `Off` with the chip on. These parts keep it on:
+
+- USB on a split peripheral, while plugged in. A keyboard or central on USB power never goes `Off`.
+- Flash writes, including firmware updates, until they finish.
+- BLE links, until they are down.
+- `BidirectionalMatrix` and `Hc595Matrix`, which can't arm their pins to wake the chip.
+- Pointing sensors (PMW3610, PMW33xx), IQS5xx trackpads, and LED indicator processors, which RMK doesn't switch off yet.
+
+A part that never lets the chip power off logs `system_off disabled: <part> keeps the chip on` at startup.
+
+`system_off` can't be used with the `display` feature or on a serial split keyboard.
+
+A custom matrix must keep the chip on except while its pins are armed to wake it, as the built-in matrices do: hold an `rmk::state::NotReadyForSystemOff`, and in `wait_for_key` await the pin wait through its `ready_while`:
+
+```rust
+let pins = self.row_pins.each_mut().map(|pin| pin.wait_for_high());
+let _ = self.not_ready.ready_while(select_array(pins)).await;
+```
+
 ### Split central sleep using BLE Connection Subrating (tested on nrf52840 only)
 
 Enable the `subrating` feature in your `Cargo.toml` to let a sleeping central skip connection events while still switching back to the fast intervals in one step.
