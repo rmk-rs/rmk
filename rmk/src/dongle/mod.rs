@@ -745,6 +745,8 @@ impl KeyboardCharacteristics {
                 reserved: 0,
                 leds: 0,
                 keycodes: data[2..8].try_into().unwrap(),
+                #[cfg(feature = "usb_nkro")]
+                nkro: [0; crate::hid::NKRO_REPORT_SIZE - 1],
             }))
         } else if handle == self.mouse.handle && data.len() >= MOUSE_REPORT_SIZE {
             Some(Report::MouseReport(MouseReport {

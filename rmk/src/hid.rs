@@ -9,7 +9,7 @@ use serde::Serialize;
 use usbd_hid::descriptor::generator_prelude::*;
 use usbd_hid::descriptor::{AsInputReport, BufferOverflow, MediaKeyboardReport, SystemControlReport};
 
-/// KeyboardReport describes a report and its companion descriptor that can be
+/// BootKeyboardReport describes a report and its companion descriptor that can be
 /// used to send keyboard button presses to a host and receive the status of the
 /// keyboard LEDs.
 #[gen_hid_descriptor(
@@ -31,11 +31,111 @@ use usbd_hid::descriptor::{AsInputReport, BufferOverflow, MediaKeyboardReport, S
 #[allow(dead_code)]
 #[derive(Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct KeyboardReport {
+pub struct BootKeyboardReport {
     pub modifier: u8, // ModifierCombination
     pub reserved: u8,
     pub leds: u8, // LedIndicator
     pub keycodes: [u8; 6],
+}
+
+#[cfg(not(feature = "usb_nkro"))]
+pub type KeyboardReport = BootKeyboardReport;
+
+#[cfg(feature = "usb_nkro")]
+pub(crate) const NKRO_REPORT_SIZE: usize = 29;
+
+#[cfg(feature = "usb_nkro")]
+#[derive(Default, Debug, Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct KeyboardReport {
+    pub modifier: u8,
+    pub reserved: u8,
+    pub leds: u8,
+    pub keycodes: [u8; 6],
+    pub nkro: [u8; NKRO_REPORT_SIZE - 1],
+}
+
+#[cfg(feature = "usb_nkro")]
+impl KeyboardReport {
+    pub(crate) fn set_nkro_usage(&mut self, usage: u8) {
+        if let 0x04..=0xdf = usage {
+            let offset = usize::from(usage - 4);
+            self.nkro[offset / 8] |= 1 << (offset % 8);
+        }
+    }
+
+    pub(crate) fn usb_report(&self, report: &mut [u8; NKRO_REPORT_SIZE]) {
+        report[0] = self.modifier;
+        let mut keys = *self;
+        for usage in self.keycodes {
+            keys.set_nkro_usage(usage);
+        }
+        report[1..].copy_from_slice(&keys.nkro);
+    }
+
+    pub(crate) fn usb_boot_report(&self, report: &mut [u8; NKRO_REPORT_SIZE]) -> usize {
+        report[..8].copy_from_slice(&self.boot_bytes());
+        if self.nkro.iter().map(|byte| byte.count_ones()).sum::<u32>() > 6 {
+            report[2..8].fill(1);
+        }
+        8
+    }
+
+    fn boot_bytes(&self) -> [u8; 8] {
+        let [a, b, c, d, e, f] = self.keycodes;
+        [self.modifier, self.reserved, a, b, c, d, e, f]
+    }
+}
+
+#[cfg(feature = "usb_nkro")]
+impl AsInputReport for KeyboardReport {
+    fn serialize(&self, buffer: &mut [u8]) -> Result<usize, BufferOverflow> {
+        buffer
+            .get_mut(..8)
+            .ok_or(BufferOverflow)?
+            .copy_from_slice(&self.boot_bytes());
+        Ok(8)
+    }
+}
+
+#[cfg(feature = "usb_nkro")]
+impl SerializedDescriptor for KeyboardReport {
+    fn desc() -> &'static [u8] {
+        &[
+            0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, // Generic Desktop Keyboard
+            0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, // Modifier usages
+            0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x19, 0x04, 0x29, 0xdf, 0x95, 0xdc, 0x81,
+            0x02, // 220 key bits
+            0x95, 0x04, 0x81, 0x03, // Input padding
+            0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x95, 0x05, 0x91, 0x02, // LEDs
+            0x95, 0x03, 0x91, 0x03, 0xc0,
+        ]
+    }
+}
+
+#[cfg(all(test, feature = "usb_nkro"))]
+mod usb_nkro_tests {
+    use super::*;
+
+    #[test]
+    fn usb_report_retains_seven_keys_and_boot_report_signals_rollover() {
+        let mut keys = KeyboardReport {
+            modifier: 2,
+            keycodes: [4, 5, 6, 7, 8, 9],
+            ..KeyboardReport::default()
+        };
+        for usage in 4..=10 {
+            keys.set_nkro_usage(usage);
+        }
+        let mut usb = [0; NKRO_REPORT_SIZE];
+        keys.usb_report(&mut usb);
+        assert_eq!(usb[..2], [2, 0x7f]);
+        assert_eq!(keys.usb_boot_report(&mut usb), 8);
+        assert_eq!(usb[..8], [2, 0, 1, 1, 1, 1, 1, 1]);
+        let mut legacy = [0; 8];
+        AsInputReport::serialize(&keys, &mut legacy).unwrap();
+        assert_eq!(legacy, [2, 0, 4, 5, 6, 7, 8, 9]);
+    }
 }
 
 #[gen_hid_descriptor(

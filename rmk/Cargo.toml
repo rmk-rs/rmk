@@ -25,6 +25,9 @@ watchdog = ["rmk-macro/watchdog"]
 ## Enable host configurator support
 host = ["dep:byteorder"]
 
+## Enable bitmap keyboard reports over USB while retaining boot protocol support
+usb_nkro = []
+
 ## Enable vial support
 vial = ["host", "rmk-types/vial"]
 

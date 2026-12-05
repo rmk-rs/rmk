@@ -130,7 +130,10 @@ pub struct Keyboard<'a> {
     fork_keep_mask: ModifierCombination, // aggregate here the explicit modifiers pressed since the last fork activations
 
     /// Current registered keys, ordered by the press time
+    #[cfg(not(feature = "usb_nkro"))]
     registered: Vec<RegisteredKey, 16>,
+    #[cfg(feature = "usb_nkro")]
+    registered: Vec<RegisteredKey, 128>,
 
     /// Mouse state (report, acceleration, repeat counters, repeat deadlines)
     mouse: MouseState,
@@ -1619,7 +1622,7 @@ impl<'a> Keyboard<'a> {
         let mut n = 0;
         for k in self.registered.iter().filter(|k| k.keycode != HidKeyCode::No) {
             let code = k.keycode as u8;
-            if !keycodes[..n].contains(&code) {
+            if n < keycodes.len() && !keycodes[..n].contains(&code) {
                 keycodes[n] = code;
                 n += 1;
             }
@@ -1633,6 +1636,16 @@ impl<'a> Keyboard<'a> {
             reserved: 0,
             leds: LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed),
             keycodes,
+            #[cfg(feature = "usb_nkro")]
+            nkro: [0; crate::hid::NKRO_REPORT_SIZE - 1],
+        };
+        #[cfg(feature = "usb_nkro")]
+        let report = {
+            let mut report = report;
+            for key in &self.registered {
+                report.set_nkro_usage(key.keycode as u8);
+            }
+            report
         };
         self.send_report(Report::KeyboardReport(report)).await;
 
@@ -1663,9 +1676,13 @@ impl<'a> Keyboard<'a> {
         // A press repeated without a release (a lost release, or a macro pressing a
         // key twice) replaces the old entry.
         self.registered.retain(|k| !k.matches(&key));
-        // The boot report has six keycode slots.
+        #[cfg(not(feature = "usb_nkro"))]
         let keys = self.registered.iter().filter(|k| k.keycode != HidKeyCode::No).count();
-        if (key.keycode != HidKeyCode::No && keys >= 6) || self.registered.is_full() {
+        #[cfg(not(feature = "usb_nkro"))]
+        let full = (key.keycode != HidKeyCode::No && keys >= 6) || self.registered.is_full();
+        #[cfg(feature = "usb_nkro")]
+        let full = self.registered.is_full();
+        if full {
             warn!("Keyboard report full, dropped {:?}", key.keycode);
         } else {
             // `KeyWithModifier` modifiers apply only until the next press.

@@ -837,3 +837,40 @@ fn test_fork_with_held_mouse_button() {
 
     block_on(main);
 }
+
+#[cfg(feature = "usb_nkro")]
+#[test]
+fn tracks_seven_held_keys_and_releases_each_independently() {
+    block_on(async {
+        let mut keyboard = create_test_keyboard();
+        let keys = [
+            HidKeyCode::A,
+            HidKeyCode::B,
+            HidKeyCode::C,
+            HidKeyCode::D,
+            HidKeyCode::E,
+            HidKeyCode::F,
+            HidKeyCode::G,
+        ];
+        for key in keys {
+            keyboard.register_key(key, ModifierCombination::new(), KeyboardEvent::keycode(key, true));
+        }
+        assert_eq!(keyboard.registered.len(), 7);
+        keyboard.unregister_key(
+            HidKeyCode::C,
+            ModifierCombination::new(),
+            KeyboardEvent::keycode(HidKeyCode::C, false),
+        );
+        assert_eq!(
+            keyboard.held_keycodes(),
+            [
+                HidKeyCode::A,
+                HidKeyCode::B,
+                HidKeyCode::D,
+                HidKeyCode::E,
+                HidKeyCode::F,
+                HidKeyCode::G,
+            ]
+        );
+    });
+}
