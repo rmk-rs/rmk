@@ -26,7 +26,7 @@ use rmk_types::connection::{ConnectionType, UsbState};
 use crate::event::{CentralConnectedEvent, KeyboardEvent, PointingEvent};
 use crate::event::{ConnectionStatusChangeEvent, EventSubscriber, SleepState, SubscribableEvent};
 use crate::state::{current_connection_status, set_sleep_state};
-use crate::{RawMutex, SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS};
+use crate::{OFF_TIMEOUT_SECONDS, RawMutex, SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS};
 
 /// Time without activity after which the user counts as paused.
 const IDLE_AFTER: Duration = Duration::from_secs(5);
@@ -34,6 +34,13 @@ const IDLE_AFTER: Duration = Duration::from_secs(5);
 /// Time without activity after which a listening host's keyboard sleeps; set
 /// in `keyboard.toml`, where 0 turns it off.
 const SLEEP_AFTER: Option<Duration> = match SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS {
+    0 => None,
+    secs => Some(Duration::from_secs(secs as u64)),
+};
+
+/// Time without activity after which a keyboard off USB power turns its radio
+/// off; set in `keyboard.toml`, where 0 disables it.
+const OFF_AFTER: Option<Duration> = match OFF_TIMEOUT_SECONDS {
     0 => None,
     secs => Some(Duration::from_secs(secs as u64)),
 };
@@ -54,10 +61,21 @@ pub fn report_activity() {
 
 /// The state after `paused` without activity, and the pause at which it next
 /// changes without new input.
-fn derive(paused: Duration, host_listening: bool, sleep_after: Option<Duration>) -> (SleepState, Option<Duration>) {
+fn derive(
+    paused: Duration,
+    host_listening: bool,
+    usb_unplugged: bool,
+    sleep_after: Option<Duration>,
+    off_after: Option<Duration>,
+) -> (SleepState, Option<Duration>) {
+    // USB power keeps the radio up.
+    let off_after = off_after.filter(|_| usb_unplugged);
+    if off_after.is_some_and(|t| paused >= t) {
+        return (SleepState::Off, None);
+    }
     // A sleep timeout below `IDLE_AFTER` goes straight from Active to Sleep.
     let idle_after = sleep_after.map_or(IDLE_AFTER, |t| t.min(IDLE_AFTER));
-    if paused < idle_after {
+    let (state, next) = if paused < idle_after {
         (SleepState::Active, Some(idle_after))
     } else if !host_listening {
         // Without a listening host, nothing needs a fast response.
@@ -67,7 +85,8 @@ fn derive(paused: Duration, host_listening: bool, sleep_after: Option<Duration>)
             Some(t) if paused >= t => (SleepState::Sleep, None),
             next => (SleepState::Idle, next),
         }
-    }
+    };
+    (state, next.into_iter().chain(off_after).min())
 }
 
 /// The sleep manager of a unibody keyboard or split central, started by
@@ -84,9 +103,10 @@ pub(crate) async fn run_sleep_manager() -> ! {
             Some(ConnectionType::Usb) => status.usb != UsbState::Suspended,
             Some(ConnectionType::Ble) => !status.selected_profile().host_suspended,
         };
+        let usb_unplugged = status.usb == UsbState::Disabled;
         let last_activity = LAST_ACTIVITY.lock(Cell::get);
         let paused = Instant::now().saturating_duration_since(last_activity);
-        let (state, next_change) = derive(paused, host_listening, SLEEP_AFTER);
+        let (state, next_change) = derive(paused, host_listening, usb_unplugged, SLEEP_AFTER, OFF_AFTER);
         set_sleep_state(state);
         let timer = Timer::at(next_change.map_or(Instant::MAX, |t| last_activity + t));
         if state == SleepState::Active {
@@ -112,14 +132,24 @@ pub(crate) async fn run_peripheral_sleep_manager() -> ! {
     loop {
         let (state, next_change) = match linked {
             Some(state) => (state, None),
-            // Unlinked, no host listens.
-            None => derive(
-                Instant::now().saturating_duration_since(last_activity),
-                false,
-                SLEEP_AFTER,
-            ),
+            None => {
+                let paused = Instant::now().saturating_duration_since(last_activity);
+                // Unlinked, no host listens. A BLE peripheral can't detect USB
+                // power, so it counts as unplugged.
+                derive(paused, false, true, SLEEP_AFTER, OFF_AFTER)
+            }
         };
         set_sleep_state(state);
+        if state.is_off() {
+            // The radio goes down, so nothing but a local key can end Off. Not
+            // pointing: an analog joystick reports even while centered.
+            keys.next_event().await;
+            // Forget the central's states: the link is gone or going.
+            CENTRAL_STATE.reset();
+            linked = None;
+            last_activity = Instant::now();
+            continue;
+        }
         select_biased! {
             // Ahead of `link`, so a state that comes with the connect wins over the default.
             state = CENTRAL_STATE.wait().fuse() => linked = Some(state),
@@ -168,26 +198,33 @@ mod tests {
     }
 
     #[test]
-    fn state_and_next_change_follow_the_pause_the_host_and_the_timeout() {
+    fn state_and_next_change_follow_the_pause_the_host_usb_and_the_timeouts() {
         use SleepState::*;
 
         let secs = Duration::from_secs;
-        // (paused, host listening, sleep timeout) -> (state, next change)
+        // (paused, host listening, USB unplugged, sleep timeout, off timeout) -> (state, next change)
         let cases = [
-            ((4, true, Some(20)), (Active, Some(5))),
-            ((5, true, Some(20)), (Idle, Some(20))),
-            ((20, true, Some(20)), (Sleep, None)),
-            ((5, false, Some(20)), (Dormant, None)),
-            ((1000, true, None), (Idle, None)),
+            ((4, true, false, Some(20), None), (Active, Some(5))),
+            ((5, true, false, Some(20), None), (Idle, Some(20))),
+            ((20, true, false, Some(20), None), (Sleep, None)),
+            ((5, false, false, Some(20), None), (Dormant, None)),
+            ((1000, true, false, None, None), (Idle, None)),
             // A timeout below the idle time skips Idle.
-            ((2, true, Some(3)), (Active, Some(3))),
-            ((3, true, Some(3)), (Sleep, None)),
+            ((2, true, false, Some(3), None), (Active, Some(3))),
+            ((3, true, false, Some(3), None), (Sleep, None)),
+            // Off only on battery.
+            ((5, false, true, Some(20), Some(60)), (Dormant, Some(60))),
+            ((25, true, true, Some(20), Some(60)), (Sleep, Some(60))),
+            ((60, true, true, Some(20), Some(60)), (Off, None)),
+            ((60, false, false, Some(20), Some(60)), (Dormant, None)),
+            ((1, true, true, Some(20), Some(3)), (Active, Some(3))),
+            ((4, true, true, Some(20), Some(3)), (Off, None)),
         ];
-        for ((paused, host, sleep), (state, next)) in cases {
+        for ((paused, host, unplugged, sleep, off), (state, next)) in cases {
             assert_eq!(
-                derive(secs(paused), host, sleep.map(secs)),
+                derive(secs(paused), host, unplugged, sleep.map(secs), off.map(secs)),
                 (state, next.map(secs)),
-                "{paused}s {host} {sleep:?}"
+                "{paused}s {host} {unplugged} {sleep:?} {off:?}"
             );
         }
     }
@@ -416,6 +453,45 @@ mod tests {
                 );
                 Timer::after_millis(200).await;
                 assert_eq!(current_sleep_state(), SleepState::Dormant);
+            })
+            .await;
+        });
+    }
+
+    #[cfg(all(feature = "split", feature = "_ble"))]
+    #[test]
+    fn peripheral_goes_off_with_the_central_and_only_a_local_key_ends_it() {
+        use crate::event::{Axis, AxisEvent, AxisValType, CentralConnectedEvent, KeyboardEvent, PointingEvent};
+
+        block_on(async {
+            select(run_peripheral_sleep_manager(), async {
+                publish_event(CentralConnectedEvent { connected: true });
+                Timer::after_millis(10).await;
+                follow_central(SleepState::Off);
+                Timer::after_millis(10).await;
+                assert_eq!(current_sleep_state(), SleepState::Off);
+                follow_central(SleepState::Active);
+                // A centered joystick sample.
+                publish_event(PointingEvent {
+                    device_id: 0,
+                    axes: [Axis::X, Axis::Y, Axis::Z].map(|axis| AxisEvent {
+                        typ: AxisValType::Rel,
+                        axis,
+                        value: 0,
+                    }),
+                });
+                Timer::after_secs(10).await;
+                assert_eq!(current_sleep_state(), SleepState::Off, "only a local key ends Off");
+
+                publish_event(KeyboardEvent::key(0, 0, true));
+                Timer::after_millis(10).await;
+                assert_eq!(current_sleep_state(), SleepState::Active);
+                Timer::after_secs(6).await;
+                assert_eq!(
+                    current_sleep_state(),
+                    SleepState::Dormant,
+                    "unlinked: the central's states from before Off are gone"
+                );
             })
             .await;
         });

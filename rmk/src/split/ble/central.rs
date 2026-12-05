@@ -74,6 +74,16 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
             }
         }
 
+        if current_sleep_state().is_off() && !peripheral_slots.iter().all(|s| matches!(s, SlotState::Connected(_))) {
+            // Wait to leave Off, or for a session to end.
+            select(
+                SleepStateEvent::subscriber().get_and(|e| !e.is_off()),
+                ended.ready_to_receive(),
+            )
+            .await;
+            continue;
+        }
+
         // Put every pending address in one accept list: the controller connects
         // to whichever peripheral answers first, so an absent one doesn't block
         // a present one for the whole timeout window.
@@ -95,8 +105,13 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
                 },
             };
             info!("Start connecting, {} peripheral(s) pending", pending.len());
-            let connected = match with_timeout(Duration::from_secs(15), connect(&mut central, &config)).await {
-                Ok(Ok(conn)) => {
+            let attempt = select(
+                with_timeout(Duration::from_secs(15), connect(&mut central, &config)),
+                SleepStateEvent::subscriber().get_and(|e| e.is_off()),
+            )
+            .await;
+            let connected = match attempt {
+                Either::First(Ok(Ok(conn))) => {
                     let peer = conn.peer_address();
                     if let Some(&(id, addr)) = pending.iter().find(|(_, addr)| Address::random(*addr) == peer) {
                         info!("Connected to peripheral {}", id);
@@ -107,12 +122,12 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
                     }
                     true
                 }
-                Ok(Err(e)) => {
+                Either::First(Ok(Err(e))) => {
                     error!("Connect error: {:?}", e);
                     Timer::after_millis(500).await;
                     false
                 }
-                Err(_) => {
+                Either::First(Err(_)) => {
                     // None answered.
                     if current_sleep_state().is_sleeping() {
                         warn!("Connect timeout while asleep, keeping {} address(es)", pending.len());
@@ -123,6 +138,10 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
                         }
                     }
                     false
+                }
+                Either::Second(_) => {
+                    // Off came first: keep the addresses.
+                    continue;
                 }
             };
             // If connecting to the peripheral failed, and the central is sleeping,
@@ -141,16 +160,19 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
             // Place the `NoAddr` peripherals by scanning for them.
             info!("Start scanning peripherals");
             let session = start_scan(stack, SPLIT_CENTRAL_SCAN_WINDOW, &[]).await;
-            let event = with_timeout(
-                Duration::from_secs(30),
-                select(PERIPHERAL_FOUND.wait(), ended.ready_to_receive()),
+            let event = select(
+                with_timeout(
+                    Duration::from_secs(30),
+                    select(PERIPHERAL_FOUND.wait(), ended.ready_to_receive()),
+                ),
+                SleepStateEvent::subscriber().get_and(|e| e.is_off()),
             )
             .await;
             // Wait until the controller has confirmed the stop: it refuses an
             // initiator until then.
             session.stop().await;
             info!("Stop scanning");
-            if let Ok(Either::First((id, addr))) = event {
+            if let Either::First(Ok(Either::First((id, addr)))) = event {
                 // The id comes off the air — bounds-check it. Keep the first
                 // address seen for a slot; an occupied slot is cleared only
                 // when connecting to it times out.
@@ -168,10 +190,11 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
     }
 }
 
-/// Wait until the central wakes up or a peripheral session ends.
+/// Wait until the central wakes up, goes Off, or a peripheral session ends.
 async fn wait_until_wakeup(ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>) {
     select(
-        SleepStateEvent::subscriber().get_and(|e| !e.is_sleeping()),
+        // Off is handled at the top of the connect loop.
+        SleepStateEvent::subscriber().get_and(|e| !e.is_sleeping() || e.is_off()),
         ended.ready_to_receive(),
     )
     .await;
@@ -274,7 +297,7 @@ fn split_conn_params(state: SleepState) -> RequestedConnParams {
             supervision_timeout: Duration::from_secs(15),
             ..Default::default()
         },
-        SleepState::Dormant => RequestedConnParams {
+        SleepState::Dormant | SleepState::Off => RequestedConnParams {
             min_connection_interval: Duration::from_millis(200),
             max_connection_interval: Duration::from_millis(200),
             max_latency: 20, // ~4s
@@ -354,7 +377,7 @@ pub(crate) mod subrating {
                 };
             }
             SleepState::Sleep => SLEEP_HOST_CONN_SUBRATE,
-            SleepState::Dormant => SLEEP_NO_HOST_SUBRATE,
+            SleepState::Dormant | SleepState::Off => SLEEP_NO_HOST_SUBRATE,
         };
 
         LeSubrateRequestParams {
@@ -623,7 +646,7 @@ impl<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> Sp
 }
 
 /// Keep one peripheral link's connection parameters in sync with the keyboard's
-/// sleep state. Runs for as long as the link is up.
+/// sleep state. Returns once the keyboard has been Off long enough to drop the link.
 async fn update_conn_params_on_sleep_change<
     'b,
     's: 'b,
@@ -633,7 +656,11 @@ async fn update_conn_params_on_sleep_change<
 >(
     stack: &'b Stack<'s, C, P>,
     conn: &Connection<'b, P>,
-) -> ! {
+) {
+    // Covers one 4.2 s Dormant connection-latency interval, so the peripheral
+    // receives the Off and drops the link itself.
+    const OFF_DISCONNECT_TIMEOUT: Duration = Duration::from_secs(6);
+
     #[cfg(not(feature = "subrating"))]
     let params = split_conn_params;
     #[cfg(feature = "subrating")]
@@ -644,6 +671,15 @@ async fn update_conn_params_on_sleep_change<
     // The link starts on the awake parameters.
     let mut applied = params(SleepState::Active);
     loop {
+        if state.is_off() {
+            match select(Timer::after(OFF_DISCONNECT_TIMEOUT), sleep_events.next_event()).await {
+                Either::First(()) => return,
+                Either::Second(e) => {
+                    state = *e;
+                    continue;
+                }
+            }
+        }
         let wanted = params(state);
         if wanted != applied {
             #[cfg(not(feature = "subrating"))]

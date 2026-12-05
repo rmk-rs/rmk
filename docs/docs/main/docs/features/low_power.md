@@ -70,6 +70,7 @@ RMK publishes the keyboard's sleep state, an `rmk::event::SleepState`, as a `Sle
 - `Idle`: the user paused, and a host is listening.
 - `Sleep`: the user is gone past the timeout, and a host is listening.
 - `Dormant`: the user paused, and no host is listening.
+- `Off`: the user is gone past the off timeout, and USB is unplugged. See [Radio off](#radio-off).
 
 Display and other device handlers can check `is_sleeping()` to save power while no fast response is needed, or `match` on the state to choose how much to save in each one.
 
@@ -85,6 +86,23 @@ Two related behaviors are always on:
 
 - When BLE advertising times out without a connection (after 5 minutes), the keyboard stops advertising and waits for the next key press or pointing motion before it advertises again. If you used the keyboard in the last few seconds, it advertises again right away. Advertising timing out doesn't change whether the keyboard sleeps.
 - `NrfAdc` takes a `light_sleep` interval as its last argument. When the analog inputs have been idle for more than 1.2 seconds, the ADC polls at that interval instead of `polling_interval`. A joystick configured in `keyboard.toml` uses 350ms.
+
+### Radio off
+
+Set `off_timeout_seconds` in the `[rmk]` section of `keyboard.toml` (default `0`, disabled) to turn the radio off after that many seconds without key or pointing activity while USB is unplugged:
+
+```toml
+[rmk]
+off_timeout_seconds = 1800
+```
+
+In `Off`, the keyboard drops its host links and stops advertising, and a split central drops its peripheral links once the peripherals have received the state. A key press or pointing motion wakes the keyboard, and so does plugging in USB. The keyboard then advertises again as after an advertising timeout.
+
+On a split keyboard, each half leaves `Off` on its own:
+
+- The peripheral goes `Off` with the central, or by its own timeout while unlinked. It can't detect USB power, so it counts as unplugged.
+- Only a key press on the peripheral half wakes the peripheral. Pointing motion doesn't, because an analog joystick reports even while centered.
+- A peripheral key can't wake the central, whose radio is off, so it takes a key press on each half to bring the link back. After waking, the peripheral looks for the central for 30 seconds.
 
 ### Split central sleep using BLE Connection Subrating (tested on nrf52840 only)
 
