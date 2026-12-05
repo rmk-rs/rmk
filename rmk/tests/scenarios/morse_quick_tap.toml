@@ -208,3 +208,14 @@ steps = [
   { release = [1, 2] },  # resolves "11" -> C
 ]
 expect = [["C"], []]
+
+# After the quick-tap window, a tap-and-hold-only Morse key starts over instead of looking for tap-then-hold.
+[[test]]
+name = "re_press_after_window_resolves_hold_without_hold_after_tap"
+behavior.morse = { quick_tap_timeout = "150ms", morses = [{ tap = "A", hold = "LShift" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 50 } },
+  { delay = 200 }, { press = [1, 2] },
+  { delay = 400 }, { release = [1, 2] },
+]
+expect = [["A"], [], ["LShift"], []]

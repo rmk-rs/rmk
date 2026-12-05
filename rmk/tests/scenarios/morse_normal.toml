@@ -317,3 +317,27 @@ steps = [
   { delay = 240 }, { release = [1, 2] }, { release = [1, 8] },
 ]
 expect = [["C"], []]
+
+# E is pressed before the dance's hold timeout, but waits behind the deciding MT(C, LGui).
+[[test]]
+name = "dance_hold_waits_for_press_queued_before_its_timeout"
+behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
+steps = [
+  { press = [1, 2] }, { delay = 100 }, { press = [1, 7] }, { delay = 50 }, { press = [1, 4] },
+  { delay = 150 }, { release = [1, 7] }, { release = [1, 4] }, { release = [1, 2] },
+]
+expect = [["C"], ["C", "E"], ["LShift", "C", "E"], ["LShift", "E"], ["LShift"], []]
+
+# Eight detents fill the held buffer behind LT(1, D), which then decides as its timeout would.
+[[test]]
+name = "full_buffer_resolves_layer_tap_as_its_timeout_would"
+steps = [
+  { press = [1, 8] },
+  { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 },
+  { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 },
+  { delay = 300 }, { release = [1, 8] },
+]
+expect = [
+  ["PageDown"], [], ["PageDown"], [], ["PageDown"], [], ["PageDown"], [],
+  ["PageDown"], [], ["PageDown"], [], ["PageDown"], [], ["PageDown"], [],
+]

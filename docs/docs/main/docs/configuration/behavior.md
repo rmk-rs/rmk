@@ -250,7 +250,7 @@ A profile contains the following fields:
   - Setting `quick_tap_timeout = "0ms"` explicitly disables quick-tap for that profile, even if a non-zero global default is configured. This lets you opt out on a per-profile basis. Omitting the field entirely causes the profile to inherit the global default.
   - A re-press within the window resolves as a tap even if a `double_tap` action is configured, so double-tapping faster than `quick_tap_timeout` produces two taps instead of the `double_tap` action.
 
-Matrix `MT`, `LT`, and `TH` keys resolve in press order. A matrix `TD` with only a tap and a hold uses its Morse profile to make the same tap-versus-hold decision. A following key, encoder turn, or touch gesture waits for the decision and uses the resulting layer, even if you released it during the wait. For example, hold a layer-tap and press a home-row mod that maps to `4` on that layer. When the layer activates, RMK sends `4`. Tap and hold timing still uses the original press and release times.
+Matrix `MT`, `LT`, and `TH` keys resolve in press order. A matrix `TD` with only a tap and a hold uses its Morse profile to make the same tap-versus-hold decision. A following key, encoder turn, or touch gesture waits for the decision and uses the resulting layer, even if you released it during the wait. For example, hold a layer-tap and press a home-row mod that maps to `4` on that layer. When the layer activates, RMK sends `4`. Tap and hold timing still uses the original press and release times. Combos are the exception: RMK matches them as you press the keys, using the layer that is active at that moment.
 
 #### Default profile for Morse/TapDance/TapHold
 

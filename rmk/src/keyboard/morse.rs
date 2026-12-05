@@ -97,12 +97,17 @@ impl<'a> Keyboard<'a> {
                                 }
                             }
 
-                            // Simple tap-holds have no continuation once quick-tap is ruled out.
-                            k.state = KeyState::Pressed(if matches!(key_action, KeyAction::TapHold(..)) {
-                                MorsePattern::default()
-                            } else {
-                                pattern
-                            });
+                            // Once quick-tap is ruled out, an early-fired tap only continues into hold-after-tap.
+                            k.state = KeyState::Pressed(
+                                if matches!(k.state, KeyState::EarlyFired(_))
+                                    && Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_hold())
+                                        == Action::No
+                                {
+                                    MorsePattern::default()
+                                } else {
+                                    pattern
+                                },
+                            );
                             k.press_time = event_time;
                             k.timeout_time = timeout_time;
                         }
@@ -280,6 +285,8 @@ impl<'a> Keyboard<'a> {
         }
     }
 
+    /// Whether a morse key still holds back the buffered plain keys. A pressed matrix
+    /// tap-hold doesn't: the queue sends them in press order around its decision.
     fn has_unresolved_morse_key(&self) -> bool {
         self.held_buffer.keys.iter().any(|k| {
             k.action.is_morse()
@@ -287,6 +294,7 @@ impl<'a> Keyboard<'a> {
                     k.state,
                     KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_)
                 )
+                && !Self::resolves_in_order(self.keymap, k)
         })
     }
 

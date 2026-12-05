@@ -205,19 +205,27 @@ impl<'a> Keyboard<'a> {
     }
 
     /// A copy of the buffered key that times out first: a combo key waiting for
-    /// its partners, or a morse key waiting out its timeout.
+    /// its partners, or a morse key waiting out its timeout. A hold starts at its
+    /// timeout, so it waits for input queued before then. The ordered tap-hold is
+    /// the exception, since the queued input waits for it.
     pub fn next_buffered_key(&self) -> Option<HeldKey> {
         let keys = &self.held_buffer.keys;
         self.held_buffer.next_timeout(|k| {
+            let waits_for_queue = matches!(k.state, KeyState::Pressed(_)) && !Self::resolves_in_order(self.keymap, k);
             matches!(k.state, KeyState::WaitingCombo)
                 || (k.action.is_morse()
                     && matches!(
                         k.state,
                         KeyState::Pressed(_) | KeyState::Released(_) | KeyState::EarlyFired(_)
                     )
-                    && !keys
-                        .iter()
-                        .any(|q| q.queued_from(k.event.source) && q.press_time < k.timeout_time))
+                    && !keys.iter().any(|q| {
+                        q.press_time < k.timeout_time
+                            && if waits_for_queue {
+                                matches!(q.state, KeyState::Queued)
+                            } else {
+                                q.queued_from(k.event.source)
+                            }
+                    }))
         })
     }
 
@@ -340,7 +348,13 @@ impl<'a> Keyboard<'a> {
 
         let key_action = self.keymap.get_action_with_layer_cache(event);
         if !self.combo_on || self.process_combo(&key_action, event, event_time) {
-            self.queue(event, event_time, key_action);
+            if self.held_buffer.keys.is_full() {
+                // A full buffer would drop the event, and a lost release leaves its key stuck.
+                self.process_key_action(&key_action, event, event_time, self.last_press_time)
+                    .await;
+            } else {
+                self.queue(event, event_time, key_action);
+            }
         }
         true
     }
@@ -364,25 +378,28 @@ impl<'a> Keyboard<'a> {
             let keys = &self.held_buffer.keys;
             let mut ordered = None;
             for (i, key) in keys.iter().enumerate() {
-                let KeyState::Pressed(_) = key.state else { continue };
-                let simple = match key.action {
-                    KeyAction::TapHold(..) => true,
-                    KeyAction::Morse(n) => self
-                        .keymap
-                        .get_morse(n.into())
-                        .is_some_and(|m| m.actions.len() == 2 && m.actions.keys().all(|p| matches!(*p, TAP | HOLD))),
-                    _ => continue,
-                };
-                if simple && matches!(key.event.source, KeyboardEventSource::Key(_)) {
+                if Self::resolves_in_order(self.keymap, key) {
                     ordered = Some(i);
                     break;
                 }
-                // A permissive dance must see the release of a nested tap-hold.
-                if Self::tap_hold_mode(self.keymap, &key.action) == MorseMode::PermissiveHold {
+                // A permissive dance must see the release of a nested tap-hold. Until the
+                // dance is pressed again, that includes the gap after its release.
+                if key.action.is_morse()
+                    && match key.state {
+                        KeyState::Pressed(_) => true,
+                        KeyState::Released(_) => !keys.iter().any(|q| q.queued_from(key.event.source)),
+                        _ => false,
+                    }
+                    && Self::tap_hold_mode(self.keymap, &key.action) == MorseMode::PermissiveHold
+                {
                     break;
                 }
             }
-            if let Some(i) = ordered
+            // A plain key released by a resolved dance can be older than the ordered tap-hold.
+            // It goes out first and as it is, since it has been through the decisions already.
+            let older = ordered.is_some_and(|i| keys[..i].iter().any(|k| matches!(k.state, KeyState::Queued)));
+            if !older
+                && let Some(i) = ordered
                 && let Some(tap) = self.decide_tap_hold(&keys[i])
             {
                 let key = keys[i];
@@ -413,7 +430,7 @@ impl<'a> Keyboard<'a> {
             };
             let next = keys
                 .iter()
-                .position(|k| matches!(k.state, KeyState::Queued) && (ordered.is_none() || passes(k)));
+                .position(|k| matches!(k.state, KeyState::Queued) && (ordered.is_none() || older || passes(k)));
             let at = next.map_or_else(Instant::now, |i| keys[i].press_time);
             if let Some(key) = self.next_buffered_key().filter(|k| k.timeout_time <= at) {
                 self.input_time = key.timeout_time;
@@ -450,12 +467,31 @@ impl<'a> Keyboard<'a> {
                 }
             }
             self.held_buffer.keys.remove(index);
-            self.process_key_action(&action, event, at, prior_press).await;
+            if older {
+                self.process_key_action_inner(&action, event, at).await;
+            } else {
+                self.process_key_action(&action, event, at, prior_press).await;
+            }
         }
     }
 
+    /// Whether `key` is a pressed matrix tap-hold, which resolves in press order.
+    /// A Morse key with only a tap and a hold counts.
+    fn resolves_in_order(keymap: &KeyMap, key: &HeldKey) -> bool {
+        matches!(key.state, KeyState::Pressed(_))
+            && matches!(key.event.source, KeyboardEventSource::Key(_))
+            && match key.action {
+                KeyAction::TapHold(..) => true,
+                KeyAction::Morse(n) => keymap
+                    .get_morse(n.into())
+                    .is_some_and(|m| m.actions.len() == 2 && m.actions.keys().all(|p| matches!(*p, TAP | HOLD))),
+                _ => false,
+            }
+    }
+
     /// Decide an ordered tap-hold from the input queued after it: `Some(true)` is a tap,
-    /// `Some(false)` a hold, and `None` undecided. A full buffer makes an undecided key a tap.
+    /// `Some(false)` a hold, and `None` undecided. A full buffer can't wait, so it
+    /// decides as the timeout would.
     fn decide_tap_hold(&self, key: &HeldKey) -> Option<bool> {
         let mode = Self::tap_hold_mode(self.keymap, &key.action);
         let keys = &self.held_buffer.keys;
@@ -485,7 +521,7 @@ impl<'a> Keyboard<'a> {
         if Instant::now() >= key.timeout_time {
             nested.filter(|&tap| tap)
         } else {
-            keys.is_full().then_some(true)
+            keys.is_full().then_some(nested == Some(true))
         }
     }
 
@@ -1185,10 +1221,20 @@ impl<'a> Keyboard<'a> {
         // Combo idle cooldown: skip combo recording if within idle window
         // Equivalent to ZMK's require-prior-idle-ms. Key still dispatches normally.
         let skip_combo = !event.pressed
-            || self
-                .keymap
-                .combo_prior_idle_time()
-                .is_some_and(|idle_time| self.input_time.saturating_duration_since(self.last_press_time) < idle_time);
+            || self.keymap.combo_prior_idle_time().is_some_and(|idle_time| {
+                // A simple key still queued behind a tap-hold was typed too.
+                let last_press = self
+                    .held_buffer
+                    .keys
+                    .iter()
+                    .filter(|k| {
+                        matches!(k.state, KeyState::Queued)
+                            && k.event.pressed
+                            && matches!(k.action, KeyAction::Single(Action::Key(KeyCode::Hid(c))) if c.is_simple_key())
+                    })
+                    .fold(self.last_press_time, |t, k| t.max(k.press_time));
+                self.input_time.saturating_duration_since(last_press) < idle_time
+            });
 
         let max_size_of_updated_combo = if skip_combo {
             0
