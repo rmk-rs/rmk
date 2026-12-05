@@ -375,8 +375,11 @@ where
     }
 
     async fn on_sleep_state_event(&mut self, event: SleepStateEvent) {
-        self.ctx.sleeping = event.0;
-        self.render().await;
+        let sleeping = event.is_sleeping();
+        if sleeping != self.ctx.sleeping {
+            self.ctx.sleeping = sleeping;
+            self.render().await;
+        }
     }
 
     #[cfg(feature = "_ble")]
