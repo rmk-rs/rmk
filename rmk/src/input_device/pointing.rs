@@ -14,7 +14,7 @@ use crate::event::{
 use crate::hid::{MouseReport, Report};
 use crate::keymap::KeyMap;
 use crate::sleep::report_activity;
-use crate::state::send_hid_report;
+use crate::state::{NotReadyForSystemOff, send_hid_report};
 
 pub const ALL_POINTING_DEVICES: u8 = 255;
 
@@ -91,6 +91,9 @@ pub struct PointingDevice<S: PointingDriver> {
     /// Whether the sensor was last switched to low power, so a sleep state
     /// change that keeps it skips the driver call.
     pub low_power: bool,
+    /// Held for good: the sensor keeps drawing power through `system_off`,
+    /// and no driver shuts it down.
+    pub not_ready: NotReadyForSystemOff,
 }
 
 impl<S: PointingDriver> PointingDevice<S> {
@@ -884,6 +887,7 @@ mod tests {
         let mut device = PointingDevice {
             sensor: driver,
             init_state: InitState::Pending,
+            not_ready: NotReadyForSystemOff::acquire(),
             poll_interval: Duration::from_millis(1),
             id: 1,
 
@@ -927,6 +931,7 @@ mod tests {
         let mut device = PointingDevice {
             sensor: driver,
             init_state: InitState::Pending,
+            not_ready: NotReadyForSystemOff::acquire(),
             poll_interval: Duration::from_millis(1),
             id: 1,
 
@@ -961,6 +966,7 @@ mod tests {
         let mut device = PointingDevice {
             sensor: driver,
             init_state: InitState::Pending,
+            not_ready: NotReadyForSystemOff::acquire(),
             poll_interval: Duration::from_millis(1),
             id: 1,
 
@@ -997,6 +1003,7 @@ mod tests {
         let mut device = PointingDevice {
             sensor: driver,
             init_state: InitState::Ready,
+            not_ready: NotReadyForSystemOff::acquire(),
             poll_interval: Duration::from_millis(1),
             report_interval: Duration::from_millis(1),
             last_poll: Instant::MIN,
@@ -1032,6 +1039,7 @@ mod tests {
         let mut device = PointingDevice {
             sensor: driver,
             init_state: InitState::Pending,
+            not_ready: NotReadyForSystemOff::acquire(),
             poll_interval: Duration::from_millis(10000),
             id: 1,
 

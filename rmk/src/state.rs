@@ -1,12 +1,11 @@
-#[cfg(feature = "split")]
-use core::cell::Cell;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::sync::atomic::{AtomicU8, Ordering};
 use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::signal::Signal;
 use embassy_sync::watch::{Receiver, Watch};
 #[cfg(feature = "split")]
 use rmk_types::battery::BatteryStatus;
@@ -77,6 +76,53 @@ pub(crate) fn set_sleep_state(state: SleepState) {
         debug!("Sleep state: {:?}", state);
         SLEEP_STATE.sender().send(SleepStateEvent(state));
     }
+}
+
+/// Number of live [`NotReadyForSystemOff`]s.
+static SYSTEM_OFF_NOT_READY: Mutex<RawMutex, Cell<u16>> = Mutex::new(Cell::new(0));
+
+/// Signaled when the last [`NotReadyForSystemOff`] goes, so an Off node can power off.
+pub(crate) static SYSTEM_OFF_READY: Signal<RawMutex, ()> = Signal::new();
+
+/// Keeps the chip out of `system_off` while held. Hold one until your part is
+/// ready for the chip to power off and reset on wake: its work is done, and a
+/// wake source is armed. A custom matrix holds one until `wait_for_key` has
+/// armed its pins to wake the chip.
+#[derive(Debug)]
+#[must_use = "dropping it releases it at once"]
+pub struct NotReadyForSystemOff(());
+
+impl NotReadyForSystemOff {
+    pub fn acquire() -> Self {
+        SYSTEM_OFF_NOT_READY.lock(|n| n.set(n.get() + 1));
+        Self(())
+    }
+
+    /// For a `part` that is never ready. With `system_off` enabled, logs that
+    /// it keeps the chip on, so the reason is easy to find.
+    pub fn forever(part: &'static str) -> Self {
+        if crate::SYSTEM_OFF_ENABLED {
+            warn!("system_off disabled: {} keeps the chip on", part);
+        }
+        Self::acquire()
+    }
+}
+
+impl Drop for NotReadyForSystemOff {
+    fn drop(&mut self) {
+        let last = SYSTEM_OFF_NOT_READY.lock(|n| {
+            n.set(n.get() - 1);
+            n.get() == 0
+        });
+        if last {
+            SYSTEM_OFF_READY.signal(());
+        }
+    }
+}
+
+/// Whether no [`NotReadyForSystemOff`] is held.
+pub(crate) fn system_off_ready() -> bool {
+    SYSTEM_OFF_NOT_READY.lock(|n| n.get() == 0)
 }
 
 impl SubscribableEvent for SleepStateEvent {
@@ -620,5 +666,24 @@ mod tests {
         ));
 
         assert_eq!(USB_REPORT_CHANNEL.len(), crate::REPORT_CHANNEL_SIZE);
+    }
+
+    #[test]
+    fn system_off_is_ready_and_signaled_once_the_last_part_is_ready() {
+        use super::{NotReadyForSystemOff, SYSTEM_OFF_READY, system_off_ready};
+
+        let _lock = state_test_lock().lock().unwrap();
+        SYSTEM_OFF_READY.reset();
+        assert!(system_off_ready());
+
+        let first = NotReadyForSystemOff::acquire();
+        let second = NotReadyForSystemOff::acquire();
+        drop(first);
+        assert!(!system_off_ready());
+        assert!(!SYSTEM_OFF_READY.signaled(), "one part is still not ready");
+
+        drop(second);
+        assert!(system_off_ready());
+        assert!(SYSTEM_OFF_READY.signaled());
     }
 }

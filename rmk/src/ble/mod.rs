@@ -41,7 +41,9 @@ use crate::sleep::report_activity;
 use crate::split::PeripheralMatrixConfig;
 #[cfg(feature = "split")]
 use crate::split::ble::central::{run_peripheral_sessions, scan_and_connect_peripherals};
-use crate::state::{current_sleep_state, run_led_reader, set_ble_state, wait_for_connection_status};
+use crate::state::{
+    NotReadyForSystemOff, current_sleep_state, run_led_reader, set_ble_state, wait_for_connection_status,
+};
 use crate::{TOTAL_BLE_PROFILES, poll_separately};
 
 mod battery_service;
@@ -328,12 +330,16 @@ async fn run_ble_keyboard<
 
     // When a connection is ended, the worker sends `completed` signal to `connection_loop` where the u8 indicates the profile number,
     // then `connection_loop` determines whether to start advertising again.
-    let accepted_connections: Channel<NoopRawMutex, (GattConnection<'_, '_, DefaultPacketPool>, u8), 1> =
-        Channel::new();
+    // Each link carries its guard, so it holds the chip on until its worker has ended it.
+    let accepted_connections: Channel<
+        NoopRawMutex,
+        (GattConnection<'_, '_, DefaultPacketPool>, u8, NotReadyForSystemOff),
+        1,
+    > = Channel::new();
     let completed: Channel<NoopRawMutex, u8, NUM_HOST_LINKS> = Channel::new();
     let mut workers = array_from_fn::<_, NUM_HOST_LINKS>(|_| async {
         loop {
-            let (conn, profile_id) = accepted_connections.receive().await;
+            let (conn, profile_id, _not_ready) = accepted_connections.receive().await;
             let session = serve_keyboard_connection(
                 server,
                 &conn,
@@ -572,7 +578,9 @@ async fn run_ble_keyboard<
                 }
             }
             let _ = host_connections.insert(profile_id, conn.clone());
-            accepted_connections.send((gatt_conn, profile_id)).await;
+            accepted_connections
+                .send((gatt_conn, profile_id, NotReadyForSystemOff::acquire()))
+                .await;
         }
     };
 

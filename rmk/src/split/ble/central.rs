@@ -21,7 +21,7 @@ use crate::event::{EventSubscriber, SleepState, SleepStateEvent, SubscribableEve
 use crate::sleep::report_activity;
 use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
-use crate::state::{current_sleep_state, set_peripheral_connected};
+use crate::state::{NotReadyForSystemOff, current_sleep_state, set_peripheral_connected};
 use crate::storage::schema::{PeerAddress, StorageItem, StorageKey, StorageValue};
 use crate::storage::{read, store_unchecked};
 
@@ -51,7 +51,8 @@ const CUSTOM_TO_PERIPHERAL_UUID: u128 = 0x5f2a7c15_9b3e_4a51_8d76_2c1e4b8a6f03;
 /// that slot's session; sessions report back on `ended`.
 pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds>(
     stack: &'a Stack<'_, C, DefaultPacketPool>,
-    conns: &[Channel<NoopRawMutex, Connection<'a, DefaultPacketPool>, 1>; crate::NUM_SPLIT_PERIPHERALS],
+    conns: &[Channel<NoopRawMutex, (Connection<'a, DefaultPacketPool>, NotReadyForSystemOff), 1>;
+         crate::NUM_SPLIT_PERIPHERALS],
     ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>,
 ) {
     // Load each peripheral's stored address first.
@@ -116,7 +117,8 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
                     if let Some(&(id, addr)) = pending.iter().find(|(_, addr)| Address::random(*addr) == peer) {
                         info!("Connected to peripheral {}", id);
                         peripheral_slots[id] = SlotState::Connected(addr);
-                        conns[id].send(conn).await;
+                        // The link travels with its guard, so no gap opens before the session takes it.
+                        conns[id].send((conn, NotReadyForSystemOff::acquire())).await;
                     } else {
                         warn!("Connected peer {:?} matches no pending slot", peer.addr);
                     }
@@ -243,7 +245,8 @@ pub(crate) async fn run_peripheral_sessions<
         + ControllerCmdSync<LeReadLocalSupportedFeatures>
         + ControllerCmdAsync<LeSubrateRequest>,
 >(
-    conns: &[Channel<NoopRawMutex, Connection<'a, DefaultPacketPool>, 1>; crate::NUM_SPLIT_PERIPHERALS],
+    conns: &[Channel<NoopRawMutex, (Connection<'a, DefaultPacketPool>, NotReadyForSystemOff), 1>;
+         crate::NUM_SPLIT_PERIPHERALS],
     ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>,
     stack: &'a Stack<'_, C, DefaultPacketPool>,
     matrix_configs: &[PeripheralMatrixConfig; crate::NUM_SPLIT_PERIPHERALS],
@@ -252,7 +255,7 @@ pub(crate) async fn run_peripheral_sessions<
     let mut sessions = crate::ble_stack::array_from_fn::<_, { crate::NUM_SPLIT_PERIPHERALS }>(|id| {
         async move {
             loop {
-                let conn = conns[id].receive().await;
+                let (conn, _not_ready) = conns[id].receive().await;
                 set_peripheral_connected(id, true);
                 if let Err(e) = run_central_manager_task(id, stack, &conn, matrix_configs[id]).await {
                     error!("BLE central error: {:?}", e);

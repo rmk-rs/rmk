@@ -12,6 +12,8 @@ use crate::event::{KeyboardEvent, publish_event_async};
 use crate::input_device::InputDevice;
 #[cfg(feature = "host_lock")]
 pub use crate::keymap::MatrixState;
+#[cfg(feature = "async_matrix")]
+use crate::state::NotReadyForSystemOff;
 pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;
@@ -20,8 +22,30 @@ pub mod hc595_matrix;
 ///
 /// The keyboard matrix is a 2D matrix of keys that scans physical switches and tracks pressed states.
 pub trait MatrixTrait<const ROW: usize, const COL: usize>: InputDevice {
+    /// Wait for a key press. With `system_off`, the pins must be armed to wake
+    /// the chip while this waits; see [`NotReadyForSystemOff`].
     #[cfg(feature = "async_matrix")]
     async fn wait_for_key(&mut self);
+}
+
+/// Await `wait`, which arms GPIO wake-ups by the time it first returns
+/// `Pending`, and release `not_ready` only while it waits armed.
+#[cfg(feature = "async_matrix")]
+pub(crate) async fn wait_armed<F: core::future::Future>(
+    not_ready: &mut Option<NotReadyForSystemOff>,
+    wait: F,
+) -> F::Output {
+    let mut wait = core::pin::pin!(wait);
+    let output = core::future::poll_fn(|cx| {
+        let poll = wait.as_mut().poll(cx);
+        if poll.is_pending() {
+            not_ready.take();
+        }
+        poll
+    })
+    .await;
+    not_ready.get_or_insert_with(NotReadyForSystemOff::acquire);
+    output
 }
 
 pub trait RowPins<const COL2ROW: bool> {
@@ -70,6 +94,9 @@ pub struct Matrix<
     /// Re-scan needed flag
     #[cfg(feature = "async_matrix")]
     rescan_needed: bool,
+    /// Held unless the matrix waits in `wait_for_key` with its pins armed.
+    #[cfg(feature = "async_matrix")]
+    not_ready: Option<NotReadyForSystemOff>,
 }
 
 impl<
@@ -243,6 +270,8 @@ where
             scan_pos: (0, 0),
             #[cfg(feature = "async_matrix")]
             rescan_needed: false,
+            #[cfg(feature = "async_matrix")]
+            not_ready: Some(NotReadyForSystemOff::acquire()),
         }
     }
 }
@@ -392,8 +421,9 @@ where
             out.set_high().ok();
         }
 
-        // Wait for any key press
-        self.wait_input_pins().await;
+        let mut not_ready = self.not_ready.take();
+        wait_armed(&mut not_ready, self.wait_input_pins()).await;
+        self.not_ready = not_ready;
 
         // Set all output pins back to low
         for out in self.get_output_pins_mut().iter_mut() {
@@ -431,4 +461,32 @@ impl<const ROW: usize, const COL: usize> TestMatrix<ROW, COL> {
 impl<const ROW: usize, const COL: usize> MatrixTrait<ROW, COL> for TestMatrix<ROW, COL> {
     #[cfg(feature = "async_matrix")]
     async fn wait_for_key(&mut self) {}
+}
+
+#[cfg(all(test, feature = "async_matrix"))]
+mod tests {
+    use embassy_futures::join::join;
+    use embassy_futures::yield_now;
+    use embassy_sync::signal::Signal;
+
+    use super::wait_armed;
+    use crate::RawMutex;
+    use crate::state::{NotReadyForSystemOff, system_off_ready};
+    use crate::test_support::test_block_on as block_on;
+
+    #[test]
+    fn matrix_is_ready_for_system_off_only_while_it_waits_armed() {
+        let key = Signal::<RawMutex, ()>::new();
+        let mut not_ready = Some(NotReadyForSystemOff::acquire());
+        assert!(!system_off_ready());
+
+        block_on(join(wait_armed(&mut not_ready, key.wait()), async {
+            yield_now().await;
+            assert!(system_off_ready(), "waiting armed");
+            key.signal(());
+        }));
+
+        assert!(not_ready.is_some());
+        assert!(!system_off_ready(), "scanning after the key");
+    }
 }

@@ -39,6 +39,8 @@ num_ble_profiles = 3
 split_central_sleep_timeout_seconds = 0
 # Radio-off timeout in seconds while USB is unplugged (0 = disabled)
 off_timeout_seconds = 0
+# Power the nRF52 chip off once Off (requires off_timeout_seconds > 0 and async_matrix)
+system_off = false
 # Maximum number of auto mouse layer entries (auto-derived from [[behavior.auto_mouse_layer]] if unset)
 max_auto_mouse_layers = 2
 # Rynk RX/TX buffer size in bytes. 488 bytes = 2*BLE maximum packet size
@@ -96,6 +98,7 @@ These tune the [Rynk](../features/rynk) protocol and rarely need changing.
 - `num_ble_profiles`: The number of available Bluetooth profiles, default value is 3. This parameter defines how many Bluetooth paired devices the keyboard can store. This value must be between 0 and 255.
 - `split_central_sleep_timeout_seconds`: Idle sleep timeout for unibody and split central keyboards in seconds, independent of transport. A non-zero value enables sleep after this many seconds without key or pointing activity. The default `0` disables both automatic sleep and explicit sleep requests. Split peripherals follow the central's sleep state.
 - `off_timeout_seconds`: Radio-off timeout in seconds. A non-zero value turns the radio and all links off after this many seconds without key or pointing activity while USB is unplugged. The default `0` disables it. See [Radio off](../features/low_power#radio-off).
+- `system_off`: Power the chip off once the keyboard is `Off`, and wake it with a reset on a key press. nRF52 only; requires `off_timeout_seconds > 0` and the `async_matrix` feature. The default `false` disables it. See [System off](../features/low_power#system-off-nrf52).
 - `dongle_pairing_window_secs`: Length of one dongle pairing window in seconds, default value is 30. Used only by builds with the `dongle` feature. A dongle without a bonded keyboard repeats the window until one pairs. A bonded dongle opens it exactly once, at power-on, and afterwards reconnects only its bonded keyboard.
 
 ### Auto Mouse Layer Configuration

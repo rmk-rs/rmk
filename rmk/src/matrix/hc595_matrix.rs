@@ -40,6 +40,8 @@ use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
 use crate::driver::gpio::MatrixInputPin;
 use crate::event::KeyboardEvent;
 use crate::matrix::MatrixTrait;
+#[cfg(feature = "async_matrix")]
+use crate::state::NotReadyForSystemOff;
 
 const SR_MAX_BYTES: usize = 4;
 const SR_CLEAR_SETTLE_US: u64 = 3;
@@ -64,6 +66,9 @@ pub struct Hc595Matrix<
     scan_pos: (usize, usize),
     #[cfg(feature = "async_matrix")]
     rescan_needed: bool,
+    /// Held for good: Hc595Matrix can't arm its pins to wake the chip.
+    #[cfg(feature = "async_matrix")]
+    _not_ready: NotReadyForSystemOff,
 }
 
 impl<
@@ -94,6 +99,8 @@ impl<
             scan_pos: (0, 0),
             #[cfg(feature = "async_matrix")]
             rescan_needed: false,
+            #[cfg(feature = "async_matrix")]
+            _not_ready: NotReadyForSystemOff::forever("Hc595Matrix"),
         };
         matrix.clear_columns().await;
         matrix

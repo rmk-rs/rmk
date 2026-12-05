@@ -25,7 +25,7 @@ use crate::hid::StenoReport;
 use crate::hid::{
     CompositeReport, CompositeReportType, HidError, HidWriterTrait, KeyboardReport, MOUSE_REPORT_SIZE, Report,
 };
-use crate::state::{current_usb_state, run_led_reader, set_usb_state};
+use crate::state::{NotReadyForSystemOff, current_usb_state, run_led_reader, set_usb_state};
 
 #[cfg(feature = "_dfu")]
 pub(crate) mod dfu;
@@ -717,12 +717,16 @@ pub(crate) struct UsbDeviceHandler {
     /// device is suspended; kept as a snapshot rather than a hardcoded value so
     /// resume stays correct if another pre-suspend state becomes publishable.
     pre_suspend: UsbState,
+    /// Held while plugged in: powering off would drop the device, and VBUS
+    /// that is already up can't wake the chip.
+    not_ready: Option<NotReadyForSystemOff>,
 }
 
 impl UsbDeviceHandler {
     fn new() -> Self {
         UsbDeviceHandler {
             pre_suspend: UsbState::Disabled,
+            not_ready: None,
         }
     }
 }
@@ -731,9 +735,11 @@ impl Handler for UsbDeviceHandler {
     fn enabled(&mut self, enabled: bool) {
         if enabled {
             info!("Device enabled");
+            self.not_ready.get_or_insert_with(NotReadyForSystemOff::acquire);
             set_usb_state(UsbState::Enabled);
         } else {
             info!("Device disabled");
+            self.not_ready = None;
             set_usb_state(UsbState::Disabled);
         }
     }

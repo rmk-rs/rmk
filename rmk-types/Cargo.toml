@@ -37,6 +37,8 @@ dfu_lock = []
 steno = []
 # Vial edits the macros: size the compiled-in defaults in Vial's encoding.
 vial = []
+# Async interrupt-driven matrix scanning.
+async_matrix = []
 
 [dependencies]
 defmt = { version = "1", optional = true }

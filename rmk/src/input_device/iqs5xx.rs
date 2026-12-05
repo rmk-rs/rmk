@@ -101,6 +101,7 @@ use crate::event::{
     Axis, AxisEvent, AxisValType, PointingEvent, TOUCH_MAX_CONTACTS, TouchContact, TouchEvent, TouchpadEvent,
 };
 use crate::fmt::Debug;
+use crate::state::NotReadyForSystemOff;
 
 const I2C_ADDR: u8 = 0x74; // default I2C bus address according to §8.2.
 
@@ -132,6 +133,10 @@ where
     /// Whether the last published touch frame had a finger, so lifting publishes one
     /// empty frame rather than one per cycle.
     touching: bool,
+
+    /// Held for good: the trackpad keeps running through `system_off`, and
+    /// nothing suspends it.
+    _not_ready: NotReadyForSystemOff,
 }
 
 /// The motion block at 0x000C, then 7 bytes for each of the five fingers.
@@ -226,6 +231,7 @@ where
             mode: Iqs5xxMode::Pointing,
             max: (0, 0),
             touching: false,
+            _not_ready: NotReadyForSystemOff::forever("IQS5xx trackpad"),
         }
     }
 

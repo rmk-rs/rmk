@@ -20,6 +20,7 @@ use sequential_storage::map::{MapConfig, MapStorage};
 
 use crate::boot::reboot_keyboard;
 use crate::config::StorageConfig;
+use crate::state::NotReadyForSystemOff;
 
 /// An operation request to the `Storage` task.
 #[allow(clippy::large_enum_variant)]
@@ -35,8 +36,11 @@ pub(crate) enum FlashOperationMessage {
 
 // Requests to the storage task, handled in order (FIFO). Each carries the id `REPLY` answers it
 // under, `None` when nobody waits. Send through `store`/`store_unchecked`/`read`/`reset`.
-static FLASH_CHANNEL: Channel<crate::RawMutex, (FlashOperationMessage, Option<u8>), { crate::FLASH_CHANNEL_SIZE }> =
-    Channel::new();
+static FLASH_CHANNEL: Channel<
+    crate::RawMutex,
+    (FlashOperationMessage, Option<u8>, NotReadyForSystemOff),
+    { crate::FLASH_CHANNEL_SIZE },
+> = Channel::new();
 /// The in-flight request's id: the lock hands it out and holds it until the reply arrives,
 /// so only one request waits on `REPLY` at a time.
 static REQUEST_ID: Mutex<crate::RawMutex, u8> = Mutex::new(0);
@@ -48,13 +52,17 @@ static REPLY: Signal<crate::RawMutex, (u8, Result<Option<StorageValue>, ()>)> = 
 #[allow(clippy::manual_async_fn)]
 fn request(mut message: FlashOperationMessage) -> impl Future<Output = Result<Option<StorageValue>, ()>> {
     async move {
+        let mut not_ready = NotReadyForSystemOff::acquire();
         let mut id = REQUEST_ID.lock().await;
         *id = id.wrapping_add(1);
         loop {
             poll_fn(|cx| FLASH_CHANNEL.poll_ready_to_send(cx)).await;
-            match FLASH_CHANNEL.try_send((message, Some(*id))) {
+            match FLASH_CHANNEL.try_send((message, Some(*id), not_ready)) {
                 Ok(()) => break,
-                Err(TrySendError::Full((rejected, _))) => message = rejected,
+                Err(TrySendError::Full((rejected, _, returned_not_ready))) => {
+                    message = rejected;
+                    not_ready = returned_not_ready;
+                }
             }
         }
         // A predecessor cancelled after sending leaves its reply in the slot first: skip it by id.
@@ -73,8 +81,11 @@ pub(crate) fn store(item: StorageItem) -> impl Future<Output = Result<Option<Sto
 }
 
 /// Write `item` without waiting for the result.
-pub(crate) fn store_unchecked(item: StorageItem) -> impl Future<Output = ()> {
-    FLASH_CHANNEL.send((FlashOperationMessage::Store(item), None))
+pub(crate) async fn store_unchecked(item: StorageItem) {
+    let not_ready = NotReadyForSystemOff::acquire();
+    FLASH_CHANNEL
+        .send((FlashOperationMessage::Store(item), None, not_ready))
+        .await;
 }
 
 /// Read a stored item.
@@ -83,8 +94,11 @@ pub(crate) fn read(key: StorageKey) -> impl Future<Output = Result<Option<Storag
 }
 
 /// Erase everything and reboot. Fire and forget.
-pub(crate) fn reset() -> impl Future<Output = ()> {
-    FLASH_CHANNEL.send((FlashOperationMessage::Reset, None))
+pub(crate) async fn reset() {
+    let not_ready = NotReadyForSystemOff::acquire();
+    FLASH_CHANNEL
+        .send((FlashOperationMessage::Reset, None, not_ready))
+        .await;
 }
 
 /// Persist user-defined `bytes` in board-defined slot `slot`. RMK never looks inside one.
@@ -245,7 +259,7 @@ impl<F: AsyncNorFlash> Storage<F> {
 impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
     async fn run(&mut self) -> ! {
         loop {
-            let (message, reply_id) = FLASH_CHANNEL.receive().await;
+            let (message, reply_id, _not_ready) = FLASH_CHANNEL.receive().await;
             let result = match message {
                 FlashOperationMessage::Store(item) => {
                     self.put(item).await.map(|_| None).map_err(print_storage_error::<F>)
@@ -299,7 +313,7 @@ pub(crate) fn clear_flash_channel() {
 #[cfg(any(test, feature = "std"))]
 pub(crate) async fn drain_flash_channel() {
     loop {
-        if let (_, Some(id)) = FLASH_CHANNEL.receive().await {
+        if let (_, Some(id), _) = FLASH_CHANNEL.receive().await {
             REPLY.signal((id, Ok(None)))
         }
     }
@@ -342,7 +356,7 @@ mod tests {
     // every step, so it would also pass a primitive that loses wake-ups.
     fn take_request_id() -> u8 {
         match FLASH_CHANNEL.try_receive() {
-            Ok((_, Some(id))) => id,
+            Ok((_, Some(id), _)) => id,
             other => panic!("expected a request that wants a reply, got {other:?}"),
         }
     }
@@ -388,7 +402,7 @@ mod tests {
         assert!(second.as_mut().poll(&mut cx).is_pending());
         assert!(matches!(
             FLASH_CHANNEL.try_receive(),
-            Ok((FlashOperationMessage::Store(_), Some(_)))
+            Ok((FlashOperationMessage::Store(_), Some(_), _))
         ));
     }
 
@@ -398,7 +412,11 @@ mod tests {
         let mut cx = Context::from_waker(Waker::noop());
         crate::test_support::clear_flash_channel();
         FLASH_CHANNEL
-            .try_send((FlashOperationMessage::Store(StorageItem::LayoutOption(42)), None))
+            .try_send((
+                FlashOperationMessage::Store(StorageItem::LayoutOption(42)),
+                None,
+                NotReadyForSystemOff::acquire(),
+            ))
             .unwrap();
 
         let mut write = pin!(store(StorageItem::PeerAddress(PeerAddress::new(0, true, [1; 6]))));
@@ -407,10 +425,10 @@ mod tests {
         // The storage task sees the older fire-and-forget write first, then this one.
         assert!(matches!(
             FLASH_CHANNEL.try_receive(),
-            Ok((FlashOperationMessage::Store(StorageItem::LayoutOption(42)), None))
+            Ok((FlashOperationMessage::Store(StorageItem::LayoutOption(42)), None, _))
         ));
         let id = match FLASH_CHANNEL.try_receive() {
-            Ok((FlashOperationMessage::Store(StorageItem::PeerAddress(_)), Some(id))) => id,
+            Ok((FlashOperationMessage::Store(StorageItem::PeerAddress(_)), Some(id), _)) => id,
             other => panic!("expected the peer address write, got {other:?}"),
         };
         assert!(write.as_mut().poll(&mut cx).is_pending());

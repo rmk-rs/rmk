@@ -128,7 +128,7 @@ st7789 = ["lcd_async"]
 st7796 = ["lcd_async"]
 
 ## Enable async matrix scanning
-async_matrix = []
+async_matrix = ["rmk-types/async_matrix", "rmk-macro/async_matrix"]
 
 ## Use 1M PHY toward the host.
 ## The dongle link and the split link are unaffected: they always run at 2M.

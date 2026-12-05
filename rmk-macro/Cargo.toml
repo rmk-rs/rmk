@@ -20,6 +20,9 @@ watchdog = []
 ## Validate `STN()` steno key names against the Plover HID chart. Forwarded by
 ## rmk's `steno` feature.
 steno = ["rmk-types/steno"]
+## Let `system_off` see `async_matrix` in keyboard.toml validation. Forwarded by
+## rmk's `async_matrix` feature.
+async_matrix = ["rmk-types/async_matrix"]
 ## Expose the `run_tests!` simulator-scenario macro (rmk test suite only)
 _simulator = ["dep:toml", "dep:serde", "dep:serde_json"]
 ## Base DFU code generation, pulled by `dfu_rp`/`dfu_nrf`
