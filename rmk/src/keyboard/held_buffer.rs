@@ -33,22 +33,30 @@ impl HeldBuffer {
         self.keys.iter().find(|x| x.action == *action)
     }
 
-    /// Find a held key by the KeyboardEventSource
-    pub fn find_source(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
-        self.keys.iter().find(|x| x.event.source == source)
+    fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
+        self.keys
+            .iter()
+            .position(|key| key.event.source == source && key.is_held())
     }
 
-    /// Find a mutable held key by the KeyboardEventSource
+    pub fn find_source(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
+        self.source_index(source).map(|i| &self.keys[i])
+    }
+
     pub fn find_source_mut(&mut self, source: KeyboardEventSource) -> Option<&mut HeldKey> {
-        self.keys.iter_mut().find(|x| x.event.source == source)
+        self.source_index(source).map(|i| &mut self.keys[i])
+    }
+
+    pub(super) fn remove_source(&mut self, source: KeyboardEventSource) -> Option<HeldKey> {
+        self.source_index(source).map(|i| self.keys.remove(i))
     }
 
     /// Remove a held key from the buffer, keep the order
-    pub fn remove_if<P>(&mut self, predicate: P) -> Option<HeldKey>
+    pub fn remove_if<P>(&mut self, mut predicate: P) -> Option<HeldKey>
     where
         P: FnMut(&HeldKey) -> bool,
     {
-        if let Some(i) = self.keys.iter().position(predicate) {
+        if let Some(i) = self.keys.iter().position(|k| k.is_held() && predicate(k)) {
             Some(self.keys.remove(i))
         } else {
             None
@@ -78,10 +86,16 @@ impl HeldBuffer {
     pub fn sort_by_press_time(&mut self) {
         for i in 1..self.keys.len() {
             let mut j = i;
-            while j > 0 && self.keys[j - 1].press_time > self.keys[j].press_time {
+            while j > 0
+                && (self.keys[j - 1].press_time, self.keys[j - 1].order) > (self.keys[j].press_time, self.keys[j].order)
+            {
                 self.keys.swap(j - 1, j);
                 j -= 1;
             }
+        }
+        // Compact equal-tick order before replay. Fresh input sorts after every observed key.
+        for (order, key) in self.keys.iter_mut().enumerate() {
+            key.order = order as u8;
         }
     }
 }
@@ -90,6 +104,9 @@ impl HeldBuffer {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
+    /// Input that happened at `press_time` and waits to be processed in time order
+    Queued,
+
     /// The current key is a component of a combo, and it's waiting for other combo components
     WaitingCombo,
 
@@ -131,6 +148,9 @@ pub struct HeldKey {
     pub state: KeyState,
     /// The press time for the key
     pub press_time: Instant,
+    /// The latest simple press preceding this input.
+    pub(crate) prior_press: Instant,
+    pub(super) order: u8,
     /// The timeout time for the key
     pub timeout_time: Instant,
 }
@@ -142,6 +162,8 @@ impl HeldKey {
         state: KeyState,
         press_time: Instant,
         timeout_time: Instant,
+        prior_press: Instant,
+        order: u8,
     ) -> Self {
         Self {
             event,
@@ -149,6 +171,17 @@ impl HeldKey {
             state,
             press_time,
             timeout_time,
+            prior_press,
+            order,
         }
+    }
+
+    pub(super) fn queued_from(&self, source: KeyboardEventSource) -> bool {
+        matches!(self.state, KeyState::Queued) && self.event.source == source
+    }
+
+    /// Input that is queued or waiting for a combo isn't held yet.
+    fn is_held(&self) -> bool {
+        !matches!(self.state, KeyState::Queued | KeyState::WaitingCombo)
     }
 }

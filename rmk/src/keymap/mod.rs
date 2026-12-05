@@ -3,7 +3,7 @@ pub(crate) mod macros;
 #[cfg(all(feature = "storage", feature = "host"))]
 mod storage;
 
-use core::cell::RefCell;
+use core::cell::{Ref, RefCell};
 
 use embassy_time::Duration;
 use rmk_types::action::{EncoderAction, KeyAction, TouchAction, TouchGesture};
@@ -808,8 +808,8 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().behavior.morse.prior_idle_time = time;
     }
 
-    pub(crate) fn get_morse(&self, idx: usize) -> Option<Morse> {
-        self.inner.borrow().behavior.morse.morses.get(idx).cloned()
+    pub(crate) fn get_morse(&self, idx: usize) -> Option<Ref<'_, Morse>> {
+        Ref::filter_map(self.inner.borrow(), |inner| inner.behavior.morse.morses.get(idx)).ok()
     }
 
     pub(crate) fn with_morse_mut<R>(&self, idx: usize, f: impl FnOnce(&mut Morse) -> R) -> Option<R> {
