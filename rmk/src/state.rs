@@ -3,12 +3,11 @@ use core::cell::Cell;
 use core::cell::RefCell;
 use core::future::{Future, poll_fn};
 use core::pin::pin;
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
 use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
-#[cfg(feature = "_ble")]
-use embassy_sync::watch::Watch;
+use embassy_sync::watch::{Receiver, Watch};
 #[cfg(feature = "split")]
 use rmk_types::battery::BatteryStatus;
 use rmk_types::ble::BleState;
@@ -19,11 +18,13 @@ use rmk_types::led_indicator::LedIndicator;
 #[cfg(all(feature = "split", feature = "rynk"))]
 use rmk_types::protocol::rynk::PeripheralStatus;
 
-use crate::RawMutex;
 #[cfg(feature = "split")]
 use crate::event::{BatteryStatusEvent, PeripheralBatteryEvent, PeripheralConnectedEvent};
-use crate::event::{ConnectionStatusChangeEvent, LedIndicatorEvent, publish_event};
+use crate::event::{
+    ConnectionStatusChangeEvent, LedIndicatorEvent, SleepState, SleepStateEvent, SubscribableEvent, publish_event,
+};
 use crate::hid::{HidReaderTrait, Report};
+use crate::{RawMutex, SLEEP_STATE_EVENT_SUB_SIZE};
 
 /// Timestamp of the last key action, the value is the number of seconds since the boot.
 #[cfg(feature = "_ble")]
@@ -31,9 +32,6 @@ pub(crate) static LAST_KEY_TIMESTAMP: Watch<RawMutex, u32, { crate::NUM_HOST_LIN
 
 /// LED states for the keyboard HID report (updated by `run_led_reader`).
 pub(crate) static LOCK_LED_STATES: AtomicU8 = AtomicU8::new(0u8);
-
-/// Latched keyboard sleep state (`true` = idle/sleeping, `false` = awake).
-pub(crate) static SLEEPING_STATE: AtomicBool = AtomicBool::new(false);
 
 /// Read the current host-driven lock LED state as a typed [`LedIndicator`].
 pub(crate) fn current_led_indicator() -> LedIndicator {
@@ -62,9 +60,37 @@ pub(crate) fn current_usb_state() -> UsbState {
     current_connection_status().usb
 }
 
-/// Current unibody/central sleep state for host polling and split synchronization.
-pub(crate) fn current_sleep_state() -> bool {
-    SLEEPING_STATE.load(Ordering::Acquire)
+/// The node's sleep state. Each node has one writer: its sleep manager, or
+/// the node it follows (see the `sleep` module).
+static SLEEP_STATE: Watch<RawMutex, SleepStateEvent, SLEEP_STATE_EVENT_SUB_SIZE> =
+    Watch::new_with(SleepStateEvent(SleepState::Active));
+
+/// The node's current sleep state.
+pub fn current_sleep_state() -> SleepState {
+    SLEEP_STATE.try_get().expect("SLEEP_STATE starts with a value").0
+}
+
+/// Publish `state` if it differs from the current one. Only the `sleep` module
+/// calls this.
+pub(crate) fn set_sleep_state(state: SleepState) {
+    if current_sleep_state() != state {
+        debug!("Sleep state: {:?}", state);
+        SLEEP_STATE.sender().send(SleepStateEvent(state));
+    }
+}
+
+impl SubscribableEvent for SleepStateEvent {
+    type Subscriber = Receiver<'static, RawMutex, SleepStateEvent, SLEEP_STATE_EVENT_SUB_SIZE>;
+
+    /// Subscribe to the sleep state changes after the current one.
+    fn subscriber() -> Self::Subscriber {
+        let mut rx = SLEEP_STATE.receiver().expect(
+            "Failed to create subscriber for sleep_state. Increase 'subs' in keyboard.toml [event.sleep_state].",
+        );
+        // Mark the current state seen, so `changed()` waits for the next one.
+        rx.try_get();
+        rx
+    }
 }
 
 /// The selected BLE profile's status, with the same subscribe-first rule as [`current_connection_status`].
@@ -119,8 +145,23 @@ pub fn set_usb_state(s: UsbState) {
     update_status(|c| c.usb = s);
 }
 
+/// A host's suspend belongs to one connection, and every state change starts
+/// or ends one.
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
-    update_status(|c| c.ble[profile as usize].state = state);
+    update_status(|c| {
+        let status = &mut c.ble[profile as usize];
+        status.state = state;
+        status.host_suspended = false;
+    });
+}
+
+/// Record HID suspend (`true`) or resume (`false`) from the host on `profile`.
+/// Ignored unless the profile is `Connected`.
+pub(crate) fn set_ble_host_suspended(profile: u8, suspended: bool) {
+    update_status(|c| {
+        let status = &mut c.ble[profile as usize];
+        status.host_suspended = suspended && status.state == BleState::Connected;
+    });
 }
 
 pub(crate) fn set_ble_bonded(profile: u8, bonded: bool) {
@@ -385,6 +426,18 @@ mod tests {
 
     #[cfg(feature = "_ble")]
     #[test]
+    fn a_reconnect_starts_with_the_host_awake() {
+        let _guard = state_test_lock().lock().unwrap();
+        reset_state();
+        set_ble_state(0, BleState::Connected);
+        super::set_ble_host_suspended(0, true);
+        set_ble_state(0, BleState::Inactive);
+        set_ble_state(0, BleState::Connected);
+        assert!(!super::current_connection_status().ble[0].host_suspended);
+    }
+
+    #[cfg(feature = "_ble")]
+    #[test]
     fn each_profile_update_publishes_a_status_event() {
         let _guard = state_test_lock().lock().unwrap();
         reset_state();
@@ -418,14 +471,16 @@ mod tests {
             status.ble[1],
             BleStatus {
                 state: BleState::Connected,
-                bonded: true
+                bonded: true,
+                host_suspended: false
             }
         );
         assert_eq!(
             status.selected_profile(),
             BleStatus {
                 state: BleState::Connected,
-                bonded: false
+                bonded: false,
+                host_suspended: false
             }
         );
         assert!(
