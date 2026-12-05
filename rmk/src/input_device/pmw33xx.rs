@@ -11,6 +11,7 @@ use embedded_hal_async::digital::Wait;
 use embedded_hal_async::spi::SpiBus;
 
 use crate::input_device::pointing::{InitState, MotionData, PointingDevice, PointingDriver, PointingDriverError};
+use crate::state::NotReadyForSystemOff;
 
 // Burst report offsets
 const BURST_MOTION_FLAGS: usize = 0;
@@ -745,6 +746,7 @@ where
             id,
             sensor: Pmw33xx::new(id, spi, cs, motion_gpio, sensor_config),
             init_state: InitState::Pending,
+            not_ready: NotReadyForSystemOff::forever("PMW33xx pointing sensor"),
             poll_interval,
             report_interval,
             last_poll: Instant::MIN,
@@ -778,6 +780,7 @@ where
             id,
             sensor: Pmw33xx::new_with_firmware(id, spi, cs, motion_gpio, sensor_config, firmware),
             init_state: InitState::Pending,
+            not_ready: NotReadyForSystemOff::forever("PMW33xx pointing sensor"),
             poll_interval,
             report_interval,
             last_poll: Instant::MIN,

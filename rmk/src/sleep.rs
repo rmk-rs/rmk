@@ -60,6 +60,64 @@ static WAKE_MANAGER: Signal<RawMutex, ()> = Signal::new();
 #[cfg(all(feature = "split", feature = "_ble"))]
 static CENTRAL_STATE: Signal<RawMutex, SleepState> = Signal::new();
 
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED || OFF_AFTER.is_some(),
+    "keyboard.toml: [rmk] system_off requires off_timeout_seconds > 0"
+);
+// `system_off` wakes the chip only through armed matrix pins.
+#[cfg(not(feature = "async_matrix"))]
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED,
+    "keyboard.toml: [rmk] system_off requires the `async_matrix` feature"
+);
+#[cfg(not(any(
+    feature = "nrf52840",
+    feature = "nrf52833",
+    feature = "nrf52832",
+    feature = "nrf52820",
+    feature = "nrf52811",
+    feature = "nrf52810",
+)))]
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED,
+    "keyboard.toml: [rmk] system_off is only supported on nRF52 chips"
+);
+// A display panel stays on through `system_off`.
+#[cfg(feature = "display")]
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED,
+    "keyboard.toml: [rmk] system_off can't be used with the `display` feature"
+);
+// A serial split peripheral can't wake the central.
+#[cfg(all(feature = "split", not(feature = "_ble")))]
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED,
+    "keyboard.toml: [rmk] system_off can't be used on a serial split keyboard"
+);
+
+/// Power the chip off once every part is ready for it; never resolves if
+/// `system_off` is disabled. Only awaited while the node is Off. Waking up
+/// resets the chip.
+async fn system_off_when_ready() -> ! {
+    #[cfg(any(
+        feature = "nrf52840",
+        feature = "nrf52833",
+        feature = "nrf52832",
+        feature = "nrf52820",
+        feature = "nrf52811",
+        feature = "nrf52810",
+    ))]
+    if crate::SYSTEM_OFF_ENABLED {
+        crate::state::system_off_ready().await;
+        embassy_nrf::pac::POWER.systemoff().write(|w| w.set_systemoff(true));
+        // A debugger only emulates System OFF and keeps the CPU running.
+        loop {
+            core::hint::spin_loop();
+        }
+    }
+    core::future::pending().await
+}
+
 /// Report keyboard activity: wake the keyboard up and restart the timeouts.
 pub fn report_activity() {
     LAST_ACTIVITY.lock(|last| last.set(Instant::now()));
@@ -132,13 +190,23 @@ pub(crate) async fn run_sleep_manager() -> ! {
         let (state, next_change) = derive(paused, host_listening, usb_unplugged, SLEEP_AFTER, off_after);
         set_sleep_state(state);
         let timer = Timer::at(next_change.map_or(Instant::MAX, |t| last_activity + t));
-        if state == SleepState::Active {
+        match state {
             // Nothing but time ends Active: activity only moves the deadline,
             // which is read again once the timer fires.
-            timer.await;
-        } else {
-            let host_change = select(connection_events.next_event(), ble_host_suspended_changed());
-            select3(WAKE_MANAGER.wait(), host_change, timer).await;
+            SleepState::Active => timer.await,
+            // Off lasts until activity or USB power.
+            SleepState::Off => {
+                select3(
+                    WAKE_MANAGER.wait(),
+                    connection_events.next_event(),
+                    system_off_when_ready(),
+                )
+                .await;
+            }
+            _ => {
+                let host_change = select(connection_events.next_event(), ble_host_suspended_changed());
+                select3(WAKE_MANAGER.wait(), host_change, timer).await;
+            }
         }
     }
 }
@@ -167,7 +235,7 @@ pub(crate) async fn run_peripheral_sleep_manager() -> ! {
         set_sleep_state(state);
         if state.is_off() {
             // The radio goes down, so nothing but a local key can end Off.
-            keys.next_event().await;
+            select(keys.next_event(), system_off_when_ready()).await;
             // Forget the central's states: the link is gone or going.
             CENTRAL_STATE.reset();
             linked = None;

@@ -61,6 +61,7 @@ pub struct BuildConstants {
     pub ble_profile_name_suffix: bool,
     pub split_central_sleep_timeout_seconds: u32,
     pub off_timeout_seconds: u32,
+    pub system_off: bool,
     pub max_auto_mouse_layers: usize,
     pub max_key_group_items: usize,
     pub key_group_pool_size: usize,
@@ -358,6 +359,7 @@ impl crate::KeyboardTomlConfig {
             ble_profile_name_suffix,
             split_central_sleep_timeout_seconds: rmk.split_central_sleep_timeout_seconds,
             off_timeout_seconds: rmk.off_timeout_seconds,
+            system_off: rmk.system_off,
             max_auto_mouse_layers,
             max_key_group_items: rmk.max_key_group_items,
             key_group_pool_size: rmk

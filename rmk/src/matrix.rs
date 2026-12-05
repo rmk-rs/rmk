@@ -12,6 +12,8 @@ use crate::event::{KeyboardEvent, publish_event_async};
 use crate::input_device::InputDevice;
 #[cfg(feature = "host_lock")]
 pub use crate::keymap::MatrixState;
+#[cfg(feature = "async_matrix")]
+use crate::state::NotReadyForSystemOff;
 pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;
@@ -20,6 +22,8 @@ pub mod hc595_matrix;
 ///
 /// The keyboard matrix is a 2D matrix of keys that scans physical switches and tracks pressed states.
 pub trait MatrixTrait<const ROW: usize, const COL: usize>: InputDevice {
+    /// Wait for a key press. With `system_off`, the pins must be armed to wake
+    /// the chip while this waits; see [`NotReadyForSystemOff`].
     #[cfg(feature = "async_matrix")]
     async fn wait_for_key(&mut self);
 }
@@ -70,6 +74,9 @@ pub struct Matrix<
     /// Re-scan needed flag
     #[cfg(feature = "async_matrix")]
     rescan_needed: bool,
+    /// Released only while `wait_for_key` waits with its pins armed.
+    #[cfg(feature = "async_matrix")]
+    not_ready: NotReadyForSystemOff,
 }
 
 impl<
@@ -183,7 +190,7 @@ impl<
     #[cfg(feature = "async_matrix")]
     async fn wait_input_pins(&mut self) {
         let futs = self.row_pins.each_mut().map(|input_pin| input_pin.wait_for_high());
-        let _ = select_array(futs).await;
+        let _ = self.not_ready.ready_while(select_array(futs)).await;
     }
 }
 
@@ -208,7 +215,7 @@ impl<
     #[cfg(feature = "async_matrix")]
     async fn wait_input_pins(&mut self) {
         let futs = self.col_pins.each_mut().map(|input_pin| input_pin.wait_for_high());
-        let _ = select_array(futs).await;
+        let _ = self.not_ready.ready_while(select_array(futs)).await;
     }
 }
 
@@ -243,6 +250,8 @@ where
             scan_pos: (0, 0),
             #[cfg(feature = "async_matrix")]
             rescan_needed: false,
+            #[cfg(feature = "async_matrix")]
+            not_ready: NotReadyForSystemOff::acquire(),
         }
     }
 }
@@ -392,7 +401,6 @@ where
             out.set_high().ok();
         }
 
-        // Wait for any key press
         self.wait_input_pins().await;
 
         // Set all output pins back to low

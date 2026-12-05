@@ -580,9 +580,9 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
     static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
     #[cfg(feature = "_dfu")]
     let product_name = config.product_name;
-    // No `UsbDeviceHandler`: a peripheral's `ConnectionStatus` mirrors the
-    // central's host connection, so this device must not publish its own USB state.
+    static HANDLER: StaticCell<PeripheralUsbHandler> = StaticCell::new();
     let mut builder = new_usb_builder(driver, config, DESCRIPTORS.init_with(|| [0; SIZE]));
+    builder.handler(HANDLER.init(PeripheralUsbHandler(None)));
 
     #[cfg(feature = "usb_log")]
     let logger_fut = run_usb_logger(add_usb_logger!(&mut builder));
@@ -794,6 +794,19 @@ impl Handler for UsbDeviceHandler {
 
     fn remote_wakeup_enabled(&mut self, enabled: bool) {
         info!("Remote wakeup enabled state: {}", enabled);
+    }
+}
+
+/// USB handler for a split peripheral: does not publish USB state (which mirrors
+/// the central's host connection), and keeps the chip out of `system_off` while
+/// plugged in so the USB device stays up.
+#[cfg(any(feature = "usb_log", feature = "_dfu"))]
+struct PeripheralUsbHandler(Option<crate::state::NotReadyForSystemOff>);
+
+#[cfg(any(feature = "usb_log", feature = "_dfu"))]
+impl Handler for PeripheralUsbHandler {
+    fn enabled(&mut self, enabled: bool) {
+        self.0 = enabled.then(crate::state::NotReadyForSystemOff::acquire);
     }
 }
 

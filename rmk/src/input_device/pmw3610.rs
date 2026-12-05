@@ -10,6 +10,7 @@ use embedded_hal_async::spi::SpiBus;
 
 pub use crate::driver::bitbang_spi::{BitBangError, BitBangSpiBus};
 use crate::input_device::pointing::{InitState, MotionData, PointingDevice, PointingDriver, PointingDriverError};
+use crate::state::NotReadyForSystemOff;
 
 // ============================================================================
 // Page 0 registers
@@ -548,6 +549,7 @@ where
             id,
             sensor: Pmw3610::new(id, spi, cs, motion_gpio, sensor_config),
             init_state: InitState::Pending,
+            not_ready: NotReadyForSystemOff::forever("PMW3610 pointing sensor"),
             poll_interval,
             report_interval,
             last_poll: Instant::MIN,

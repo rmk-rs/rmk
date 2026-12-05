@@ -414,6 +414,8 @@ num_ble_profiles = 3
 split_central_sleep_timeout_seconds = 0
 # Radio-off timeout in seconds while USB is unplugged (0 = disabled)
 off_timeout_seconds = 0
+# Power the nRF52 chip off once Off (requires off_timeout_seconds > 0 and async_matrix)
+system_off = false
 # Rynk RX/TX buffer size in bytes. 488 bytes = 2*BLE maximum packet size
 rynk_buffer_size = 488
 # Length of one dongle pairing window in seconds. Dongle builds only; repeated
