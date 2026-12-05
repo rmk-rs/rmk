@@ -56,6 +56,10 @@ impl MatrixState {
         }
     }
 
+    pub(crate) fn any_pressed(&self) -> bool {
+        self.state.iter().any(|&byte| byte != 0)
+    }
+
     pub fn read(&self, row: u8, col: u8) -> bool {
         let Some(index) = self.index(row, col) else {
             warn!("Matrix read out of bounds");
@@ -71,5 +75,27 @@ impl MatrixState {
             return None;
         }
         Some(index)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MatrixState;
+    use crate::event::KeyboardEvent;
+
+    #[test]
+    fn any_pressed_holds_until_the_last_of_all_keys_is_released() {
+        let mut matrix = MatrixState::new(16, 16);
+        let keys = || (0..16).flat_map(|row| (0..16).map(move |col| (row, col)));
+        assert!(!matrix.any_pressed());
+
+        for (row, col) in keys() {
+            matrix.update(&KeyboardEvent::key(row, col, true));
+        }
+        for (row, col) in keys() {
+            assert!(matrix.any_pressed(), "({row}, {col}) is still held");
+            matrix.update(&KeyboardEvent::key(row, col, false));
+        }
+        assert!(!matrix.any_pressed());
     }
 }

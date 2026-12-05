@@ -334,12 +334,14 @@ pub(crate) struct RmkConstantsConfig {
     pub flash_channel_size: usize,
     /// The number of the split peripherals
     pub num_split_peripherals: usize,
-    /// Maximum number of keys in the whole matrix (used for `split` or `host_lock` only)
+    /// Maximum number of keys in the whole matrix (used for `split`, `host_lock` or `off_timeout_seconds` only)
     pub max_matrix_keys: usize,
     /// The number of available BLE profiles
     pub num_ble_profiles: usize,
     /// Unibody/split central sleep timeout in seconds, independent of transport (0 = disabled).
     pub split_central_sleep_timeout_seconds: u32,
+    /// Radio-off deep sleep timeout in seconds when USB is unplugged (0 = disabled).
+    pub off_timeout_seconds: u32,
     /// Maximum number of auto mouse layer entries; auto-derived from `[[behavior.auto_mouse_layer]]` if unset.
     pub max_auto_mouse_layers: Option<usize>,
     /// Capacity of the sticky profile table (named profiles in `[behavior.sticky_key.profiles]`);
@@ -488,6 +490,7 @@ impl Default for RmkConstantsConfig {
             max_matrix_keys: 256,
             num_ble_profiles: 3,
             split_central_sleep_timeout_seconds: 0,
+            off_timeout_seconds: 0,
             max_auto_mouse_layers: None,
             max_sticky_profiles: None,
             max_active_stickies: resolved::behavior::DEFAULT_MAX_ACTIVE_STICKIES,

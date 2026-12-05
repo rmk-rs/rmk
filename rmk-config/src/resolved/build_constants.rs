@@ -61,6 +61,7 @@ pub struct BuildConstants {
     pub ble_use_2m_phy: bool,
     pub ble_profile_name_suffix: bool,
     pub split_central_sleep_timeout_seconds: u32,
+    pub off_timeout_seconds: u32,
     pub max_auto_mouse_layers: usize,
     pub max_sticky_profiles: usize,
     pub max_active_stickies: usize,
@@ -325,6 +326,7 @@ impl crate::KeyboardTomlConfig {
             ble_use_2m_phy: ble.use_2m_phy,
             ble_profile_name_suffix,
             split_central_sleep_timeout_seconds: rmk.split_central_sleep_timeout_seconds,
+            off_timeout_seconds: rmk.off_timeout_seconds,
             max_auto_mouse_layers,
             max_sticky_profiles,
             max_active_stickies: rmk.max_active_stickies,
@@ -747,9 +749,9 @@ mod tests {
 
     #[test]
     fn ble_reserves_its_sleep_state_wait() {
-        // The wait after an advertising timeout subscribes to SleepStateEvent on
-        // top of every other subscriber. Without a reserved slot it panics
-        // instead of waiting.
+        // The BLE connection loop of a keyboard or split peripheral subscribes to
+        // SleepStateEvent on top of every other subscriber. Without a reserved
+        // slot it panics instead of waiting.
         let base = parse("").build_constants(&[]).unwrap();
         let ble = parse("").build_constants(&["_ble"]).unwrap();
 
