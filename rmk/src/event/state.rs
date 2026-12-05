@@ -62,6 +62,9 @@ pub enum SleepState {
     /// The user paused, and no host is listening: none is connected, or it is
     /// suspended.
     Dormant,
+    /// The user is gone past the off timeout, and USB is unplugged: the radio
+    /// and links are down, and only local activity wakes the keyboard.
+    Off,
 }
 
 impl SleepState {
@@ -69,8 +72,13 @@ impl SleepState {
     pub fn is_sleeping(self) -> bool {
         match self {
             SleepState::Active | SleepState::Idle => false,
-            SleepState::Sleep | SleepState::Dormant => true,
+            SleepState::Sleep | SleepState::Dormant | SleepState::Off => true,
         }
+    }
+
+    /// Whether the radio and links are down.
+    pub fn is_off(self) -> bool {
+        self == SleepState::Off
     }
 }
 

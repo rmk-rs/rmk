@@ -1,9 +1,8 @@
 #[cfg(feature = "subrating")]
 use bt_hci::{cmd::le::LeSetHostFeature, controller::ControllerCmdSync};
 use embassy_futures::join::join;
-#[cfg(feature = "custom_message")]
-use embassy_futures::select::select;
-use embassy_time::{Duration, Timer};
+use embassy_futures::select::{Either, select};
+use embassy_time::{Duration, Timer, with_timeout};
 #[cfg(feature = "custom_message")]
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::connection::ConnectionStatus;
@@ -17,7 +16,7 @@ use crate::custom_message::{CustomMessage, CustomMessageTarget, forward};
 use crate::event::{CentralConnectedEvent, SleepState, SleepStateEvent, SubscribableEvent, publish_event};
 use crate::split::driver::{SplitDriverError, SplitReader, SplitWriter};
 use crate::split::peripheral::SplitPeripheral;
-use crate::state::update_status;
+use crate::state::{current_sleep_state, update_status};
 #[cfg(feature = "storage")]
 use crate::storage::schema::PeerAddress;
 
@@ -223,14 +222,26 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
         init_subrating_host_feature(stack).await;
 
         let server = BleSplitPeripheralServer::new_default("rmk").unwrap();
+        let mut sleep_events = SleepStateEvent::subscriber();
         loop {
             update_status(|c| *c = ConnectionStatus::new());
             publish_event(CentralConnectedEvent { connected: false });
-            match split_peripheral_advertise(id, central_addr, &mut peripheral, &server).await {
-                Ok(conn) => {
+            let seek_timeout = if current_sleep_state().is_off() {
+                sleep_events.get_and(|e| !e.is_off()).await;
+                // The central may still be Off: seek it only briefly.
+                Duration::from_secs(30)
+            } else {
+                Duration::from_secs(300)
+            };
+            match select(
+                split_peripheral_advertise(id, central_addr, &mut peripheral, &server, seek_timeout),
+                sleep_events.get_and(|e| e.is_off()),
+            )
+            .await
+            {
+                Either::First(Ok(conn)) => {
                     info!("Connected to the central");
                     publish_event(CentralConnectedEvent { connected: true });
-                    let mut peripheral = SplitPeripheral::new(BleSplitPeripheralDriver::new(&server, &conn));
                     let new_addr = conn.raw().peer_address().addr.into_inner();
                     if central_addr != Some(new_addr) {
                         info!("Saving central address to storage");
@@ -245,32 +256,44 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
                             central_addr = Some(new_addr);
                         }
                     }
-                    #[cfg(not(feature = "custom_message"))]
-                    peripheral.run().await;
-                    #[cfg(feature = "custom_message")]
-                    select(peripheral.run(), {
-                        // A peripheral has one link, so everything queued goes out on it.
-                        let custom_to_central = &server.service.custom_to_central;
-                        forward(None, async |encoded| {
-                            custom_to_central.notify_raw(&conn, encoded, false).await
+                    let mut split_peripheral = SplitPeripheral::new(BleSplitPeripheralDriver::new(&server, &conn));
+                    let link = async {
+                        #[cfg(not(feature = "custom_message"))]
+                        split_peripheral.run().await;
+                        #[cfg(feature = "custom_message")]
+                        select(split_peripheral.run(), {
+                            // A peripheral has one link, so everything queued goes out on it.
+                            let custom_to_central = &server.service.custom_to_central;
+                            forward(None, async |encoded| {
+                                custom_to_central.notify_raw(&conn, encoded, false).await
+                            })
                         })
-                    })
-                    .await;
+                        .await;
+                    };
+                    if let Either::Second(_) = select(link, sleep_events.get_and(|e| e.is_off())).await {
+                        conn.raw().disconnect();
+                        let _ = with_timeout(Duration::from_secs(2), async {
+                            while !matches!(conn.next().await, GattConnectionEvent::Disconnected { .. }) {}
+                        })
+                        .await;
+                    }
                     info!("Disconnected from the central");
                 }
-                Err(BleHostError::BleHost(Error::Timeout)) => {
-                    // Timeout: wait for activity on this half.
+                Either::First(Err(BleHostError::BleHost(Error::Timeout))) => {
+                    // Timeout: wait for activity on this half, or for Off, which
+                    // the top of the loop handles.
                     error!("Connect to central timeout");
-                    SleepStateEvent::subscriber()
-                        .get_and(|e| e.0 == SleepState::Active)
+                    sleep_events
+                        .get_and(|e| matches!(e.0, SleepState::Active | SleepState::Off))
                         .await;
                     continue;
                 }
-                Err(e) => {
+                Either::First(Err(e)) => {
                     error!("Advertise error: {:?}", e);
                     Timer::after_millis(500).await;
                     continue;
                 }
+                Either::Second(_) => continue,
             };
         }
     };
@@ -289,6 +312,7 @@ async fn split_peripheral_advertise<'a, 'b, C: Controller + ExtAdvCmds>(
     central_addr: Option<[u8; 6]>,
     peripheral: &mut Peripheral<'a, C, DefaultPacketPool>,
     server: &'b BleSplitPeripheralServer<'_>,
+    seek_timeout: Duration,
 ) -> Result<GattConnection<'a, 'b, DefaultPacketPool>, BleHostError<C::Error>> {
     if let Some(addr) = central_addr {
         let directed = Adv::Directed(Address::random(addr));
@@ -298,5 +322,5 @@ async fn split_peripheral_advertise<'a, 'b, C: Controller + ExtAdvCmds>(
         }
     }
     let seeking = Adv::SplitPeripheral { id: id as u8 };
-    advertise(peripheral, &server.server, seeking, None, Duration::from_secs(300)).await
+    advertise(peripheral, &server.server, seeking, None, seek_timeout).await
 }

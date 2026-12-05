@@ -27,7 +27,7 @@ use crate::keyboard::mouse::MouseState;
 use crate::keyboard::oneshot::OneShotState;
 use crate::keymap::KeyMap;
 use crate::keymap::combo::ComboState;
-use crate::sleep::report_activity;
+use crate::sleep::report_key;
 use crate::{MAX_COMBOS, MAX_FORKS, boot};
 
 pub(crate) mod auto_mouse_layer;
@@ -299,7 +299,7 @@ impl<'a> Keyboard<'a> {
         self.keymap.update_matrix_state(&event);
 
         // Report activity for sleep management
-        report_activity();
+        report_key(&event);
         #[cfg(feature = "_ble")]
         LAST_KEY_TIMESTAMP.sender().send(Instant::now().as_secs() as u32);
 
