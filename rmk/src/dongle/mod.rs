@@ -82,7 +82,7 @@ use crate::ble_stack::{CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE
 use crate::core_traits::Runnable;
 use crate::event::{
     ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent,
-    StateEvent, SubscribableEvent, publish_event,
+    SleepState, SleepStateEvent, StateEvent, SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
 use crate::state::{current_usb_state, send_hid_report};
@@ -395,6 +395,7 @@ where
 
             self.router.link_down();
             release_held_keys().await;
+            publish_event(SleepStateEvent::new(SleepState::Active));
             info!("[dongle] disconnected");
         }
         conn.disconnect();
@@ -481,9 +482,10 @@ where
         client: &Client<'_, C>,
     ) -> Option<()> {
         let chars = KeyboardCharacteristics::discover(client).await?;
-        chars.subscribe(client).await?;
         // One catch-all listener for every subscription — one queue, routed by handle.
+        // It listens before subscribing: the keyboard answers with its sleep state.
         let mut listener = client.listen_all().ok()?;
+        chars.subscribe(client).await?;
 
         self.router.link_up();
         publish_event(DongleStateEvent(DongleState::Connected));

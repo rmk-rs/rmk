@@ -60,7 +60,7 @@ impl Handle<GetWpm> for RynkService<'_> {
 
 impl Handle<GetSleepState> for RynkService<'_> {
     async fn handle(&self, _: ()) -> Result<bool, RynkError> {
-        Ok(SleepStateEvent::current().0)
+        Ok(SleepStateEvent::current().is_sleeping())
     }
 }
 
