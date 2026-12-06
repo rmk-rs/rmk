@@ -337,11 +337,9 @@ pub(crate) struct RmkConstantsConfig {
     /// Maximum number of auto mouse layer entries; auto-derived from `[[behavior.auto_mouse_layer]]` if unset.
     pub max_auto_mouse_layers: Option<usize>,
     /// Maximum custom items in a single key group
-    #[serde_inline_default(16)]
     pub max_key_group_items: usize,
     /// Shared pool capacity (in entries, 3 bytes each) for custom key group items; defaults to a full group per
     /// auto mouse layer entry.
-    #[serde(default)]
     pub key_group_pool_size: Option<usize>,
     /// Exact RAM of each Rynk RX/TX frame buffer (bytes), payload capacity and bulk counts derive from it.
     /// Default 488 fills exactly two BLE notifications.
