@@ -84,24 +84,29 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
         loop {
             let report = USB_REPORT_CHANNEL.receive().await;
 
-            // EndpointError::Disabled never fires on non-OTG STM32/GD32
-            // peripherals during suspend, so signal wakeup proactively when a
-            // USB report is pending and the bus is suspended.
-            if current_usb_state() == UsbState::Suspended {
-                USB_REMOTE_WAKEUP.signal(());
-                continue;
+            match current_usb_state() {
+                UsbState::Configured => (),
+                UsbState::Suspended => {
+                    // Some controllers don't report a disabled endpoint during suspend.
+                    USB_REMOTE_WAKEUP.signal(());
+                    continue;
+                }
+                // A transport change can queue releases after the endpoints have shut down.
+                UsbState::Enabled | UsbState::Disabled => continue,
             }
 
             if let Err(e) = self.write_report(&report).await {
                 error!("Failed to send report: {:?}", e);
 
-                // Belt-and-braces for OTG peripherals where Disabled is the
-                // correct suspend indicator: signal wakeup, give the host a
-                // moment, then retry the same report once.
-                if let HidError::UsbEndpointError(EndpointError::Disabled) = e {
+                // OTG can report a disabled endpoint before the suspend event is handled.
+                if let HidError::UsbEndpointError(EndpointError::Disabled) = e
+                    && matches!(current_usb_state(), UsbState::Configured | UsbState::Suspended)
+                {
                     USB_REMOTE_WAKEUP.signal(());
                     embassy_time::Timer::after_millis(500).await;
-                    if let Err(e) = self.write_report(&report).await {
+                    if current_usb_state() == UsbState::Configured
+                        && let Err(e) = self.write_report(&report).await
+                    {
                         error!("Failed to send report after wakeup: {:?}", e);
                     }
                 }
