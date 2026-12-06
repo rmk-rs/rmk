@@ -75,7 +75,7 @@ impl CommunicationConfig {
 
 impl KeyboardTomlConfig {
     pub(crate) fn get_communication_config(&self) -> Result<CommunicationConfig, String> {
-        let usb_enabled = self.keyboard.clone().unwrap_or_default().usb_enable.unwrap_or(false);
+        let usb_enabled = self.keyboard.as_ref().is_some_and(|keyboard| keyboard.usb_enable);
         let chip = self.get_chip_model()?;
         // Distinguish "USB not enabled" from "chip unknown to the USB map":
         // silently dropping USB here would misreport the user's config as the cause.
