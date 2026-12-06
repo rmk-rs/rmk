@@ -145,12 +145,13 @@ impl crate::KeyboardTomlConfig {
         if total_ble_profiles == 0 && active_features.contains(&"_ble") {
             return Err("BLE requires at least one BLE profile; set num_ble_profiles > 0 or enable dongle".to_string());
         }
-        let ble_profile_name_suffix = self.ble.as_ref().is_some_and(|ble| ble.profile_name_suffix);
+        let ble = self.ble.clone().unwrap_or_default();
+        let ble_profile_name_suffix = ble.profile_name_suffix;
         let num_host_links = if active_features.contains(&"_ble") {
             if ble_profile_name_suffix && !active_features.contains(&"_ext_adv") {
                 return Err("keyboard.toml: [ble] profile_name_suffix requires the `ext_adv` feature".to_string());
             }
-            let links = self.ble.as_ref().and_then(|ble| ble.max_connections).unwrap_or(1);
+            let links = ble.max_connections.unwrap_or(1);
             if links == 0 || links > total_ble_profiles {
                 return Err(format!(
                     "keyboard.toml: [ble.max_connections] must be between 1 and the {total_ble_profiles} BLE profiles, got {links}"
@@ -354,7 +355,7 @@ impl crate::KeyboardTomlConfig {
             num_ble_profiles: rmk.num_ble_profiles,
             total_ble_profiles,
             num_host_links,
-            ble_use_2m_phy: self.ble.as_ref().and_then(|ble| ble.use_2m_phy).unwrap_or(true),
+            ble_use_2m_phy: ble.use_2m_phy,
             ble_profile_name_suffix,
             split_central_sleep_timeout_seconds: rmk.split_central_sleep_timeout_seconds,
             max_auto_mouse_layers,
@@ -413,7 +414,6 @@ fn apply_feature_subscriber_bumps(events: &mut [EventChannel], active_features: 
 }
 
 fn resolve_passkey_enabled(ble: &crate::BleConfig) -> Result<Passkey, String> {
-    let enabled = ble.passkey_entry.unwrap_or(false);
     let timeout_secs = ble.passkey_entry_timeout.unwrap_or(DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS);
     if timeout_secs < MIN_PASSKEY_ENTRY_TIMEOUT_SECS {
         return Err(format!(
@@ -421,7 +421,10 @@ fn resolve_passkey_enabled(ble: &crate::BleConfig) -> Result<Passkey, String> {
             MIN_PASSKEY_ENTRY_TIMEOUT_SECS, timeout_secs
         ));
     }
-    Ok(Passkey { enabled, timeout_secs })
+    Ok(Passkey {
+        enabled: ble.passkey_entry,
+        timeout_secs,
+    })
 }
 
 #[cfg(test)]
@@ -714,6 +717,23 @@ mod tests {
 
         assert!(!passkey.enabled);
         assert_eq!(passkey.timeout_secs, DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS);
+    }
+
+    #[test]
+    fn ble_flags_resolve_for_absent_partial_and_explicit_config() {
+        for (section, use_2m_phy, passkey) in [
+            ("", true, None),
+            ("[ble]\nenabled = true", true, Some(false)),
+            (
+                "[ble]\nenabled = true\nuse_2m_phy = false\npasskey_entry = true",
+                false,
+                Some(true),
+            ),
+        ] {
+            let constants = parse(section).build_constants(&["passkey_entry"]).unwrap();
+            assert_eq!(constants.ble_use_2m_phy, use_2m_phy, "{section}");
+            assert_eq!(constants.passkey.map(|p| p.enabled), passkey, "{section}");
+        }
     }
 
     fn parse(toml: &str) -> crate::KeyboardTomlConfig {
