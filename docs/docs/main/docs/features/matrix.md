@@ -14,14 +14,14 @@ Normal scans sample inputs without an explicit per-output settling wait.
 `[rmk] matrix_scan_interval_us` sets the wait after complete active scans
 while keys are held or debounce is pending, and after complete polling
 scans without `async_matrix`.
-It defaults to 1000 µs (1 ms). Set it to `0` to remove the timed gap while
+It defaults to 100 µs (0.1 ms). Set it to `0` to remove the timed gap while
 still yielding to other tasks. With `async_matrix`, idle waits remain
 GPIO-based regardless of this setting. Other matrix types keep their
 existing constructors and timing.
 
 ```toml
 [rmk]
-matrix_scan_interval_us = 1000
+matrix_scan_interval_us = 100
 ```
 
 This is a gap after a scan, not a fixed scan period or USB/BLE report rate.

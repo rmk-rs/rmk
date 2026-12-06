@@ -450,7 +450,7 @@ impl Default for RmkConstantsConfig {
             max_macros: 32,
             macro_space_size: 256,
             debounce_time: 20,
-            matrix_scan_interval_us: 1000,
+            matrix_scan_interval_us: 100,
             report_channel_size: 16,
             vial_channel_size: 4,
             flash_channel_size: 4,
