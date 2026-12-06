@@ -25,7 +25,7 @@ pub struct DirectPinMatrix<
     debouncer: D,
     /// Pressed state for each key
     key_states: [[KeyState; COL]; ROW],
-    /// Start scanning — used by async-matrix wait gating only.
+    /// Time of the last GPIO wake or debounced event.
     #[cfg(feature = "async_matrix")]
     scan_start: Option<Instant>,
     /// Pin active level
@@ -101,18 +101,16 @@ impl<
                             self.key_states[row_idx][col_idx].toggle_pressed();
                             let pressed = self.key_states[row_idx][col_idx].pressed;
 
+                            #[cfg(feature = "async_matrix")]
+                            {
+                                self.scan_start = Some(Instant::now());
+                            }
                             self.scan_pos = (row_idx, col_idx);
                             return KeyboardEvent::key(
                                 (row_idx + ROW_OFFSET) as u8,
                                 (col_idx + COL_OFFSET) as u8,
                                 pressed,
                             );
-                        }
-
-                        // If there's key still pressed, always refresh the self.scan_start
-                        #[cfg(feature = "async_matrix")]
-                        if self.key_states[row_idx][col_idx].pressed {
-                            self.scan_start = Some(Instant::now());
                         }
                     }
                 }
@@ -137,13 +135,16 @@ impl<
 {
     #[cfg(feature = "async_matrix")]
     async fn wait_for_key(&mut self) {
+        // A delayed scan still needs to read releases for keys reported as pressed.
+        if self.key_states.iter().flatten().any(KeyState::is_pressing) {
+            return;
+        }
+
         if let Some(start_time) = self.scan_start {
-            // If no key press over 1ms, stop scanning and wait for interupt
             if start_time.elapsed().as_millis() <= 1 {
                 return;
-            } else {
-                self.scan_start = None;
             }
+            self.scan_start = None;
         }
         Timer::after_micros(1).await;
         info!("Waiting for active level");
@@ -165,5 +166,34 @@ impl<
         });
         let _ = select_array(futs).await;
         self.scan_start = Some(Instant::now());
+    }
+}
+
+#[cfg(all(test, feature = "async_matrix"))]
+mod tests {
+    use embassy_time::{Duration, MockDriver};
+    use embedded_hal_mock::eh1::digital::{Mock, State, Transaction};
+
+    use super::DirectPinMatrix;
+    use crate::debounce::fast_debouncer::FastDebouncer;
+    use crate::test_support::test_block_on;
+
+    #[test]
+    fn reports_release_after_scanning_is_delayed() {
+        let pin = Mock::new(&[
+            Transaction::wait_for_state(State::Low),
+            Transaction::get(State::Low),
+            Transaction::get(State::High),
+            Transaction::get(State::High),
+        ]);
+        let mut matrix = DirectPinMatrix::<_, _, 1, 1, 1>::new([[Some(pin)]], FastDebouncer::new(), true);
+
+        test_block_on(async {
+            assert!(matrix.read_keyboard_event().await.pressed);
+            MockDriver::get().advance(Duration::from_millis(u64::from(crate::DEBOUNCE_THRESHOLD) + 2));
+            assert!(!matrix.read_keyboard_event().await.pressed);
+        });
+
+        matrix.direct_pins[0][0].as_mut().unwrap().done();
     }
 }
