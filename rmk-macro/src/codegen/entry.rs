@@ -141,16 +141,12 @@ pub(crate) fn rmk_entry_select(
             if let Some(t) = &watchdog_task {
                 tasks.push(t.clone());
             }
+            if !processors.is_empty() {
+                tasks.push(processors_task);
+            }
             match split_config.connection {
-                SplitConnection::Ble => {
-                    if !processors.is_empty() {
-                        tasks.push(processors_task);
-                    };
-                }
+                SplitConnection::Ble => {}
                 SplitConnection::Serial => {
-                    if !processors.is_empty() {
-                        tasks.push(processors_task);
-                    };
                     let central_serials = split_config
                         .central
                         .serial
