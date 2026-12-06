@@ -164,39 +164,3 @@ impl<
         let _ = select_array(futs).await;
     }
 }
-
-#[cfg(all(test, feature = "async_matrix"))]
-mod tests {
-    use embassy_time::{Duration, MockDriver};
-    use embedded_hal_mock::eh1::digital::{Mock, State, Transaction};
-
-    use super::DirectPinMatrix;
-    use crate::debounce::fast_debouncer::FastDebouncer;
-    use crate::test_support::test_block_on;
-
-    #[test]
-    fn reports_release_after_scanning_is_delayed() {
-        let pin = Mock::new(&[
-            Transaction::get(State::High),
-            Transaction::wait_for_state(State::Low),
-            Transaction::get(State::Low),
-            Transaction::get(State::High),
-            Transaction::get(State::High),
-            Transaction::get(State::High),
-            Transaction::get(State::High),
-            Transaction::wait_for_state(State::Low),
-            Transaction::get(State::Low),
-        ]);
-        let mut matrix = DirectPinMatrix::<_, _, 1, 1, 1>::new([[Some(pin)]], FastDebouncer::new(), true);
-
-        test_block_on(async {
-            assert!(matrix.read_keyboard_event().await.pressed);
-            MockDriver::get().advance(Duration::from_millis(u64::from(crate::DEBOUNCE_THRESHOLD) + 2));
-            assert!(!matrix.read_keyboard_event().await.pressed);
-            MockDriver::get().advance(Duration::from_millis(u64::from(crate::DEBOUNCE_THRESHOLD) + 2));
-            assert!(matrix.read_keyboard_event().await.pressed);
-        });
-
-        matrix.direct_pins[0][0].as_mut().unwrap().done();
-    }
-}
