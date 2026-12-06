@@ -104,9 +104,7 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
                 {
                     USB_REMOTE_WAKEUP.signal(());
                     embassy_time::Timer::after_millis(500).await;
-                    if current_usb_state() == UsbState::Configured
-                        && let Err(e) = self.write_report(&report).await
-                    {
+                    if let Err(e) = self.write_report(&report).await {
                         error!("Failed to send report after wakeup: {:?}", e);
                     }
                 }
