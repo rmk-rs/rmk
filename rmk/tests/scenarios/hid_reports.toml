@@ -1,12 +1,16 @@
-# Consumer, system-control and mouse keys each report on their own HID page
-# rather than in the keyboard report, and each sends an all-released report on
-# key up. Three keys, three pages — this file carries its own keyboard instead
-# of the shared board because none of these keys is a fixture anyone else needs.
+# Consumer, system-control and mouse keys report on their own HID pages, not in
+# the keyboard report. Consumer, system and mouse-button keys send an
+# all-released report on release; mouse movement and wheel keys report while
+# held and send nothing on release. The file has its own board because no
+# other file needs these keys.
 #
-# `MO(1)` at (0,3) adds a second layer for the rollover cases below: layer 1
-# row 1 pairs a plain keycode with its `SHIFTED()` twin, row 2 is four
-# distinct keycodes as a control. Layer 0 row 1 holds two `LShift` keys for
-# the shared-modifier case and a `WM()` mouse button.
+# Layer 0: AudioVolUp@(0,0) SystemSleep@(0,1) MouseRight@(0,2) MO(1)@(0,3)
+# LShift@(1,0) LShift@(1,1) WM(MouseBtn1, LCtrl)@(1,2) MouseWheelUp@(1,3)
+# MouseBtn1@(2,0) MouseWheelRight@(2,1) MouseUp@(2,2)
+# Encoder 0: MouseWheelUp clockwise, MouseWheelDown counter-clockwise.
+#
+# Layer 1 holds the rollover cases: row 1 pairs plain keycodes with their
+# `SHIFTED()` twins; row 2 is four distinct keycodes as a control.
 
 [layout]
 rows = 3
