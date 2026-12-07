@@ -135,7 +135,7 @@ impl<'a> Keyboard<'a> {
                 }
                 OneShotState::Held(layer_num) => {
                     self.osl_state = OneShotState::None;
-                    self.keymap.deactivate_layer(layer_num);
+                    self.process_action_layer_switch(layer_num, event);
                 }
                 _ => (),
             };
@@ -167,7 +167,7 @@ impl<'a> Keyboard<'a> {
             OneShotState::Initial(l) if event.pressed => self.osl_state = OneShotState::Held(l),
             OneShotState::Single(layer_num) if !event.pressed => {
                 self.osl_deadline = None;
-                self.keymap.deactivate_layer(layer_num);
+                self.process_action_layer_switch(layer_num, event);
                 self.osl_state = OneShotState::None;
             }
             _ => (),

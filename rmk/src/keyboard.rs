@@ -1701,10 +1701,11 @@ impl<'a> Keyboard<'a> {
 
     /// Process layer switch action.
     fn process_action_layer_switch(&mut self, layer_num: u8, event: KeyboardEvent) {
-        // Change layer state only when the key's state is changed
+        // A release keeps the layer while a decided tap-hold still holds it
+        let held = KeyState::ProcessedButReleaseNotReportedYet(Action::LayerOn(layer_num));
         if event.pressed {
             self.keymap.activate_layer(layer_num);
-        } else {
+        } else if !self.held_buffer.keys.iter().any(|k| k.state == held) {
             self.keymap.deactivate_layer(layer_num);
         }
     }
