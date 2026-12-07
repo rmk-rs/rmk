@@ -12,6 +12,7 @@ use embassy_usb::driver::{Driver, EndpointError};
 use embassy_usb::{Builder, Handler, UsbDevice};
 use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
 use rmk_types::connection::{ConnectionType, UsbState};
+use rmk_types::led_indicator::LedIndicator;
 use static_cell::StaticCell;
 use usbd_hid::descriptor::AsInputReport;
 
@@ -25,7 +26,7 @@ use crate::hid::StenoReport;
 use crate::hid::{
     CompositeReport, CompositeReportType, HidError, HidWriterTrait, KeyboardReport, MOUSE_REPORT_SIZE, Report,
 };
-use crate::state::{current_usb_state, run_led_reader, set_usb_state};
+use crate::state::{current_usb_state, run_led_reader, set_host_led_indicator, set_usb_state};
 
 #[cfg(feature = "_dfu")]
 pub(crate) mod dfu;
@@ -671,8 +672,12 @@ pub(crate) struct UsbRequestHandler;
 
 impl RequestHandler for UsbRequestHandler {
     fn set_report(&mut self, id: ReportId, data: &[u8]) -> OutResponse {
-        info!("Set report for {:?}: {:?}", id, data);
-        OutResponse::Accepted
+        if let (ReportId::Out(0), [bits]) = (id, data) {
+            set_host_led_indicator(ConnectionType::Usb, LedIndicator::from_bits(*bits));
+            OutResponse::Accepted
+        } else {
+            OutResponse::Rejected
+        }
     }
 
     fn get_protocol(&self) -> HidProtocolMode {
@@ -783,11 +788,28 @@ impl Handler for UsbDeviceHandler {
 // `cargo test` is rejected at startup by `test_support::require_nextest`).
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keyboard_control_led_report_requires_a_single_output_byte() {
+        let mut handler = super::UsbRequestHandler;
+        assert!(matches!(
+            handler.set_report(ReportId::Out(0), &[0b101]),
+            OutResponse::Accepted
+        ));
+        for (id, data) in [
+            (ReportId::Out(0), &[][..]),
+            (ReportId::Out(0), &[0, 1][..]),
+            (ReportId::Out(1), &[0][..]),
+            (ReportId::Feature(0), &[0][..]),
+        ] {
+            assert!(matches!(handler.set_report(id, data), OutResponse::Rejected));
+        }
+    }
+
     use embassy_usb::Handler;
     use embassy_usb::class::hid::device::RequestHandler;
     use rmk_types::connection::UsbState;
 
-    use super::{HidProtocolMode, OutResponse, UsbDeviceHandler, UsbRequestHandler};
+    use super::{HidProtocolMode, OutResponse, ReportId, UsbDeviceHandler, UsbRequestHandler};
     use crate::state::{current_usb_state, set_usb_state};
 
     /// A BIOS or KVM switch selects the boot protocol before it will use the
