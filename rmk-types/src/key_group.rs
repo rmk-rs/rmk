@@ -181,33 +181,28 @@ impl From<KeyPos> for KeyGroupItem {
     }
 }
 
-impl KeyGroupItem {
-    /// Matches either the resolved action or the physical position, according to this item's variant.
-    pub fn matches(self, action: Action, pos: Option<KeyPos>) -> bool {
-        match self {
-            Self::Action(a) => a == action,
-            Self::Pos(p) => pos == Some(p),
-        }
-    }
-}
-
 /// Returns `true` if any item matches `action` or `pos`, or if a non-empty
 /// `Action::Modifier(mods)` has all its bits covered by modifier items.
 pub fn matches_items(items: impl IntoIterator<Item = KeyGroupItem>, action: Action, pos: Option<KeyPos>) -> bool {
     let mut covered_mods = ModifierCombination::new();
     for item in items {
-        if item.matches(action, pos) {
-            return true;
-        }
-        if let Action::Modifier(_) = action {
-            match item {
-                KeyGroupItem::Action(Action::Key(KeyCode::Hid(hid))) => {
-                    covered_mods |= hid.to_hid_modifiers();
+        match item {
+            KeyGroupItem::Action(a) => {
+                if a == action {
+                    return true;
                 }
-                KeyGroupItem::Action(Action::Modifier(m)) => {
-                    covered_mods |= m;
+                if let Action::Modifier(_) = action {
+                    match a {
+                        Action::Key(KeyCode::Hid(hid)) => covered_mods |= hid.to_hid_modifiers(),
+                        Action::Modifier(m) => covered_mods |= m,
+                        _ => {}
+                    }
                 }
-                _ => {}
+            }
+            KeyGroupItem::Pos(p) => {
+                if pos == Some(p) {
+                    return true;
+                }
             }
         }
     }
