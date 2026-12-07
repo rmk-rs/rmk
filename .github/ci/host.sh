@@ -35,7 +35,7 @@ log_section "Wasm package build"
 # --dev keeps wasm-bindgen's type descriptors un-optimized, so a malformed one surfaces as invalid TS below.
 (cd rynk-wasm && wasm-pack build --dev --target web >/dev/null)
 # Typecheck the whole generated .d.ts: a broken descriptor for any exported type fails CI.
-npx --yes --package typescript@5.9.3 tsc \
+npx --yes --package typescript@7.0.2 tsc \
     --noEmit --strict --target ES2022 --lib ES2022,DOM,ESNext.Disposable \
     --module ES2022 --moduleResolution bundler \
     rynk-wasm/pkg/rynk_wasm.d.ts

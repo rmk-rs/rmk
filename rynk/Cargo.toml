@@ -27,7 +27,7 @@ repository = "https://github.com/rmk-rs/rmk"
 rust-version = "1.95"
 
 [workspace.dependencies]
-bluest = "0.6"
+bluest = "0.7"
 embassy-sync = "0.9"
 embedded-io-adapters = "0.7"
 embedded-io-async = "0.7"
@@ -98,10 +98,6 @@ tokio = { version = "1.47", features = ["test-util", "macros", "net", "rt", "rt-
 # Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
 
 [patch.crates-io]
-# bluest 0.6.9 pins bluer 0.16.1, which no longer compiles on Rust 1.100 (never
-# type fallback change). Upstream main uses bluer 0.17.4, but 0.6.10 is unreleased;
-# drop this patch once bluest 0.6.10 is on crates.io.
-bluest                       = { git = "https://github.com/alexmoon/bluest", rev = "de787d02a45dbc93ef9bbff6e387dc31651ec882" }
 embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "5b9fb268e6ca989ca1698063a970134f4b7a9a4c" }
 embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "5b9fb268e6ca989ca1698063a970134f4b7a9a4c" }
 embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "5b9fb268e6ca989ca1698063a970134f4b7a9a4c" }

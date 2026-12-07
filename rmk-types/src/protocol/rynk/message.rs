@@ -48,7 +48,7 @@ impl RynkHeader {
         let mut state = cobs::DecoderState::Idle;
         for &byte in encoded {
             match state.feed(byte).ok()? {
-                cobs::DecodeResult::NoData => {}
+                cobs::DecodeResult::NoData | cobs::DecodeResult::DataStart => {}
                 // The frame's delimiter arrived before a full header was decoded.
                 cobs::DecodeResult::DataComplete => return None,
                 cobs::DecodeResult::DataContinue(b) => {
