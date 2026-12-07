@@ -21,7 +21,7 @@ riscv = { version = "0.16", features = ["critical-section-single-hart"] }
 riscv-rt = "0.18"
 semihosting = { version = "0.1", features = ["stdio"] }
 static_cell = "2"
-uart_16550 = "0.8"
+uart_16550 = "0.9"
 
 # Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
 

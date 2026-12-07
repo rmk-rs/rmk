@@ -26,7 +26,7 @@ jobs:
     outputs:
       release: ${{ steps.gate.outputs.release }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - id: gate
         name: Publish only a merged release PR
@@ -79,7 +79,7 @@ jobs:
       id-token: write
       contents: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           # Full history so the tag step can see which tags already exist.
           fetch-depth: 0

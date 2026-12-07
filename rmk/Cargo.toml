@@ -344,7 +344,7 @@ ssd1306 = { version = "0.10", optional = true, features = ["async"] }
 bt-hci = { version = "0.11", optional = true }
 embassy-crypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "bd35bd7a7d19147c8bcae9c2eda99b25e597294c", optional = true }
 embassy-crypto-rustcrypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "bd35bd7a7d19147c8bcae9c2eda99b25e597294c", optional = true, features = ["embassy-crypto-aes128-ecb", "embassy-crypto-aes128-cmac"] }
-rand_chacha = { version = "0.9", default-features = false, optional = true }
+rand_chacha = { version = "0.10", default-features = false, optional = true }
 trouble-host = { git = "https://github.com/HaoboGu/trouble", rev = "e2d049648820e8c007a9471de26bcd52a6fc8ebb", default-features = false, features = [
     "peripheral",
     "gatt",
