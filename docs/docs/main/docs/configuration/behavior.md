@@ -44,7 +44,7 @@ Hold a speed key with a direction or wheel key to select a fixed rate:
 | `MouseAccel1` (medium) | ½ of `max_speed` | `scroll_speed` |
 | `MouseAccel2` (sprint) | 2 × `max_speed` | 2 × `scroll_speed` |
 
-For example, with `max_speed = 1200`, hold `MouseAccel2` while moving at full speed to sprint at 2400 counts/s. Releasing sprint resumes the normal ramp at the elapsed hold time. Returning to normal from slow or medium starts a fresh ramp. If you hold several speed keys, the lowest numbered key wins.
+For example, with `max_speed = 1200`, hold `MouseAccel2` while moving at full speed to sprint at 2400 counts/s. Releasing sprint resumes the normal ramp at the elapsed hold time. Leaving slow or medium restarts the ramp. If you hold several speed keys, the lowest numbered key wins.
 
 With the Rust API, set `BehaviorConfig.mouse_key` to `MouseKeyConfig::new(150, 1200, 200, 10)` for the example above. The third argument is in milliseconds.
 

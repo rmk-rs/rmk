@@ -182,7 +182,8 @@ impl MouseState {
                 }
                 [report.x, report.y] = self.cursor.advance(now, cursor_rate);
                 [report.pan, report.wheel] = self.wheel.advance(now, wheel_rate);
-                if self.speed_keys == 0 && key != MouseAccel2 {
+                // Leaving slow or medium restarts the ramp.
+                if old_speed_keys & 0b011 != 0 {
                     self.cursor.age_ms = 0;
                 }
                 return motion_report(report);
@@ -311,6 +312,22 @@ mod tests {
         mouse.key(MouseAccel2, false, 40, cfg);
         mouse.key(MouseAccel1, false, 40, cfg);
         assert_eq!(mouse.tick(60, cfg).unwrap().x, 2); // 20 ms after restarting the ramp
+    }
+
+    #[test]
+    fn leaving_slow_through_sprint_restarts_the_ramp() {
+        let cfg = MouseKeyConfig::new(0, 1200, 200, 10);
+        let mut mouse = MouseState::new();
+        mouse.key(MouseRight, true, 0, cfg);
+        for t in (20..=400).step_by(20) {
+            mouse.tick(t, cfg);
+        }
+        mouse.key(MouseAccel0, true, 400, cfg);
+        mouse.key(MouseAccel2, true, 400, cfg);
+        mouse.key(MouseAccel0, false, 420, cfg);
+        mouse.key(MouseAccel2, false, 440, cfg);
+        // Ramp restarted at 420 ms: 240 counts/s, not 1200.
+        assert_eq!(mouse.tick(460, cfg).unwrap().x, 4);
     }
 
     #[test]
