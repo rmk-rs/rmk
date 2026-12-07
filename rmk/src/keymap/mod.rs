@@ -772,7 +772,7 @@ impl<'a> KeyMap<'a> {
             return false;
         }
         let old_layer = slot.target_layer;
-        entry.apply_to(slot);
+        entry.update(slot);
         // The auto-mouse task releases the configured `target_layer`, so it would never release the old one.
         // Deactivating it publishes the `LayerChangeEvent` that clears the task's hold.
         if old_layer != entry.target_layer && inner.layer_state.get(old_layer as usize) == Some(&true) {

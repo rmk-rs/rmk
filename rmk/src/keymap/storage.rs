@@ -68,7 +68,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             (StorageKey::AutoMouseLayer(idx), StorageValue::AutoMouseLayer(saved)) => {
                 let idx = idx as usize;
                 if let Some(slot) = behavior.auto_mouse_layer.get_mut(idx) {
-                    saved.apply_to(slot);
+                    saved.update(slot);
                     let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
                     if !pool.update(&mut self.auto_mouse_deactivate_except[idx], &saved.deactivate_except) {
                         warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");

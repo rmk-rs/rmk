@@ -140,8 +140,8 @@ impl AutoMouseLayer {
         }
     }
 
-    /// Applies scalar settings to `slot`, preserving `slot.deactivate_except` as the compiled-in default.
-    pub(crate) fn apply_to(&self, slot: &mut AutoMouseLayerConfig) {
+    /// Updates scalar settings on `slot`, preserving `slot.deactivate_except` as the compiled-in default.
+    pub(crate) fn update(&self, slot: &mut AutoMouseLayerConfig) {
         slot.device_id = self.device_id;
         slot.target_layer = self.target_layer;
         slot.timeout = Duration::from_millis(self.timeout_ms as u64);
