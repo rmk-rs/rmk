@@ -301,10 +301,10 @@ fn expand_builder(
 
     let hand_rows = (0..rows).map(|row| {
         let hands = (0..cols).map(|col| match keymap.key_info[row][col].hand {
-            'l' | 'L' => quote! { ::rmk::config::Hand::Left },
-            'r' | 'R' => quote! { ::rmk::config::Hand::Right },
-            '*' => quote! { ::rmk::config::Hand::Bilateral },
-            _ => quote! { ::rmk::config::Hand::Unknown },
+            'l' | 'L' => quote! { ::rmk::types::key_position::Hand::Left },
+            'r' | 'R' => quote! { ::rmk::types::key_position::Hand::Right },
+            '*' => quote! { ::rmk::types::key_position::Hand::Bilateral },
+            _ => quote! { ::rmk::types::key_position::Hand::Unknown },
         });
         quote! { [#(#hands),*] }
     });

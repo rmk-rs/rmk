@@ -1,4 +1,6 @@
 pub(crate) mod combo;
+#[cfg(any(feature = "host", test))]
+pub(crate) mod key_groups;
 pub(crate) mod macros;
 #[cfg(all(feature = "storage", feature = "host"))]
 mod storage;
@@ -6,8 +8,11 @@ mod storage;
 use core::cell::RefCell;
 
 use embassy_time::Duration;
-use rmk_types::action::{EncoderAction, KeyAction, TouchAction, TouchGesture};
+use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
+#[cfg(feature = "host")]
+use rmk_types::key_group::KeyGroupItem;
+use rmk_types::key_position::Hand;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
@@ -16,9 +21,11 @@ use {
 };
 
 use self::combo::ComboState;
+#[cfg(feature = "host")]
+use self::key_groups::{KeyGroupHandle, KeyGroupPool};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
-use crate::config::{BehaviorConfig, Hand, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
+use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
 use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
 
 /// Recording the matrix pressed state for host unlock and matrix queries.
@@ -45,7 +52,7 @@ impl MatrixState {
     }
 
     pub fn update(&mut self, event: &KeyboardEvent) {
-        use crate::event::{KeyPos, KeyboardEventSource};
+        use rmk_types::key_position::KeyPos;
         if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
             if row as usize >= self.row || col as usize >= self.col {
                 warn!("Matrix read out of bounds");
@@ -110,6 +117,15 @@ pub struct KeymapData<
     /// Whether flash holds the buffer; otherwise it is seeded from the defaults.
     #[cfg(feature = "host")]
     pub(crate) macros_stored: bool,
+    /// Shared pool of custom key group items across all features.
+    #[cfg(feature = "host")]
+    pub(crate) key_group_pool: [Option<KeyGroupItem>; crate::KEY_GROUP_POOL_SIZE],
+    /// Runtime `deactivate_except` handles for each auto-mouse layer entry.
+    #[cfg(feature = "host")]
+    pub(crate) auto_mouse_deactivate_except: [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
+    /// Whether each auto-mouse entry was restored from flash; otherwise seeded from defaults.
+    #[cfg(feature = "host")]
+    pub(crate) auto_mouse_stored: [bool; crate::MAX_AUTO_MOUSE_LAYERS],
 }
 
 impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize> KeymapData<ROW, COL, NUM_LAYER, 0> {
@@ -140,6 +156,12 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             macros: [0; crate::MACRO_SPACE_SIZE],
             #[cfg(feature = "host")]
             macros_stored: false,
+            #[cfg(feature = "host")]
+            key_group_pool: [None; crate::KEY_GROUP_POOL_SIZE],
+            #[cfg(feature = "host")]
+            auto_mouse_deactivate_except: [KeyGroupHandle::EMPTY; crate::MAX_AUTO_MOUSE_LAYERS],
+            #[cfg(feature = "host")]
+            auto_mouse_stored: [false; crate::MAX_AUTO_MOUSE_LAYERS],
         }
     }
 }
@@ -165,6 +187,12 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             macros: self.macros,
             #[cfg(feature = "host")]
             macros_stored: self.macros_stored,
+            #[cfg(feature = "host")]
+            key_group_pool: self.key_group_pool,
+            #[cfg(feature = "host")]
+            auto_mouse_deactivate_except: self.auto_mouse_deactivate_except,
+            #[cfg(feature = "host")]
+            auto_mouse_stored: self.auto_mouse_stored,
         }
     }
 }
@@ -215,6 +243,10 @@ struct KeyMapInner<'a> {
     /// VIA/Vial layout options; persisted via `LayoutOption`
     layout_option: u32,
     macros: Macros<'a>,
+    #[cfg(feature = "host")]
+    key_groups: KeyGroupPool<'a>,
+    #[cfg(feature = "host")]
+    auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,
@@ -487,6 +519,21 @@ impl<'a> KeyMap<'a> {
         let macros = Macros::new(behavior.keyboard_macros, &mut data.macros, data.macros_stored);
         #[cfg(not(feature = "host"))]
         let macros = Macros::new(behavior.keyboard_macros, &mut [], false);
+        #[cfg(feature = "host")]
+        let (key_groups, auto_mouse_deactivate_except) = {
+            let mut pool = KeyGroupPool::new(&mut data.key_group_pool);
+            for ((slot, &stored), cfg) in data
+                .auto_mouse_deactivate_except
+                .iter_mut()
+                .zip(data.auto_mouse_stored.iter())
+                .zip(behavior.auto_mouse_layer.iter())
+            {
+                if !stored {
+                    *slot = pool.store(cfg.deactivate_except);
+                }
+            }
+            (pool, &mut data.auto_mouse_deactivate_except)
+        };
 
         KeyMap {
             inner: RefCell::new(KeyMapInner {
@@ -508,6 +555,10 @@ impl<'a> KeyMap<'a> {
                 mouse_buttons: 0,
                 layout_option: data.layout_option,
                 macros,
+                #[cfg(feature = "host")]
+                key_groups,
+                #[cfg(feature = "host")]
+                auto_mouse_deactivate_except,
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
             }),
@@ -663,10 +714,71 @@ impl<'a> KeyMap<'a> {
         inner.update_tri_layer();
     }
 
-    pub(crate) fn auto_mouse_layer_configs(
+    pub(crate) fn with_auto_mouse_layers<R>(&self, f: impl FnOnce(&[crate::config::AutoMouseLayerConfig]) -> R) -> R {
+        f(&self.inner.borrow().behavior.auto_mouse_layer)
+    }
+
+    pub(crate) fn matches_auto_mouse_deactivate_except(
         &self,
-    ) -> heapless::Vec<crate::config::AutoMouseLayerConfig, { crate::MAX_AUTO_MOUSE_LAYERS }> {
-        self.inner.borrow().behavior.auto_mouse_layer.clone()
+        idx: usize,
+        action: Action,
+        source: KeyboardEventSource,
+    ) -> bool {
+        let inner = self.inner.borrow();
+        let (pos, hand) = match source {
+            KeyboardEventSource::Key(p) => {
+                let i = inner.cache_index(p.row as usize, p.col as usize);
+                let hand = inner.hand.get(i).copied().unwrap_or(Hand::Unknown);
+                (Some(p), hand)
+            }
+            _ => (None, Hand::Unknown),
+        };
+        #[cfg(feature = "host")]
+        {
+            inner
+                .key_groups
+                .matches(inner.auto_mouse_deactivate_except[idx], Some(action), pos, hand)
+        }
+        #[cfg(not(feature = "host"))]
+        {
+            inner.behavior.auto_mouse_layer[idx]
+                .deactivate_except
+                .matches(Some(action), pos, hand)
+        }
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn get_auto_mouse_layer(&self, idx: usize) -> Option<crate::config::behavior::AutoMouseLayer> {
+        let inner = self.inner.borrow();
+        let cfg = inner.behavior.auto_mouse_layer.get(idx)?;
+        let deactivate_except = inner.key_groups.read(inner.auto_mouse_deactivate_except[idx]);
+        Some(crate::config::behavior::AutoMouseLayer::from_config(
+            cfg,
+            deactivate_except,
+        ))
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn set_auto_mouse_layer(&self, idx: usize, entry: &crate::config::behavior::AutoMouseLayer) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        let Some(slot) = inner.behavior.auto_mouse_layer.get_mut(idx) else {
+            return false;
+        };
+        if !inner
+            .key_groups
+            .update(&mut inner.auto_mouse_deactivate_except[idx], &entry.deactivate_except)
+        {
+            return false;
+        }
+        let old_layer = slot.target_layer;
+        entry.update(slot);
+        // The auto-mouse task releases the configured `target_layer`, so it would never release the old one.
+        // Deactivating it publishes the `LayerChangeEvent` that clears the task's hold.
+        if old_layer != entry.target_layer && inner.layer_state.get(old_layer as usize) == Some(&true) {
+            inner.deactivate_layer(old_layer);
+        }
+        true
     }
 
     /// Whether `layer_num` is set in the layer mask.
@@ -969,6 +1081,41 @@ mod test {
         assert!(!(self_activated && !keymap.is_layer_active(2)));
         keymap.deactivate_layer_if_active(2);
         assert!(self_activated && !keymap.is_layer_active(2));
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn set_auto_mouse_layer_updates_options_and_releases_old_layer() {
+        use embassy_time::Duration;
+        use rmk_types::key_group::KeyGroup;
+
+        use crate::config::behavior::AutoMouseLayer;
+        use crate::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig};
+        use crate::keymap::{KeyMap, KeymapData};
+
+        let mut data = KeymapData::<1, 1, 4>::new([[[k!(A)]], [[k!(B)]], [[k!(C)]], [[k!(D)]]]);
+        let mut behavior = BehaviorConfig::default();
+        behavior
+            .auto_mouse_layer
+            .push(AutoMouseLayerConfig::new(None, 1, Duration::from_millis(500), 1))
+            .unwrap();
+        let positional = PositionalConfig::<1, 1>::default();
+        let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
+
+        let mut flagged = keymap.get_auto_mouse_layer(0).unwrap();
+        flagged.reset_timeout_on_key = true;
+        assert!(keymap.set_auto_mouse_layer(0, &flagged));
+        assert!(keymap.get_auto_mouse_layer(0).unwrap().reset_timeout_on_key);
+
+        // Moving the entry to another layer while its layer is on turns the old layer off.
+        assert!(keymap.activate_layer_if_inactive(1));
+        let moved = AutoMouseLayer {
+            target_layer: 2,
+            deactivate_except: KeyGroup::mouse().clone(),
+            ..flagged
+        };
+        assert!(keymap.set_auto_mouse_layer(0, &moved));
+        assert!(!keymap.is_layer_active(1));
     }
 
     #[test]

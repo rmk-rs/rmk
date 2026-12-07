@@ -34,9 +34,9 @@ macro_rules! impl_debug_list {
     };
 }
 
-/// Bridges a `#[bitfield(u8)]` type to a non-bitfield TypeScript object: Serialize /
-/// Deserialize (a named-bool object for human-readable formats, the packed `u8` on the
-/// wire), the `.d.ts` decl, and the self-describing wasm ABI — all from one field table.
+/// Bridges a `#[bitfield(uN)]` type to a non-bitfield TypeScript object: Serialize /
+/// Deserialize (a named-bool object for human-readable formats, the packed integer on
+/// the wire), the `.d.ts` decl, and the self-describing wasm ABI — all from one field table.
 #[macro_export]
 macro_rules! bitfield_named_serde {
     ($bitfield:ident, $typescript_type:literal, { $( $field:ident = $setter:ident ),+ $(,)? }) => {
@@ -47,7 +47,7 @@ macro_rules! bitfield_named_serde {
                     struct Repr { $($field: bool,)+ }
                     serde::Serialize::serialize(&Repr { $($field: self.$field(),)+ }, serializer)
                 } else {
-                    serializer.serialize_u8(self.into_bits())
+                    serde::Serialize::serialize(&self.into_bits(), serializer)
                 }
             }
         }
@@ -68,7 +68,7 @@ macro_rules! bitfield_named_serde {
                     let r = <Repr as serde::Deserialize>::deserialize(deserializer)?;
                     ::core::result::Result::Ok(Self::new() $(.$setter(r.$field))+)
                 } else {
-                    ::core::result::Result::Ok(Self::from_bits(<u8 as serde::Deserialize>::deserialize(deserializer)?))
+                    ::core::result::Result::Ok(Self::from_bits(serde::Deserialize::deserialize(deserializer)?))
                 }
             }
         }

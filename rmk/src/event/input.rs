@@ -8,6 +8,7 @@
 use postcard::experimental::max_size::MaxSize;
 use rmk_macro::{Event, event};
 use rmk_types::action::TouchGesture;
+use rmk_types::key_position::KeyPos;
 use rmk_types::keycode::HidKeyCode;
 use rmk_types::modifier::ModifierCombination;
 use serde::{Deserialize, Serialize};
@@ -265,13 +266,6 @@ impl KeyboardEventSource {
     pub(crate) fn rotary_encoder_pos(id: u8, direction: Direction) -> Self {
         Self::RotaryEncoder(RotaryEncoderPos { id, direction })
     }
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, MaxSize, Eq, PartialEq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct KeyPos {
-    pub row: u8,
-    pub col: u8,
 }
 
 /// Event for rotary encoder

@@ -19,6 +19,8 @@ use trouble_host::prelude::{Address, Identity, SecurityLevel};
 use trouble_host::{BondInformation, LongTermKey};
 
 use crate::config;
+#[cfg(feature = "host")]
+use crate::config::behavior::AutoMouseLayer;
 
 /// The most one user slot holds. Changing it reframes stored values, but the new
 /// commit also changes [`SCHEMA_HASH`], so the next boot reinitializes on its own.
@@ -134,6 +136,8 @@ pub(crate) enum StorageKey {
     BondInfo(u8),
     /// A slot the board defines, see [`crate::storage::store_user_data`].
     UserData(u8),
+    #[cfg(feature = "host")]
+    AutoMouseLayer(u8),
 }
 
 /// A Storage item is actually a storage (key, value) pair.
@@ -188,6 +192,11 @@ pub(crate) enum StorageItem {
         slot: u8,
         data: heapless::Vec<u8, USER_DATA_MAX_SIZE>,
     },
+    #[cfg(feature = "host")]
+    AutoMouseLayer {
+        idx: u8,
+        config: AutoMouseLayer,
+    },
 }
 
 impl StorageItem {
@@ -224,6 +233,10 @@ impl StorageItem {
             #[cfg(feature = "_ble")]
             Self::ActiveBleProfile(v) => (StorageKey::ActiveBleProfile, StorageValue::ActiveBleProfile(v)),
             Self::UserData { slot, data } => (StorageKey::UserData(slot), StorageValue::UserData(data)),
+            #[cfg(feature = "host")]
+            Self::AutoMouseLayer { idx, config } => {
+                (StorageKey::AutoMouseLayer(idx), StorageValue::AutoMouseLayer(config))
+            }
         }
     }
 }
@@ -273,6 +286,8 @@ pub(crate) enum StorageValue {
     #[cfg(feature = "_ble")]
     ActiveBleProfile(u8),
     UserData(heapless::Vec<u8, USER_DATA_MAX_SIZE>),
+    #[cfg(feature = "host")]
+    AutoMouseLayer(AutoMouseLayer),
 }
 
 impl<'a> PostcardValue<'a> for StorageValue {}
@@ -330,6 +345,7 @@ pub(crate) const SCHEMA_HASH: u32 = {
         hash = fnv_hash(hash, &(crate::MACRO_SPACE_SIZE as u32).to_le_bytes());
         hash = fnv_hash(hash, &(crate::COMBO_SIZE as u32).to_le_bytes());
         hash = fnv_hash(hash, &(crate::MORSE_SIZE as u32).to_le_bytes());
+        hash = fnv_hash(hash, &(crate::KEY_GROUP_ITEMS as u32).to_le_bytes());
     }
     hash
 };

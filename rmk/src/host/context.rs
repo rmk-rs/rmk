@@ -11,7 +11,7 @@ use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
 
-use crate::config::behavior::Combo;
+use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::event::KeyboardEventSource;
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
@@ -161,6 +161,23 @@ impl<'a> KeyboardContext<'a> {
             self.keymap.with_morse_mut(idx as usize, f);
         }
         Ok(())
+    }
+
+    pub fn get_auto_mouse_layer(&self, idx: u8) -> Option<AutoMouseLayer> {
+        self.keymap.get_auto_mouse_layer(idx as usize)
+    }
+
+    /// Replace auto-mouse layer `idx` and persist.
+    /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
+    pub async fn set_auto_mouse_layer(&self, idx: u8, config: AutoMouseLayer) -> Result<bool, ()> {
+        if !self.keymap.set_auto_mouse_layer(idx as usize, &config) {
+            return Ok(false);
+        }
+        #[cfg(feature = "storage")]
+        store(StorageItem::AutoMouseLayer { idx, config }).await?;
+        #[cfg(not(feature = "storage"))]
+        let _ = config;
+        Ok(true)
     }
 
     pub fn combo_timeout(&self) -> Duration {

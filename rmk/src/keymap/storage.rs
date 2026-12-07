@@ -3,8 +3,9 @@ use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
 
+use super::key_groups::KeyGroupPool;
 use crate::config::BehaviorConfig;
-use crate::config::behavior::Combo;
+use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::keymap::KeymapData;
 use crate::storage::schema::{StorageItem, StorageKey, StorageValue};
 use crate::storage::{Storage, print_storage_error};
@@ -62,6 +63,17 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             (StorageKey::Morse(idx), StorageValue::Morse(morse)) => {
                 if let Some(slot) = behavior.morse.morses.get_mut(idx as usize) {
                     *slot = morse;
+                }
+            }
+            (StorageKey::AutoMouseLayer(idx), StorageValue::AutoMouseLayer(saved)) => {
+                let idx = idx as usize;
+                if let Some(slot) = behavior.auto_mouse_layer.get_mut(idx) {
+                    saved.update(slot);
+                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+                    if !pool.update(&mut self.auto_mouse_deactivate_except[idx], &saved.deactivate_except) {
+                        warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
+                    }
+                    self.auto_mouse_stored[idx] = true;
                 }
             }
             _ => {}
@@ -126,6 +138,13 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             })
             .await;
         }
+        for (idx, cfg) in behavior.auto_mouse_layer.iter().enumerate() {
+            put(StorageItem::AutoMouseLayer {
+                idx: idx as u8,
+                config: AutoMouseLayer::from_config(cfg, cfg.deactivate_except.clone()),
+            })
+            .await;
+        }
         // Write the whole buffer, so a macro written over the host protocol is reset to its
         // default or cleared.
         super::macros::encode_defaults(&mut self.macros, behavior.keyboard_macros);
@@ -187,5 +206,34 @@ mod tests {
             assert_eq!(decoded.actions, morse.actions);
             assert_eq!(decoded.profile, morse.profile);
         }
+    }
+
+    #[test]
+    fn auto_mouse_layer_round_trips_through_a_storage_value() {
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::key_position::KeyPos;
+
+        let entry = AutoMouseLayer {
+            device_id: Some(2),
+            target_layer: 4,
+            timeout_ms: 1200,
+            threshold: 3,
+            deactivate_on_key: true,
+            deactivate_except: KeyGroup::from_array(
+                BuiltinKeyGroup::MOUSE | BuiltinKeyGroup::LEFT_HAND,
+                [
+                    KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl))),
+                    KeyGroupItem::Pos(KeyPos { row: 2, col: 5 }),
+                ],
+            ),
+            reset_timeout_on_key: true,
+        };
+
+        let mut buffer = [0u8; 64];
+        let size = Value::serialize_into(&StorageValue::AutoMouseLayer(entry.clone()), &mut buffer).unwrap();
+        let StorageValue::AutoMouseLayer(decoded) = StorageValue::deserialize_from(&buffer[..size]).unwrap().0 else {
+            panic!("decoded as another variant");
+        };
+        assert_eq!(decoded, entry);
     }
 }
