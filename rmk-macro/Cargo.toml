@@ -47,7 +47,7 @@ syn = { version = "3.0", features = ["full", "extra-traits"] }
 toml = { version = "1", optional = true }
 
 [dev-dependencies]
-embassy-sync = "0.8"
+embassy-sync = "0.9"
 embassy-time = "0.5"
 macrotest = "1.0"
 rmk = { path = "tests/rmk", package = "rmk-mock" }
