@@ -176,13 +176,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "block-device-driver"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "44c051592f59fe68053524b4c4935249b806f72c1f544cfb7abe4f57c3be258e"
+dependencies = [
+ "aligned",
+]
+
+[[package]]
 name = "bt-hci"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f3c66fd0a41a3b3a5906847b1bf5516048ce083e24fa9341a0fa31d3b4cd73d"
 dependencies = [
  "btuuid",
- "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0",
  "embedded-io 0.7.1",
  "embedded-io-async 0.7.0",
  "futures-intrusive",
@@ -197,7 +206,7 @@ checksum = "0048816dbf43511d51f46514fada281890aa0190ada5170cf7bbb66259b611e7"
 dependencies = [
  "bt-hci-transport",
  "btuuid",
- "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0",
  "embedded-io 0.7.1",
  "embedded-io-async 0.7.0",
  "futures-intrusive",
@@ -787,10 +796,10 @@ dependencies = [
 [[package]]
 name = "embassy-embedded-hal"
 version = "0.6.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
 dependencies = [
  "embassy-futures",
- "embassy-sync 0.8.0 (git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3)",
+ "embassy-sync 0.9.0 (git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c)",
  "embedded-hal 0.2.7",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -808,7 +817,7 @@ dependencies = [
  "critical-section",
  "document-features",
  "embassy-executor-macros",
- "embassy-executor-timer-queue 0.1.0",
+ "embassy-executor-timer-queue",
 ]
 
 [[package]]
@@ -825,14 +834,8 @@ dependencies = [
 
 [[package]]
 name = "embassy-executor-timer-queue"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fc328bf943af66b80b98755db9106bf7e7471b0cf47dc8559cd9a6be504cc9c"
-
-[[package]]
-name = "embassy-executor-timer-queue"
 version = "0.1.1"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
 dependencies = [
  "unitrait",
 ]
@@ -840,14 +843,14 @@ dependencies = [
 [[package]]
 name = "embassy-futures"
 version = "0.1.2"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
 
 [[package]]
 name = "embassy-net-driver-channel"
-version = "0.4.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+version = "0.5.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
 dependencies = [
- "embassy-sync 0.8.0 (git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3)",
+ "embassy-sync 0.9.0 (git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c)",
  "xarxa-driver",
 ]
 
@@ -895,20 +898,35 @@ dependencies = [
 
 [[package]]
 name = "embassy-sync"
-version = "0.8.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23c06913a13bb2873162c05f7177f2f59c4835808a829c7c7315588463ae1c53"
 dependencies = [
  "critical-section",
  "embedded-io-async 0.7.0",
  "futures-core",
  "futures-sink",
  "heapless 0.9.4",
+ "mutex-traits",
+]
+
+[[package]]
+name = "embassy-sync"
+version = "0.9.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
+dependencies = [
+ "critical-section",
+ "embedded-io-async 0.7.0",
+ "futures-core",
+ "futures-sink",
+ "heapless 0.9.4",
+ "mutex-traits",
 ]
 
 [[package]]
 name = "embassy-time"
-version = "0.5.1"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+version = "0.5.2"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
 dependencies = [
  "critical-section",
  "document-features",
@@ -921,8 +939,8 @@ dependencies = [
 
 [[package]]
 name = "embassy-time-driver"
-version = "0.2.2"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+version = "0.2.3"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
 dependencies = [
  "document-features",
 ]
@@ -930,22 +948,24 @@ dependencies = [
 [[package]]
 name = "embassy-time-queue-utils"
 version = "0.3.2"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
 dependencies = [
- "embassy-executor-timer-queue 0.1.1",
+ "embassy-executor-timer-queue",
  "heapless 0.9.4",
 ]
 
 [[package]]
 name = "embassy-usb"
-version = "0.6.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+version = "0.7.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
 dependencies = [
  "aligned",
  "bitflags 2.13.1",
+ "block-device-driver",
+ "document-features",
  "embassy-futures",
  "embassy-net-driver-channel",
- "embassy-sync 0.8.0 (git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3)",
+ "embassy-sync 0.9.0 (git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c)",
  "embassy-time",
  "embassy-usb-driver",
  "embedded-io-async 0.7.0",
@@ -956,7 +976,7 @@ dependencies = [
 [[package]]
 name = "embassy-usb-driver"
 version = "0.3.0"
-source = "git+https://github.com/embassy-rs/embassy?rev=153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3#153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3"
+source = "git+https://github.com/embassy-rs/embassy?rev=5b9fb268e6ca989ca1698063a970134f4b7a9a4c#5b9fb268e6ca989ca1698063a970134f4b7a9a4c"
 
 [[package]]
 name = "embedded-can"
@@ -1167,7 +1187,7 @@ dependencies = [
  "document-features",
  "embassy-embedded-hal",
  "embassy-futures",
- "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0",
  "embedded-can",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -1238,7 +1258,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "08a925ab42e72eaaa77167352bab7c2bd528ea962a0eb40501324f6db594f88c"
 dependencies = [
  "document-features",
- "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0",
  "esp-config",
  "esp-hal",
  "esp-metadata-generated",
@@ -1273,7 +1293,7 @@ dependencies = [
  "bt-hci-transport",
  "docsplay",
  "document-features",
- "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0",
  "embedded-io 0.6.1",
  "embedded-io 0.7.1",
  "embedded-io-async 0.6.1",
@@ -1342,7 +1362,7 @@ dependencies = [
  "defmt",
  "document-features",
  "embassy-executor",
- "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0",
  "embassy-time-driver",
  "embassy-time-queue-utils",
  "esp-alloc",
@@ -1384,7 +1404,7 @@ dependencies = [
  "document-features",
  "embassy-sync 0.6.2",
  "embassy-sync 0.7.2",
- "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0",
  "esp-metadata-generated",
  "riscv",
  "xtensa-lx",
@@ -2017,6 +2037,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mutex"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f23bf5944734b7a5d1bd0a9b594213dd04de471fd3d3a1bfce672913dd72d606"
+dependencies = [
+ "mutex-traits",
+]
+
+[[package]]
+name = "mutex-traits"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3929f2b5633d29cf7b6624992e5f3c1e9334f1193423e12d17be4faf678cde3f"
+
+[[package]]
 name = "nb"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2425,7 +2460,7 @@ dependencies = [
  "embassy-crypto-rustcrypto",
  "embassy-embedded-hal",
  "embassy-futures",
- "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.9.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "embassy-time",
  "embassy-usb",
  "embedded-hal 1.0.0",
@@ -2437,6 +2472,7 @@ dependencies = [
  "futures",
  "heapless 0.9.4",
  "log",
+ "mutex",
  "paste",
  "postcard",
  "rand_chacha",
@@ -3070,7 +3106,7 @@ dependencies = [
  "bt-hci 0.11.0",
  "embassy-crypto",
  "embassy-futures",
- "embassy-sync 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "embassy-sync 0.8.0",
  "embassy-time",
  "embedded-io 0.7.1",
  "futures",
@@ -3349,8 +3385,9 @@ dependencies = [
 
 [[package]]
 name = "xarxa-driver"
-version = "0.1.0"
-source = "git+https://github.com/embassy-rs/xarxa?rev=b13f21360587d4e021c9798a49e7a0d36468f693#b13f21360587d4e021c9798a49e7a0d36468f693"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62f8d7643968c61ee94501a2ca16fe40d24354aeaa17168422000567056f9a15"
 dependencies = [
  "document-features",
 ]
