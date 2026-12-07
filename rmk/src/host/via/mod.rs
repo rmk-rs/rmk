@@ -13,9 +13,24 @@ use crate::{MACRO_SPACE_SIZE, MAX_MACROS, boot};
 
 mod vial;
 
+/// Operation requested by a VIA custom value command.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VialCustomCommand {
+    Set,
+    Get,
+    Save,
+}
+
+/// A board's synchronous custom value handler.
+///
+/// Buffers contain the report payload after the command byte. Return true
+/// to supply a reply or false to preserve the default unhandled behavior.
+pub type VialCustomHandler = fn(VialCustomCommand, &[u8], &mut [u8]) -> bool;
+
 pub struct VialService<'a> {
     ctx: KeyboardContext<'a>,
     vial_config: VialConfig<'static>,
+    custom_handler: Option<VialCustomHandler>,
 }
 
 impl<'a> VialService<'a> {
@@ -23,7 +38,14 @@ impl<'a> VialService<'a> {
         Self {
             ctx: KeyboardContext::new(keymap),
             vial_config: config.vial_config,
+            custom_handler: None,
         }
+    }
+
+    /// Attach a board-specific handler for custom value commands.
+    pub fn with_custom_handler(mut self, handler: VialCustomHandler) -> Self {
+        self.custom_handler = Some(handler);
+        self
     }
 
     async fn process_via_packet(
@@ -118,17 +140,20 @@ impl<'a> VialService<'a> {
             ViaCommand::DynamicKeymapReset => {
                 warn!("Dynamic keymap reset -- not supported")
             }
-            ViaCommand::CustomSetValue => {
-                // backlight/rgblight/rgb matrix/led matrix/audio settings here
-                warn!("Custom set value -- not supported")
-            }
-            ViaCommand::CustomGetValue => {
-                // backlight/rgblight/rgb matrix/led matrix/audio settings here
-                warn!("Custom get value -- not supported")
-            }
-            ViaCommand::CustomSave => {
-                // backlight/rgblight/rgb matrix/led matrix/audio settings here
-                warn!("Custom get value -- not supported")
+            ViaCommand::CustomSetValue | ViaCommand::CustomGetValue | ViaCommand::CustomSave => {
+                let operation = match command_id.into() {
+                    ViaCommand::CustomSetValue => VialCustomCommand::Set,
+                    ViaCommand::CustomGetValue => VialCustomCommand::Get,
+                    _ => VialCustomCommand::Save,
+                };
+                if let Some(handler) = self.custom_handler {
+                    let mut reply = report.input_data;
+                    if handler(operation, &report.output_data[1..], &mut reply[1..]) {
+                        report.input_data = reply;
+                        return;
+                    }
+                }
+                warn!("Custom value command not supported");
             }
             ViaCommand::EepromReset => {
                 warn!("Resetting storage..");
@@ -322,6 +347,41 @@ mod tests {
             ),
             crate::test_support::drain_flash_channel(),
         ));
+    }
+
+    #[test]
+    fn custom_commands_preserve_default_reply_and_dispatch_to_configured_handler() {
+        fn handle(command: VialCustomCommand, request: &[u8], reply: &mut [u8]) -> bool {
+            reply[0] = match command {
+                VialCustomCommand::Set => 1,
+                VialCustomCommand::Get => 2,
+                VialCustomCommand::Save => 3,
+            };
+            request[0] == 0x40
+        }
+
+        with_service(|service| {
+            let mut request = [0; 32];
+            request[0] = 0x08;
+            request[1] = 0x40;
+            let mut report = ViaReport {
+                input_data: request,
+                output_data: request,
+            };
+            process(service, &mut report);
+            assert_eq!(report.input_data, request);
+            service.custom_handler = Some(handle);
+            for (code, response) in [(0x07, 1), (0x08, 2), (0x09, 3)] {
+                report.output_data[0] = code;
+                report.input_data = report.output_data;
+                process(service, &mut report);
+                assert_eq!(report.input_data[..2], [code, response]);
+            }
+            report.output_data[1] = 0;
+            report.input_data = report.output_data;
+            process(service, &mut report);
+            assert_eq!(report.input_data, report.output_data);
+        });
     }
 
     /// A `DynamicKeymapMacroSetBuffer` (0x0F) report with `offset = 0` and the
