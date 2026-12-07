@@ -410,7 +410,7 @@ mod tests {
     ) -> Vec<u8, MAX_AUTO_MOUSE_LAYERS> {
         let mut warned = [false; MAX_AUTO_MOUSE_LAYERS];
         keypress_step(configs, deadlines, &mut warned, action, now, |idx, a| {
-            configs[idx].deactivate_except.matches(a, pos, hand)
+            configs[idx].deactivate_except.matches(Some(a), pos, hand)
         })
     }
 

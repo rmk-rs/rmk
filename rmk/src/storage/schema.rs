@@ -1,4 +1,4 @@
-#[cfg(any(feature = "host", all(feature = "_ble", feature = "split")))]
+#[cfg(all(feature = "_ble", feature = "split"))]
 use postcard::experimental::max_size::MaxSize;
 #[cfg(feature = "host")]
 use rmk_types::action::{EncoderAction, KeyAction};
@@ -10,8 +10,6 @@ use rmk_types::constants::MACRO_CHUNK_SIZE;
 #[cfg(feature = "host")]
 use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
-use rmk_types::key_group::KeyGroup;
-#[cfg(feature = "host")]
 use rmk_types::morse::Morse;
 use rmk_types::morse::MorseProfile;
 use sequential_storage::map::{Key as MapKey, PostcardValue, SerializationError};
@@ -21,6 +19,8 @@ use trouble_host::prelude::{Address, Identity, SecurityLevel};
 use trouble_host::{BondInformation, LongTermKey};
 
 use crate::config;
+#[cfg(feature = "host")]
+use crate::config::behavior::AutoMouseLayer;
 
 /// The most one user slot holds. Changing it reframes stored values, but the new
 /// commit also changes [`SCHEMA_HASH`], so the next boot reinitializes on its own.
@@ -315,34 +315,6 @@ impl From<&config::BehaviorConfig> for BehaviorConfig {
             one_shot_timeout: behavior.one_shot.timeout.as_millis() as u16,
             tap_interval: behavior.tap.tap_interval,
             tap_capslock_interval: behavior.tap.tap_capslock_interval,
-        }
-    }
-}
-
-#[cfg(feature = "host")]
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, MaxSize)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) struct AutoMouseLayer {
-    pub(crate) device_id: Option<u8>,
-    pub(crate) target_layer: u8,
-    pub(crate) timeout_ms: u32,
-    pub(crate) threshold: u16,
-    pub(crate) deactivate_on_key: bool,
-    pub(crate) deactivate_except: KeyGroup,
-    pub(crate) reset_timeout_on_key: bool,
-}
-
-#[cfg(feature = "host")]
-impl AutoMouseLayer {
-    pub(crate) fn from_config(cfg: &config::AutoMouseLayerConfig, deactivate_except: KeyGroup) -> Self {
-        Self {
-            device_id: cfg.device_id,
-            target_layer: cfg.target_layer,
-            timeout_ms: cfg.timeout.as_millis() as u32,
-            threshold: cfg.threshold,
-            deactivate_on_key: cfg.deactivate_on_key,
-            deactivate_except,
-            reset_timeout_on_key: cfg.reset_timeout_on_key,
         }
     }
 }

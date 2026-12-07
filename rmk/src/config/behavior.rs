@@ -110,6 +110,47 @@ impl AutoMouseLayerConfig {
     }
 }
 
+/// Owned auto-mouse layer entry used by host APIs and flash storage.
+#[cfg(feature = "host")]
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, postcard::experimental::max_size::MaxSize,
+)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) struct AutoMouseLayer {
+    pub(crate) device_id: Option<u8>,
+    pub(crate) target_layer: u8,
+    pub(crate) timeout_ms: u32,
+    pub(crate) threshold: u16,
+    pub(crate) deactivate_on_key: bool,
+    pub(crate) deactivate_except: KeyGroup,
+    pub(crate) reset_timeout_on_key: bool,
+}
+
+#[cfg(feature = "host")]
+impl AutoMouseLayer {
+    pub(crate) fn from_config(cfg: &AutoMouseLayerConfig, deactivate_except: KeyGroup) -> Self {
+        Self {
+            device_id: cfg.device_id,
+            target_layer: cfg.target_layer,
+            timeout_ms: cfg.timeout.as_millis() as u32,
+            threshold: cfg.threshold,
+            deactivate_on_key: cfg.deactivate_on_key,
+            deactivate_except,
+            reset_timeout_on_key: cfg.reset_timeout_on_key,
+        }
+    }
+
+    /// Applies scalar settings to `slot`, preserving `slot.deactivate_except` as the compiled-in default.
+    pub(crate) fn apply_to(&self, slot: &mut AutoMouseLayerConfig) {
+        slot.device_id = self.device_id;
+        slot.target_layer = self.target_layer;
+        slot.timeout = Duration::from_millis(self.timeout_ms as u64);
+        slot.threshold = self.threshold;
+        slot.deactivate_on_key = self.deactivate_on_key;
+        slot.reset_timeout_on_key = self.reset_timeout_on_key;
+    }
+}
+
 /// Configurations for tap behavior
 #[derive(Clone, Copy, Debug)]
 pub struct TapConfig {

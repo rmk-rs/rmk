@@ -6,18 +6,16 @@ use rmk_types::battery::BatteryStatus;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rmk_types::fork::Fork;
-use rmk_types::key_group::KeyGroup;
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
 
-use crate::config::AutoMouseLayerConfig;
-use crate::config::behavior::Combo;
+use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::event::KeyboardEventSource;
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
-use crate::storage::schema::{AutoMouseLayer as StoredAutoMouseLayer, StorageItem};
+use crate::storage::schema::StorageItem;
 #[cfg(feature = "storage")]
 use crate::storage::store;
 
@@ -165,33 +163,20 @@ impl<'a> KeyboardContext<'a> {
         Ok(())
     }
 
-    pub fn get_auto_mouse_layer(&self, idx: u8) -> Option<(AutoMouseLayerConfig, KeyGroup)> {
+    pub fn get_auto_mouse_layer(&self, idx: u8) -> Option<AutoMouseLayer> {
         self.keymap.get_auto_mouse_layer(idx as usize)
     }
 
-    /// Replace auto-mouse layer `idx` and persist. `deactivate_except` replaces the runtime group;
-    /// `config.deactivate_except` is not used.
+    /// Replace auto-mouse layer `idx` and persist.
     /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
-    pub async fn set_auto_mouse_layer(
-        &self,
-        idx: u8,
-        config: AutoMouseLayerConfig,
-        deactivate_except: KeyGroup,
-    ) -> Result<bool, ()> {
-        if !self
-            .keymap
-            .set_auto_mouse_layer(idx as usize, config, &deactivate_except)
-        {
+    pub async fn set_auto_mouse_layer(&self, idx: u8, config: AutoMouseLayer) -> Result<bool, ()> {
+        if !self.keymap.set_auto_mouse_layer(idx as usize, &config) {
             return Ok(false);
         }
         #[cfg(feature = "storage")]
-        store(StorageItem::AutoMouseLayer {
-            idx,
-            config: StoredAutoMouseLayer::from_config(&config, deactivate_except),
-        })
-        .await?;
+        store(StorageItem::AutoMouseLayer { idx, config }).await?;
         #[cfg(not(feature = "storage"))]
-        let _ = deactivate_except;
+        let _ = config;
         Ok(true)
     }
 

@@ -12,18 +12,30 @@ pub struct Behavior {
     pub auto_mouse_layer: Vec<AutoMouseLayer>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyGroupItem {
+    Action(String),
+    Pos { row: u8, col: u8 },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyGroup {
+    pub builtins: Vec<&'static str>,
+    pub items: Vec<KeyGroupItem>,
+}
+
 pub struct AutoMouseLayer {
     pub device_id: Option<u8>,
     pub target_layer: u8,
     pub timeout_ms: u64,
     pub threshold: u16,
     pub deactivate_on_key: bool,
-    pub deactivate_except: Vec<String>,
+    pub deactivate_except: KeyGroup,
     pub reset_timeout_on_key: bool,
 }
 
 /// Maps a case-insensitive built-in group name to its `BuiltinKeyGroup` constant.
-pub fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
+fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
     match s.trim().to_ascii_lowercase().as_str() {
         "alpha" => Some("ALPHA"),
         "number" => Some("NUMBER"),
@@ -39,7 +51,7 @@ pub fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
 }
 
 /// Parses a matrix coordinate formatted as `(row, col)`.
-pub fn parse_key_pos(s: &str) -> Option<(u8, u8)> {
+fn parse_key_pos(s: &str) -> Option<(u8, u8)> {
     let inner = s.trim().strip_prefix('(')?.strip_suffix(')')?;
     let (row_s, col_s) = inner.split_once(',')?;
     if col_s.contains(',') {
@@ -267,20 +279,72 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
-        let auto_mouse_layer = toml_behavior
-            .auto_mouse_layer
-            .unwrap_or_default()
-            .into_iter()
-            .map(|a| AutoMouseLayer {
+        let mut pool_used = 0usize;
+        let mut auto_mouse_layer = Vec::new();
+        for a in toml_behavior.auto_mouse_layer.unwrap_or_default() {
+            let deactivate_except = match a.deactivate_except {
+                None => KeyGroup {
+                    builtins: vec!["MOUSE"],
+                    items: Vec::new(),
+                },
+                Some(raw_items) => {
+                    let mut builtins = Vec::new();
+                    let mut items = Vec::new();
+                    for raw in raw_items {
+                        if let Some(const_name) = parse_builtin_key_group(&raw) {
+                            if !builtins.contains(&const_name) {
+                                builtins.push(const_name);
+                            }
+                        } else if raw.trim().starts_with('(') {
+                            let Some((row, col)) = parse_key_pos(&raw) else {
+                                return Err(format!(
+                                    "keyboard.toml: invalid matrix position `{raw}` in [[behavior.auto_mouse_layer]].deactivate_except (expected `(row, col)`)"
+                                ));
+                            };
+                            if let Some(layout) = &self.layout
+                                && (row >= layout.rows || col >= layout.cols)
+                            {
+                                return Err(format!(
+                                    "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except position ({row}, {col}) is outside the {}x{} matrix",
+                                    layout.rows, layout.cols
+                                ));
+                            }
+                            items.push(KeyGroupItem::Pos { row, col });
+                        } else {
+                            items.push(KeyGroupItem::Action(raw));
+                        }
+                    }
+                    if items.len() > self.rmk.max_key_group_items {
+                        return Err(format!(
+                            "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except has {} custom items, exceeding [rmk] max_key_group_items ({})",
+                            items.len(),
+                            self.rmk.max_key_group_items
+                        ));
+                    }
+                    // A non-empty group also takes one terminator entry in the shared pool.
+                    if !items.is_empty() {
+                        pool_used += items.len() + 1;
+                    }
+                    KeyGroup { builtins, items }
+                }
+            };
+            auto_mouse_layer.push(AutoMouseLayer {
                 device_id: a.device_id,
                 target_layer: a.target_layer,
                 timeout_ms: a.timeout.map(|t| t.0).unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_TIMEOUT_MS),
                 threshold: a.threshold.unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD),
                 deactivate_on_key: a.deactivate_on_key,
-                deactivate_except: a.deactivate_except.unwrap_or_else(|| vec!["Mouse".to_string()]),
+                deactivate_except,
                 reset_timeout_on_key: a.reset_timeout_on_key,
-            })
-            .collect();
+            });
+        }
+        if let Some(pool_size) = self.rmk.key_group_pool_size
+            && pool_used > pool_size
+        {
+            return Err(format!(
+                "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
+            ));
+        }
 
         Ok(Behavior {
             tri_layer,
@@ -326,7 +390,7 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{parse_builtin_key_group, parse_key_pos};
+    use super::{KeyGroup, KeyGroupItem, parse_builtin_key_group, parse_key_pos};
     use crate::{BehaviorConfig, KeyboardTomlConfig};
 
     #[test]
@@ -559,10 +623,23 @@ deactivate_except = []
         assert!(entries[0].deactivate_on_key);
         assert_eq!(
             entries[0].deactivate_except,
-            vec!["Mouse", "LeftHand", "LCtrl", "MO(2)", "(3, 2)"]
+            KeyGroup {
+                builtins: vec!["MOUSE", "LEFT_HAND"],
+                items: vec![
+                    KeyGroupItem::Action("LCtrl".into()),
+                    KeyGroupItem::Action("MO(2)".into()),
+                    KeyGroupItem::Pos { row: 3, col: 2 },
+                ],
+            }
         );
-        assert_eq!(entries[1].deactivate_except, vec!["Mouse"]);
-        assert!(entries[2].deactivate_except.is_empty());
+        assert_eq!(
+            entries[1].deactivate_except,
+            KeyGroup {
+                builtins: vec!["MOUSE"],
+                items: vec![],
+            }
+        );
+        assert_eq!(entries[2].deactivate_except, KeyGroup::default());
     }
 
     #[test]

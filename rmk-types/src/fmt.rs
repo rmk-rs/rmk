@@ -34,15 +34,12 @@ macro_rules! impl_debug_list {
     };
 }
 
-/// Bridges a `#[bitfield(u8)]` or `#[bitfield(u16)]` type to a non-bitfield TypeScript object:
-/// Serialize / Deserialize (a named-bool object for human-readable formats, the packed integer on
+/// Bridges a `#[bitfield(uN)]` type to a non-bitfield TypeScript object: Serialize /
+/// Deserialize (a named-bool object for human-readable formats, the packed integer on
 /// the wire), the `.d.ts` decl, and the self-describing wasm ABI — all from one field table.
 #[macro_export]
 macro_rules! bitfield_named_serde {
     ($bitfield:ident, $typescript_type:literal, { $( $field:ident = $setter:ident ),+ $(,)? }) => {
-        $crate::bitfield_named_serde!($bitfield, u8, serialize_u8, $typescript_type, { $( $field = $setter ),+ });
-    };
-    ($bitfield:ident, $repr:ty, $ser_fn:ident, $typescript_type:literal, { $( $field:ident = $setter:ident ),+ $(,)? }) => {
         impl serde::Serialize for $bitfield {
             fn serialize<S: serde::Serializer>(&self, serializer: S) -> ::core::result::Result<S::Ok, S::Error> {
                 if serializer.is_human_readable() {
@@ -50,7 +47,7 @@ macro_rules! bitfield_named_serde {
                     struct Repr { $($field: bool,)+ }
                     serde::Serialize::serialize(&Repr { $($field: self.$field(),)+ }, serializer)
                 } else {
-                    serializer.$ser_fn(self.into_bits())
+                    serde::Serialize::serialize(&self.into_bits(), serializer)
                 }
             }
         }
@@ -71,7 +68,7 @@ macro_rules! bitfield_named_serde {
                     let r = <Repr as serde::Deserialize>::deserialize(deserializer)?;
                     ::core::result::Result::Ok(Self::new() $(.$setter(r.$field))+)
                 } else {
-                    ::core::result::Result::Ok(Self::from_bits(<$repr as serde::Deserialize>::deserialize(deserializer)?))
+                    ::core::result::Result::Ok(Self::from_bits(serde::Deserialize::deserialize(deserializer)?))
                 }
             }
         }

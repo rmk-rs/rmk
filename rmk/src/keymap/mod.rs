@@ -11,7 +11,7 @@ use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
-use rmk_types::key_group::{KeyGroup, KeyGroupItem};
+use rmk_types::key_group::KeyGroupItem;
 use rmk_types::key_position::Hand;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
@@ -737,31 +737,29 @@ impl<'a> KeyMap<'a> {
         {
             inner
                 .key_groups
-                .matches(inner.auto_mouse_deactivate_except[idx], action, pos, hand)
+                .matches(inner.auto_mouse_deactivate_except[idx], Some(action), pos, hand)
         }
         #[cfg(not(feature = "host"))]
         {
             inner.behavior.auto_mouse_layer[idx]
                 .deactivate_except
-                .matches(action, pos, hand)
+                .matches(Some(action), pos, hand)
         }
     }
 
     #[cfg(feature = "host")]
-    pub(crate) fn get_auto_mouse_layer(&self, idx: usize) -> Option<(crate::config::AutoMouseLayerConfig, KeyGroup)> {
+    pub(crate) fn get_auto_mouse_layer(&self, idx: usize) -> Option<crate::config::behavior::AutoMouseLayer> {
         let inner = self.inner.borrow();
-        let cfg = *inner.behavior.auto_mouse_layer.get(idx)?;
+        let cfg = inner.behavior.auto_mouse_layer.get(idx)?;
         let deactivate_except = inner.key_groups.read(inner.auto_mouse_deactivate_except[idx]);
-        Some((cfg, deactivate_except))
+        Some(crate::config::behavior::AutoMouseLayer::from_config(
+            cfg,
+            deactivate_except,
+        ))
     }
 
     #[cfg(feature = "host")]
-    pub(crate) fn set_auto_mouse_layer(
-        &self,
-        idx: usize,
-        cfg: crate::config::AutoMouseLayerConfig,
-        deactivate_except: &KeyGroup,
-    ) -> bool {
+    pub(crate) fn set_auto_mouse_layer(&self, idx: usize, entry: &crate::config::behavior::AutoMouseLayer) -> bool {
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
         let Some(slot) = inner.behavior.auto_mouse_layer.get_mut(idx) else {
@@ -769,19 +767,15 @@ impl<'a> KeyMap<'a> {
         };
         if !inner
             .key_groups
-            .update(&mut inner.auto_mouse_deactivate_except[idx], deactivate_except)
+            .update(&mut inner.auto_mouse_deactivate_except[idx], &entry.deactivate_except)
         {
             return false;
         }
         let old_layer = slot.target_layer;
-        // The pool now owns the runtime group; the field keeps the compiled-in default for `clear_layout`.
-        *slot = crate::config::AutoMouseLayerConfig {
-            deactivate_except: slot.deactivate_except,
-            ..cfg
-        };
+        entry.apply_to(slot);
         // The auto-mouse task releases the configured `target_layer`, so it would never release the old one.
         // Deactivating it publishes the `LayerChangeEvent` that clears the task's hold.
-        if old_layer != cfg.target_layer && inner.layer_state.get(old_layer as usize) == Some(&true) {
+        if old_layer != entry.target_layer && inner.layer_state.get(old_layer as usize) == Some(&true) {
             inner.deactivate_layer(old_layer);
         }
         true
@@ -1095,6 +1089,7 @@ mod test {
         use embassy_time::Duration;
         use rmk_types::key_group::KeyGroup;
 
+        use crate::config::behavior::AutoMouseLayer;
         use crate::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig};
         use crate::keymap::{KeyMap, KeymapData};
 
@@ -1107,15 +1102,19 @@ mod test {
         let positional = PositionalConfig::<1, 1>::default();
         let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
 
-        let mut flagged = AutoMouseLayerConfig::new(None, 1, Duration::from_millis(500), 1);
+        let mut flagged = keymap.get_auto_mouse_layer(0).unwrap();
         flagged.reset_timeout_on_key = true;
-        assert!(keymap.set_auto_mouse_layer(0, flagged, KeyGroup::mouse()));
-        assert!(keymap.get_auto_mouse_layer(0).unwrap().0.reset_timeout_on_key);
+        assert!(keymap.set_auto_mouse_layer(0, &flagged));
+        assert!(keymap.get_auto_mouse_layer(0).unwrap().reset_timeout_on_key);
 
         // Moving the entry to another layer while its layer is on turns the old layer off.
         assert!(keymap.activate_layer_if_inactive(1));
-        let moved = AutoMouseLayerConfig::new(None, 2, Duration::from_millis(500), 1);
-        assert!(keymap.set_auto_mouse_layer(0, moved, KeyGroup::mouse()));
+        let moved = AutoMouseLayer {
+            target_layer: 2,
+            deactivate_except: KeyGroup::mouse().clone(),
+            ..flagged
+        };
+        assert!(keymap.set_auto_mouse_layer(0, &moved));
         assert!(!keymap.is_layer_active(1));
     }
 

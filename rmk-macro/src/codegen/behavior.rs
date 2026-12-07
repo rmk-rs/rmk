@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use quote::{format_ident, quote};
 use rmk_config::resolved::Behavior;
 use rmk_config::resolved::behavior::{
-    AutoMouseLayer, Combos, Forks, MacroOperation, Macros, Morse, MorseActionPair, MorseKey,
-    MorseProfile, parse_builtin_key_group, parse_key_pos,
+    AutoMouseLayer, Combos, Forks, KeyGroup, KeyGroupItem, MacroOperation, Macros, Morse,
+    MorseActionPair, MorseKey, MorseProfile,
 };
 
 use super::action_parser::{
@@ -418,53 +418,40 @@ fn expand_forks(
     }
 }
 
-pub(crate) fn expand_key_group(items: &[String]) -> proc_macro2::TokenStream {
-    if items.is_empty() {
+pub(crate) fn expand_key_group(group: &KeyGroup) -> proc_macro2::TokenStream {
+    if group.builtins.is_empty() && group.items.is_empty() {
         return quote! { ::rmk::types::key_group::KeyGroup::empty() };
     }
-
-    let mut builtin_expr = quote! { ::rmk::types::key_group::BuiltinKeyGroup::EMPTY };
-    let mut custom_items = Vec::new();
-    for item in items {
-        if let Some(const_name) = parse_builtin_key_group(item) {
-            let ident = format_ident!("{const_name}");
-            builtin_expr =
-                quote! { #builtin_expr.union(::rmk::types::key_group::BuiltinKeyGroup::#ident) };
-        } else if let Some((row, col)) = parse_key_pos(item) {
-            custom_items.push(quote! {
-                ::rmk::types::key_group::KeyGroupItem::Pos(::rmk::types::key_position::KeyPos { row: #row, col: #col })
-            });
-        } else {
-            let action = parse_action(item);
-            custom_items.push(quote! {
-                ::rmk::types::key_group::KeyGroupItem::Action(#action)
-            });
-        }
-    }
-
-    if custom_items.is_empty()
-        && items
-            .iter()
-            .all(|item| parse_builtin_key_group(item) == Some("MOUSE"))
-    {
+    if group.items.is_empty() && group.builtins.as_slice() == ["MOUSE"] {
         return quote! { ::rmk::types::key_group::KeyGroup::mouse() };
     }
 
-    if custom_items.is_empty() {
-        quote! {
-            {
-                static GROUP: ::rmk::types::key_group::KeyGroup =
-                    ::rmk::types::key_group::KeyGroup::from_builtin(#builtin_expr);
-                &GROUP
+    let mut builtins = group.builtins.iter().map(|const_name| {
+        let ident = format_ident!("{const_name}");
+        quote! { ::rmk::types::key_group::BuiltinKeyGroup::#ident }
+    });
+    let builtin_expr = match builtins.next() {
+        Some(first) => builtins.fold(first, |acc, next| quote! { #acc.union(#next) }),
+        None => quote! { ::rmk::types::key_group::BuiltinKeyGroup::EMPTY },
+    };
+
+    let custom_items = group.items.iter().map(|item| match item {
+        KeyGroupItem::Pos { row, col } => quote! {
+            ::rmk::types::key_group::KeyGroupItem::Pos(::rmk::types::key_position::KeyPos { row: #row, col: #col })
+        },
+        KeyGroupItem::Action(action) => {
+            let action = parse_action(action);
+            quote! {
+                ::rmk::types::key_group::KeyGroupItem::Action(#action)
             }
         }
-    } else {
-        quote! {
-            {
-                static GROUP: ::rmk::types::key_group::KeyGroup =
-                    ::rmk::types::key_group::KeyGroup::from_array(#builtin_expr, [#(#custom_items),*]);
-                &GROUP
-            }
+    });
+
+    quote! {
+        {
+            static GROUP: ::rmk::types::key_group::KeyGroup =
+                ::rmk::types::key_group::KeyGroup::from_array(#builtin_expr, [#(#custom_items),*]);
+            &GROUP
         }
     }
 }
@@ -575,12 +562,13 @@ mod tests {
 
     #[test]
     fn expand_key_group_handles_builtin_action_and_pos() {
-        let tokens = expand_key_group(&[
-            "Mouse".into(),
-            "LeftHand".into(),
-            "MO(2)".into(),
-            "(3, 2)".into(),
-        ])
+        let tokens = expand_key_group(&KeyGroup {
+            builtins: vec!["MOUSE", "LEFT_HAND"],
+            items: vec![
+                KeyGroupItem::Action("MO(2)".into()),
+                KeyGroupItem::Pos { row: 3, col: 2 },
+            ],
+        })
         .to_string();
         assert!(tokens.contains("from_array"), "{tokens}");
         assert!(tokens.contains("BuiltinKeyGroup :: MOUSE"), "{tokens}");
@@ -591,14 +579,29 @@ mod tests {
             "{tokens}"
         );
 
-        let builtin_only = expand_key_group(&["Alpha".into(), "Number".into()]).to_string();
-        assert!(builtin_only.contains("from_builtin"), "{builtin_only}");
-        assert!(!builtin_only.contains("from_array"), "{builtin_only}");
+        let builtin_only = expand_key_group(&KeyGroup {
+            builtins: vec!["ALPHA", "NUMBER"],
+            items: vec![],
+        })
+        .to_string();
+        assert!(builtin_only.contains("from_array"), "{builtin_only}");
+        assert!(
+            builtin_only.contains("BuiltinKeyGroup :: ALPHA"),
+            "{builtin_only}"
+        );
+        assert!(
+            builtin_only.contains("BuiltinKeyGroup :: NUMBER"),
+            "{builtin_only}"
+        );
 
-        let empty = expand_key_group(&[]).to_string();
+        let empty = expand_key_group(&KeyGroup::default()).to_string();
         assert!(empty.contains("KeyGroup :: empty"), "{empty}");
 
-        let mouse = expand_key_group(&["Mouse".into()]).to_string();
+        let mouse = expand_key_group(&KeyGroup {
+            builtins: vec!["MOUSE"],
+            items: vec![],
+        })
+        .to_string();
         assert!(mouse.contains("KeyGroup :: mouse"), "{mouse}");
     }
 }

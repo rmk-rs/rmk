@@ -3,7 +3,7 @@
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, Not};
 
 use bitfield_struct::bitfield;
-use heapless::{CapacityError, Vec};
+use heapless::Vec;
 use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 
@@ -51,7 +51,7 @@ pub struct BuiltinKeyGroup {
 }
 
 // Named booleans for the host API; a packed u16 on the wire.
-crate::bitfield_named_serde!(BuiltinKeyGroup, u16, serialize_u16, "BuiltinKeyGroup", {
+crate::bitfield_named_serde!(BuiltinKeyGroup, "BuiltinKeyGroup", {
     alpha = with_alpha,
     number = with_number,
     symbol = with_symbol,
@@ -67,7 +67,7 @@ impl BitOr for BuiltinKeyGroup {
     type Output = Self;
 
     fn bitor(self, rhs: Self) -> Self::Output {
-        Self::from_bits((self.into_bits() | rhs.into_bits()) & Self::DEFINED_MASK)
+        self.union(rhs)
     }
 }
 
@@ -123,13 +123,15 @@ impl BuiltinKeyGroup {
         (self.into_bits() & Self::DEFINED_MASK) == 0
     }
 
-    /// Returns `true` if `action` or `hand` belongs to any enabled built-in group.
-    pub fn matches(self, action: Action, hand: Hand) -> bool {
+    /// Returns `true` if `hand` belongs to an enabled hand group.
+    pub fn matches_hand(self, hand: Hand) -> bool {
+        (self.left_hand() && hand == Hand::Left) || (self.right_hand() && hand == Hand::Right)
+    }
+
+    /// Returns `true` if `action` belongs to an enabled action category.
+    pub fn matches_action(self, action: Action) -> bool {
         if self.is_empty() {
             return false;
-        }
-        if (self.left_hand() && hand == Hand::Left) || (self.right_hand() && hand == Hand::Right) {
-            return true;
         }
         match action {
             Action::Key(KeyCode::Hid(hid)) => {
@@ -169,29 +171,21 @@ pub enum KeyGroupItem {
     Pos(KeyPos),
 }
 
-impl From<Action> for KeyGroupItem {
-    fn from(action: Action) -> Self {
-        Self::Action(action)
-    }
-}
-
-impl From<KeyPos> for KeyGroupItem {
-    fn from(pos: KeyPos) -> Self {
-        Self::Pos(pos)
-    }
-}
-
 /// Returns `true` if any item matches `action` or `pos`, or if a non-empty
 /// `Action::Modifier(mods)` has all its bits covered by modifier items.
-pub fn matches_items(items: impl IntoIterator<Item = KeyGroupItem>, action: Action, pos: Option<KeyPos>) -> bool {
+pub fn matches_items(
+    items: impl IntoIterator<Item = KeyGroupItem>,
+    action: Option<Action>,
+    pos: Option<KeyPos>,
+) -> bool {
     let mut covered_mods = ModifierCombination::new();
     for item in items {
         match item {
             KeyGroupItem::Action(a) => {
-                if a == action {
+                if action == Some(a) {
                     return true;
                 }
-                if let Action::Modifier(_) = action {
+                if let Some(Action::Modifier(_)) = action {
                     match a {
                         Action::Key(KeyCode::Hid(hid)) => covered_mods |= hid.to_hid_modifiers(),
                         Action::Modifier(m) => covered_mods |= m,
@@ -206,7 +200,7 @@ pub fn matches_items(items: impl IntoIterator<Item = KeyGroupItem>, action: Acti
             }
         }
     }
-    if let Action::Modifier(mods) = action
+    if let Some(Action::Modifier(mods)) = action
         && mods.into_bits() != 0
     {
         return (mods & !covered_mods).into_bits() == 0;
@@ -261,19 +255,14 @@ impl KeyGroup {
         }
     }
 
-    pub fn from_parts(builtin: BuiltinKeyGroup, keys: &[KeyGroupItem]) -> Result<Self, CapacityError> {
-        Ok(Self {
-            builtin,
-            keys: Vec::from_slice(keys)?,
-        })
-    }
-
     pub fn is_empty(&self) -> bool {
         self.builtin.is_empty() && self.keys.is_empty()
     }
 
-    pub fn matches(&self, action: Action, pos: Option<KeyPos>, hand: Hand) -> bool {
-        self.builtin.matches(action, hand) || matches_items(self.keys.iter().copied(), action, pos)
+    pub fn matches(&self, action: Option<Action>, pos: Option<KeyPos>, hand: Hand) -> bool {
+        self.builtin.matches_hand(hand)
+            || action.is_some_and(|a| self.builtin.matches_action(a))
+            || matches_items(self.keys.iter().copied(), action, pos)
     }
 }
 
@@ -284,47 +273,43 @@ mod tests {
 
     #[test]
     fn builtin_key_group_matches_categories() {
-        assert!(BuiltinKeyGroup::ALPHA.matches(Action::Key(KeyCode::Hid(HidKeyCode::A)), Hand::Unknown));
-        assert!(BuiltinKeyGroup::ALPHA.matches(Action::Key(KeyCode::Hid(HidKeyCode::Z)), Hand::Unknown));
-        assert!(!BuiltinKeyGroup::ALPHA.matches(Action::Key(KeyCode::Hid(HidKeyCode::Kc1)), Hand::Unknown));
+        assert!(BuiltinKeyGroup::ALPHA.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::A))));
+        assert!(BuiltinKeyGroup::ALPHA.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::Z))));
+        assert!(!BuiltinKeyGroup::ALPHA.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::Kc1))));
 
-        assert!(BuiltinKeyGroup::NUMBER.matches(Action::Key(KeyCode::Hid(HidKeyCode::Kc0)), Hand::Unknown));
-        assert!(BuiltinKeyGroup::SYMBOL.matches(Action::Key(KeyCode::Hid(HidKeyCode::Minus)), Hand::Unknown));
-        assert!(BuiltinKeyGroup::SYMBOL.matches(Action::Key(KeyCode::Hid(HidKeyCode::NonusBackslash)), Hand::Unknown));
-        assert!(BuiltinKeyGroup::NAVIGATION.matches(Action::Key(KeyCode::Hid(HidKeyCode::Up)), Hand::Unknown));
-        assert!(BuiltinKeyGroup::NAVIGATION.matches(Action::Key(KeyCode::Hid(HidKeyCode::Insert)), Hand::Unknown));
+        assert!(BuiltinKeyGroup::NUMBER.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::Kc0))));
+        assert!(BuiltinKeyGroup::SYMBOL.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::Minus))));
+        assert!(BuiltinKeyGroup::SYMBOL.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::NonusBackslash))));
+        assert!(BuiltinKeyGroup::NAVIGATION.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::Up))));
+        assert!(BuiltinKeyGroup::NAVIGATION.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::Insert))));
 
-        assert!(BuiltinKeyGroup::MODIFIER.matches(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)), Hand::Unknown));
-        assert!(BuiltinKeyGroup::MODIFIER.matches(Action::Modifier(ModifierCombination::LSHIFT), Hand::Unknown));
-        assert!(BuiltinKeyGroup::MODIFIER.matches(Action::OneShotModifier(ModifierCombination::LALT), Hand::Unknown));
+        assert!(BuiltinKeyGroup::MODIFIER.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl))));
+        assert!(BuiltinKeyGroup::MODIFIER.matches_action(Action::Modifier(ModifierCombination::LSHIFT)));
+        assert!(BuiltinKeyGroup::MODIFIER.matches_action(Action::OneShotModifier(ModifierCombination::LALT)));
 
-        assert!(BuiltinKeyGroup::MEDIA.matches(Action::Key(KeyCode::Consumer(ConsumerKey::Mute)), Hand::Unknown));
-        assert!(BuiltinKeyGroup::MEDIA.matches(Action::Key(KeyCode::Hid(HidKeyCode::AudioVolUp)), Hand::Unknown));
-        assert!(!BuiltinKeyGroup::MEDIA.matches(
-            Action::Key(KeyCode::SystemControl(SystemControlKey::Sleep)),
-            Hand::Unknown
-        ));
+        assert!(BuiltinKeyGroup::MEDIA.matches_action(Action::Key(KeyCode::Consumer(ConsumerKey::Mute))));
+        assert!(BuiltinKeyGroup::MEDIA.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::AudioVolUp))));
+        assert!(!BuiltinKeyGroup::MEDIA.matches_action(Action::Key(KeyCode::SystemControl(SystemControlKey::Sleep))));
 
-        assert!(BuiltinKeyGroup::MOUSE.matches(Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)), Hand::Unknown));
-        assert!(BuiltinKeyGroup::MOUSE.matches(Action::Key(KeyCode::Hid(HidKeyCode::MouseWheelUp)), Hand::Unknown));
+        assert!(BuiltinKeyGroup::MOUSE.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1))));
+        assert!(BuiltinKeyGroup::MOUSE.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::MouseWheelUp))));
 
         // KeyWithModifier is not matched by bare alpha
-        assert!(!BuiltinKeyGroup::ALPHA.matches(
-            Action::KeyWithModifier(HidKeyCode::A, ModifierCombination::LCTRL),
-            Hand::Unknown
-        ));
+        assert!(
+            !BuiltinKeyGroup::ALPHA.matches_action(Action::KeyWithModifier(HidKeyCode::A, ModifierCombination::LCTRL))
+        );
     }
 
     #[test]
     fn builtin_key_group_matches_hands() {
         let left = BuiltinKeyGroup::LEFT_HAND;
         let right = BuiltinKeyGroup::RIGHT_HAND;
-        assert!(left.matches(Action::LayerOn(1), Hand::Left));
-        assert!(!left.matches(Action::LayerOn(1), Hand::Right));
-        assert!(!left.matches(Action::LayerOn(1), Hand::Bilateral));
-        assert!(!left.matches(Action::LayerOn(1), Hand::Unknown));
-        assert!(right.matches(Action::No, Hand::Right));
-        assert!(!right.matches(Action::No, Hand::Left));
+        assert!(left.matches_hand(Hand::Left));
+        assert!(!left.matches_hand(Hand::Right));
+        assert!(!left.matches_hand(Hand::Bilateral));
+        assert!(!left.matches_hand(Hand::Unknown));
+        assert!(right.matches_hand(Hand::Right));
+        assert!(!right.matches_hand(Hand::Left));
     }
 
     #[test]
@@ -337,59 +322,67 @@ mod tests {
     #[test]
     fn key_group_matches_custom_actions_positions_and_modifiers() {
         let ctrl_c = Action::KeyWithModifier(HidKeyCode::C, ModifierCombination::LCTRL);
-        let group = KeyGroup::from_parts(
+        let group = KeyGroup::from_array(
             BuiltinKeyGroup::ALPHA | BuiltinKeyGroup::NUMBER,
-            &[
+            [
+                KeyGroupItem::Action(Action::No),
                 KeyGroupItem::Action(Action::LayerOn(2)),
                 KeyGroupItem::Action(ctrl_c),
                 KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl))),
                 KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LShift))),
                 KeyGroupItem::Pos(KeyPos { row: 3, col: 2 }),
             ],
-        )
-        .unwrap();
+        );
 
-        assert!(group.matches(Action::Key(KeyCode::Hid(HidKeyCode::G)), None, Hand::Unknown));
-        assert!(group.matches(Action::Key(KeyCode::Hid(HidKeyCode::Kc5)), None, Hand::Unknown));
-        assert!(group.matches(Action::LayerOn(2), None, Hand::Unknown));
-        assert!(!group.matches(Action::LayerOn(3), None, Hand::Unknown));
-        assert!(group.matches(ctrl_c, None, Hand::Unknown));
+        assert!(group.matches(Some(Action::Key(KeyCode::Hid(HidKeyCode::G))), None, Hand::Unknown));
+        assert!(group.matches(Some(Action::Key(KeyCode::Hid(HidKeyCode::Kc5))), None, Hand::Unknown));
+        assert!(group.matches(Some(Action::LayerOn(2)), None, Hand::Unknown));
+        assert!(!group.matches(Some(Action::LayerOn(3)), None, Hand::Unknown));
+        assert!(group.matches(Some(ctrl_c), None, Hand::Unknown));
         assert!(group.matches(
-            Action::Modifier(ModifierCombination::LCTRL | ModifierCombination::LSHIFT),
+            Some(Action::Modifier(
+                ModifierCombination::LCTRL | ModifierCombination::LSHIFT
+            )),
             None,
             Hand::Unknown
         ));
         assert!(!group.matches(
-            Action::Modifier(ModifierCombination::LCTRL | ModifierCombination::LALT),
+            Some(Action::Modifier(ModifierCombination::LCTRL | ModifierCombination::LALT)),
             None,
             Hand::Unknown
         ));
-        assert!(!group.matches(Action::Modifier(ModifierCombination::new()), None, Hand::Unknown));
-        assert!(group.matches(Action::LayerOn(9), Some(KeyPos { row: 3, col: 2 }), Hand::Unknown));
-        assert!(!group.matches(Action::LayerOn(9), Some(KeyPos { row: 3, col: 1 }), Hand::Unknown));
+        assert!(!group.matches(Some(Action::Modifier(ModifierCombination::new())), None, Hand::Unknown));
+        assert!(group.matches(None, Some(KeyPos { row: 3, col: 2 }), Hand::Unknown));
+        assert!(!group.matches(None, Some(KeyPos { row: 3, col: 1 }), Hand::Unknown));
     }
 
     #[test]
     fn key_group_sizes_and_postcard_roundtrip() {
-        let keys = [
-            KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::A))),
-            KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::S))),
-            KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::D))),
-            KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::F))),
-            KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::G))),
-            KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::J))),
-        ];
-        let custom = KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &keys).unwrap();
-        assert!(custom.matches(Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
-        assert!(!custom.matches(Action::Key(KeyCode::Hid(HidKeyCode::K)), None, Hand::Unknown));
+        let custom = KeyGroup::from_array(
+            BuiltinKeyGroup::EMPTY,
+            [
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::A))),
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::S))),
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::D))),
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::F))),
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::G))),
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::J))),
+            ],
+        );
+        assert!(custom.matches(Some(Action::Key(KeyCode::Hid(HidKeyCode::A))), None, Hand::Unknown));
+        assert!(!custom.matches(Some(Action::Key(KeyCode::Hid(HidKeyCode::K))), None, Hand::Unknown));
 
         let builtin = KeyGroup::from_builtin(BuiltinKeyGroup::MOUSE);
-        assert!(builtin.matches(Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)), None, Hand::Unknown));
-        assert!(!builtin.matches(Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+        assert!(builtin.matches(
+            Some(Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1))),
+            None,
+            Hand::Unknown
+        ));
+        assert!(!builtin.matches(Some(Action::Key(KeyCode::Hid(HidKeyCode::A))), None, Hand::Unknown));
 
         let empty = KeyGroup::default();
         assert!(empty.is_empty());
-        assert!(!empty.matches(Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+        assert!(!empty.matches(Some(Action::Key(KeyCode::Hid(HidKeyCode::A))), None, Hand::Unknown));
 
         assert_eq!(core::mem::size_of::<BuiltinKeyGroup>(), 2);
         assert_eq!(core::mem::size_of::<Action>(), 3);

@@ -74,7 +74,6 @@ impl crate::KeyboardTomlConfig {
                         ));
                     }
                     let mut seen_device_ids: Vec<Option<u8>> = Vec::new();
-                    let mut pool_used = 0usize;
                     for entry in entries {
                         if entry.target_layer >= num_layers {
                             return Err(format!(
@@ -103,40 +102,6 @@ impl crate::KeyboardTomlConfig {
                                 ));
                             }
                         }
-                        if let Some(items) = &entry.deactivate_except {
-                            let mut custom_count = 0usize;
-                            for item in items {
-                                if crate::resolved::behavior::parse_builtin_key_group(item).is_some() {
-                                    continue;
-                                }
-                                if item.trim().starts_with('(') {
-                                    let Some((row, col)) = crate::resolved::behavior::parse_key_pos(item) else {
-                                        return Err(format!(
-                                            "keyboard.toml: invalid matrix position `{item}` in [[behavior.auto_mouse_layer]].deactivate_except (expected `(row, col)`)"
-                                        ));
-                                    };
-                                    if let Some(layout) = &self.layout
-                                        && (row >= layout.rows || col >= layout.cols)
-                                    {
-                                        return Err(format!(
-                                            "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except position ({row}, {col}) is outside the {}x{} matrix",
-                                            layout.rows, layout.cols
-                                        ));
-                                    }
-                                }
-                                custom_count += 1;
-                            }
-                            if custom_count > self.rmk.max_key_group_items {
-                                return Err(format!(
-                                    "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except has {custom_count} custom items, exceeding [rmk] max_key_group_items ({})",
-                                    self.rmk.max_key_group_items
-                                ));
-                            }
-                            // A non-empty group also takes one terminator entry in the shared pool.
-                            if custom_count > 0 {
-                                pool_used += custom_count + 1;
-                            }
-                        }
                         if seen_device_ids.contains(&entry.device_id) {
                             return Err(match entry.device_id {
                                 Some(id) => format!(
@@ -146,13 +111,6 @@ impl crate::KeyboardTomlConfig {
                             });
                         }
                         seen_device_ids.push(entry.device_id);
-                    }
-                    if let Some(pool_size) = self.rmk.key_group_pool_size
-                        && pool_used > pool_size
-                    {
-                        return Err(format!(
-                            "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
-                        ));
                     }
                 }
                 if let Some(morse) = &behavior.morse

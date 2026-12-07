@@ -760,7 +760,7 @@ mod tests {
             StorageValue::ActiveBleProfile(0),
             StorageValue::UserData(heapless::Vec::new()),
             #[cfg(feature = "host")]
-            StorageValue::AutoMouseLayer(schema::AutoMouseLayer::from_config(
+            StorageValue::AutoMouseLayer(crate::config::behavior::AutoMouseLayer::from_config(
                 &crate::config::AutoMouseLayerConfig::default(),
                 rmk_types::key_group::KeyGroup::mouse().clone(),
             )),
@@ -816,7 +816,7 @@ mod tests {
                 ))))
                 .unwrap();
         }
-        let stored = schema::AutoMouseLayer {
+        let stored = crate::config::behavior::AutoMouseLayer {
             device_id: Some(u8::MAX),
             target_layer: u8::MAX,
             timeout_ms: u32::MAX,
@@ -849,6 +849,7 @@ mod tests {
         use rmk_types::key_position::{Hand, KeyPos};
         use rmk_types::keycode::{HidKeyCode, KeyCode};
 
+        use crate::config::behavior::AutoMouseLayer;
         use crate::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig};
         use crate::event::KeyboardEventSource;
         use crate::host::context::KeyboardContext;
@@ -878,14 +879,13 @@ mod tests {
             behavior
         };
 
-        let edited_deactivate_except = KeyGroup::from_parts(
+        let edited_deactivate_except = KeyGroup::from_array(
             BuiltinKeyGroup::LEFT_HAND | BuiltinKeyGroup::MODIFIER,
-            &[
+            [
                 KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Space))),
                 KeyGroupItem::Pos(KeyPos { row: 0, col: 0 }),
             ],
-        )
-        .unwrap();
+        );
 
         let part = Part::new();
         let positional = PositionalConfig { hand: [[Hand::Left]] };
@@ -897,16 +897,28 @@ mod tests {
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
             let ctx = KeyboardContext::new(&keymap);
 
-            let updated_0 = AutoMouseLayerConfig::new(Some(0), 3, Duration::from_millis(900), 4);
-            assert!(
-                ctx.set_auto_mouse_layer(0, updated_0, edited_deactivate_except.clone())
-                    .await
-                    .unwrap()
-            );
+            let updated_0 = AutoMouseLayer {
+                device_id: Some(0),
+                target_layer: 3,
+                timeout_ms: 900,
+                threshold: 4,
+                deactivate_on_key: false,
+                deactivate_except: edited_deactivate_except.clone(),
+                reset_timeout_on_key: false,
+            };
+            assert!(ctx.set_auto_mouse_layer(0, updated_0).await.unwrap());
 
             // Explicitly clear entry 1's deactivate_except to empty so reboot must not restore Mouse/LCtrl.
-            let updated_1 = AutoMouseLayerConfig::new(Some(1), 2, Duration::from_millis(750), 3);
-            assert!(ctx.set_auto_mouse_layer(1, updated_1, KeyGroup::new()).await.unwrap());
+            let updated_1 = AutoMouseLayer {
+                device_id: Some(1),
+                target_layer: 2,
+                timeout_ms: 750,
+                threshold: 3,
+                deactivate_on_key: false,
+                deactivate_except: KeyGroup::new(),
+                reset_timeout_on_key: false,
+            };
+            assert!(ctx.set_auto_mouse_layer(1, updated_1).await.unwrap());
         });
 
         // Boot 2: reboot with fresh RAM + defaults; stored values and empty deactivate_except must survive.
@@ -916,13 +928,13 @@ mod tests {
             let mut behavior = default_behavior();
             let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
 
-            let (cfg0, group0) = keymap.get_auto_mouse_layer(0).unwrap();
+            let cfg0 = keymap.get_auto_mouse_layer(0).unwrap();
             assert_eq!(cfg0.target_layer, 3);
-            assert_eq!(cfg0.timeout, Duration::from_millis(900));
+            assert_eq!(cfg0.timeout_ms, 900);
             assert_eq!(cfg0.threshold, 4);
             assert!(!cfg0.deactivate_on_key);
             assert!(!cfg0.reset_timeout_on_key);
-            assert_eq!(group0, edited_deactivate_except);
+            assert_eq!(cfg0.deactivate_except, edited_deactivate_except);
             assert!(keymap.matches_auto_mouse_deactivate_except(
                 0,
                 Action::Key(KeyCode::Hid(HidKeyCode::Space)),
@@ -939,10 +951,10 @@ mod tests {
                 KeyboardEventSource::key_pos(1, 1),
             ));
 
-            let (cfg1, group1) = keymap.get_auto_mouse_layer(1).unwrap();
-            assert_eq!(cfg1.timeout, Duration::from_millis(750));
+            let cfg1 = keymap.get_auto_mouse_layer(1).unwrap();
+            assert_eq!(cfg1.timeout_ms, 750);
             assert_eq!(cfg1.threshold, 3);
-            assert!(group1.is_empty());
+            assert!(cfg1.deactivate_except.is_empty());
             assert!(!keymap.matches_auto_mouse_deactivate_except(
                 1,
                 Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)),
@@ -977,15 +989,15 @@ mod tests {
             let mut behavior = default_behavior();
             let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
 
-            let (cfg0, group0) = keymap.get_auto_mouse_layer(0).unwrap();
+            let cfg0 = keymap.get_auto_mouse_layer(0).unwrap();
             assert_eq!(cfg0.target_layer, 1);
-            assert_eq!(cfg0.timeout, Duration::from_millis(500));
+            assert_eq!(cfg0.timeout_ms, 500);
             assert!(cfg0.deactivate_on_key);
-            assert_eq!(group0, *KeyGroup::mouse());
+            assert_eq!(cfg0.deactivate_except, *KeyGroup::mouse());
 
-            let (cfg1, group1) = keymap.get_auto_mouse_layer(1).unwrap();
-            assert_eq!(cfg1.timeout, Duration::from_millis(600));
-            assert_eq!(group1, DEFAULT_CUSTOM);
+            let cfg1 = keymap.get_auto_mouse_layer(1).unwrap();
+            assert_eq!(cfg1.timeout_ms, 600);
+            assert_eq!(cfg1.deactivate_except, DEFAULT_CUSTOM);
         });
     }
 }

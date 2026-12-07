@@ -168,8 +168,15 @@ impl<'a> KeyGroupPool<'a> {
         }
     }
 
-    pub(crate) fn matches(&self, handle: KeyGroupHandle, action: Action, pos: Option<KeyPos>, hand: Hand) -> bool {
-        handle.builtin.matches(action, hand)
+    pub(crate) fn matches(
+        &self,
+        handle: KeyGroupHandle,
+        action: Option<Action>,
+        pos: Option<KeyPos>,
+        hand: Hand,
+    ) -> bool {
+        handle.builtin.matches_hand(hand)
+            || action.is_some_and(|a| handle.builtin.matches_action(a))
             || handle
                 .slot
                 .is_some_and(|s| matches_items(self.slot_slice(s).iter().flatten().copied(), action, pos))
@@ -205,14 +212,14 @@ mod tests {
         assert_eq!(g2.slot(), None);
         assert_eq!(g3.slot(), None);
         assert_eq!(pool.used_len(), 0);
-        assert!(pool.matches(g1, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+        assert!(pool.matches(g1, Some(Action::Key(KeyCode::Hid(HidKeyCode::A))), None, Hand::Unknown));
         assert!(pool.matches(
             g2,
-            Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)),
+            Some(Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1))),
             None,
             Hand::Unknown
         ));
-        assert!(!pool.matches(g2, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+        assert!(!pool.matches(g2, Some(Action::Key(KeyCode::Hid(HidKeyCode::A))), None, Hand::Unknown));
     }
 
     #[test]
@@ -220,16 +227,21 @@ mod tests {
         let mut buf = [None; 2];
         let mut pool = KeyGroupPool::new(&mut buf);
 
-        let group = KeyGroup::from_parts(BuiltinKeyGroup::MOUSE, &[key(HidKeyCode::A), key(HidKeyCode::S)]).unwrap();
+        let group = KeyGroup::from_array(BuiltinKeyGroup::MOUSE, [key(HidKeyCode::A), key(HidKeyCode::S)]);
         let handle = pool.store(&group);
         assert_eq!(handle.slot(), None);
         assert!(pool.matches(
             handle,
-            Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1)),
+            Some(Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn1))),
             None,
             Hand::Unknown
         ));
-        assert!(!pool.matches(handle, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+        assert!(!pool.matches(
+            handle,
+            Some(Action::Key(KeyCode::Hid(HidKeyCode::A))),
+            None,
+            Hand::Unknown
+        ));
     }
 
     #[test]
@@ -237,23 +249,22 @@ mod tests {
         let mut buf = [None; 10];
         let mut pool = KeyGroupPool::new(&mut buf);
 
-        let mut g0 = pool
-            .store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::A), key(HidKeyCode::S)]).unwrap());
-        let mut g1 = pool.store(
-            &KeyGroup::from_parts(
-                BuiltinKeyGroup::MOUSE,
-                &[key(HidKeyCode::LCtrl), KeyGroupItem::Pos(KeyPos { row: 1, col: 0 })],
-            )
-            .unwrap(),
-        );
+        let mut g0 = pool.store(&KeyGroup::from_array(
+            BuiltinKeyGroup::EMPTY,
+            [key(HidKeyCode::A), key(HidKeyCode::S)],
+        ));
+        let mut g1 = pool.store(&KeyGroup::from_array(
+            BuiltinKeyGroup::MOUSE,
+            [key(HidKeyCode::LCtrl), KeyGroupItem::Pos(KeyPos { row: 1, col: 0 })],
+        ));
 
         assert_eq!(g0.slot(), Some(0));
         assert_eq!(g1.slot(), Some(1));
         assert_eq!(pool.used_len(), 6);
 
-        let asdfgj = KeyGroup::from_parts(
+        let asdfgj = KeyGroup::from_array(
             BuiltinKeyGroup::EMPTY,
-            &[
+            [
                 key(HidKeyCode::A),
                 key(HidKeyCode::S),
                 key(HidKeyCode::D),
@@ -261,18 +272,22 @@ mod tests {
                 key(HidKeyCode::G),
                 key(HidKeyCode::J),
             ],
-        )
-        .unwrap();
+        );
         assert!(pool.update(&mut g0, &asdfgj));
         assert_eq!(pool.used_len(), 10);
         assert_eq!(pool.read(g0), asdfgj);
-        assert!(pool.matches(g0, Action::Key(KeyCode::Hid(HidKeyCode::J)), None, Hand::Unknown));
-        assert!(pool.matches(g1, Action::LayerOn(2), Some(KeyPos { row: 1, col: 0 }), Hand::Unknown));
-        assert!(pool.matches(g1, Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)), None, Hand::Unknown));
+        assert!(pool.matches(g0, Some(Action::Key(KeyCode::Hid(HidKeyCode::J))), None, Hand::Unknown));
+        assert!(pool.matches(g1, None, Some(KeyPos { row: 1, col: 0 }), Hand::Unknown));
+        assert!(pool.matches(
+            g1,
+            Some(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl))),
+            None,
+            Hand::Unknown
+        ));
 
-        let too_big = KeyGroup::from_parts(
+        let too_big = KeyGroup::from_array(
             BuiltinKeyGroup::EMPTY,
-            &[
+            [
                 key(HidKeyCode::A),
                 key(HidKeyCode::S),
                 key(HidKeyCode::D),
@@ -281,8 +296,7 @@ mod tests {
                 key(HidKeyCode::J),
                 key(HidKeyCode::K),
             ],
-        )
-        .unwrap();
+        );
         assert!(!pool.update(&mut g0, &too_big));
         assert_eq!(pool.read(g0), asdfgj);
 
@@ -290,9 +304,14 @@ mod tests {
         assert!(pool.update(&mut g0, &KeyGroup::from_builtin(BuiltinKeyGroup::ALPHA)));
         assert_eq!(g0.slot(), None);
         assert_eq!(pool.used_len(), 4);
-        assert!(pool.matches(g1, Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)), None, Hand::Unknown));
+        assert!(pool.matches(
+            g1,
+            Some(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl))),
+            None,
+            Hand::Unknown
+        ));
 
-        let mut g2 = pool.store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::Z)]).unwrap());
+        let mut g2 = pool.store(&KeyGroup::from_array(BuiltinKeyGroup::EMPTY, [key(HidKeyCode::Z)]));
         assert_eq!(g2.slot(), Some(0));
         assert_eq!(pool.used_len(), 5);
 
@@ -307,16 +326,26 @@ mod tests {
         let mut buf = [None; 8];
         let mut pool = KeyGroupPool::new(&mut buf);
 
-        let group = KeyGroup::from_parts(
+        let group = KeyGroup::from_array(
             BuiltinKeyGroup::EMPTY,
-            &[KeyGroupItem::Action(Action::No), key(HidKeyCode::A)],
-        )
-        .unwrap();
+            [KeyGroupItem::Action(Action::No), key(HidKeyCode::A)],
+        );
         let handle = pool.store(&group);
         assert_eq!(pool.read(handle), group);
-        assert!(pool.matches(handle, Action::No, None, Hand::Unknown));
-        assert!(pool.matches(handle, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
-        assert!(!pool.matches(handle, Action::Key(KeyCode::Hid(HidKeyCode::B)), None, Hand::Unknown));
+        assert!(pool.matches(handle, Some(Action::No), None, Hand::Unknown));
+        assert!(!pool.matches(handle, None, Some(KeyPos { row: 0, col: 0 }), Hand::Unknown));
+        assert!(pool.matches(
+            handle,
+            Some(Action::Key(KeyCode::Hid(HidKeyCode::A))),
+            None,
+            Hand::Unknown
+        ));
+        assert!(!pool.matches(
+            handle,
+            Some(Action::Key(KeyCode::Hid(HidKeyCode::B))),
+            None,
+            Hand::Unknown
+        ));
     }
 
     #[test]
@@ -326,17 +355,16 @@ mod tests {
 
         let mut handles = [KeyGroupHandle::default(); 20];
         for (i, slot_out) in handles.iter_mut().enumerate() {
-            let group = KeyGroup::from_parts(
+            let group = KeyGroup::from_array(
                 BuiltinKeyGroup::EMPTY,
-                &[KeyGroupItem::Pos(KeyPos { row: 0, col: i as u8 })],
-            )
-            .unwrap();
+                [KeyGroupItem::Pos(KeyPos { row: 0, col: i as u8 })],
+            );
             *slot_out = pool.store(&group);
             assert_eq!(slot_out.slot(), Some(i as u8));
         }
         assert_eq!(pool.used_len(), 40);
-        assert!(pool.matches(handles[19], Action::No, Some(KeyPos { row: 0, col: 19 }), Hand::Unknown));
-        assert!(!pool.matches(handles[19], Action::No, Some(KeyPos { row: 0, col: 18 }), Hand::Unknown));
+        assert!(pool.matches(handles[19], None, Some(KeyPos { row: 0, col: 19 }), Hand::Unknown));
+        assert!(!pool.matches(handles[19], None, Some(KeyPos { row: 0, col: 18 }), Hand::Unknown));
     }
 
     #[test]
@@ -344,7 +372,7 @@ mod tests {
         let mut buf = [None; 8];
         let mut pool = KeyGroupPool::new(&mut buf);
 
-        let g0 = pool.store(&KeyGroup::from_parts(BuiltinKeyGroup::EMPTY, &[key(HidKeyCode::A)]).unwrap());
+        let g0 = pool.store(&KeyGroup::from_array(BuiltinKeyGroup::EMPTY, [key(HidKeyCode::A)]));
         assert_eq!(g0.slot(), Some(0));
 
         // Slots 1 and 2 fall in the unused `None` tail; slot 20 is past the buffer end.
@@ -354,7 +382,12 @@ mod tests {
                 slot: Some(bad_slot),
             };
             assert_eq!(pool.read(stale), KeyGroup::new());
-            assert!(!pool.matches(stale, Action::Key(KeyCode::Hid(HidKeyCode::A)), None, Hand::Unknown));
+            assert!(!pool.matches(
+                stale,
+                Some(Action::Key(KeyCode::Hid(HidKeyCode::A))),
+                None,
+                Hand::Unknown
+            ));
             assert!(!pool.set_slot(bad_slot, &[key(HidKeyCode::B)]));
         }
         assert_eq!(pool.used_len(), 2);

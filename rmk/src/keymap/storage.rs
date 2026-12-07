@@ -5,9 +5,9 @@ use rmk_types::constants::MACRO_CHUNK_SIZE;
 
 use super::key_groups::KeyGroupPool;
 use crate::config::BehaviorConfig;
-use crate::config::behavior::Combo;
+use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::keymap::KeymapData;
-use crate::storage::schema::{AutoMouseLayer, StorageItem, StorageKey, StorageValue};
+use crate::storage::schema::{StorageItem, StorageKey, StorageValue};
 use crate::storage::{Storage, print_storage_error};
 
 impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCODER: usize, const NUM_TOUCHPAD: usize>
@@ -68,12 +68,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             (StorageKey::AutoMouseLayer(idx), StorageValue::AutoMouseLayer(saved)) => {
                 let idx = idx as usize;
                 if let Some(slot) = behavior.auto_mouse_layer.get_mut(idx) {
-                    slot.device_id = saved.device_id;
-                    slot.target_layer = saved.target_layer;
-                    slot.timeout = Duration::from_millis(saved.timeout_ms as u64);
-                    slot.threshold = saved.threshold;
-                    slot.deactivate_on_key = saved.deactivate_on_key;
-                    slot.reset_timeout_on_key = saved.reset_timeout_on_key;
+                    saved.apply_to(slot);
                     let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
                     if !pool.update(&mut self.auto_mouse_deactivate_except[idx], &saved.deactivate_except) {
                         warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
@@ -224,14 +219,13 @@ mod tests {
             timeout_ms: 1200,
             threshold: 3,
             deactivate_on_key: true,
-            deactivate_except: KeyGroup::from_parts(
+            deactivate_except: KeyGroup::from_array(
                 BuiltinKeyGroup::MOUSE | BuiltinKeyGroup::LEFT_HAND,
-                &[
+                [
                     KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl))),
                     KeyGroupItem::Pos(KeyPos { row: 2, col: 5 }),
                 ],
-            )
-            .unwrap(),
+            ),
             reset_timeout_on_key: true,
         };
 
