@@ -26,9 +26,10 @@ name = "mt_1"
 steps = [
   { press = [1, 1] },  # Press MT(B, LShift)
   { tap = { pos = [1, 0], duration = 10 } },
+  { no_report = 20 },
   { release = [1, 1] },
 ]
-expect = [["A"], [], ["B"], []]
+expect = [["B"], ["B", "A"], ["B"], []]
 
 [[test]]
 name = "mt_2"
@@ -38,7 +39,7 @@ steps = [
   { release = [1, 1] },  # Release MT first -> tap
   { release = [1, 0] },
 ]
-expect = [["A"], ["A", "B"], ["A"], []]
+expect = [["B"], ["B", "A"], ["A"], []]
 
 [[test]]
 name = "mt_timeout_1"
@@ -48,7 +49,7 @@ steps = [
   { release = [1, 1] },
 ]
 expect = [
-  ["A"],
+  ["LShift"],
   ["LShift", "A"],  # Timeout
   ["LShift"],
   [],
@@ -63,7 +64,7 @@ steps = [
   { release = [1, 1] },  # Release MT after timeout
   { release = [1, 0] },
 ]
-expect = [["A"], ["LShift", "A"], ["A"], []]
+expect = [["LShift"], ["LShift", "A"], ["A"], []]
 
 [[test]]
 name = "mt_timeout_8"
@@ -74,9 +75,9 @@ steps = [
   { release = [1, 1] },
 ]
 expect = [
-  ["A"],
-  [],
   ["LShift"],  # Timeout
+  ["LShift", "A"],
+  ["LShift"],
   [],
 ]
 
@@ -103,7 +104,7 @@ steps = [
   { release = [1, 8] },  # Release LT first -> tap
   { release = [1, 0] },
 ]
-expect = [["A"], ["A", "D"], ["A"], []]
+expect = [["D"], ["D", "A"], ["A"], []]
 
 [[test]]
 name = "lt_timeout_1"
@@ -111,8 +112,11 @@ steps = [
   { press = [1, 8] },  # Press LT(1, D)
   { tap = { pos = [1, 0], duration = 260 } },
   { release = [1, 8] },
+  # Release and re-press the layer-mod thumb while D/layer is undecided.
+  { press = [0, 12] }, { press = [3, 5] }, { release = [0, 12] },
+  { tap = { pos = [0, 12], duration = 40 } }, { release = [3, 5] }, { tap = { pos = [1, 0], duration = 35 } },
 ]
-expect = [["A"], []]
+expect = [["Kp1"], [], ["LShift"], ["LShift", "D"], ["D"], ["LShift", "D"], ["D"], [], ["A"], []]
 
 [[test]]
 name = "lt_timeout_6"
@@ -175,7 +179,6 @@ steps = [
 ]
 expect = [["B"], [], ["LShift"], []]
 
-# For normal mode, each morse key is resolved independently
 [[test]]
 name = "rolling"
 steps = [
@@ -193,7 +196,7 @@ steps = [
   { delay = 150 },
   { release = [1, 7] },  # Release C (timeout)
 ]
-expect = [["A"], [], ["D"], [], ["B"], [], ["LGui"], []]
+expect = [["A"], [], ["B"], ["B", "D"], ["B"], [], ["LGui"], []]
 [[test]]
 name = "abc_c"
 steps = [
@@ -245,23 +248,21 @@ steps = [
 ]
 expect = [["R"], [], ["M"], [], ["K"], []]
 
-# Two morse keys with different hold timeouts held together: a plain key
-# pressed after them re-sorts the held buffer by press time, and the shorter
-# timeout must still fire on time, not when the longer one does.
+# The shorter mod-tap term expires while the earlier layer-tap is still undecided.
 [[test]]
-name = "shorter_hold_timeout_fires_before_longer_one"
+name = "layer_tap_precedes_a_later_shorter_term"
 behavior.morse = { unilateral_tap = false, profiles = { p0 = { hold_timeout = "100ms" } } }
 steps = [
   { press = [1, 8] },                          # LT(1, D): hold due at +250
   { press = [3, 6] },                          # MT(B, LShift, p0): hold due at +100
-  { tap = { pos = [1, 0], duration = 10 } },   # A: re-sorts the held buffer by press time
-  { delay = 150 },                             # MT hold is 70ms overdue, LT still pending
-  { tap = { pos = [1, 11], duration = 10 } },  # U: must be shifted
+  { tap = { pos = [1, 0], duration = 10 } },   # Kp1 on layer 1
+  { no_report = 150 },
+  { tap = { pos = [1, 11], duration = 10 } },  # Unbound on layer 1
   { delay = 100 },                             # LT hold fires (layer 1, no report)
   { release = [3, 6] },
   { release = [1, 8] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "U"], ["LShift"], []]
+expect = [["Kp1"], []]
 
 # MT(B, LShift)@(1,1) and MT(B, LShift, p0)@(3,6) share tap/hold actions.
 # Releasing either used to resolve both as taps, so the held key never shifted.
@@ -285,4 +286,58 @@ steps = [
   { delay = 300 },
   { release = [1, 1] },
 ]
-expect = [["B"], [], ["LShift"], []]
+expect = [["LShift"], ["LShift", "B"], ["LShift"], []]
+
+[[test]]
+name = "tap_hold_dance_selects_fork_from_its_profile"
+behavior.morse.profiles.p0 = { permissive_hold = true }
+behavior.morse.morses = [
+  { tap = "Z", hold = "LShift" }, { tap = "Z", hold = "LShift", profile = "p0" },
+  { tap = "Z", hold = "LShift", double_tap = "X", profile = "p0" },
+]
+behavior.fork.forks = [{ trigger = "A", match_any = "LShift", positive_output = "C", negative_output = "B" }]
+steps = [
+  { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },  # TD(0), Normal
+  { press = [3, 8] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 8] },  # TD(1), PermissiveHold
+  { press = [3, 11] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 11] },  # Full dance, plain A
+  { press = [3, 11] }, { tap = { pos = [1, 7], duration = 45 } }, { release = [3, 11] },  # Full dance, C/GUI
+]
+expect = [
+  ["Z"], ["Z", "B"], ["Z"], [],
+  ["LShift"], [], ["C"], [], ["LShift"], [],
+  ["LShift"], [], ["C"], [], ["LShift"], [],
+  ["LShift"], ["LShift", "C"], ["LShift"], [],
+]
+
+[[test]]
+name = "released_dance_toggles_layer_before_repress"
+behavior.morse = { hold_timeout = "200ms", gap_timeout = "500ms", morses = [{ tap = "TG(1)", hold = "C", double_tap = "Z" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 8] }, { press = [1, 2] },
+  { delay = 240 }, { release = [1, 2] }, { release = [1, 8] },
+]
+expect = [["C"], []]
+
+# E is pressed before the dance's hold timeout, but waits behind the deciding MT(C, LGui).
+[[test]]
+name = "dance_hold_waits_for_press_queued_before_its_timeout"
+behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
+steps = [
+  { press = [1, 2] }, { delay = 100 }, { press = [1, 7] }, { delay = 50 }, { press = [1, 4] },
+  { delay = 150 }, { release = [1, 7] }, { release = [1, 4] }, { release = [1, 2] },
+]
+expect = [["C"], ["C", "E"], ["LShift", "C", "E"], ["LShift", "E"], ["LShift"], []]
+
+# Eight detents fill the held buffer behind LT(1, D), which then decides as its timeout would.
+[[test]]
+name = "full_buffer_resolves_layer_tap_as_its_timeout_would"
+steps = [
+  { press = [1, 8] },
+  { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 },
+  { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 },
+  { delay = 300 }, { release = [1, 8] },
+]
+expect = [
+  ["PageDown"], [], ["PageDown"], [], ["PageDown"], [], ["PageDown"], [],
+  ["PageDown"], [], ["PageDown"], [], ["PageDown"], [], ["PageDown"], [],
+]
