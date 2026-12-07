@@ -36,4 +36,23 @@ steps = [
   { delay = 300 },
   { release = [1, 1] },  # Release B — Normal mode resolves it only on release
 ]
-expect = [["C"], [], ["LShift"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], []]
+
+# The second press is still waiting for its combo when the first tap is replayed.
+[[test]]
+name = "replayed_combo_presses_keep_their_layer_and_modifier"
+behavior.morse.hold_timeout = "200ms"
+behavior.combo.combos = [{ actions = ["A", "E"], output = "X" }, { actions = ["MT(C, LGui)", "E"], output = "X" }]
+steps = [
+  { press = [1, 8] },                        # LT(1, D)
+  { delay = 20 }, { tap = { pos = [1, 0], duration = 10 } },  # A on the base layer, Kp1 on layer 1
+  { delay = 160 }, { tap = { pos = [1, 0], duration = 70 } },
+  { release = [1, 8] },
+  { tap = { pos = [1, 0], duration = 20 } },
+  # Repeat with a mod-tap as the combo component.
+  { press = [1, 1] },                        # MT(B, LShift)
+  { delay = 20 }, { tap = { pos = [1, 7], duration = 10 } },  # MT(C, LGui)
+  { delay = 160 }, { tap = { pos = [1, 7], duration = 90 } },
+  { release = [1, 1] },
+]
+expect = [["Kp1"], [], ["Kp1"], [], ["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "C"], ["LShift"], []]
