@@ -9,20 +9,6 @@ use rmk_types::protocol::rynk::{RYNK_USB_INTERFACE_CLASS, RYNK_USB_INTERFACE_PRO
 
 use super::HostSession;
 
-#[cfg(feature = "rynk")]
-impl HostSession for crate::host::rynk::RynkService<'_> {
-    async fn serve<R: Read, W: Write>(&self, rx: &mut R, tx: &mut W) {
-        self.run(rx, tx).await
-    }
-}
-
-#[cfg(feature = "dongle")]
-impl HostSession for crate::dongle::DongleRouter {
-    async fn serve<R: Read, W: Write>(&self, rx: &mut R, tx: &mut W) {
-        self.run_session(rx, tx).await
-    }
-}
-
 #[cfg(feature = "_usb_high_speed")]
 const RYNK_USB_MAX_PACKET_SIZE: usize = 512;
 #[cfg(not(feature = "_usb_high_speed"))]

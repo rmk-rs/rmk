@@ -61,6 +61,20 @@ pub(crate) trait HostSession {
     async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W);
 }
 
+#[cfg(feature = "host")]
+impl HostSession for crate::host::HostService<'_> {
+    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
+        self.run(rx, tx).await
+    }
+}
+
+#[cfg(feature = "dongle")]
+impl HostSession for crate::dongle::DongleRouter {
+    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
+        self.run_session(rx, tx).await
+    }
+}
+
 impl HostSession for () {
     async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, _rx: &mut R, _tx: &mut W) {
         core::future::pending().await
