@@ -2,7 +2,7 @@ pub(crate) mod combo;
 #[cfg(any(feature = "host", test))]
 pub(crate) mod key_groups;
 pub(crate) mod macros;
-#[cfg(all(feature = "storage", feature = "host"))]
+#[cfg(feature = "storage")]
 mod storage;
 
 use core::cell::RefCell;
@@ -10,11 +10,12 @@ use core::cell::RefCell;
 use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
+use rmk_types::key_group::KeyGroup;
 #[cfg(feature = "host")]
 use rmk_types::key_group::KeyGroupItem;
 use rmk_types::key_position::Hand;
 use rmk_types::morse::{Morse, MorseProfile};
-#[cfg(all(feature = "storage", feature = "host"))]
+#[cfg(feature = "storage")]
 use {
     crate::{boot::reboot_keyboard, storage::Storage},
     embedded_storage_async::nor_flash::NorFlash,
@@ -126,6 +127,12 @@ pub struct KeymapData<
     /// Whether each auto-mouse entry was restored from flash; otherwise seeded from defaults.
     #[cfg(feature = "host")]
     pub(crate) auto_mouse_stored: [bool; crate::MAX_AUTO_MOUSE_LAYERS],
+    /// Runtime Auto Shift key group handle.
+    #[cfg(feature = "host")]
+    pub(crate) auto_shift_keys: KeyGroupHandle,
+    /// Whether Auto Shift keys were restored from flash; otherwise seeded from defaults.
+    #[cfg(feature = "host")]
+    pub(crate) auto_shift_stored: bool,
 }
 
 impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize> KeymapData<ROW, COL, NUM_LAYER, 0> {
@@ -162,6 +169,10 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             auto_mouse_deactivate_except: [KeyGroupHandle::EMPTY; crate::MAX_AUTO_MOUSE_LAYERS],
             #[cfg(feature = "host")]
             auto_mouse_stored: [false; crate::MAX_AUTO_MOUSE_LAYERS],
+            #[cfg(feature = "host")]
+            auto_shift_keys: KeyGroupHandle::EMPTY,
+            #[cfg(feature = "host")]
+            auto_shift_stored: false,
         }
     }
 }
@@ -193,6 +204,10 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             auto_mouse_deactivate_except: self.auto_mouse_deactivate_except,
             #[cfg(feature = "host")]
             auto_mouse_stored: self.auto_mouse_stored,
+            #[cfg(feature = "host")]
+            auto_shift_keys: self.auto_shift_keys,
+            #[cfg(feature = "host")]
+            auto_shift_stored: self.auto_shift_stored,
         }
     }
 }
@@ -247,6 +262,8 @@ struct KeyMapInner<'a> {
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
     auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
+    #[cfg(feature = "host")]
+    auto_shift_keys: KeyGroupHandle,
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,
@@ -276,6 +293,30 @@ impl KeyMapInner<'_> {
     #[inline]
     fn touch_index(&self, layer: usize, id: usize) -> usize {
         layer * self.num_touchpad + id
+    }
+
+    fn matches_key_group(
+        &self,
+        #[cfg(feature = "host")] handle: KeyGroupHandle,
+        #[cfg(not(feature = "host"))] group: &KeyGroup,
+        action: Action,
+        source: KeyboardEventSource,
+    ) -> bool {
+        let (pos, hand) = match source {
+            KeyboardEventSource::Key(p) => {
+                let i = self.cache_index(p.row as usize, p.col as usize);
+                (Some(p), self.hand.get(i).copied().unwrap_or(Hand::Unknown))
+            }
+            _ => (None, Hand::Unknown),
+        };
+        #[cfg(feature = "host")]
+        {
+            self.key_groups.matches(handle, Some(action), pos, hand)
+        }
+        #[cfg(not(feature = "host"))]
+        {
+            group.matches(Some(action), pos, hand)
+        }
     }
 
     #[inline]
@@ -520,7 +561,7 @@ impl<'a> KeyMap<'a> {
         #[cfg(not(feature = "host"))]
         let macros = Macros::new(behavior.keyboard_macros, &mut [], false);
         #[cfg(feature = "host")]
-        let (key_groups, auto_mouse_deactivate_except) = {
+        let (key_groups, auto_mouse_deactivate_except, auto_shift_keys) = {
             let mut pool = KeyGroupPool::new(&mut data.key_group_pool);
             for ((slot, &stored), cfg) in data
                 .auto_mouse_deactivate_except
@@ -532,7 +573,10 @@ impl<'a> KeyMap<'a> {
                     *slot = pool.store(cfg.deactivate_except);
                 }
             }
-            (pool, &mut data.auto_mouse_deactivate_except)
+            if !data.auto_shift_stored {
+                data.auto_shift_keys = pool.store(behavior.auto_shift.keys);
+            }
+            (pool, &mut data.auto_mouse_deactivate_except, data.auto_shift_keys)
         };
 
         KeyMap {
@@ -559,6 +603,8 @@ impl<'a> KeyMap<'a> {
                 key_groups,
                 #[cfg(feature = "host")]
                 auto_mouse_deactivate_except,
+                #[cfg(feature = "host")]
+                auto_shift_keys,
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
             }),
@@ -582,7 +628,7 @@ impl<'a> KeyMap<'a> {
         Self::build(data, behavior, positional_config)
     }
 
-    #[cfg(all(feature = "storage", feature = "host"))]
+    #[cfg(feature = "storage")]
     pub async fn new_from_storage<
         F: NorFlash,
         const ROW: usize,
@@ -725,26 +771,14 @@ impl<'a> KeyMap<'a> {
         source: KeyboardEventSource,
     ) -> bool {
         let inner = self.inner.borrow();
-        let (pos, hand) = match source {
-            KeyboardEventSource::Key(p) => {
-                let i = inner.cache_index(p.row as usize, p.col as usize);
-                let hand = inner.hand.get(i).copied().unwrap_or(Hand::Unknown);
-                (Some(p), hand)
-            }
-            _ => (None, Hand::Unknown),
-        };
-        #[cfg(feature = "host")]
-        {
-            inner
-                .key_groups
-                .matches(inner.auto_mouse_deactivate_except[idx], Some(action), pos, hand)
-        }
-        #[cfg(not(feature = "host"))]
-        {
-            inner.behavior.auto_mouse_layer[idx]
-                .deactivate_except
-                .matches(Some(action), pos, hand)
-        }
+        inner.matches_key_group(
+            #[cfg(feature = "host")]
+            inner.auto_mouse_deactivate_except[idx],
+            #[cfg(not(feature = "host"))]
+            inner.behavior.auto_mouse_layer[idx].deactivate_except,
+            action,
+            source,
+        )
     }
 
     #[cfg(feature = "host")]
@@ -815,7 +849,17 @@ impl<'a> KeyMap<'a> {
     /// next writer's snapshot includes it.
     #[cfg(feature = "storage")]
     pub(crate) fn behavior_snapshot(&self) -> crate::storage::schema::BehaviorConfig {
-        (&*self.inner.borrow().behavior).into()
+        let inner = self.inner.borrow();
+        #[cfg(not(feature = "host"))]
+        {
+            crate::storage::schema::BehaviorConfig::from(&*inner.behavior)
+        }
+        #[cfg(feature = "host")]
+        {
+            let mut snap = crate::storage::schema::BehaviorConfig::from(&*inner.behavior);
+            snap.auto_shift_keys = inner.key_groups.read(inner.auto_shift_keys);
+            snap
+        }
     }
 
     pub(crate) fn update_fn_layer_state(&self) {
@@ -882,6 +926,46 @@ impl<'a> KeyMap<'a> {
             KeyAction::Morse(idx) => morse.morses.get(*idx as usize).map(|morse| morse.profile),
             _ => None,
         }
+    }
+
+    pub(crate) fn auto_shift_enabled(&self) -> bool {
+        self.inner.borrow().behavior.auto_shift.enabled
+    }
+
+    pub(crate) fn auto_shift_profile(&self, action: Action, source: KeyboardEventSource) -> Option<u8> {
+        let inner = self.inner.borrow();
+        let cfg = inner.behavior.auto_shift;
+        (cfg.enabled
+            && inner.matches_key_group(
+                #[cfg(feature = "host")]
+                inner.auto_shift_keys,
+                #[cfg(not(feature = "host"))]
+                cfg.keys,
+                action,
+                source,
+            ))
+        .then_some(cfg.profile)
+    }
+
+    pub(crate) fn set_auto_shift_enabled(&self, enabled: bool) {
+        self.inner.borrow_mut().behavior.auto_shift.enabled = enabled;
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn auto_shift_keys(&self) -> KeyGroup {
+        let inner = self.inner.borrow();
+        inner.key_groups.read(inner.auto_shift_keys)
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn set_auto_shift(&self, enabled: bool, keys: &KeyGroup) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        if !inner.key_groups.update(&mut inner.auto_shift_keys, keys) {
+            return false;
+        }
+        inner.behavior.auto_shift.enabled = enabled;
+        true
     }
 
     pub(crate) fn mouse_key_config(&self) -> MouseKeyConfig {

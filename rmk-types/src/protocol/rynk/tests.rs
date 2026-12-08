@@ -22,6 +22,8 @@ use crate::ble::{BleState, BleStatus};
 use crate::combo::Combo;
 use crate::connection::{ConnectionStatus, ConnectionType, UsbState};
 use crate::fork::{Fork, StateBits};
+use crate::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+use crate::key_position::KeyPos;
 use crate::keyboard_macros::{Macro, MacroOp};
 use crate::keycode::{ConsumerKey, HidKeyCode, KeyCode, SpecialKey, SystemControlKey};
 use crate::led_indicator::LedIndicator;
@@ -275,6 +277,14 @@ fn exemplars() -> Exemplars {
         morse_default_profile: MorseProfile::new(Some(true), Some(MorseMode::HoldOnOtherPress), Some(90), Some(100))
             .with_quick_tap_timeout_ms(Some(110)),
         morse_prior_idle_time_ms: 120,
+        auto_shift_enabled: true,
+        auto_shift_keys: KeyGroup::from_array(
+            BuiltinKeyGroup::ALPHA | BuiltinKeyGroup::NUMBER | BuiltinKeyGroup::SYMBOL,
+            [
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab))),
+                KeyGroupItem::Pos(KeyPos { row: 1, col: 2 }),
+            ],
+        ),
     };
     let connection = ConnectionStatus {
         usb: UsbState::Configured,
@@ -900,7 +910,7 @@ fn wire_frames_locked() {
             encode_frame(
                 Cmd::GetBehaviorConfig,
                 SEQ,
-                &Ok::<BehaviorConfig, RynkError>(ex.behavior)
+                &Ok::<BehaviorConfig, RynkError>(ex.behavior.clone())
             ),
         ),
         (

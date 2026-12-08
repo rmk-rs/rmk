@@ -2,7 +2,7 @@ use embassy_time::Duration;
 use heapless::Vec;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::fork::Fork;
-use rmk_types::key_group::KeyGroup;
+use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup};
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::morse::{Morse, MorseMode, MorseProfile};
 
@@ -26,6 +26,35 @@ pub struct BehaviorConfig {
     pub keyboard_macros: &'static [&'static [MacroOp]],
     pub mouse_key: MouseKeyConfig,
     pub auto_mouse_layer: Vec<AutoMouseLayerConfig, MAX_AUTO_MOUSE_LAYERS>,
+    pub auto_shift: AutoShiftConfig,
+}
+
+/// Auto shift: a plain key matching `keys` is processed as `TH(key, SHIFTED(key), profile)`.
+/// `enabled` changes at runtime and persists; with the `host` feature, the keymap holds
+/// the runtime copy of `keys` and this field stays the compiled-in default.
+#[derive(Clone, Copy, Debug)]
+pub struct AutoShiftConfig {
+    pub enabled: bool,
+    /// Key group (built-in groups, actions, or matrix positions) eligible for Auto Shift.
+    /// Defaults to `Alpha | Number | Symbol`.
+    pub keys: &'static KeyGroup,
+    /// Morse profile index; `u8::MAX` selects the default profile
+    pub profile: u8,
+}
+
+impl Default for AutoShiftConfig {
+    fn default() -> Self {
+        static DEFAULT_KEYS: KeyGroup = KeyGroup::from_builtin(
+            BuiltinKeyGroup::ALPHA
+                .union(BuiltinKeyGroup::NUMBER)
+                .union(BuiltinKeyGroup::SYMBOL),
+        );
+        Self {
+            enabled: false,
+            keys: &DEFAULT_KEYS,
+            profile: u8::MAX,
+        }
+    }
 }
 
 /// Config for auto mouse layer behavior

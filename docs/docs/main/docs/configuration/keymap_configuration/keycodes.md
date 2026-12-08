@@ -320,7 +320,10 @@ See [mouse keys](../behavior#mouse-keys) for the speed of each level.
 | `ComboOn`        |         | Enable combos                                                         |
 | `ComboOff`       |         | Disable combos                                                        |
 | `ComboToggle`    |         | Toggle combos                                                         |
-| `CapsWordToggle` |         | Toggle [Caps Word](./special_keys#caps-word)                          |
+| `CapsWordToggle`  |         | Toggle [Caps Word](./special_keys#caps-word)                          |
+| `AutoShiftOn`     |         | Enable [Auto Shift](../behavior#auto-shift)                           |
+| `AutoShiftOff`    |         | Disable Auto Shift                                                    |
+| `AutoShiftToggle` |         | Toggle Auto Shift                                                     |
 
 ## Not yet implemented keys
 
