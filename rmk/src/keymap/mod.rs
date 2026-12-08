@@ -26,7 +26,7 @@ use self::combo::ComboState;
 use self::key_groups::{KeyGroupHandle, KeyGroupPool};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
-use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
+use crate::config::{AutoShiftConfig, BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
 use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
 
 /// Recording the matrix pressed state for host unlock and matrix queries.
@@ -427,20 +427,24 @@ impl KeyMapInner<'_> {
             return self.get_action_at(event.source, layer as usize);
         }
 
+        let (action, layer) = self.action_for_press(event.source);
+        self.replace_layer_cache(event.source, layer);
+        action
+    }
+
+    fn action_for_press(&self, source: KeyboardEventSource) -> (KeyAction, u8) {
         for layer_idx in (0..self.num_layer).rev() {
             if self.layer_state[layer_idx] || layer_idx as u8 == self.behavior.default_layer {
-                let action = self.get_action_at(event.source, layer_idx);
+                let action = self.get_action_at(source, layer_idx);
                 if action == KeyAction::Transparent {
                     continue;
                 }
-                self.replace_layer_cache(event.source, layer_idx as u8);
-                return action;
+                return (action, layer_idx as u8);
             }
         }
 
         // Keep release on the same transparent default-layer action as press.
-        self.replace_layer_cache(event.source, self.behavior.default_layer);
-        KeyAction::No
+        (KeyAction::No, self.behavior.default_layer)
     }
 
     fn get_activated_layer(&self) -> u8 {
@@ -665,6 +669,14 @@ impl<'a> KeyMap<'a> {
 
     pub(crate) fn get_action_with_layer_cache(&self, event: KeyboardEvent) -> KeyAction {
         self.inner.borrow_mut().get_action_with_layer_cache(event)
+    }
+
+    pub(crate) fn action_for_press(&self, source: KeyboardEventSource) -> (KeyAction, u8) {
+        self.inner.borrow().action_for_press(source)
+    }
+
+    pub(crate) fn cache_pressed_layer(&self, source: KeyboardEventSource, layer: u8) {
+        self.inner.borrow_mut().replace_layer_cache(source, layer);
     }
 
     pub(crate) fn get_action_at(&self, source: KeyboardEventSource, layer: usize) -> KeyAction {
@@ -929,10 +941,14 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn auto_shift_enabled(&self) -> bool {
-        self.inner.borrow().behavior.auto_shift.enabled
+        self.auto_shift_config().enabled
     }
 
-    pub(crate) fn auto_shift_profile(&self, action: Action, source: KeyboardEventSource) -> Option<u8> {
+    pub(crate) fn auto_shift_config(&self) -> AutoShiftConfig {
+        self.inner.borrow().behavior.auto_shift
+    }
+
+    pub(crate) fn auto_shift_for(&self, action: Action, source: KeyboardEventSource) -> Option<AutoShiftConfig> {
         let inner = self.inner.borrow();
         let cfg = inner.behavior.auto_shift;
         (cfg.enabled
@@ -944,11 +960,16 @@ impl<'a> KeyMap<'a> {
                 action,
                 source,
             ))
-        .then_some(cfg.profile)
+        .then_some(cfg)
     }
 
     pub(crate) fn set_auto_shift_enabled(&self, enabled: bool) {
         self.inner.borrow_mut().behavior.auto_shift.enabled = enabled;
+    }
+
+    #[cfg(feature = "vial")]
+    pub(crate) fn set_auto_shift_options(&self, options: crate::config::AutoShiftOptions) {
+        self.inner.borrow_mut().behavior.auto_shift.options = options;
     }
 
     #[cfg(feature = "host")]

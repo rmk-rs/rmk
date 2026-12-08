@@ -13,8 +13,6 @@ impl<'a> Keyboard<'a> {
     pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey) {
         assert!(key.action.is_morse());
 
-        let mut layer_resolved = false;
-
         match key.state {
             KeyState::Pressed(pattern) => {
                 // The time since the key press is longer than the timeout,
@@ -24,8 +22,7 @@ impl<'a> Keyboard<'a> {
                 let final_action = Self::try_predict_final_action(self.keymap, &key.action, pattern);
                 if let Some(action) = final_action {
                     debug!("hold prediction {:?} -> {:?}", pattern, action);
-                    layer_resolved = Self::is_layer_action(action);
-                    self.process_key_action_normal(action, key.event).await;
+                    let action = self.fire_held_action(key, action, false).await;
                     if let Some(k) = self.held_buffer.find_source_mut(key.event.source) {
                         k.state = KeyState::ProcessedButReleaseNotReportedYet(action);
                     }
@@ -40,8 +37,7 @@ impl<'a> Keyboard<'a> {
             KeyState::Released(pattern) => {
                 // The time since the key release is longer than the timeout, trigger the action
                 let action = Self::action_from_pattern(self.keymap, &key.action, pattern);
-                layer_resolved = Self::is_layer_action(action);
-                self.process_key_action_tap(action, key.event).await;
+                self.fire_held_action(key, action, true).await;
                 let _ = self.held_buffer.remove_if(|k| k.event.source == key.event.source);
             }
             KeyState::EarlyFired(_) => {
@@ -50,19 +46,6 @@ impl<'a> Keyboard<'a> {
             }
             _ => unreachable!(),
         };
-
-        if layer_resolved {
-            for i in 0..self.held_buffer.keys.len() {
-                let mut held = self.held_buffer.keys[i];
-                if held.auto_shift && held.press_time >= key.press_time && matches!(held.state, KeyState::Pressed(_)) {
-                    self.resolve_held(&mut held, true);
-                    if held.action.is_morse() {
-                        held.timeout_time = held.press_time + Self::morse_timeout(self.keymap, &held.action, true);
-                    }
-                    self.held_buffer.keys[i] = held;
-                }
-            }
-        }
 
         // If there's still an unresolved morse key in the held buffer, don't fire normal keys.
         if self.has_unresolved_morse_key() {
@@ -93,11 +76,12 @@ impl<'a> Keyboard<'a> {
                         KeyState::Released(pattern) | KeyState::EarlyFired(pattern) => {
                             k.action = *key_action;
                             k.auto_shift = auto_shift;
+                            k.layer_selected = false;
                             // `k.press_time` holds the *release* time while in Released/EarlyFired,
                             // so the subtraction below measures "time since last release".
                             if !pattern.is_empty()
                                 && pattern.is_all_taps()
-                                && let Some(window) = Self::quick_tap_window(self.keymap, key_action)
+                                && let Some(window) = Self::quick_tap_window(self.keymap, key_action, auto_shift)
                                 && event_time.saturating_duration_since(k.press_time) <= window
                             {
                                 let tap_action = Self::action_from_pattern(self.keymap, key_action, TAP);
@@ -180,7 +164,7 @@ impl<'a> Keyboard<'a> {
                             && pattern.is_all_taps()
                             && let Some(action) = final_action
                             && action != Action::No
-                            && let Some(window) = Self::quick_tap_window(self.keymap, &k.action)
+                            && let Some(window) = Self::quick_tap_window(self.keymap, &k.action, k.auto_shift)
                         {
                             let stashed_action = k.action;
                             debug!("Stash for quick-tap, fire {:?} immediately", action);
@@ -286,16 +270,19 @@ impl<'a> Keyboard<'a> {
         self.held_buffer.sort_by_press_time();
 
         // Trigger all non morse keys in the buffer
-        while let Some(key) = self.held_buffer.remove_if(|k| !k.action.is_morse()) {
+        while let Some(mut key) = self
+            .held_buffer
+            .remove_if(|k| !k.action.is_morse() && matches!(k.state, KeyState::Pressed(_)))
+        {
             debug!("Trigger non-morse key: {:?}", key);
-            let action = if key.event.source.is_physical() {
-                self.keymap.get_action_with_layer_cache(key.event)
-            } else {
-                key.action
-            };
-            match action {
-                KeyAction::Single(action) => self.process_key_action_normal(action, key.event).await,
-                KeyAction::Tap(action) => self.process_key_action_tap(action, key.event).await,
+            match self.resolve_held(&mut key) {
+                KeyAction::Single(action) => {
+                    self.fire_held_action(&key, action, false).await;
+                }
+                KeyAction::Tap(action) => {
+                    self.fire_held_action(&key, action, true).await;
+                }
+                action if action.is_morse() => self.held_buffer.push(key),
                 _ => (),
             }
         }
@@ -338,7 +325,10 @@ impl<'a> Keyboard<'a> {
             .or_else(|| setting(keymap.morse_default_profile()))
     }
 
-    pub fn quick_tap_window(keymap: &KeyMap, key_action: &KeyAction) -> Option<Duration> {
+    pub fn quick_tap_window(keymap: &KeyMap, key_action: &KeyAction, auto_shift: bool) -> Option<Duration> {
+        if auto_shift && !keymap.auto_shift_config().options.repeat {
+            return None;
+        }
         Self::profile_setting(keymap, key_action, MorseProfile::quick_tap_timeout_ms)
             .filter(|&t| t > 0)
             .map(|t| Duration::from_millis(t as u64))

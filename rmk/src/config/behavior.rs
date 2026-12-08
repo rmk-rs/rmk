@@ -40,6 +40,7 @@ pub struct AutoShiftConfig {
     pub keys: &'static KeyGroup,
     /// Morse profile index; `u8::MAX` selects the default profile
     pub profile: u8,
+    pub options: AutoShiftOptions,
 }
 
 impl Default for AutoShiftConfig {
@@ -53,6 +54,29 @@ impl Default for AutoShiftConfig {
             enabled: false,
             keys: &DEFAULT_KEYS,
             profile: u8::MAX,
+            options: AutoShiftOptions::default(),
+        }
+    }
+}
+
+/// Modifier and key-repeat controls for Auto Shift.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct AutoShiftOptions {
+    /// Apply Auto Shift while a modifier is active.
+    pub with_modifiers: bool,
+    /// Allow quick-tap repeat and held shifted keys.
+    pub repeat: bool,
+    /// Tap the shifted key once at the hold threshold, even when repeat is enabled.
+    pub no_repeat_on_hold: bool,
+}
+
+impl Default for AutoShiftOptions {
+    fn default() -> Self {
+        Self {
+            with_modifiers: false,
+            repeat: true,
+            no_repeat_on_hold: false,
         }
     }
 }

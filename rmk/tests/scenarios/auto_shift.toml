@@ -24,8 +24,8 @@ V              B           TH(A,SHIFTED(A),as) LT(1,Space,layer)
 [[keymap.layer]]
 keys = """
 D   Kp1 TH(Kc1,SHIFTED(Kc1),slow) _
-_   _   _   _
-_   _   _   _
+G   _   _   _
+_   _   _   No
 _   _   Kp1 _
 """
 
@@ -300,3 +300,59 @@ steps = [
   { release = [3, 3] },
 ]
 expect = [["Kc1"], []]
+
+[[test]]
+name = "shorter_auto_shift_deadline_waits_for_layer_tap"
+steps = [
+  { press = [3, 3] },
+  { press = [0, 1] },
+  { no_report = 190 },
+  { delay = 100 },
+  { release = [0, 1] },
+  { release = [3, 3] },
+]
+expect = [["Kp1"], []]
+
+[[test]]
+name = "nested_tap_retargets_other_pending_keys"
+steps = [
+  { press = [3, 3] },
+  { press = [0, 1] },
+  { tap = { pos = [2, 3], duration = 20 } },
+  { release = [0, 1] },
+  { release = [3, 3] },
+]
+expect = [["Kp1"], []]
+
+[[test]]
+name = "layer_timeout_applies_auto_shift_to_newly_eligible_key"
+behavior.morse.profiles.layer = { hold_timeout = "50ms" }
+steps = [
+  { press = [3, 3] },
+  { tap = { pos = [1, 0], duration = 220 } },
+  { release = [3, 3] },
+]
+expect = [["LShift", "G"], []]
+
+[[test]]
+name = "remapped_key_keeps_its_layer_while_other_keys_are_pending"
+behavior.morse.profiles.layer = { hold_timeout = "50ms" }
+steps = [
+  { press = [3, 3] },
+  { press = [0, 1] },
+  { press = [0, 3] },
+  { delay = 80 },
+  { release = [3, 3] },
+  { release = [0, 1] },
+  { release = [0, 3] },
+]
+expect = [["Kp1"], [], ["Comma"], []]
+
+[[test]]
+name = "layer_selected_on_release_uses_elapsed_hold_time"
+steps = [
+  { press = [3, 3] },
+  { tap = { pos = [0, 0], duration = 190 } },
+  { release = [3, 3] },
+]
+expect = [["LShift", "D"], []]

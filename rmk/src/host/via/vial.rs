@@ -5,9 +5,9 @@ use rmk_types::key_group::BuiltinKeyGroup;
 use rmk_types::morse::{DOUBLE_TAP, HOLD, HOLD_AFTER_TAP, Morse, MorseMode, TAP};
 use rmk_types::protocol::vial::{SettingKey, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, VialCommand, VialDynamic};
 
-use crate::config::VialConfig;
 use crate::config::behavior::Combo;
 use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
+use crate::config::{AutoShiftOptions, VialConfig};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
 
@@ -17,6 +17,9 @@ const AUTO_SHIFT_VIAL_GROUPS: [(u8, BuiltinKeyGroup); 3] = [
     (3, BuiltinKeyGroup::NUMBER),
     (4, BuiltinKeyGroup::ALPHA),
 ];
+const AUTO_SHIFT_WITH_MODIFIERS: u8 = 1 << 1;
+const AUTO_SHIFT_REPEAT: u8 = 1 << 5;
+const AUTO_SHIFT_NO_REPEAT_ON_HOLD: u8 = 1 << 6;
 
 /// Note: vial uses little endian, while via uses big endian
 pub(crate) async fn process_vial<'a>(
@@ -134,11 +137,14 @@ pub(crate) async fn process_vial<'a>(
                 SettingKey::AutoShift => {
                     // Vial's flags are exclusions; RMK's KeyGroup builtins are inclusions.
                     let builtin = ctx.auto_shift_keys().builtin;
-                    report.input_data[1] = AUTO_SHIFT_VIAL_GROUPS
-                        .iter()
-                        .fold(ctx.auto_shift_enabled() as u8, |flags, &(bit, group)| {
-                            flags | (u8::from((builtin & group).is_empty()) << bit)
-                        });
+                    let options = ctx.auto_shift_options();
+                    let flags = u8::from(ctx.auto_shift_enabled())
+                        | (u8::from(options.with_modifiers) * AUTO_SHIFT_WITH_MODIFIERS)
+                        | (u8::from(options.repeat) * AUTO_SHIFT_REPEAT)
+                        | (u8::from(options.no_repeat_on_hold) * AUTO_SHIFT_NO_REPEAT_ON_HOLD);
+                    report.input_data[1] = AUTO_SHIFT_VIAL_GROUPS.iter().fold(flags, |flags, &(bit, group)| {
+                        flags | (u8::from((builtin & group).is_empty()) << bit)
+                    });
                 }
                 SettingKey::MorseTimeout => {
                     let tapping_term = ctx.morse_default_profile().hold_timeout_ms().unwrap_or(250);
@@ -210,7 +216,13 @@ pub(crate) async fn process_vial<'a>(
                             keys.builtin &= !group;
                         }
                     }
-                    let _ = ctx.set_auto_shift(flags & 1 != 0, keys).await;
+                    let options = AutoShiftOptions {
+                        with_modifiers: flags & AUTO_SHIFT_WITH_MODIFIERS != 0,
+                        repeat: flags & AUTO_SHIFT_REPEAT != 0,
+                        no_repeat_on_hold: flags & AUTO_SHIFT_NO_REPEAT_ON_HOLD != 0,
+                    };
+                    let applied = matches!(ctx.set_auto_shift(flags & 1 != 0, keys, options).await, Ok(true));
+                    report.input_data[0] = if applied { 0 } else { 0xFF };
                 }
                 SettingKey::MorseTimeout => {
                     let timeout_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);

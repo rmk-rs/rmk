@@ -12,6 +12,8 @@ use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
 
+#[cfg(feature = "vial")]
+use crate::config::AutoShiftOptions;
 use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::event::KeyboardEventSource;
 use crate::keymap::KeyMap;
@@ -213,15 +215,22 @@ impl<'a> KeyboardContext<'a> {
         self.keymap.auto_shift_keys()
     }
 
+    #[cfg(feature = "vial")]
+    pub fn auto_shift_options(&self) -> AutoShiftOptions {
+        self.keymap.auto_shift_config().options
+    }
+
     /// Update Auto Shift runtime settings and persist.
     /// Returns `Ok(false)` when the key group pool is full.
-    pub async fn set_auto_shift(&self, enabled: bool, keys: KeyGroup) -> Result<bool, ()> {
-        let valid = self.keymap.set_auto_shift(enabled, &keys);
-        #[cfg(feature = "storage")]
-        if valid {
-            store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+    #[cfg(feature = "vial")]
+    pub async fn set_auto_shift(&self, enabled: bool, keys: KeyGroup, options: AutoShiftOptions) -> Result<bool, ()> {
+        if !self.keymap.set_auto_shift(enabled, &keys) {
+            return Ok(false);
         }
-        Ok(valid)
+        self.keymap.set_auto_shift_options(options);
+        #[cfg(feature = "storage")]
+        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        Ok(true)
     }
 
     pub async fn set_combo_timeout(&self, ms: u16) -> Result<(), ()> {
