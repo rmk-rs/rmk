@@ -16,12 +16,18 @@ impl Handle<GetBehaviorConfig> for RynkService<'_> {
             tap_capslock_interval_ms: self.ctx.tap_capslock_interval(),
             morse_default_profile: self.ctx.morse_default_profile(),
             morse_prior_idle_time_ms: self.ctx.morse_prior_idle_time().as_millis() as u16,
+            auto_shift_enabled: self.ctx.auto_shift_enabled(),
+            auto_shift_keys: self.ctx.auto_shift_keys(),
         })
     }
 }
 
 impl Handle<SetBehaviorConfig> for RynkService<'_> {
     async fn handle(&self, cfg: BehaviorConfig) -> Result<(), RynkError> {
-        self.ctx.set_behavior_config(cfg).await.or(Err(RynkError::StorageFault))
+        match self.ctx.set_behavior_config(cfg).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(RynkError::Invalid),
+            Err(()) => Err(RynkError::StorageFault),
+        }
     }
 }

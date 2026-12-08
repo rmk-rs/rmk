@@ -163,6 +163,10 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
         "pub const MAX_MACRO_SPACE_SIZE: usize = {};",
         protocol_limits::MAX_MACRO_SPACE_SIZE
     ));
+    lines.push(format!(
+        "pub const MAX_KEY_GROUP_ITEMS: usize = {};",
+        protocol_limits::MAX_KEY_GROUP_ITEMS
+    ));
 
     if is_host {
         // Host: Vec capacities equal protocol ceilings for wire compatibility with any firmware.
@@ -196,6 +200,7 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
             lines.push("const _: () = assert!(COMBO_SIZE <= MAX_COMBO_SIZE, \"firmware COMBO_SIZE exceeds protocol ceiling MAX_COMBO_SIZE\");".to_string());
             lines.push("const _: () = assert!(MORSE_SIZE <= MAX_MORSE_SIZE, \"firmware MORSE_SIZE exceeds protocol ceiling MAX_MORSE_SIZE\");".to_string());
             lines.push("const _: () = assert!(MACRO_SPACE_SIZE <= MAX_MACRO_SPACE_SIZE, \"firmware MACRO_SPACE_SIZE exceeds protocol ceiling MAX_MACRO_SPACE_SIZE\");".to_string());
+            lines.push("const _: () = assert!(KEY_GROUP_ITEMS <= MAX_KEY_GROUP_ITEMS, \"firmware KEY_GROUP_ITEMS exceeds protocol ceiling MAX_KEY_GROUP_ITEMS\");".to_string());
         }
     }
 
