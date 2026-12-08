@@ -96,18 +96,59 @@ impl AsInputReport for KeyboardReport {
     }
 }
 
+// The USB descriptor describes Report protocol. KeyboardReport still serializes
+// the eight-byte legacy format for callers outside the USB Report protocol path.
+// gen_hid_descriptor can serialize packed scalar fields up to 32 bits, so the
+// 220 consecutive key usages are grouped into words. It pads the last word.
+#[cfg(feature = "usb_nkro")]
+#[gen_hid_descriptor(
+    (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
+        (usage_page = KEYBOARD, usage_min = 0xE0, usage_max = 0xE7) = {
+            #[packed_bits = 8] #[item_settings(data,variable,absolute)] modifier=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x04, usage_max = 0x23) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_04=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x24, usage_max = 0x43) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_24=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x44, usage_max = 0x63) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_44=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x64, usage_max = 0x83) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_64=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x84, usage_max = 0xA3) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_84=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0xA4, usage_max = 0xC3) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_a4=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0xC4, usage_max = 0xDF) = {
+            #[packed_bits = 28] #[item_settings(data,variable,absolute)] keys_c4=input;
+        };
+        (usage_page = LEDS, usage_min = 0x01, usage_max = 0x05) = {
+            #[packed_bits = 5] #[item_settings(data,variable,absolute)] leds=output;
+        };
+    }
+)]
+#[allow(dead_code)]
+struct UsbNkroDescriptor {
+    modifier: u8,
+    keys_04: u32,
+    keys_24: u32,
+    keys_44: u32,
+    keys_64: u32,
+    keys_84: u32,
+    keys_a4: u32,
+    keys_c4: u32,
+    leds: u8,
+}
+
 #[cfg(feature = "usb_nkro")]
 impl SerializedDescriptor for KeyboardReport {
     fn desc() -> &'static [u8] {
-        &[
-            0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, // Generic Desktop Keyboard
-            0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, // Modifier usages
-            0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x19, 0x04, 0x29, 0xdf, 0x95, 0xdc, 0x81,
-            0x02, // 220 key bits
-            0x95, 0x04, 0x81, 0x03, // Input padding
-            0x05, 0x08, 0x19, 0x01, 0x29, 0x05, 0x95, 0x05, 0x91, 0x02, // LEDs
-            0x95, 0x03, 0x91, 0x03, 0xc0,
-        ]
+        UsbNkroDescriptor::desc()
     }
 }
 
