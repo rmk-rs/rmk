@@ -57,6 +57,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 behavior.tap.tap_interval = c.tap_interval;
                 behavior.tap.tap_capslock_interval = c.tap_capslock_interval;
                 behavior.auto_shift.enabled = c.auto_shift_enabled;
+                behavior.auto_shift.options = c.auto_shift_options;
                 #[cfg(feature = "host")]
                 {
                     let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
@@ -113,7 +114,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
         };
         put(StorageItem::BehaviorConfig(behavior.into())).await;
-        put(StorageItem::DefaultLayer(0)).await;
+        put(StorageItem::DefaultLayer(behavior.default_layer)).await;
         put(StorageItem::LayoutOption(0)).await;
 
         #[cfg(feature = "host")]

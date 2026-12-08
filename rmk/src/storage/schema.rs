@@ -307,6 +307,7 @@ pub(crate) struct BehaviorConfig {
     // macOS treats capslock specially, so tapping it needs its own interval
     pub(crate) tap_capslock_interval: u16,
     pub(crate) auto_shift_enabled: bool,
+    pub(crate) auto_shift_options: config::AutoShiftOptions,
     #[cfg(feature = "host")]
     pub(crate) auto_shift_keys: KeyGroup,
 }
@@ -322,6 +323,7 @@ impl From<&config::BehaviorConfig> for BehaviorConfig {
             tap_interval: behavior.tap.tap_interval,
             tap_capslock_interval: behavior.tap.tap_capslock_interval,
             auto_shift_enabled: behavior.auto_shift.enabled,
+            auto_shift_options: behavior.auto_shift.options,
             #[cfg(feature = "host")]
             auto_shift_keys: behavior.auto_shift.keys.clone(),
         }

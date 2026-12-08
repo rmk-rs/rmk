@@ -3,15 +3,15 @@
 use std::collections::HashMap;
 
 use quote::{format_ident, quote};
-use rmk_config::resolved::Behavior;
 use rmk_config::resolved::behavior::{
     AutoMouseLayer, AutoShift, Combos, Forks, KeyGroup, KeyGroupItem, MacroOperation, Macros,
     Morse, MorseActionPair, MorseKey, MorseProfile,
 };
+use rmk_config::resolved::Behavior;
 
 use super::action_parser::{
-    SetterTable, expand_profile, expand_profile_name, morse_profile, parse_action, parse_key,
-    parse_name_list, sorted_profile_names,
+    expand_profile, expand_profile_name, morse_profile, parse_action, parse_key, parse_name_list,
+    sorted_profile_names, SetterTable,
 };
 
 fn expand_tri_layer(tri_layer: &Option<[u8; 3]>) -> proc_macro2::TokenStream {
@@ -502,6 +502,7 @@ fn expand_auto_shift(
             enabled: true,
             keys: #keys,
             profile: #profile,
+            ..::core::default::Default::default()
         }
     }
 }

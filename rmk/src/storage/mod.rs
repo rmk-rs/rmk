@@ -1019,6 +1019,7 @@ mod tests {
             tap_interval: u16::MAX,
             tap_capslock_interval: u16::MAX,
             auto_shift_enabled: true,
+            auto_shift_options: crate::config::AutoShiftOptions::default(),
             auto_shift_keys: auto_shift_keys.clone(),
         };
 
@@ -1053,6 +1054,7 @@ mod tests {
             stored.auto_shift.keys = KeyGroup::empty();
             let mut flash = seeded(&[
                 (StorageKey::StorageConfig, StorageValue::StorageConfig(SCHEMA_HASH)),
+                (StorageKey::DefaultLayer, StorageValue::DefaultLayer(0)),
                 (
                     StorageKey::BehaviorConfig,
                     StorageValue::BehaviorConfig((&stored).into()),
@@ -1064,13 +1066,14 @@ mod tests {
             ])
             .await;
             let positional = PositionalConfig::<1, 1>::default();
-            for (clear_layout, enabled, expected_keys) in [
-                (false, false, KeyGroup::empty()),
-                (true, true, &COMPILED_KEYS),
-                (false, true, &COMPILED_KEYS),
+            for (clear_layout, default_layer, enabled, expected_keys) in [
+                (false, 0, false, KeyGroup::empty()),
+                (true, 1, true, &COMPILED_KEYS),
+                (false, 1, true, &COMPILED_KEYS),
             ] {
-                let mut data = KeymapData::new([[[rmk_types::action::KeyAction::No]]]);
+                let mut data = KeymapData::new([[[rmk_types::action::KeyAction::No]]; 2]);
                 let mut behavior = RuntimeBehaviorConfig {
+                    default_layer: 1,
                     auto_shift: AutoShiftConfig {
                         enabled: true,
                         keys: &COMPILED_KEYS,
@@ -1090,6 +1093,7 @@ mod tests {
                     &positional,
                 ))
                 .await;
+                assert_eq!(keymap.get_default_layer(), default_layer);
                 assert_eq!(keymap.auto_shift_enabled(), enabled);
                 #[cfg(feature = "host")]
                 assert_eq!(keymap.auto_shift_keys(), *expected_keys);
