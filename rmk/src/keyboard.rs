@@ -375,11 +375,18 @@ impl<'a> Keyboard<'a> {
                 continue;
             }
             let keys = &self.held_buffer.keys;
+            // A released key re-pressed in its gap is decided at or after that press, so releases
+            // queued before it go first.
+            let repressed = head.is_some_and(|h| {
+                matches!(keys[h].state, KeyState::Released(_))
+                    && keys[h + 1..].iter().any(|k| k.queued_from(keys[h].event.source))
+            });
             // A plain key's release only updates the report. An armed one-shot layer ends at the
             // next release, so that release stays in order.
             let passes = |e: &HeldKey| {
                 let source = e.event.source;
                 head.is_none_or(|h| source == keys[h].event.source)
+                    || !e.event.pressed && repressed
                     || !e.event.pressed
                         && !matches!(self.osl_state, OneShotState::Single(_))
                         && !self.fork_states.iter().flatten().any(|f| f.source == source)
@@ -427,10 +434,12 @@ impl<'a> Keyboard<'a> {
                 }
             }
             self.held_buffer.keys.remove(index);
-            // Other input ends an early-fired tap's chance to continue.
-            self.held_buffer
-                .keys
-                .retain(|k| !matches!(k.state, KeyState::EarlyFired(_)) || k.event.source == event.source);
+            // Another key's press ends an early-fired tap's chance to continue.
+            if event.pressed {
+                self.held_buffer
+                    .keys
+                    .retain(|k| !matches!(k.state, KeyState::EarlyFired(_)) || k.event.source == event.source);
+            }
             if event.pressed
                 && action.is_morse()
                 && Self::is_flow_tap_enabled(self.keymap, &action)

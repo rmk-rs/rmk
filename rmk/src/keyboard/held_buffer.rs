@@ -28,10 +28,11 @@ impl HeldBuffer {
         }
     }
 
+    /// Input that is queued or waiting for a combo isn't held yet.
     fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
-        self.keys
-            .iter()
-            .position(|key| key.event.source == source && key.is_held())
+        self.keys.iter().position(|key| {
+            key.event.source == source && !matches!(key.state, KeyState::Queued | KeyState::WaitingCombo)
+        })
     }
 
     pub fn find_source(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
@@ -159,10 +160,5 @@ impl HeldKey {
 
     pub(super) fn queued_from(&self, source: KeyboardEventSource) -> bool {
         matches!(self.state, KeyState::Queued) && self.event.source == source
-    }
-
-    /// Input that is queued or waiting for a combo isn't held yet.
-    fn is_held(&self) -> bool {
-        !matches!(self.state, KeyState::Queued | KeyState::WaitingCombo)
     }
 }

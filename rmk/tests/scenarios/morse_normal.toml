@@ -380,3 +380,13 @@ steps = [
   { delay = 300 }, { release = [1, 1] },
 ]
 expect = [["B"], [], ["Y"], [], ["W"], []]
+
+# MT(B, LShift) is released before the dance's second press, so the double tap M isn't shifted.
+[[test]]
+name = "release_before_dance_repress_goes_first"
+behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "M" }]
+steps = [
+  { press = [1, 1] }, { delay = 300 }, { tap = { pos = [1, 2], duration = 10 } }, { release = [1, 1] },
+  { delay = 30 }, { tap = { pos = [1, 2], duration = 10 } },
+]
+expect = [["LShift"], [], ["M"], []]

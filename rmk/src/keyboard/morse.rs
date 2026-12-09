@@ -50,9 +50,11 @@ impl<'a> Keyboard<'a> {
                 }
             }
             // Once quick-tap is ruled out, an early-fired tap only continues into hold-after-tap.
+            // It starts over if a double tap could follow, because its tap has gone out.
             k.state = KeyState::Pressed(
                 if matches!(k.state, KeyState::EarlyFired(_))
-                    && Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_hold()) == Action::No
+                    && (Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_hold()) == Action::No
+                        || Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_tap()) != Action::No)
                 {
                     MorsePattern::default()
                 } else {

@@ -224,3 +224,13 @@ steps = [
   { delay = 400 }, { release = [1, 2] },
 ]
 expect = [["A"], [], ["LShift"], []]
+
+# The quick tap already sent A, so a later re-tap starts over instead of making a double tap.
+[[test]]
+name = "tap_after_quick_tap_starts_over"
+behavior.morse = { quick_tap_timeout = "150ms", morses = [{ tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 20 } }, { delay = 50 }, { tap = { pos = [1, 2], duration = 20 } },
+  { delay = 200 }, { tap = { pos = [1, 2], duration = 20 } }, { delay = 300 },
+]
+expect = [["A"], [], ["A"], []]

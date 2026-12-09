@@ -76,3 +76,14 @@ steps = [
   { delay = 300 },  # another quick tap could follow until here
 ]
 expect = [["B"], [], ["B"], ["B", "A"], ["B"], []]
+
+# A's release doesn't end the flow-tapped B's quick-tap window.
+[[test]]
+name = "release_keeps_flow_tapped_quick_tap_window"
+behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_timeout = "200ms", quick_tap_timeout = "200ms" }
+steps = [
+  { delay = 1000 }, { press = [1, 0] }, { press = [3, 6] }, { release = [1, 0] }, { release = [3, 6] },
+  { press = [3, 6] }, { delay = 100 }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 6] },
+  { delay = 300 },  # another quick tap could follow until here
+]
+expect = [["A"], ["A", "B"], ["A"], [], ["B"], ["B", "A"], ["B"], []]
