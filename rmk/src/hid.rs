@@ -12,46 +12,40 @@ use usbd_hid::descriptor::{AsInputReport, BufferOverflow, MediaKeyboardReport, S
 /// KeyboardReport describes a report and its companion descriptor that can be
 /// used to send keyboard button presses to a host and receive the status of the
 /// keyboard LEDs.
-#[cfg(not(feature = "usb_nkro"))]
-#[gen_hid_descriptor(
-    (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
-        (usage_page = KEYBOARD, usage_min = 0xE0, usage_max = 0xE7) = {
-            #[packed_bits = 8] #[item_settings(data,variable,absolute)] modifier=input;
-        };
-        (logical_min = 0,) = {
-            #[item_settings(constant,variable,absolute)] reserved=input;
-        };
-        (usage_page = LEDS, usage_min = 0x01, usage_max = 0x05) = {
-            #[packed_bits = 5] #[item_settings(data,variable,absolute)] leds=output;
-        };
-        (usage_page = KEYBOARD, usage_min = 0x00, usage_max = 0xDD) = {
-            #[item_settings(data,array,absolute)] keycodes=input;
-        };
-    }
+#[cfg_attr(
+    not(feature = "usb_nkro"),
+    gen_hid_descriptor(
+        (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
+            (usage_page = KEYBOARD, usage_min = 0xE0, usage_max = 0xE7) = {
+                #[packed_bits = 8] #[item_settings(data,variable,absolute)] modifier=input;
+            };
+            (logical_min = 0,) = {
+                #[item_settings(constant,variable,absolute)] reserved=input;
+            };
+            (usage_page = LEDS, usage_min = 0x01, usage_max = 0x05) = {
+                #[packed_bits = 5] #[item_settings(data,variable,absolute)] leds=output;
+            };
+            (usage_page = KEYBOARD, usage_min = 0x00, usage_max = 0xDD) = {
+                #[item_settings(data,array,absolute)] keycodes=input;
+            };
+        }
+    )
 )]
 #[allow(dead_code)]
 #[derive(Default)]
+#[cfg_attr(feature = "usb_nkro", derive(Debug, Clone, Copy, Eq, PartialEq))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct KeyboardReport {
     pub modifier: u8, // ModifierCombination
     pub reserved: u8,
     pub leds: u8, // LedIndicator
     pub keycodes: [u8; 6],
+    #[cfg(feature = "usb_nkro")]
+    pub nkro: [u8; NKRO_REPORT_SIZE - 1],
 }
 
 #[cfg(feature = "usb_nkro")]
 pub(crate) const NKRO_REPORT_SIZE: usize = 29;
-
-#[cfg(feature = "usb_nkro")]
-#[derive(Default, Debug, Clone, Copy, Eq, PartialEq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct KeyboardReport {
-    pub modifier: u8,
-    pub reserved: u8,
-    pub leds: u8,
-    pub keycodes: [u8; 6],
-    pub nkro: [u8; NKRO_REPORT_SIZE - 1],
-}
 
 #[cfg(feature = "usb_nkro")]
 impl KeyboardReport {
@@ -96,10 +90,9 @@ impl AsInputReport for KeyboardReport {
     }
 }
 
-// The USB descriptor describes Report protocol. KeyboardReport still serializes
-// the eight-byte legacy format for callers outside the USB Report protocol path.
-// gen_hid_descriptor can serialize packed scalar fields up to 32 bits, so the
-// 220 consecutive key usages are grouped into words. It pads the last word.
+// The descriptor macro only serializes packed scalars up to 32 bits. Use words
+// to describe the 220 consecutive key usages and pad the final word to a byte.
+// KeyboardReport keeps its separate eight-byte serializer for legacy callers.
 #[cfg(feature = "usb_nkro")]
 #[gen_hid_descriptor(
     (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
