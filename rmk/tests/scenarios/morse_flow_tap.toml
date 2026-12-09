@@ -96,3 +96,13 @@ steps = [
   { delay = 50 }, { press = [3, 6] }, { delay = 300 }, { release = [3, 6] }, { delay = 300 },
 ]
 expect = [["A"], [], ["B"], [], ["B"], []]
+
+# The re-press is past B's 50 ms quick-tap window but still in the typing streak, so it flow-taps.
+[[test]]
+name = "double_letter_flow_taps_past_quick_tap_window"
+behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_on_other_press = true, quick_tap_timeout = "50ms" }
+steps = [
+  { delay = 1000 }, { tap = { pos = [1, 0], duration = 10 } }, { press = [3, 6] }, { delay = 20 }, { release = [3, 6] },
+  { delay = 70 }, { press = [3, 6] }, { press = [1, 4] }, { release = [3, 6] }, { release = [1, 4] }, { delay = 300 },
+]
+expect = [["A"], [], ["B"], [], ["B"], [], ["E"], []]

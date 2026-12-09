@@ -439,22 +439,30 @@ impl<'a> Keyboard<'a> {
                 }
             }
             self.held_buffer.keys.remove(index);
-            // Another key's press ends an early-fired tap's chance to continue.
+            // Another key's press ends an early-fired tap's chance to continue, unless its window
+            // opened after this press.
             if event.pressed {
                 self.held_buffer.keys.retain(|k| {
-                    !matches!(k.state, KeyState::EarlyFired(_) | KeyState::FlowTapped) || k.event.source == event.source
+                    !matches!(k.state, KeyState::EarlyFired(_) | KeyState::FlowTapped)
+                        || k.event.source == event.source
+                        || k.press_time > at
                 });
             }
             if event.pressed
                 && action.is_morse()
                 && Self::is_flow_tap_enabled(self.keymap, &action)
-                && self.held_buffer.find_source(event.source).is_none()
+                // A re-press inside its own quick-tap window goes to the quick-tap code
+                && !self.held_buffer.find_source(event.source).is_some_and(|k| {
+                    Self::quick_tap_window(self.keymap, &action)
+                        .is_some_and(|window| at.saturating_duration_since(k.press_time) <= window)
+                })
                 && at
                     .checked_duration_since(prior_press)
                     .is_some_and(|idle| idle < self.keymap.morse_prior_idle_time())
             {
-                // In a typing streak a morse key taps at once, unless it re-presses its own
-                // early-fired tap. Like one, it can still continue into a quick tap or a hold-after-tap.
+                // In a typing streak a morse key taps at once and starts over. Like an early-fired
+                // tap, it can still continue into a quick tap or a hold-after-tap.
+                self.held_buffer.remove_source(event.source);
                 let quick = Self::quick_tap_window(self.keymap, &action);
                 if quick.is_some()
                     || Self::action_from_pattern(self.keymap, &action, TAP.followed_by_hold()) != Action::No
