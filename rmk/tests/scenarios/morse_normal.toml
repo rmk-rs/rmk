@@ -436,3 +436,16 @@ steps = [
   { delay = 40 }, { press = [3, 7] }, { delay = 240 }, { release = [3, 5] }, { release = [3, 7] }, { delay = 300 },
 ]
 expect = [["B"], [], ["B"], [], ["D"], [], ["B"], []]
+
+# E was pressed before MT(B, LShift, p1)'s quick-tap window opened, so it doesn't end the window.
+[[test]]
+name = "earlier_queued_press_keeps_later_quick_tap_window"
+behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "200ms" } }
+steps = [
+  { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] },
+  { press = [3, 6] }, { press = [1, 4] }, { release = [3, 7] }, { delay = 40 }, { press = [3, 7] },
+  { delay = 700 }, { release = [3, 7] }, { release = [1, 4] }, { release = [3, 6] }, { delay = 300 },
+]
+expect = [
+  ["B"], [], ["B"], [], ["LShift"], ["LShift", "E"], ["LShift", "E", "B"], ["LShift", "E"], ["LShift"], [],
+]
