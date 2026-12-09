@@ -120,7 +120,7 @@ pub struct Keyboard<'a> {
     /// Expiry deadline while the oneshot layer is armed (`Single`)
     osl_deadline: Option<Instant>,
 
-    /// A morse key whose tap armed the oneshot layer while it was down. Its release keeps the layer.
+    /// A morse key whose OSL tap went out while it was down. Its release releases the OSL, like an OSL key's.
     osl_tap_source: Option<KeyboardEventSource>,
 
     /// Oneshot Modifier state
@@ -451,10 +451,11 @@ impl<'a> Keyboard<'a> {
             if event.pressed
                 && action.is_morse()
                 && Self::is_flow_tap_enabled(self.keymap, &action)
-                // A re-press inside its own quick-tap window goes to the quick-tap code
+                // A re-press that continues its own pattern or quick tap goes to the morse code
                 && !self.held_buffer.find_source(event.source).is_some_and(|k| {
-                    Self::quick_tap_window(self.keymap, &action)
-                        .is_some_and(|window| at.saturating_duration_since(k.press_time) <= window)
+                    !matches!(k.state, KeyState::EarlyFired(_))
+                        || Self::quick_tap_window(self.keymap, &action)
+                            .is_some_and(|window| at.saturating_duration_since(k.press_time) <= window)
                 })
                 && at
                     .checked_duration_since(prior_press)
@@ -601,7 +602,7 @@ impl<'a> Keyboard<'a> {
     async fn tap_while_down(&mut self, action: Action, event: KeyboardEvent) {
         if matches!(action, Action::OneShotLayer(_)) {
             self.osl_tap_source = Some(event.source);
-            return self.process_key_action_tap(action, event).await;
+            return self.process_key_action_normal(action, event).await;
         }
         let osl = match self.osl_state {
             OneShotState::Single(_) => core::mem::take(&mut self.osl_state),
@@ -610,6 +611,19 @@ impl<'a> Keyboard<'a> {
         self.process_key_action_tap(action, event).await;
         if matches!(self.osl_state, OneShotState::None) {
             self.osl_state = osl;
+        }
+    }
+
+    /// The release of a morse key whose tap went out while it was down. It releases its own OSL
+    /// tap, or ends a one-shot layer armed before.
+    async fn release_tapped_while_down(&mut self, event: KeyboardEvent) {
+        if self.osl_tap_source == Some(event.source) {
+            self.osl_tap_source = None;
+            if let Some(&l) = self.osl_state.value() {
+                self.process_action_osl(l, event).await;
+            }
+        } else {
+            self.update_osl(event);
         }
     }
 
