@@ -410,3 +410,29 @@ steps = [
   { delay = 50 }, { press = [1, 2] }, { delay = 400 }, { release = [1, 2] },
 ]
 expect = [["E"], [], ["A"], [], ["C"], []]
+
+# The forked A's release doesn't wait while the dance holds for a longer pattern.
+[[test]]
+name = "fork_release_passes_dance_holding_for_longer_pattern"
+behavior.fork.forks = [{ trigger = "A", match_any = "LCtrl", positive_output = "C", negative_output = "B" }]
+behavior.morse.morses = [{ morse_actions = [{ pattern = ".", action = "Z" }, { pattern = "-", action = "X" }, { pattern = "--", action = "C" }] }]
+steps = [
+  { press = [1, 0] }, { press = [1, 2] }, { release = [1, 0] }, { delay = 1000 }, { release = [1, 2] }, { delay = 300 },
+]
+expect = [["B"], [], ["X"], []]
+
+# WM(B, LGui)'s release goes out before MT(B, LShift) taps B, so the host sees two presses.
+[[test]]
+name = "key_with_modifier_release_passes_undecided_tap_hold"
+steps = [{ press = [0, 5] }, { press = [3, 6] }, { release = [0, 5] }, { release = [3, 6] }]
+expect = [["LGui", "B"], [], ["B"], []]
+
+# MT(B, LShift, p1) is re-pressed inside its window while LT(1, D) decides, so it still quick-taps.
+[[test]]
+name = "queued_re_press_keeps_quick_tap_window"
+behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "100ms", gap_timeout = "100ms" } }
+steps = [
+  { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] }, { press = [3, 5] }, { release = [3, 7] },
+  { delay = 40 }, { press = [3, 7] }, { delay = 240 }, { release = [3, 5] }, { release = [3, 7] }, { delay = 300 },
+]
+expect = [["B"], [], ["B"], [], ["D"], [], ["B"], []]

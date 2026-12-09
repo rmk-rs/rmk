@@ -211,11 +211,14 @@ impl<'a> Keyboard<'a> {
     /// A copy of the buffered key that times out first: a combo key waiting for its
     /// partners, or a morse key waiting out its hold, its gap or its early-fired tap.
     pub fn next_buffered_key(&self) -> Option<HeldKey> {
-        self.held_buffer.next_timeout(|k| {
-            matches!(
-                k.state,
-                KeyState::WaitingCombo | KeyState::Pressed(_) | KeyState::Released(_) | KeyState::EarlyFired(_)
-            )
+        let keys = &self.held_buffer.keys;
+        self.held_buffer.next_timeout(|k| match k.state {
+            KeyState::WaitingCombo | KeyState::Pressed(_) | KeyState::Released(_) => true,
+            // A re-press queued inside its window decides it instead
+            KeyState::EarlyFired(_) => !keys
+                .iter()
+                .any(|q| q.queued_from(k.event.source) && q.press_time < k.timeout_time),
+            _ => false,
         })
     }
 
@@ -376,11 +379,12 @@ impl<'a> Keyboard<'a> {
                 continue;
             }
             let keys = &self.held_buffer.keys;
-            // A released key re-pressed in its gap is decided at or after that press, so releases
-            // queued before it go first.
-            let repressed = head.is_some_and(|h| {
-                matches!(keys[h].state, KeyState::Released(_))
-                    && keys[h + 1..].iter().any(|k| k.queued_from(keys[h].event.source))
+            // Only a press can decide a key holding past its timeout, and a released key re-pressed
+            // in its gap is decided at or after that press, so releases queued before go first.
+            let repressed = head.is_some_and(|h| match keys[h].state {
+                KeyState::Holding(_) => true,
+                KeyState::Released(_) => keys[h + 1..].iter().any(|k| k.queued_from(keys[h].event.source)),
+                _ => false,
             });
             // A plain key's release only updates the report. An armed one-shot layer ends at the
             // next release, so that release stays in order.
@@ -394,7 +398,7 @@ impl<'a> Keyboard<'a> {
                         && self
                             .registered
                             .iter()
-                            .any(|k| k.source == source && k.keycode != HidKeyCode::No && k.mods.into_bits() == 0)
+                            .any(|k| k.source == source && k.keycode != HidKeyCode::No)
             };
             let next = keys
                 .iter()
