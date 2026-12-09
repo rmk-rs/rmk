@@ -123,7 +123,8 @@ impl<'a> Keyboard<'a> {
                 k.timeout_time = event_time + gap;
             }
             // A flow tap fired at the press, so its window starts now.
-            KeyState::EarlyFired(_) => {
+            KeyState::FlowTapped => {
+                k.state = KeyState::EarlyFired(TAP);
                 k.press_time = event_time;
                 k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
                 if self.osl_tap_source.take() != Some(event.source) {

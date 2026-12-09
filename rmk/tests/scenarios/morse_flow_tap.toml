@@ -87,3 +87,12 @@ steps = [
   { delay = 300 },  # another quick tap could follow until here
 ]
 expect = [["A"], ["A", "B"], ["A"], [], ["B"], ["B", "A"], ["B"], []]
+
+[[test]]
+name = "quick_tap_after_long_held_flow_tap"
+behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_timeout = "200ms", quick_tap_timeout = "200ms" }
+steps = [
+  { delay = 1000 }, { tap = { pos = [1, 0], duration = 10 } }, { press = [3, 6] }, { delay = 300 }, { release = [3, 6] },
+  { delay = 50 }, { press = [3, 6] }, { delay = 300 }, { release = [3, 6] }, { delay = 300 },
+]
+expect = [["A"], [], ["B"], [], ["B"], []]

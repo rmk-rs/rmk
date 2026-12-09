@@ -244,3 +244,13 @@ steps = [
   { delay = 300 }, { release = [1, 2] }, { delay = 400 },
 ]
 expect = [["Enter"], [], ["Enter"], []]
+
+# The pending tap resolves at the 100 ms gap but stays open for the 300 ms quick-tap window.
+[[test]]
+name = "quick_tap_window_outlasts_shorter_gap"
+behavior.morse = { quick_tap_timeout = "300ms", gap_timeout = "100ms", morses = [{ tap = "A", hold = "B", double_tap = "D" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 20 } }, { delay = 200 }, { press = [1, 2] },
+  { delay = 400 }, { release = [1, 2] }, { delay = 400 },
+]
+expect = [["A"], [], ["A"], []]
