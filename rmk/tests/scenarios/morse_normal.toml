@@ -29,7 +29,7 @@ steps = [
   { no_report = 20 },
   { release = [1, 1] },
 ]
-expect = [["B"], ["B", "A"], ["B"], []]
+expect = [["B"], [], ["A"], []]
 
 [[test]]
 name = "mt_2"
@@ -39,7 +39,7 @@ steps = [
   { release = [1, 1] },  # Release MT first -> tap
   { release = [1, 0] },
 ]
-expect = [["B"], ["B", "A"], ["A"], []]
+expect = [["B"], [], ["A"], []]
 
 [[test]]
 name = "mt_timeout_1"
@@ -104,7 +104,7 @@ steps = [
   { release = [1, 8] },  # Release LT first -> tap
   { release = [1, 0] },
 ]
-expect = [["D"], ["D", "A"], ["A"], []]
+expect = [["D"], [], ["A"], []]
 
 [[test]]
 name = "lt_timeout_1"
@@ -116,7 +116,7 @@ steps = [
   { press = [0, 12] }, { press = [3, 5] }, { release = [0, 12] },
   { tap = { pos = [0, 12], duration = 40 } }, { release = [3, 5] }, { tap = { pos = [1, 0], duration = 35 } },
 ]
-expect = [["Kp1"], [], ["LShift"], ["LShift", "D"], ["D"], ["LShift", "D"], ["D"], [], ["A"], []]
+expect = [["Kp1"], [], ["LShift"], ["LShift", "D"], ["LShift"], [], ["LShift"], [], ["A"], []]
 
 [[test]]
 name = "lt_timeout_6"
@@ -196,7 +196,7 @@ steps = [
   { delay = 150 },
   { release = [1, 7] },  # Release C (timeout)
 ]
-expect = [["A"], [], ["B"], ["B", "D"], ["B"], [], ["LGui"], []]
+expect = [["A"], [], ["B"], [], ["D"], [], ["LGui"], []]
 [[test]]
 name = "abc_c"
 steps = [
@@ -303,7 +303,7 @@ steps = [
   { press = [3, 11] }, { tap = { pos = [1, 7], duration = 45 } }, { release = [3, 11] },  # Full dance, C/GUI
 ]
 expect = [
-  ["Z"], ["Z", "B"], ["Z"], [],
+  ["Z"], [], ["B"], [],
   ["LShift"], [], ["C"], [], ["LShift"], [],
   ["LShift"], [], ["C"], [], ["LShift"], [],
   ["LShift"], ["LShift", "C"], ["LShift"], [],
@@ -316,17 +316,17 @@ steps = [
   { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 8] }, { press = [1, 2] },
   { delay = 240 }, { release = [1, 2] }, { release = [1, 8] },
 ]
-expect = [["C"], []]
+expect = [["Kp4"], ["Kp4", "Kp5"], ["Kp4"], []]
 
-# E is pressed before the dance's hold timeout, but waits behind the deciding MT(C, LGui).
+# MT(C, LGui) and E are pressed before the dance's hold timeout, so its hold applies to both, as an MT's would.
 [[test]]
-name = "dance_hold_waits_for_press_queued_before_its_timeout"
+name = "dance_hold_applies_to_presses_queued_before_its_timeout"
 behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
 steps = [
   { press = [1, 2] }, { delay = 100 }, { press = [1, 7] }, { delay = 50 }, { press = [1, 4] },
   { delay = 150 }, { release = [1, 7] }, { release = [1, 4] }, { release = [1, 2] },
 ]
-expect = [["C"], ["C", "E"], ["LShift", "C", "E"], ["LShift", "E"], ["LShift"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "E"], ["LShift"], []]
 
 # Eight detents fill the held buffer behind LT(1, D), which then decides as its timeout would.
 [[test]]
@@ -341,3 +341,45 @@ expect = [
   ["PageDown"], [], ["PageDown"], [], ["PageDown"], [], ["PageDown"], [],
   ["PageDown"], [], ["PageDown"], [], ["PageDown"], [], ["PageDown"], [],
 ]
+
+# The double tap completes at the second press, so MT(B, LShift) and A, rolled after it,
+# both read layer 1. A used to read layer 1 while MT(B, LShift) read layer 0.
+[[test]]
+name = "double_tap_layer_toggle_applies_to_keys_rolled_after_second_press"
+behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "TG(1)" }]
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] }, { press = [1, 1] }, { press = [1, 0] },
+  { release = [1, 2] }, { release = [1, 1] }, { release = [1, 0] },
+]
+expect = [["Kp2"], ["Kp2", "Kp1"], ["Kp1"], []]
+
+[[test]]
+name = "dance_resolved_at_release_types_before_later_tap_hold"
+behavior.morse.morses = [{ morse_actions = [{ pattern = ".", action = "Z" }, { pattern = "-", action = "C" }, { pattern = "-.", action = "X" }] }]
+steps = [
+  { press = [1, 2] }, { press = [1, 1] }, { press = [1, 0] },
+  { release = [1, 2] }, { release = [1, 1] }, { release = [1, 0] },
+]
+expect = [["Z"], [], ["B"], [], ["A"], []]
+
+# A's press ends the dance, so it taps Z at its release instead of waiting for a double tap.
+[[test]]
+name = "other_press_ends_held_dance_pattern"
+behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "X" }]
+steps = [{ press = [1, 2] }, { press = [1, 0] }, { release = [1, 2] }, { release = [1, 0] }]
+expect = [["Z"], [], ["A"], []]
+
+[[test]]
+name = "other_press_ends_dance_gap"
+behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "X" }]
+steps = [{ tap = { pos = [1, 2], duration = 10 } }, { tap = { pos = [1, 0], duration = 10 } }]
+expect = [["Z"], [], ["A"], []]
+
+[[test]]
+name = "tap_between_dance_taps_splits_the_pattern"
+behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "X" }]
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } }, { tap = { pos = [1, 0], duration = 10 } },
+  { tap = { pos = [1, 2], duration = 10 } }, { delay = 300 },
+]
+expect = [["Z"], [], ["A"], [], ["Z"], []]

@@ -62,8 +62,8 @@ steps = [
 ]
 expect = [
   ["C"],  # Unilateral tap for MT(C, LGui)
-  ["C", "D"],
-  ["C"],
+  [],
+  ["D"],
   [],
 ]
 
@@ -78,4 +78,4 @@ steps = [
   { release = [1, 1] },  # Release MT(B, LShift) first -> tap B
   { release = [3, 3] },
 ]
-expect = [["B"], ["B", "A"], ["A"], []]
+expect = [["B"], [], ["A"], []]

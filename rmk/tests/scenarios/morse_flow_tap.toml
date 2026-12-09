@@ -35,7 +35,7 @@ steps = [
   { delay = 80 }, { release = [1, 8] },
   { delay = 260 }, { release = [3, 6] },
 ]
-expect = [["A"], [], ["D"], ["D", "B"], ["B"], [], ["A"], [], ["D"], ["D", "B"], ["B"], []]
+expect = [["A"], [], ["D"], [], ["B"], [], ["A"], [], ["D"], [], ["B"], []]
 
 [[test]]
 name = "later_output_cannot_turn_a_queued_shift_into_b"

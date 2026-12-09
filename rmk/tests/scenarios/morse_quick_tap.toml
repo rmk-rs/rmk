@@ -32,6 +32,7 @@ steps = [
   { press = [1, 2] },
   { delay = 400 },       # held past the hold timeout
   { release = [1, 2] },
+  { delay = 300 },      # another quick tap could follow until here
 ]
 expect = [["A"], []]
 
@@ -114,6 +115,7 @@ steps = [
   { press = [1, 2] },
   { delay = 400 },
   { release = [1, 2] },
+  { delay = 300 },      # another quick tap could follow until here
 ]
 expect = [["A"], []]
 
@@ -130,6 +132,7 @@ steps = [
   { press = [1, 2] },
   { delay = 400 },
   { release = [1, 2] },
+  { delay = 300 },      # another quick tap could follow until here
 ]
 expect = [["A"], []]
 
@@ -151,6 +154,7 @@ steps = [
   { press = [1, 2] },
   { delay = 400 },
   { release = [1, 2] },
+  { delay = 300 },      # another quick tap could follow until here
 ]
 expect = [["Enter"], [], ["Enter"], []]
 
@@ -166,6 +170,7 @@ steps = [
   { press = [1, 2] },
   { delay = 400 },
   { release = [1, 2] },
+  { delay = 300 },      # another quick tap could follow until here
 ]
 expect = [["A"], [], ["A"], []]
 

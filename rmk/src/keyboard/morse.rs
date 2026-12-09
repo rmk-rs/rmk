@@ -9,52 +9,7 @@ use crate::keymap::KeyMap;
 
 // 'morse' is an alias for the superset of tap dance and tap hold keys, since their handling have many similarities
 impl<'a> Keyboard<'a> {
-    // When a morse key reaches timeout after press / release
-    pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey) {
-        assert!(key.action.is_morse());
-
-        match key.state {
-            KeyState::Pressed(pattern) => {
-                // The time since the key press is longer than the timeout,
-                // if there is no possibility for longer morse patterns, trigger the action:
-                let pattern = pattern.followed_by_hold();
-                debug!("pattern while holding: {:?}", pattern);
-                let final_action = Self::try_predict_final_action(self.keymap, &key.action, pattern);
-                if let Some(action) = final_action {
-                    debug!("hold prediction {:?} -> {:?}", pattern, action);
-                    self.process_key_action_normal(action, key.event).await;
-                    if let Some(k) = self.held_buffer.find_source_mut(key.event.source) {
-                        k.state = KeyState::ProcessedButReleaseNotReportedYet(action);
-                    }
-                } else {
-                    // Expect a possible longer morse pattern (or idle timeout after release), so can not finish yet...
-                    // Update the state so this test will not run again until the next keypress.
-                    if let Some(k) = self.held_buffer.find_source_mut(key.event.source) {
-                        k.state = KeyState::Holding(pattern);
-                    }
-                }
-            }
-            KeyState::Released(pattern) => {
-                // The time since the key release is longer than the timeout, trigger the action
-                let action = Self::action_from_pattern(self.keymap, &key.action, pattern);
-                self.process_key_action_tap(action, key.event).await;
-                let _ = self.held_buffer.remove_source(key.event.source);
-            }
-            KeyState::EarlyFired(_) => {
-                // Tap was already fired early, just clean up
-                let _ = self.held_buffer.remove_source(key.event.source);
-            }
-            _ => unreachable!(),
-        };
-
-        // If there's still an unresolved morse key in the held buffer, don't fire normal keys.
-        if self.has_unresolved_morse_key() {
-            return;
-        }
-
-        self.queue_held_non_morse_keys();
-    }
-
+    /// A morse key's own press or release. Its decision from other keys and timeouts is in `decide_morse`.
     pub(crate) async fn process_key_action_morse(
         &mut self,
         key_action: &KeyAction,
@@ -62,240 +17,141 @@ impl<'a> Keyboard<'a> {
         event_time: Instant,
     ) {
         debug!("Processing morse keys: {:?}", event);
-        assert!(key_action.is_morse());
-
-        // Process the morse key
+        let gap = Self::morse_timeout(self.keymap, key_action, false);
+        let quick = Self::quick_tap_window(self.keymap, key_action);
         if event.pressed {
-            // Pressed, check the held buffer, update the tap state
             let timeout_time = event_time + Self::morse_timeout(self.keymap, key_action, true);
-            match self.held_buffer.find_source_mut(event.source) {
-                Some(k) => {
-                    k.order = self.input_order;
-                    // The current key is already in the buffer, update its state
-                    match k.state {
-                        KeyState::Released(pattern) | KeyState::EarlyFired(pattern) => {
-                            // `k.press_time` holds the *release* time while in Released/EarlyFired,
-                            // so the subtraction below measures "time since last release".
-                            if !pattern.is_empty()
-                                && pattern.is_all_taps()
-                                && let Some(window) = Self::quick_tap_window(self.keymap, key_action)
-                                && event_time.saturating_duration_since(k.press_time) <= window
-                            {
-                                let tap_action = Self::action_from_pattern(self.keymap, key_action, TAP);
-                                if tap_action != Action::No {
-                                    debug!("Quick-tap fire: {:?}", tap_action);
-                                    // A tap-hold's release keeps the tap available for the next quick tap.
-                                    k.state = if matches!(key_action, KeyAction::TapHold(..)) {
-                                        KeyState::FlowTapped(tap_action)
-                                    } else {
-                                        KeyState::ProcessedButReleaseNotReportedYet(tap_action)
-                                    };
-                                    k.press_time = event_time;
-                                    k.timeout_time = timeout_time;
-                                    self.process_key_action_normal(tap_action, event).await;
-                                    return;
-                                }
-                            }
-
-                            // Once quick-tap is ruled out, an early-fired tap only continues into hold-after-tap.
-                            k.state = KeyState::Pressed(
-                                if matches!(k.state, KeyState::EarlyFired(_))
-                                    && Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_hold())
-                                        == Action::No
-                                {
-                                    MorsePattern::default()
-                                } else {
-                                    pattern
-                                },
-                            );
-                            k.press_time = event_time;
-                            k.timeout_time = timeout_time;
-                        }
-                        _ => {}
-                    }
-                }
-                None => {
-                    // Add to buffer
-                    self.held_buffer.push(HeldKey::new(
-                        event,
-                        *key_action,
-                        KeyState::Pressed(MorsePattern::default()),
-                        event_time,
-                        timeout_time,
-                        self.last_press_time,
-                        self.input_order,
-                    ));
+            let Some(k) = self.held_buffer.find_source_mut(event.source) else {
+                self.held_buffer.push(HeldKey::new(
+                    event,
+                    *key_action,
+                    KeyState::Pressed(MorsePattern::default()),
+                    event_time,
+                    timeout_time,
+                    self.last_press_time,
+                    self.input_order,
+                ));
+                return;
+            };
+            k.order = self.input_order;
+            let (KeyState::Released(pattern) | KeyState::EarlyFired(pattern)) = k.state else {
+                return;
+            };
+            // `k.press_time` is the last release here.
+            if pattern.is_all_taps()
+                && quick.is_some_and(|window| event_time.saturating_duration_since(k.press_time) <= window)
+            {
+                let tap_action = Self::action_from_pattern(self.keymap, key_action, TAP);
+                if tap_action != Action::No {
+                    debug!("Quick-tap fire: {:?}", tap_action);
+                    k.state = KeyState::QuickTapped(tap_action);
+                    self.process_key_action_normal(tap_action, event).await;
+                    return;
                 }
             }
-        } else {
-            // Release a morse key, which is in the held buffer
-            // If there's no possible longer morse pattern, trigger it immediately
-            // Otherwise, update the state, wait for the either the next press event or the idle timeout
-            if let Some(k) = self.held_buffer.find_source_mut(event.source) {
-                k.order = self.input_order;
-                match k.state {
-                    KeyState::Pressed(pattern) => {
-                        let released_time = event_time;
+            // Once quick-tap is ruled out, an early-fired tap only continues into hold-after-tap.
+            k.state = KeyState::Pressed(
+                if matches!(k.state, KeyState::EarlyFired(_))
+                    && Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_hold()) == Action::No
+                {
+                    MorsePattern::default()
+                } else {
+                    pattern
+                },
+            );
+            k.press_time = event_time;
+            k.timeout_time = timeout_time;
+            return;
+        }
 
-                        let hold = released_time >= k.timeout_time;
-
-                        let pattern = if hold {
-                            debug!("pattern after hold release: {:?}", pattern);
-                            pattern.followed_by_hold()
-                        } else {
-                            debug!("pattern after tap release: {:?}", pattern);
-                            pattern.followed_by_tap()
-                        };
-
-                        // If the computed pattern is beyond all configured patterns (not in
-                        // actions and no configured pattern extends it), reset to base tap/hold.
-                        // This handles re-tapping after an early-fired tap when the continuation
-                        // pattern (e.g., double_tap) isn't configured.
-                        let pattern = match &k.action {
-                            KeyAction::Morse(idx) => {
-                                if let Some(morse) = self.keymap.get_morse(*idx as usize) {
-                                    if !morse.has_pattern_or_continuation(pattern) {
-                                        if hold { HOLD } else { TAP }
-                                    } else {
-                                        pattern
-                                    }
-                                } else {
-                                    pattern
-                                }
-                            }
-                            _ => pattern,
-                        };
-
-                        let final_action = Self::try_predict_final_action(self.keymap, &k.action, pattern);
-
-                        if !hold
-                            && pattern.is_all_taps()
-                            && let Some(action) = final_action
-                            && action != Action::No
-                            && let Some(window) = Self::quick_tap_window(self.keymap, &k.action)
-                        {
-                            let stashed_action = k.action;
-                            debug!("Stash for quick-tap, fire {:?} immediately", action);
-                            let mut press_event = event;
-                            press_event.pressed = true;
-                            self.process_key_action_tap(action, press_event).await;
-                            let gap = Self::morse_timeout(self.keymap, &stashed_action, false);
-                            let keep_alive = gap.max(window);
-                            if let Some(k) = self.held_buffer.find_source_mut(event.source) {
-                                k.state = KeyState::EarlyFired(pattern);
-                                k.press_time = released_time;
-                                k.timeout_time = released_time + keep_alive;
-                            }
-                            if !self.has_unresolved_morse_key() {
-                                self.queue_held_non_morse_keys();
-                            }
-                        } else if let Some(action) = final_action {
-                            debug!("released prediction {:?} -> {:?}", pattern, action);
-                            // Reached the longest configured morse pattern, trigger the corresponding action immediately
-                            self.held_buffer.remove_source(event.source); // Remove the key from the held buffer, is like setting to an idle state
-
-                            debug!(
-                                "Reached the longest configured morse pattern, trigger corresponding action {:?} immediately",
-                                action
-                            );
-
-                            // Trigger the morse action immediately
-                            let mut press_event = event;
-                            press_event.pressed = true;
-                            self.process_key_action_tap(action, press_event).await;
-                            self.held_buffer.remove_source(event.source); // Remove the key from the held buffer, is like setting to an idle state
-                        } else {
-                            // Expect a possible longer morse pattern (or idle timeout), update the state
-                            let early_action = Self::check_early_fire(self.keymap, &k.action, pattern);
-
-                            k.state = KeyState::Released(pattern);
-                            // Use current release time for `IdleAfterTap` state
-                            k.press_time = released_time; // Use release time as the "press_time"
-                            let timeout = Self::morse_timeout(self.keymap, &k.action, false);
-                            k.timeout_time = k.press_time + timeout;
-
-                            // Fire the tap immediately if the hold continuation has the same action
-                            if let Some(action) = early_action {
-                                debug!("Early fire {:?} -> {:?}", pattern, action);
-                                let mut press_event = event;
-                                press_event.pressed = true;
-                                self.process_key_action_tap(action, press_event).await;
-                                // Mark as early-fired so fire_held_keys won't re-fire
-                                if let Some(k) = self.held_buffer.find_source_mut(event.source) {
-                                    k.state = KeyState::EarlyFired(pattern);
-                                }
-
-                                if !self.has_unresolved_morse_key() {
-                                    self.queue_held_non_morse_keys();
-                                }
-                            }
-                        }
+        let Some(k) = self.held_buffer.find_source_mut(event.source) else {
+            // Its tap went out while it was down, so its release ends a one-shot layer.
+            self.update_osl(event);
+            return;
+        };
+        let pressed_at = (k.press_time, k.order);
+        k.order = self.input_order;
+        let mut press_event = event;
+        press_event.pressed = true;
+        match k.state {
+            KeyState::Pressed(pattern) => {
+                // A hold or an interrupted press is decided in `decide_morse`, so this press is a
+                // tap. Past every configured pattern, e.g. re-tapping an early-fired key, it starts over.
+                let mut pattern = pattern.followed_by_tap();
+                if let KeyAction::Morse(idx) = k.action
+                    && self
+                        .keymap
+                        .get_morse(idx as usize)
+                        .is_some_and(|morse| !morse.has_pattern_or_continuation(pattern))
+                {
+                    pattern = TAP;
+                }
+                let final_action = Self::try_predict_final_action(self.keymap, &k.action, pattern);
+                let early_action = Self::check_early_fire(self.keymap, &k.action, pattern);
+                // A tap goes out at the press that completed its pattern.
+                (self.input_time, self.input_order) = pressed_at;
+                k.press_time = event_time;
+                k.timeout_time = event_time + gap;
+                if let Some(action) = final_action {
+                    // A tap stays available for a quick tap.
+                    if let Some(window) = quick
+                        && pattern.is_all_taps()
+                        && action != Action::No
+                    {
+                        k.state = KeyState::EarlyFired(pattern);
+                        k.timeout_time = event_time + gap.max(window);
+                    } else {
+                        self.held_buffer.remove_source(event.source);
                     }
-                    KeyState::Holding(pattern) => {
-                        // The try_predict_final_action => None is already decided, when we entered in Holding mode
-                        // So, just expect a possible longer morse pattern (or idle timeout), update the state
-                        let released_time = event_time;
-                        k.state = KeyState::Released(pattern);
-                        // Use current release time for `IdleAfterTap` state
-                        k.press_time = released_time; // Use release time as the "press_time"
-                        k.timeout_time = k.press_time + Self::morse_timeout(self.keymap, &k.action, false);
-                    }
-                    KeyState::ProcessedButReleaseNotReportedYet(action) => {
-                        // Releasing a tap-hold action whose pressed HID report is already sent
-                        info!("Releasing a morse action whose pressed action is already triggered");
-                        let _ = self.held_buffer.remove_source(event.source);
-                        // Process the release action
-                        debug!("[morse] Releasing morse key: {:?}", event);
-                        self.process_key_action_normal(action, event).await;
-                    }
-                    KeyState::FlowTapped(action) => {
-                        // Flow-tap fired the tap action and is holding it down; release it now.
-                        debug!("[morse] Releasing flow-tapped morse key: {:?}", event);
-                        self.process_key_action_normal(action, event).await;
-                        // If the key has a hold-after-tap action, keep it in the buffer as if it
-                        // had been early-fired so a re-press within the gap timeout continues into
-                        // hold-after-tap (the tap-then-hold repeat). Without this a flow-tapped
-                        // tap leaves no trace and the next press-and-hold resolves as a fresh hold.
-                        let quick = Self::quick_tap_window(self.keymap, key_action);
-                        if quick.is_some()
-                            || Self::action_from_pattern(self.keymap, key_action, TAP.followed_by_hold()) != Action::No
-                        {
-                            let now = event_time;
-                            let timeout = Self::morse_timeout(self.keymap, key_action, false);
-                            if let Some(k) = self.held_buffer.find_source_mut(event.source) {
-                                k.state = KeyState::EarlyFired(TAP);
-                                k.press_time = now;
-                                k.timeout_time = now + timeout.max(quick.unwrap_or_default());
-                            }
-                        } else {
-                            let _ = self.held_buffer.remove_source(event.source);
-                        }
-                    }
-                    _ => {}
-                };
+                    self.process_key_action_tap(action, press_event).await;
+                } else if let Some(action) = early_action {
+                    // The hold continuation has the same action, so the tap fires now.
+                    k.state = KeyState::EarlyFired(pattern);
+                    self.process_key_action_tap(action, press_event).await;
+                } else {
+                    k.state = KeyState::Released(pattern);
+                }
             }
+            KeyState::Holding(pattern) => {
+                k.state = KeyState::Released(pattern);
+                k.press_time = event_time;
+                k.timeout_time = event_time + gap;
+            }
+            // A flow tap fired at the press, so its window starts now.
+            KeyState::EarlyFired(_) => {
+                k.press_time = event_time;
+                k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
+                self.update_osl(event);
+            }
+            KeyState::ProcessedButReleaseNotReportedYet(action) => {
+                self.held_buffer.remove_source(event.source);
+                self.process_key_action_normal(action, event).await;
+            }
+            KeyState::QuickTapped(action) => {
+                // Released, a quick tap can follow again, or continue into hold-after-tap.
+                if quick.is_some()
+                    || Self::action_from_pattern(self.keymap, key_action, TAP.followed_by_hold()) != Action::No
+                {
+                    k.state = KeyState::EarlyFired(TAP);
+                    k.press_time = event_time;
+                    k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
+                } else {
+                    self.held_buffer.remove_source(event.source);
+                }
+                self.process_key_action_normal(action, event).await;
+            }
+            _ => {}
         }
     }
 
-    fn queue_held_non_morse_keys(&mut self) {
-        for key in &mut self.held_buffer.keys {
-            if matches!(key.state, KeyState::Pressed(_)) && !key.action.is_morse() {
-                key.state = KeyState::Queued;
+    /// The action `pattern` resolves to. An unbound pattern falls back to the plain tap or hold.
+    pub(crate) fn resolved_action(keymap: &KeyMap, key_action: &KeyAction, pattern: MorsePattern) -> Action {
+        match Self::action_from_pattern(keymap, key_action, pattern) {
+            Action::No => {
+                Self::action_from_pattern(keymap, key_action, if pattern.last_is_hold() { HOLD } else { TAP })
             }
+            action => action,
         }
-    }
-
-    /// Whether a morse key still holds back the buffered plain keys. A pressed matrix
-    /// tap-hold doesn't: the queue sends them in press order around its decision.
-    fn has_unresolved_morse_key(&self) -> bool {
-        self.held_buffer.keys.iter().any(|k| {
-            k.action.is_morse()
-                && matches!(
-                    k.state,
-                    KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_)
-                )
-                && !Self::resolves_in_order(self.keymap, k)
-        })
     }
 
     pub fn action_from_pattern(keymap: &KeyMap, keyAction: &KeyAction, pattern: MorsePattern) -> Action {
