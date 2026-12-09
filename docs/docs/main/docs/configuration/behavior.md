@@ -272,7 +272,7 @@ The `profile` of a morse key contains all tunable configurations of this morse k
 
 A profile contains the following fields:
 
-- `unilateral_tap` (experimental) uses the hand assignments in `layout.map`. A same-hand key tapped while the morse key is held makes it a tap at that key's release. A same-hand key held past `hold_timeout` makes it a hold, so same-hand shortcuts and stacked modifiers still work. It applies in every mode and goes first: the mode only sees keys on the other hand. Keys without a hand, such as bilateral thumb keys, count as the other hand.
+- `unilateral_tap` (experimental) uses the hand assignments in `layout.map`. A same-hand key tapped while the morse key is held makes it a tap at that key's release. A same-hand key held past `hold_timeout` makes it a hold, so same-hand shortcuts and stacked modifiers still work. It applies in every mode and goes first: the mode only sees keys on the other hand. When keys on both hands are involved, whichever decides first wins. Keys without a hand, such as bilateral thumb keys, count as the other hand.
 
 - The morse mode, which can be set by enabling one of these:
   - `permissive_hold`: Enables permissive hold mode. When enabled, hold action will be triggered when a key is pressed and released during tap-hold decision. This option is recommended to set to true when `enable_flow_tap` is set to true.
