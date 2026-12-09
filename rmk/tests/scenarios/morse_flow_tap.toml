@@ -65,3 +65,14 @@ steps = [
   { release = [1, 7] },
 ]
 expect = [["A"], [], ["LGui"], ["LGui", "LShift"], ["LGui"], []]
+
+# A quick tap in a typing streak still holds B, so it can auto-repeat.
+[[test]]
+name = "quick_tap_holds_in_a_typing_streak"
+behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_timeout = "200ms", quick_tap_timeout = "200ms" }
+steps = [
+  { delay = 1000 }, { tap = { pos = [3, 6], duration = 20 } },
+  { delay = 20 }, { press = [3, 6] }, { delay = 100 }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 6] },
+  { delay = 300 },  # another quick tap could follow until here
+]
+expect = [["B"], [], ["B"], ["B", "A"], ["B"], []]

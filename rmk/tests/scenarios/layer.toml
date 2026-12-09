@@ -61,3 +61,11 @@ steps = [
   { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 5] },
 ]
 expect = [["Kp1"], [], ["Kp1"], []]
+
+[[test]]
+name = "layer_tap_hold_keeps_layer_after_one_shot_layer_times_out"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } }, { press = [3, 5] },
+  { delay = 1200 }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 5] },
+]
+expect = [["Kp1"], []]

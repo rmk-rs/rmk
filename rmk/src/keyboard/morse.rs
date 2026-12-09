@@ -66,7 +66,9 @@ impl<'a> Keyboard<'a> {
 
         let Some(k) = self.held_buffer.find_source_mut(event.source) else {
             // Its tap went out while it was down, so its release ends a one-shot layer.
-            self.update_osl(event);
+            if self.osl_tap_source.take() != Some(event.source) {
+                self.update_osl(event);
+            }
             return;
         };
         let pressed_at = (k.press_time, k.order);
@@ -121,7 +123,9 @@ impl<'a> Keyboard<'a> {
             KeyState::EarlyFired(_) => {
                 k.press_time = event_time;
                 k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
-                self.update_osl(event);
+                if self.osl_tap_source.take() != Some(event.source) {
+                    self.update_osl(event);
+                }
             }
             KeyState::ProcessedButReleaseNotReportedYet(action) => {
                 self.held_buffer.remove_source(event.source);
@@ -141,16 +145,6 @@ impl<'a> Keyboard<'a> {
                 self.process_key_action_normal(action, event).await;
             }
             _ => {}
-        }
-    }
-
-    /// The action `pattern` resolves to. An unbound pattern falls back to the plain tap or hold.
-    pub(crate) fn resolved_action(keymap: &KeyMap, key_action: &KeyAction, pattern: MorsePattern) -> Action {
-        match Self::action_from_pattern(keymap, key_action, pattern) {
-            Action::No => {
-                Self::action_from_pattern(keymap, key_action, if pattern.last_is_hold() { HOLD } else { TAP })
-            }
-            action => action,
         }
     }
 
