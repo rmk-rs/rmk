@@ -67,10 +67,7 @@ impl<'a> Keyboard<'a> {
         }
 
         let Some(k) = self.held_buffer.find_source_mut(event.source) else {
-            // Its tap went out while it was down, so its release ends a one-shot layer.
-            if self.osl_tap_source.take() != Some(event.source) {
-                self.update_osl(event);
-            }
+            self.release_tapped_while_down(event).await;
             return;
         };
         let pressed_at = (k.press_time, k.order);
@@ -127,9 +124,7 @@ impl<'a> Keyboard<'a> {
                 k.state = KeyState::EarlyFired(TAP);
                 k.press_time = event_time;
                 k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
-                if self.osl_tap_source.take() != Some(event.source) {
-                    self.update_osl(event);
-                }
+                self.release_tapped_while_down(event).await;
             }
             KeyState::ProcessedButReleaseNotReportedYet(action) => {
                 self.held_buffer.remove_source(event.source);

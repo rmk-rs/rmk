@@ -438,3 +438,13 @@ steps = [
   { tap = { pos = [1, 0], duration = 10 } },   # Kp1 on layer 1
 ]
 expect = [["A"], [], ["Kp1"], []]
+
+# The flow-tapped OSL(1) is held like an OSL key, so A's release doesn't end it.
+[[test]]
+name = "flow_tapped_osl_survives_earlier_key_release"
+behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms", morses = [{ tap = "OSL(1)", hold = "LShift" }] }
+steps = [
+  { press = [0, 2] }, { press = [1, 2] }, { release = [0, 2] }, { release = [1, 2] },  # A, flow-tapped OSL(1)
+  { tap = { pos = [1, 0], duration = 10 } },                                           # Kp1 on layer 1
+]
+expect = [["A"], [], ["Kp1"], []]
