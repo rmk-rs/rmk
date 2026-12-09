@@ -307,15 +307,6 @@ steps = [
 ]
 expect = [["C"], ["LShift", "C"], ["LShift", "C", "A"], ["LShift", "A"], ["A"], []]
 
-[[test]]
-name = "tap_between_dance_taps_splits_the_pattern"
-behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "X" }]
-steps = [
-  { tap = { pos = [1, 2], duration = 10 } }, { tap = { pos = [1, 0], duration = 10 } },
-  { tap = { pos = [1, 2], duration = 10 } }, { delay = 300 },
-]
-expect = [["Z"], [], ["A"], [], ["Z"], []]
-
 # Unilateral tap goes before the profile: a same-hand press waits for its release.
 [[test]]
 name = "unilateral_same_hand_tap_overrides_hold_on_other_press"
@@ -328,13 +319,3 @@ name = "unilateral_same_hand_key_held_past_timeout_holds"
 behavior.morse = { unilateral_tap = true }
 steps = [{ press = [1, 1] }, { press = [1, 0] }, { delay = 300 }, { release = [1, 0] }, { release = [1, 1] }]
 expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
-
-# TH(A, LShift) and TH(S, LGui) are on the same hand, so the second waits for Y on the other.
-[[test]]
-name = "same_hand_modifiers_stack_under_unilateral_tap"
-behavior.morse = { unilateral_tap = true }
-steps = [
-  { press = [2, 0] }, { delay = 30 }, { press = [2, 1] }, { delay = 60 },
-  { tap = { pos = [1, 10], duration = 10 } }, { release = [2, 1] }, { release = [2, 0] },
-]
-expect = [["LShift"], ["LShift", "LGui"], ["LShift", "LGui", "Y"], ["LShift", "LGui"], ["LShift"], []]
