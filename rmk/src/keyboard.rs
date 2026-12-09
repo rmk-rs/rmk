@@ -288,11 +288,12 @@ impl<'a> Keyboard<'a> {
                     });
                 }
             }
-            // The undecided morse key times out in `decide_morse`, so this is an early-fired tap
-            // whose chance to continue has passed.
-            _ => {
+            // An early-fired tap's chance to continue has passed
+            KeyState::EarlyFired(_) => {
                 self.held_buffer.remove_source(key.event.source);
             }
+            // The undecided morse key times out in `decide_morse`
+            _ => {}
         }
     }
 
@@ -436,9 +437,9 @@ impl<'a> Keyboard<'a> {
             self.held_buffer.keys.remove(index);
             // Another key's press ends an early-fired tap's chance to continue.
             if event.pressed {
-                self.held_buffer
-                    .keys
-                    .retain(|k| !matches!(k.state, KeyState::EarlyFired(_)) || k.event.source == event.source);
+                self.held_buffer.keys.retain(|k| {
+                    !matches!(k.state, KeyState::EarlyFired(_) | KeyState::FlowTapped) || k.event.source == event.source
+                });
             }
             if event.pressed
                 && action.is_morse()
@@ -454,13 +455,12 @@ impl<'a> Keyboard<'a> {
                 if quick.is_some()
                     || Self::action_from_pattern(self.keymap, &action, TAP.followed_by_hold()) != Action::No
                 {
-                    let window = Self::morse_timeout(self.keymap, &action, false).max(quick.unwrap_or_default());
                     self.held_buffer.push(HeldKey::new(
                         event,
                         action,
-                        KeyState::EarlyFired(TAP),
+                        KeyState::FlowTapped,
                         at,
-                        at + window,
+                        at,
                         prior_press,
                         order,
                     ));
@@ -562,7 +562,16 @@ impl<'a> Keyboard<'a> {
         let mut event = key.event;
         event.pressed = true;
         if matches!(key.state, KeyState::Released(_)) {
-            self.held_buffer.keys.remove(h);
+            // An all-tap pattern stays open for a quick tap until its window ends
+            match Self::quick_tap_window(self.keymap, &key.action) {
+                Some(window) if pattern.is_all_taps() && key.press_time + window > at => {
+                    self.held_buffer.keys[h].state = KeyState::EarlyFired(pattern);
+                    self.held_buffer.keys[h].timeout_time = key.press_time + window;
+                }
+                _ => {
+                    self.held_buffer.keys.remove(h);
+                }
+            }
             self.process_key_action_tap(action, event).await;
         } else if pattern.last_is_hold() {
             self.held_buffer.keys[h].state = KeyState::ProcessedButReleaseNotReportedYet(action);
