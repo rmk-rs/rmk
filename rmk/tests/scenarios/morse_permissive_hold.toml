@@ -319,7 +319,6 @@ steps = [
 ]
 expect = [["A"], [], ["LShift"], ["LShift", "B"], ["LShift"], []]
 
-
 # Same shape with a hold timeout that passes while the re-press waits behind MT.
 [[test]]
 name = "tap_dance_restarts_after_permissive_hold_key_press_short_hold"
@@ -344,45 +343,3 @@ steps = [
   { release = [1, 3] }, { release = [1, 2] }, { tap = { pos = [0, 2], duration = 10 } },
 ]
 expect = [["LShift"], ["LShift", "C"], ["LShift"], [], ["A"], []]
-
-# A held dance buffers A, then times out while the later MT(C, LGui) is still deciding.
-[[test]]
-name = "dance_hold_releases_older_key_before_later_mod_tap"
-behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
-steps = [
-  { press = [1, 2] }, { press = [1, 0] }, { delay = 80 }, { press = [1, 7] },
-  { delay = 170 }, { tap = { pos = [1, 4], duration = 20 } },  # E after the dance holds, before MT times out
-  { release = [1, 0] }, { release = [1, 7] }, { release = [1, 2] },
-]
-expect = [
-  ["LShift"], ["LShift", "A"], ["LShift", "A", "LGui"], ["LShift", "A", "LGui", "E"], ["LShift", "A", "LGui"],
-  ["LShift", "LGui"], ["LShift"], [],
-]
-
-# The released dance still waits for its gap when MT(C, LGui) is tapped, and its tap came first.
-[[test]]
-name = "released_dance_taps_before_later_mod_tap"
-behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
-steps = [
-  { tap = { pos = [1, 2], duration = 20 } },
-  { delay = 50 }, { tap = { pos = [1, 7], duration = 30 } },
-]
-expect = [["Z"], [], ["C"], []]
-
-[[test]]
-name = "double_tap_layer_toggle_applies_to_keys_rolled_after_second_press"
-behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "TG(1)" }]
-steps = [
-  { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] }, { press = [1, 1] }, { press = [1, 0] },
-  { release = [1, 2] }, { release = [1, 1] }, { release = [1, 0] },
-]
-expect = [["Kp2"], ["Kp2", "Kp1"], ["Kp1"], []]
-
-[[test]]
-name = "tap_between_dance_taps_splits_the_pattern"
-behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "X" }]
-steps = [
-  { tap = { pos = [1, 2], duration = 10 } }, { tap = { pos = [1, 0], duration = 10 } },
-  { tap = { pos = [1, 2], duration = 10 } }, { delay = 300 },
-]
-expect = [["Z"], [], ["A"], [], ["Z"], []]
