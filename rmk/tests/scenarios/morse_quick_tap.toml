@@ -234,3 +234,13 @@ steps = [
   { delay = 200 }, { tap = { pos = [1, 2], duration = 20 } }, { delay = 300 },
 ]
 expect = [["A"], [], ["A"], []]
+
+# An early-fired tap keeps its quick-tap window, even when it is longer than the gap.
+[[test]]
+name = "early_fired_tap_keeps_quick_tap_window"
+behavior.morse = { quick_tap_timeout = "300ms", gap_timeout = "100ms", morses = [{ tap = "Enter", hold = "B", hold_after_tap = "Enter" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 20 } }, { delay = 200 }, { press = [1, 2] },
+  { delay = 300 }, { release = [1, 2] }, { delay = 400 },
+]
+expect = [["Enter"], [], ["Enter"], []]

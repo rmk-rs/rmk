@@ -390,3 +390,13 @@ steps = [
   { delay = 30 }, { tap = { pos = [1, 2], duration = 10 } },
 ]
 expect = [["LShift"], [], ["M"], []]
+
+# Tap-then-hold is unbound and nothing longer follows it, so the hold falls back to B at once.
+[[test]]
+name = "unbound_tap_then_hold_holds_at_timeout"
+behavior.morse.morses = [{ tap = "A", hold = "B", double_tap = "D" }]
+steps = [
+  { press = [1, 4] }, { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] },
+  { delay = 400 }, { release = [1, 4] }, { release = [1, 2] },
+]
+expect = [["E"], ["E", "B"], ["B"], []]

@@ -535,7 +535,11 @@ impl<'a> Keyboard<'a> {
             Some(pattern) => pattern,
             None if pressed => {
                 let hold = pattern.followed_by_hold();
-                if !interrupted && Self::try_predict_final_action(self.keymap, &key.action, hold).is_none() {
+                if !interrupted
+                    && Self::try_predict_final_action(self.keymap, &key.action, hold).is_none()
+                    && matches!(key.action, KeyAction::Morse(idx)
+                        if self.keymap.get_morse(idx as usize).is_some_and(|m| m.has_pattern_or_continuation(hold)))
+                {
                     // A longer pattern can still follow the hold
                     self.held_buffer.keys[h].state = KeyState::Holding(hold);
                     return true;

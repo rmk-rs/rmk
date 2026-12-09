@@ -111,6 +111,7 @@ impl<'a> Keyboard<'a> {
                 } else if let Some(action) = early_action {
                     // The hold continuation has the same action, so the tap fires now.
                     k.state = KeyState::EarlyFired(pattern);
+                    k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
                     self.process_key_action_tap(action, press_event).await;
                 } else {
                     k.state = KeyState::Released(pattern);
