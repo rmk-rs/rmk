@@ -9,7 +9,7 @@ use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::keycode::{ConsumerKey, HidKeyCode, KeyCode, SpecialKey, SystemControlKey, from_ascii};
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::modifier::ModifierCombination;
-use rmk_types::morse::{MorseMode, TAP};
+use rmk_types::morse::{HOLD, MorseMode, TAP};
 use rmk_types::mouse_button::MouseButtons;
 use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
@@ -120,6 +120,9 @@ pub struct Keyboard<'a> {
     /// Expiry deadline while the oneshot layer is armed (`Single`)
     osl_deadline: Option<Instant>,
 
+    /// A morse key whose tap armed the oneshot layer while it was down. Its release keeps the layer.
+    osl_tap_source: Option<KeyboardEventSource>,
+
     /// Oneshot Modifier state
     osm_state: OneShotState<ModifierCombination>,
 
@@ -172,6 +175,7 @@ impl<'a> Keyboard<'a> {
             input_order: u8::MAX,
             osl_state: OneShotState::default(),
             osl_deadline: None,
+            osl_tap_source: None,
             osm_state: OneShotState::default(),
             osm_deadline: None,
             #[cfg(feature = "_ble")]
@@ -253,13 +257,9 @@ impl<'a> Keyboard<'a> {
         self.fire_macro().await;
     }
 
-    /// Resolve `key` if its timeout has passed: dispatch the combo it waits on, or drop
-    /// its early-fired tap. Only one key per call, so `run()` can handle a queued event
-    /// before the next timeout.
+    /// Resolve `key`, whose timeout has passed: dispatch the combo it waits on, or drop
+    /// its early-fired tap.
     async fn fire_buffered_key_timeout(&mut self, key: HeldKey) {
-        if key.timeout_time > Instant::now() {
-            return;
-        }
         match key.state {
             KeyState::WaitingCombo => {
                 debug!("[Combo] Timeout, dispatch combo");
@@ -434,13 +434,13 @@ impl<'a> Keyboard<'a> {
             if event.pressed
                 && action.is_morse()
                 && Self::is_flow_tap_enabled(self.keymap, &action)
+                && self.held_buffer.find_source(event.source).is_none()
                 && at
                     .checked_duration_since(prior_press)
                     .is_some_and(|idle| idle < self.keymap.morse_prior_idle_time())
             {
-                // In a typing streak a morse key taps at once. Like an early-fired tap, it can
-                // still continue into a quick tap or a hold-after-tap.
-                self.held_buffer.remove_source(event.source);
+                // In a typing streak a morse key taps at once, unless it re-presses its own
+                // early-fired tap. Like one, it can still continue into a quick tap or a hold-after-tap.
                 let quick = Self::quick_tap_window(self.keymap, &action);
                 if quick.is_some()
                     || Self::action_from_pattern(self.keymap, &action, TAP.followed_by_hold()) != Action::No
@@ -475,7 +475,6 @@ impl<'a> Keyboard<'a> {
         let mode = Self::tap_hold_mode(self.keymap, &key.action);
         let keys = &self.held_buffer.keys;
         let mut interrupted = false;
-        let mut nested = false;
         let mut decided = None;
         for (i, k) in keys.iter().enumerate().skip(h + 1) {
             if k.press_time >= key.timeout_time && !matches!(key.state, KeyState::Holding(_)) {
@@ -503,9 +502,8 @@ impl<'a> Keyboard<'a> {
                 } else if mode == MorseMode::HoldOnOtherPress && !self.is_unilateral_tap(&key, source) {
                     decided = Some(pattern.followed_by_hold());
                 }
-            } else if pressed && !nested && keys[h + 1..i].iter().any(|p| p.queued_from(source)) {
-                // The first key tapped inside the press
-                nested = true;
+            } else if pressed && keys[h + 1..i].iter().any(|p| p.queued_from(source)) {
+                // A key tapped inside the press
                 if self.is_unilateral_tap(&key, source) {
                     decided = Some(pattern.followed_by_tap());
                 } else if mode == MorseMode::PermissiveHold {
@@ -539,7 +537,15 @@ impl<'a> Keyboard<'a> {
         };
         self.input_time = at;
         self.input_order = key.order;
-        let action = Self::resolved_action(self.keymap, &key.action, pattern);
+        // An unbound pattern falls back to the plain tap or hold
+        let action = match Self::action_from_pattern(self.keymap, &key.action, pattern) {
+            Action::No => Self::action_from_pattern(
+                self.keymap,
+                &key.action,
+                if pattern.last_is_hold() { HOLD } else { TAP },
+            ),
+            action => action,
+        };
         let mut event = key.event;
         event.pressed = true;
         if matches!(key.state, KeyState::Released(_)) {
@@ -559,7 +565,14 @@ impl<'a> Keyboard<'a> {
     /// Tap the action of a morse key that is still down in input order. A one-shot layer
     /// ends at the key's own release, not at this tap's.
     async fn tap_while_down(&mut self, action: Action, event: KeyboardEvent) {
-        let osl = core::mem::take(&mut self.osl_state);
+        if matches!(action, Action::OneShotLayer(_)) {
+            self.osl_tap_source = Some(event.source);
+            return self.process_key_action_tap(action, event).await;
+        }
+        let osl = match self.osl_state {
+            OneShotState::Single(_) => core::mem::take(&mut self.osl_state),
+            _ => OneShotState::None,
+        };
         self.process_key_action_tap(action, event).await;
         if matches!(self.osl_state, OneShotState::None) {
             self.osl_state = osl;
@@ -976,7 +989,7 @@ impl<'a> Keyboard<'a> {
                 }
                 _ => warn!("KeyCode variant not supported: {:?}", key),
             },
-            Action::LayerOn(layer_num) => self.process_action_layer_switch(layer_num, event),
+            Action::LayerOn(layer_num) => self.process_action_layer_switch(layer_num, event.pressed),
             Action::LayerOff(layer_num) => {
                 // Turn off a layer temporarily when the key is pressed
                 // Reactivate the layer after the key is released
@@ -1040,7 +1053,7 @@ impl<'a> Keyboard<'a> {
                 } else {
                     self.unregister_key(HidKeyCode::No, modifiers, event);
                 }
-                self.process_action_layer_switch(layer_num, event);
+                self.process_action_layer_switch(layer_num, event.pressed);
                 self.send_keyboard_report_with_resolved_modifiers(event.pressed).await
             }
             Action::OneShotLayer(l) => {
@@ -1060,12 +1073,12 @@ impl<'a> Keyboard<'a> {
             Action::User(id) => self.process_user(id, event).await,
             Action::TriLayerLower => {
                 // Tri-layer lower, turn layer 1 on and update layer state
-                self.process_action_layer_switch(1, event);
+                self.process_action_layer_switch(1, event.pressed);
                 self.keymap.update_fn_layer_state();
             }
             Action::TriLayerUpper => {
                 // Tri-layer upper, turn layer 2 on and update layer state
-                self.process_action_layer_switch(2, event);
+                self.process_action_layer_switch(2, event.pressed);
                 self.keymap.update_fn_layer_state();
             }
             #[cfg(feature = "steno")]
@@ -1322,10 +1335,10 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Process layer switch action.
-    fn process_action_layer_switch(&mut self, layer_num: u8, event: KeyboardEvent) {
+    fn process_action_layer_switch(&mut self, layer_num: u8, pressed: bool) {
         // A release keeps the layer while a decided tap-hold still holds it
         let held = KeyState::ProcessedButReleaseNotReportedYet(Action::LayerOn(layer_num));
-        if event.pressed {
+        if pressed {
             self.keymap.activate_layer(layer_num);
         } else if !self.held_buffer.keys.iter().any(|k| k.state == held) {
             self.keymap.deactivate_layer(layer_num);

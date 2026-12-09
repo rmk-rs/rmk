@@ -111,7 +111,7 @@ impl<'a> Keyboard<'a> {
 
             // Deactivate old layer if any
             if let Some(&l) = self.osl_state.value() {
-                self.keymap.deactivate_layer(l);
+                self.process_action_layer_switch(l, false);
             }
 
             // Update layer of one shot
@@ -135,7 +135,7 @@ impl<'a> Keyboard<'a> {
                 }
                 OneShotState::Held(layer_num) => {
                     self.osl_state = OneShotState::None;
-                    self.process_action_layer_switch(layer_num, event);
+                    self.process_action_layer_switch(layer_num, event.pressed);
                 }
                 _ => (),
             };
@@ -167,7 +167,7 @@ impl<'a> Keyboard<'a> {
             OneShotState::Initial(l) if event.pressed => self.osl_state = OneShotState::Held(l),
             OneShotState::Single(layer_num) if !event.pressed => {
                 self.osl_deadline = None;
-                self.process_action_layer_switch(layer_num, event);
+                self.process_action_layer_switch(layer_num, event.pressed);
                 self.osl_state = OneShotState::None;
             }
             _ => (),
@@ -194,7 +194,7 @@ impl<'a> Keyboard<'a> {
             self.osl_deadline = None;
             // Deactivate the stored layer, not the triggering event's layer
             if let OneShotState::Single(l) = self.osl_state {
-                self.keymap.deactivate_layer(l);
+                self.process_action_layer_switch(l, false);
             }
             self.osl_state = OneShotState::None;
         }
