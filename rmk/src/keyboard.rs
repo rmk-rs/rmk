@@ -932,8 +932,7 @@ impl<'a> Keyboard<'a> {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
                     let Combo(c) = combos[i].as_ref()?;
-                    let relevant =
-                        event.pressed || c.contains(key_action) && states[i].captured_member(event.source).is_some();
+                    let relevant = event.pressed || c.contains(key_action) && states[i].member(event.source).is_some();
                     (states[i].is_pending(c) && relevant).then_some((c.size(), i))
                 })
                 .max_by_key(|&(size, _)| size)
@@ -1053,7 +1052,7 @@ impl<'a> Keyboard<'a> {
                 self.keymap.with_combo_states(|combos, states| {
                     for i in 0..MAX_COMBOS {
                         let Some(Combo(combo)) = &combos[i] else { continue };
-                        if let Some(member) = states[i].captured_member(event.source) {
+                        if let Some(member) = states[i].member(event.source) {
                             // Releasing a combo key in triggered combo
                             releasing_triggered_combo |= states[i].is_triggered();
                             info!("[Combo] releasing: {:?}", combo);

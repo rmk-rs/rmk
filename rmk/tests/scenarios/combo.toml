@@ -277,8 +277,7 @@ steps = [
   { press = [2, 8] },                        # Comma press
   { tap = { pos = [2, 9], duration = 10 } },
   { press = [2, 9] },                        # Dot is now an independent press
-  { release = [2, 8] },                      # Backspace releases while Dot stays held
-  { release = [2, 9] },
+  { release = [2, 8] }, { release = [2, 9] },  # Backspace releases before Dot
 ]
 expect = [["Backspace"], ["Backspace", "Dot"], ["Dot"], []]
 
