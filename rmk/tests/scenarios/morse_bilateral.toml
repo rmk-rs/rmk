@@ -62,8 +62,8 @@ steps = [
 ]
 expect = [
   ["C"],  # Unilateral tap for MT(C, LGui)
-  [],
-  ["D"],
+  ["C", "D"],
+  ["C"],
   [],
 ]
 

@@ -218,7 +218,7 @@ steps = [
   { tap = { pos = [1, 0], duration = 10 } },
   { release = [3, 6] },
 ]
-expect = [["A"], [], ["B"], [], ["A"], []]
+expect = [["A"], [], ["B"], ["B", "A"], ["B"], []]
 
 [[test]]
 name = "morse_profile_flow_tap_false_overrides_global_true"
@@ -312,7 +312,7 @@ expect = [["C"], ["LShift", "C"], ["LShift", "C", "A"], ["LShift", "A"], ["A"], 
 name = "unilateral_same_hand_tap_overrides_hold_on_other_press"
 behavior.morse = { unilateral_tap = true }
 steps = [{ press = [1, 1] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 1] }]
-expect = [["B"], [], ["A"], []]
+expect = [["B"], ["B", "A"], ["B"], []]
 
 [[test]]
 name = "unilateral_same_hand_key_held_past_timeout_holds"

@@ -403,7 +403,7 @@ steps = [
 ]
 expect = [["C"], ["C", "D"], ["C"], ["C", "B"], ["B"], []]
 
-# The flow-tapped D goes out at once, but the layer lasts until LT(1, D) is released.
+# The flow-tapped D and the layer both last until LT(1, D) is released.
 [[test]]
 name = "osl_layer_lasts_until_flow_tapped_key_releases"
 behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
@@ -414,7 +414,7 @@ steps = [
   { release = [3, 5] }, { release = [0, 11] },
   { tap = { pos = [0, 11], duration = 10 } },  # A: the layer ended at LT(1, D)'s release
 ]
-expect = [["A"], [], ["D"], [], ["B"], [], ["A"], []]
+expect = [["A"], [], ["D"], ["D", "B"], ["B"], [], ["A"], []]
 
 # The flow-tapped D goes out while OSL(1) is held, so OSL(1)'s release ends the layer.
 [[test]]

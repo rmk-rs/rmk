@@ -440,12 +440,17 @@ impl<'a> Keyboard<'a> {
             }
             self.held_buffer.keys.remove(index);
             // Another key's press ends an early-fired tap's chance to continue, unless its window
-            // opened after this press.
+            // opened after this press. A flow-tapped key still releases its tap with the key.
             if event.pressed {
+                for k in self.held_buffer.keys.iter_mut() {
+                    if let KeyState::FlowTapped(tap) = k.state
+                        && k.event.source != event.source
+                    {
+                        k.state = KeyState::ProcessedButReleaseNotReportedYet(tap);
+                    }
+                }
                 self.held_buffer.keys.retain(|k| {
-                    !matches!(k.state, KeyState::EarlyFired(_) | KeyState::FlowTapped)
-                        || k.event.source == event.source
-                        || k.press_time > at
+                    !matches!(k.state, KeyState::EarlyFired(_)) || k.event.source == event.source || k.press_time > at
                 });
             }
             if event.pressed
@@ -461,25 +466,21 @@ impl<'a> Keyboard<'a> {
                     .checked_duration_since(prior_press)
                     .is_some_and(|idle| idle < self.keymap.morse_prior_idle_time())
             {
-                // In a typing streak a morse key taps at once and starts over. Like an early-fired
-                // tap, it can still continue into a quick tap or a hold-after-tap.
+                // In a typing streak a morse key taps at once and starts over, holding the tap
+                // until its release. Like an early-fired tap, it can still continue into a quick
+                // tap or a hold-after-tap.
                 self.held_buffer.remove_source(event.source);
-                let quick = Self::quick_tap_window(self.keymap, &action);
-                if quick.is_some()
+                let tap = Self::action_from_pattern(self.keymap, &action, TAP);
+                let state = if Self::quick_tap_window(self.keymap, &action).is_some()
                     || Self::action_from_pattern(self.keymap, &action, TAP.followed_by_hold()) != Action::No
                 {
-                    self.held_buffer.push(HeldKey::new(
-                        event,
-                        action,
-                        KeyState::FlowTapped,
-                        at,
-                        at,
-                        prior_press,
-                        order,
-                    ));
-                }
-                self.tap_while_down(Self::action_from_pattern(self.keymap, &action, TAP), event)
-                    .await;
+                    KeyState::FlowTapped(tap)
+                } else {
+                    KeyState::ProcessedButReleaseNotReportedYet(tap)
+                };
+                self.held_buffer
+                    .push(HeldKey::new(event, action, state, at, at, prior_press, order));
+                self.process_key_action_normal(tap, event).await;
                 continue;
             }
             self.process_key_action_inner(&action, event, at).await;
@@ -497,6 +498,7 @@ impl<'a> Keyboard<'a> {
         let mode = Self::tap_hold_mode(self.keymap, &key.action);
         let keys = &self.held_buffer.keys;
         let mut interrupted = false;
+        let mut at_own_release = false;
         let mut decided = None;
         for (i, k) in keys.iter().enumerate().skip(h + 1) {
             if k.press_time >= key.timeout_time && !matches!(key.state, KeyState::Holding(_)) {
@@ -514,6 +516,7 @@ impl<'a> Keyboard<'a> {
                 if !(pressed && interrupted) {
                     return false;
                 }
+                at_own_release = true;
                 decided = Some(pattern.followed_by_tap());
             } else if k.event.pressed {
                 // Another press ends the pattern. While the key is still down, the profile picks
@@ -586,13 +589,15 @@ impl<'a> Keyboard<'a> {
                 }
             }
             self.process_key_action_tap(action, event).await;
-        } else if pattern.last_is_hold() {
-            self.held_buffer.keys[h].state = KeyState::ProcessedButReleaseNotReportedYet(action);
-            self.process_key_action_normal(action, event).await;
-        } else {
-            // Another key ended the pattern, so nothing can continue it
+        } else if at_own_release {
+            // Decided at its own release after another key ended the pattern, so the tap goes out
+            // now, at the press that completed it, and nothing can continue it
             self.held_buffer.keys.remove(h);
             self.tap_while_down(action, event).await;
+        } else {
+            // Decided while the key is down, so its tap or hold is released with the key
+            self.held_buffer.keys[h].state = KeyState::ProcessedButReleaseNotReportedYet(action);
+            self.process_key_action_normal(action, event).await;
         }
         true
     }

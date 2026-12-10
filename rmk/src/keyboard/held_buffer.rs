@@ -110,8 +110,9 @@ pub enum KeyState {
     /// or a hold-after-tap.
     EarlyFired(MorsePattern),
 
-    /// A flow tap went out at the press. On release the key becomes `EarlyFired`.
-    FlowTapped,
+    /// A flow tap went out at the press and is held while the key is down. On release the
+    /// action is released and the key becomes `EarlyFired`.
+    FlowTapped(Action),
 
     /// A quick tap holds the tap action while the key is down. On release the action is
     /// released and the key is kept as `EarlyFired`, so another quick tap can follow.
