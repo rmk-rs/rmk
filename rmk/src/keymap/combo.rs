@@ -66,19 +66,24 @@ impl ComboState {
         self.repressed[member] = Some(source);
     }
 
-    /// Release a forwarded press by its source, even if its keymap action changed.
+    pub(crate) fn repressed_member(&self, source: KeyboardEventSource) -> Option<usize> {
+        self.repressed.iter().position(|pressed| *pressed == Some(source))
+    }
+
+    /// Match the release by source when no fallback action was supplied.
     pub(crate) fn update_released(
         &mut self,
         config: &ComboConfig,
-        key_action: &KeyAction,
+        fallback_action: Option<&KeyAction>,
         source: KeyboardEventSource,
     ) -> Option<ComboRelease> {
-        let consume_key = if let Some(pressed) = self.repressed.iter_mut().find(|pressed| **pressed == Some(source)) {
-            *pressed = None;
-            false
-        } else {
-            self.captured &= !(1 << config.find_key_action_index(key_action)?);
+        let consume_key = if let Some(action) = fallback_action {
+            self.captured &= !(1 << config.find_key_action_index(action)?);
             true
+        } else {
+            let member = self.repressed_member(source)?;
+            self.repressed[member] = None;
+            false
         };
         let all_released = self.captured == 0 && self.repressed.iter().all(Option::is_none);
         let release = self.is_triggered.then_some(ComboRelease {

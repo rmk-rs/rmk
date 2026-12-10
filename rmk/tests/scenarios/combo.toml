@@ -349,6 +349,32 @@ steps = [
 expect = [["Backspace"], ["Backspace", "C"], ["Backspace"], []]
 
 [[test]]
+name = "repressed_release_does_not_consume_another_combos_layer_action"
+behavior.morse.hold_on_other_press = true
+behavior.combo = {
+  timeout = "40ms",
+  combos = [
+    { actions = ["A", "V"], output = "Backspace", layer = 0 },
+    { actions = ["C", "D"], output = "Equal", layer = 0 },
+  ]
+}
+steps = [
+  { press = [0, 2] },  # A
+  { press = [2, 3] },  # V
+  { press = [2, 12] }, # C
+  { press = [2, 6] },  # D
+  { release = [0, 2] },
+  { press = [1, 8] },  # LT(1, D)
+  { press = [0, 2] },  # Re-press A, forwarded as C on layer 1
+  { release = [0, 2] }, # Release the forwarded C while both combos stay held
+  { release = [2, 3] },
+  { release = [1, 8] },
+  { release = [2, 12] },
+  { release = [2, 6] },
+]
+expect = [["Backspace"], ["Backspace", "Equal"], ["Backspace", "Equal", "C"], ["Backspace", "Equal"], ["Equal"], []]
+
+[[test]]
 name = "repressed_shared_member_releases_both_overlapping_combos"
 behavior.combo = {
   timeout = "40ms",
