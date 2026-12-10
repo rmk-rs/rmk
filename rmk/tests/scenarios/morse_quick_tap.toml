@@ -91,11 +91,23 @@ behavior.morse = { profiles = { p0 = { quick_tap_timeout = "180ms" } } }
 steps = [
   { tap = { pos = [3, 6], duration = 50 } },
   { delay = 80 },
-  { tap = { pos = [3, 6], duration = 20 } },
-  { delay = 80 },
   { press = [3, 6] },
   { delay = 400 },
   { release = [3, 6] },
+  { delay = 300 },      # another quick tap could follow until here
+]
+expect = [["B"], [], ["B"], []]
+
+# Each quick tap opens a new window at its release: the last press is 200 ms after the
+# first release, outside its 180 ms window, but 100 ms after the second.
+[[test]]
+name = "quick_tap_window_restarts_at_each_release"
+behavior.morse = { profiles = { p0 = { quick_tap_timeout = "180ms" } } }
+steps = [
+  { tap = { pos = [3, 6], duration = 50 } },
+  { delay = 80 }, { tap = { pos = [3, 6], duration = 20 } },
+  { delay = 100 }, { press = [3, 6] },
+  { delay = 400 }, { release = [3, 6] },
   { delay = 300 },
 ]
 expect = [["B"], [], ["B"], [], ["B"], []]

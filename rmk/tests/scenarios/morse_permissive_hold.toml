@@ -122,17 +122,24 @@ expect = [["Kp1"], []]
 [[test]]
 name = "lt_timeout_2"
 steps = [
-  # A mod-tap on the same layer also keeps its binding past both hold terms.
-  { press = [1, 8] }, { delay = 40 }, { press = [1, 1] },
-  { no_report = 150 },
-  { delay = 120 }, { release = [1, 8] }, { release = [1, 1] },
   { press = [1, 8] },  # Press LT(1, D)
   { press = [1, 0] },  # Press A -> timeout: Kp1 on layer 1
   { delay = 260 },
   { release = [1, 8] },
   { release = [1, 0] },
 ]
-expect = [["Kp2"], [], ["Kp1"], []]
+expect = [["Kp1"], []]
+
+# MT(B, LShift) is pressed while LT(1, D) decides, so it reads layer 1 as Kp2 instead of
+# resolving as a mod-tap, and still releases Kp2 after LT is up.
+[[test]]
+name = "mod_tap_queued_behind_layer_tap_reads_its_layer"
+steps = [
+  { press = [1, 8] }, { delay = 40 }, { press = [1, 1] },
+  { no_report = 150 },
+  { delay = 120 }, { release = [1, 8] }, { release = [1, 1] },
+]
+expect = [["Kp2"], []]
 
 [[test]]
 name = "lt_timeout_3"

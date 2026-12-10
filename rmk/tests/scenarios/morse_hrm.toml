@@ -421,16 +421,16 @@ name = "multiple_permissive_hold"
 steps = [
   { delay = 150 },
   { press = [1, 1] },  # Press MT(B, LShift)
+  { delay = 130 },
+  { press = [1, 7] },  # Press MT(C, LGui), past B's flow window
   { delay = 30 },
-  { press = [1, 7] },  # Press MT(C, LGui)
-  { delay = 30 },
-  { tap = { pos = [1, 0], duration = 100 } },
+  { tap = { pos = [1, 0], duration = 30 } },  # Same hand as B: tap. Other hand to C: hold
   { delay = 50 },
   { release = [1, 1] },
   { delay = 100 },
   { release = [1, 7] },
 ]
-expect = [["B"], ["B", "C"], ["B", "C", "A"], ["B", "C"], ["C"], []]
+expect = [["B"], ["B", "LGui"], ["B", "LGui", "A"], ["B", "LGui"], ["LGui"], []]
 
 [[test]]
 name = "complex_rolling"

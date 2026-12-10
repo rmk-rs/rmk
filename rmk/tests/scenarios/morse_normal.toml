@@ -112,11 +112,8 @@ steps = [
   { press = [1, 8] },  # Press LT(1, D)
   { tap = { pos = [1, 0], duration = 260 } },
   { release = [1, 8] },
-  # Release and re-press the layer-mod thumb while D/layer is undecided.
-  { press = [0, 12] }, { press = [3, 5] }, { release = [0, 12] },
-  { tap = { pos = [0, 12], duration = 40 } }, { release = [3, 5] }, { tap = { pos = [1, 0], duration = 35 } },
 ]
-expect = [["Kp1"], [], ["LShift"], ["LShift", "D"], ["LShift"], [], ["LShift"], [], ["A"], []]
+expect = [["Kp1"], []]
 
 [[test]]
 name = "lt_timeout_6"
@@ -248,21 +245,20 @@ steps = [
 ]
 expect = [["R"], [], ["M"], [], ["K"], []]
 
-# The shorter mod-tap term expires while the earlier layer-tap is still undecided.
+# MT(B, LShift, p0)'s 100 ms term expires while the earlier LT(1, D) decides. It waits for
+# LT's tap, then holds at once instead of restarting its term.
 [[test]]
 name = "layer_tap_precedes_a_later_shorter_term"
 behavior.morse = { unilateral_tap = false, profiles = { p0 = { hold_timeout = "100ms" } } }
 steps = [
-  { press = [1, 8] },                          # LT(1, D): hold due at +250
-  { press = [3, 6] },                          # MT(B, LShift, p0): hold due at +100
-  { tap = { pos = [1, 0], duration = 10 } },   # Kp1 on layer 1
+  { press = [1, 8] },                         # LT(1, D): hold due at +250
+  { press = [3, 6] },                         # MT(B, LShift, p0): hold due at +100
+  { tap = { pos = [1, 0], duration = 10 } },  # A
   { no_report = 150 },
-  { tap = { pos = [1, 11], duration = 10 } },  # Unbound on layer 1
-  { delay = 100 },                             # LT hold fires (layer 1, no report)
+  { release = [1, 8] },                       # LT taps D
   { release = [3, 6] },
-  { release = [1, 8] },
 ]
-expect = [["Kp1"], []]
+expect = [["D"], [], ["LShift"], ["LShift", "A"], ["LShift"], []]
 
 # MT(B, LShift)@(1,1) and MT(B, LShift, p0)@(3,6) share tap/hold actions.
 # Releasing either used to resolve both as taps, so the held key never shifted.

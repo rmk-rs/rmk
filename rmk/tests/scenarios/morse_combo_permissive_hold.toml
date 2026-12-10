@@ -7,7 +7,7 @@
 #
 # The fixture is the shared split board's home row: A@(1,0),
 # MT(B, LShift)@(1,1), MT(C, LGui)@(1,7) and LT(1, D)@(1,8), backed on layer 1
-# by Kp1..Kp4.
+# by Kp1..Kp4, plus TH(A, LShift)@(2,0) ahead of a combo.
 
 keyboard = "boards/split.toml"
 
@@ -33,10 +33,17 @@ steps = [
   { delay = 20 },
   { release = [1, 1] },  # Release B
   { release = [1, 7] },  # Release C
+]
+expect = [["X"], []]
+
+# TH(A, LShift) reads the combo's X like any other key's press.
+[[test]]
+name = "tap_hold_counts_combo_as_other_key"
+steps = [
   { press = [2, 0] }, { press = [1, 1] }, { tap = { pos = [1, 7], duration = 10 } },
   { release = [1, 1] }, { release = [2, 0] },
 ]
-expect = [["X"], [], ["LShift"], ["LShift", "X"], ["LShift"], []]
+expect = [["LShift"], ["LShift", "X"], ["LShift"], []]
 
 [[test]]
 name = "two_key_misses_window"

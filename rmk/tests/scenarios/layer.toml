@@ -44,6 +44,16 @@ steps = [
 ]
 expect = [["Kp1"], []]
 
+# LM(1, LShift)'s release and re-press wait behind the layer-tap, so its tap D is
+# still shifted, and the layer is off once LM is up.
+[[test]]
+name = "layer_mod_release_and_re_press_wait_behind_layer_tap"
+steps = [
+  { press = [0, 12] }, { press = [3, 5] }, { release = [0, 12] },
+  { tap = { pos = [0, 12], duration = 40 } }, { release = [3, 5] }, { tap = { pos = [1, 0], duration = 35 } },
+]
+expect = [["LShift"], ["LShift", "D"], ["LShift"], [], ["LShift"], [], ["A"], []]
+
 [[test]]
 name = "layer_tap_hold_keeps_layer_after_one_shot_layer_ends"
 steps = [
