@@ -992,15 +992,22 @@ impl<'a> Keyboard<'a> {
         // Keep the combo held and dispatch the new press as an ordinary key.
         if event.pressed {
             let forward_press = self.keymap.with_combo_states(|combos, states| {
-                let mut forward = None;
-                for i in 0..MAX_COMBOS {
-                    if let Some(Combo(combo)) = &combos[i]
-                        && let Some(was_released) = states[i].reassert_if_triggered(combo, key_action)
+                let mut members = Vec::<_, MAX_COMBOS>::new();
+                for (i, combo) in combos.iter().enumerate() {
+                    if states[i].is_triggered()
+                        && let Some(Combo(combo)) = combo
+                        && let Some(member) = combo.find_key_action_index(key_action)
                     {
-                        forward = Some(forward.unwrap_or(true) && was_released);
+                        if states[i].member_is_pressed(member) {
+                            return Some(false);
+                        }
+                        let _ = members.push((i, member));
                     }
                 }
-                forward
+                for &(i, member) in &members {
+                    states[i].repress(member, event.source);
+                }
+                (!members.is_empty()).then_some(true)
             });
             if let Some(forward) = forward_press {
                 return forward;
@@ -1068,7 +1075,7 @@ impl<'a> Keyboard<'a> {
                 self.keymap.with_combo_states(|combos, states| {
                     for i in 0..MAX_COMBOS {
                         let Some(Combo(combo)) = &combos[i] else { continue };
-                        if let Some(release) = states[i].update_released(combo, key_action) {
+                        if let Some(release) = states[i].update_released(combo, key_action, event.source) {
                             consume_key_release = Some(consume_key_release.unwrap_or(false) || release.consume_key);
                             if release.release_output {
                                 debug!("[Combo] {:?} is released", combo.output);

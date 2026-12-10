@@ -312,6 +312,63 @@ steps = [
 ]
 expect = [["Backspace"], []]
 
+[[test]]
+name = "duplicate_position_does_not_release_a_repressed_combo_member"
+behavior.combo = {
+  timeout = "40ms",
+  combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
+}
+steps = [
+  { press = [0, 2] },
+  { press = [2, 3] },
+  { release = [0, 2] },
+  { press = [0, 2] },
+  { tap = { pos = [0, 11], duration = 10 } }, # A at another position
+  { release = [0, 2] },
+  { release = [2, 3] },
+]
+expect = [["Backspace"], ["Backspace", "A"], ["Backspace"], []]
+
+[[test]]
+name = "repressed_combo_member_releases_after_layer_tap_changes_its_action"
+behavior.morse.hold_on_other_press = true
+behavior.combo = {
+  timeout = "40ms",
+  combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
+}
+steps = [
+  { press = [0, 2] },
+  { press = [2, 3] },
+  { release = [0, 2] },
+  { press = [1, 8] },  # LT(1, D)
+  { press = [0, 2] },  # Resolve the layer hold and send C instead of A
+  { release = [2, 3] },
+  { release = [0, 2] },
+  { release = [1, 8] },
+]
+expect = [["Backspace"], ["Backspace", "C"], ["Backspace"], []]
+
+[[test]]
+name = "repressed_shared_member_releases_both_overlapping_combos"
+behavior.combo = {
+  timeout = "40ms",
+  combos = [
+    { actions = ["M", "Comma"], output = "RightBracket", layer = 0 },
+    { actions = ["Comma", "Dot"], output = "Equal", layer = 0 },
+  ]
+}
+steps = [
+  { press = [2, 9] },
+  { press = [2, 8] },
+  { press = [2, 7] },
+  { release = [2, 8] },
+  { press = [2, 8] },
+  { release = [2, 9] },
+  { release = [2, 7] },
+  { release = [2, 8] },
+]
+expect = [["Equal"], ["Equal", "RightBracket"], ["Equal", "RightBracket", "Comma"], ["Equal", "RightBracket"], ["Equal"], []]
+
 # Reproduces a stuck combo-output bug on overlapping triggered combos: the two
 # combos share Comma, and its state bit survives the first trigger, so M
 # completes `M+,` without a fresh Comma press. Releasing Comma must release
