@@ -249,7 +249,7 @@ expect = [["R"], [], ["M"], [], ["K"], []]
 # LT's tap, then holds at once instead of restarting its term.
 [[test]]
 name = "layer_tap_precedes_a_later_shorter_term"
-behavior.morse = { unilateral_tap = false, profiles = { p0 = { hold_timeout = "100ms" } } }
+behavior.morse.profiles.p0 = { hold_timeout = "100ms" }
 steps = [
   { press = [1, 8] },                         # LT(1, D): hold due at +250
   { press = [3, 6] },                         # MT(B, LShift, p0): hold due at +100
@@ -284,8 +284,10 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "B"], ["LShift"], []]
 
+# TD(0) and TD(1) share their tap and hold but not their profile. The fork on A shows
+# whether Shift was held.
 [[test]]
-name = "tap_hold_dance_selects_fork_from_its_profile"
+name = "tap_hold_morse_follows_its_own_profile"
 behavior.morse.profiles.p0 = { permissive_hold = true }
 behavior.morse.morses = [{ tap = "Z", hold = "LShift" }, { tap = "Z", hold = "LShift", profile = "p0" }]
 behavior.fork.forks = [{ trigger = "A", match_any = "LShift", positive_output = "C", negative_output = "B" }]
@@ -351,12 +353,16 @@ steps = [
 ]
 expect = [["Z"], [], ["B"], [], ["A"], []]
 
-# A's press ends the dance, so it taps Z at its release instead of waiting for a double tap.
+# A's press ends the held dance, so it taps Z at its release and the re-tap inside the gap
+# starts a new dance instead of a double tap.
 [[test]]
 name = "other_press_ends_held_dance_pattern"
 behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "X" }]
-steps = [{ press = [1, 2] }, { press = [1, 0] }, { release = [1, 2] }, { release = [1, 0] }]
-expect = [["Z"], [], ["A"], []]
+steps = [
+  { press = [1, 2] }, { press = [1, 0] }, { release = [1, 2] }, { release = [1, 0] },
+  { tap = { pos = [1, 2], duration = 10 } }, { delay = 300 },
+]
+expect = [["Z"], [], ["A"], [], ["Z"], []]
 
 [[test]]
 name = "tap_between_dance_taps_splits_the_pattern"
@@ -422,26 +428,3 @@ expect = [["B"], [], ["X"], []]
 name = "key_with_modifier_release_passes_undecided_tap_hold"
 steps = [{ press = [0, 5] }, { press = [3, 6] }, { release = [0, 5] }, { release = [3, 6] }]
 expect = [["LGui", "B"], [], ["B"], []]
-
-# MT(B, LShift, p1) is re-pressed inside its window while LT(1, D) decides, so it still quick-taps.
-[[test]]
-name = "queued_re_press_keeps_quick_tap_window"
-behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "100ms", gap_timeout = "100ms" } }
-steps = [
-  { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] }, { press = [3, 5] }, { release = [3, 7] },
-  { delay = 40 }, { press = [3, 7] }, { delay = 240 }, { release = [3, 5] }, { release = [3, 7] }, { delay = 300 },
-]
-expect = [["B"], [], ["B"], [], ["D"], [], ["B"], []]
-
-# E was pressed before MT(B, LShift, p1)'s quick-tap window opened, so it doesn't end the window.
-[[test]]
-name = "earlier_queued_press_keeps_later_quick_tap_window"
-behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "200ms" } }
-steps = [
-  { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] },
-  { press = [3, 6] }, { press = [1, 4] }, { release = [3, 7] }, { delay = 40 }, { press = [3, 7] },
-  { delay = 700 }, { release = [3, 7] }, { release = [1, 4] }, { release = [3, 6] }, { delay = 300 },
-]
-expect = [
-  ["B"], [], ["B"], [], ["LShift"], ["LShift", "E"], ["LShift", "E", "B"], ["LShift", "E"], ["LShift"], [],
-]

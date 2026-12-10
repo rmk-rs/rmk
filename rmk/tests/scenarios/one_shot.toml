@@ -392,8 +392,8 @@ steps = [
 ]
 expect = [["A"], [], ["C"], [], ["A"], []]
 
-# Y is pressed under the one-shot layer while LT(1, D) decides. X's release used to
-# skip ahead and end the layer, so Y was read on layer 0 as A.
+# (0,11) is pressed under the one-shot layer while LT(1, D) decides. C's release used
+# to skip ahead and end the layer, so (0,11) read layer 0 as A instead of B.
 [[test]]
 name = "osl_layer_covers_press_queued_before_its_key_releases"
 steps = [

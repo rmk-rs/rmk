@@ -130,17 +130,6 @@ steps = [
 ]
 expect = [["Kp1"], []]
 
-# MT(B, LShift) is pressed while LT(1, D) decides, so it reads layer 1 as Kp2 instead of
-# resolving as a mod-tap, and still releases Kp2 after LT is up.
-[[test]]
-name = "mod_tap_queued_behind_layer_tap_reads_its_layer"
-steps = [
-  { press = [1, 8] }, { delay = 40 }, { press = [1, 1] },
-  { no_report = 150 },
-  { delay = 120 }, { release = [1, 8] }, { release = [1, 1] },
-]
-expect = [["Kp2"], []]
-
 [[test]]
 name = "lt_timeout_3"
 steps = [

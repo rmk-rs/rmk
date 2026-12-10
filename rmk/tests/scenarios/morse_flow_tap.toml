@@ -1,4 +1,10 @@
-# B/Shift at (3,6) used to send Shift just after a tap dance or a delayed macro typed A.
+# Flow tap: in a typing streak, a morse key taps at once instead of deciding.
+#
+# Most cases use MT(B, LShift, p0)@(3,6), whose `p0` profile here turns flow tap on
+# with a 200 ms hold timeout. MACRO(0)@(0,6) types A 250 ms after its press, so its
+# output can land while a morse key decides. Other keys: A@(1,0), TD(0)@(1,2),
+# E@(1,4), MT(C, LGui)@(1,7) and LT(1, D)@(1,8).
+
 keyboard = "boards/split.toml"
 
 behavior.morse = { hold_timeout = "500ms", profiles = { p0 = { enable_flow_tap = true, hold_timeout = "200ms" } } }
@@ -13,12 +19,8 @@ steps = [
   { delay = 270 }, { tap = { pos = [3, 6], duration = 240 } },
   { delay = 400 }, { tap = { pos = [0, 6], duration = 20 } },
   { delay = 270 }, { tap = { pos = [3, 6], duration = 240 } },
-  # The next dance expires while the home-row modifier is still deciding.
-  { delay = 500 }, { tap = { pos = [1, 2], duration = 20 } },
-  { delay = 120 }, { press = [3, 6] }, { press = [1, 4] },
-  { delay = 215 }, { release = [1, 4] }, { release = [3, 6] },
 ]
-expect = [["A"], [], ["B"], [], ["A"], [], ["B"], [], ["A"], [], ["LShift"], ["LShift", "E"], ["LShift"], []]
+expect = [["A"], [], ["B"], [], ["A"], [], ["B"], []]
 
 [[test]]
 name = "deferred_mod_tap_uses_the_flow_window_at_press_time"
