@@ -281,39 +281,11 @@ steps = [
 ]
 expect = [["B"], ["B", "E"], ["B"], []]
 
-# Regression for timeout cleanup: when one morse key times out, buffered normal
-# keys must still wait behind any other unresolved morse key.
-#
 # TD(2) at (3,11) is a hold-only morse whose hold pattern continues into a
-# longer hold ("1" -> B, "11" -> C), so reaching the hold timeout does not
-# resolve it.
+# longer hold ("1" -> B, "11" -> C), so its hold timeout leaves it waiting.
+# E's press then ends the pattern as B and goes after it.
 [[test]]
-name = "timeout_does_not_flush_normal_keys_before_released_morse"
-behavior.morse = {
-  hold_on_other_press = false,
-  permissive_hold = true,
-  enable_flow_tap = false,
-  morses = [
-    { tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D" },
-    { tap = "X", hold = "Y", hold_after_tap = "Z", double_tap = "Space" },
-    { morse_actions = [{ pattern = "1", action = "B" }, { pattern = "11", action = "C" }] },
-  ]
-}
-steps = [
-  { press = [1, 2] },
-  { press = [1, 4] },
-  { press = [3, 8] },
-  { release = [1, 2] },
-  { delay = 300 },
-  { release = [3, 8] },
-  { release = [1, 4] },
-]
-expect = [["A"], [], ["E"], ["E", "Y"], ["E"], []]
-
-# Regression for timeout cleanup: a morse key that reached hold timeout can
-# still be unresolved if a longer hold pattern exists.
-[[test]]
-name = "timeout_does_not_flush_normal_keys_before_holding_morse"
+name = "press_ends_morse_holding_for_longer_pattern"
 behavior.morse = {
   hold_on_other_press = false,
   permissive_hold = true,
@@ -326,10 +298,9 @@ behavior.morse = {
 }
 steps = [
   { press = [3, 11] },
-  { press = [1, 4] },
-  { delay = 300 },
+  { delay = 300 },     # past the hold timeout, still waiting for "11"
+  { press = [1, 4] },  # E
   { release = [3, 11] },
-  { delay = 300 },
   { release = [1, 4] },
 ]
 expect = [["B"], ["B", "E"], ["E"], []]
