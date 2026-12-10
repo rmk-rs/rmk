@@ -1004,10 +1004,9 @@ impl<'a> Keyboard<'a> {
                     if state.is_triggered()
                         && let Some(i) = combo.find_key_action_index(key_action)
                     {
-                        let (captured, slot) = state.member(i);
-                        if captured || slot.is_some() {
+                        let Some(slot) = state.free_slot(i) else {
                             return Some(false);
-                        }
+                        };
                         let _ = slots.push(slot);
                     }
                 }
@@ -1099,13 +1098,13 @@ impl<'a> Keyboard<'a> {
                     }
                 });
 
+                if forwarded {
+                    self.process_key_action(key_action, event, event_time).await;
+                }
                 // Releasing a triggered combo: release every combo output whose combo
                 // fully unwound, in iteration order. A partial release (combo output
                 // still held) consumes the event without sending anything.
                 if releasing_triggered_combo {
-                    if forwarded {
-                        self.process_key_action(key_action, event, event_time).await;
-                    }
                     for (idx, output) in &combo_outputs {
                         self.process_key_action(output, KeyboardEvent::combo(*idx, false), event_time)
                             .await;

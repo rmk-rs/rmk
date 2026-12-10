@@ -54,8 +54,8 @@ impl ComboState {
 
     /// Covers the case where the user releases one key of a held chord and presses
     /// it again while the other combo key is still down.
-    pub(crate) fn member(&mut self, i: usize) -> (bool, &mut Option<KeyboardEventSource>) {
-        (self.state & (1 << i) != 0, &mut self.forwarded[i])
+    pub(crate) fn free_slot(&mut self, i: usize) -> Option<&mut Option<KeyboardEventSource>> {
+        (self.state & (1 << i) == 0 && self.forwarded[i].is_none()).then_some(&mut self.forwarded[i])
     }
 
     /// Update the combo's state when a key is released.
