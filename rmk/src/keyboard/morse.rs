@@ -120,11 +120,11 @@ impl<'a> Keyboard<'a> {
                 k.timeout_time = event_time + gap;
             }
             // A flow tap fired at the press, so its window starts now.
-            KeyState::FlowTapped => {
+            KeyState::FlowTapped(action) => {
                 k.state = KeyState::EarlyFired(TAP);
                 k.press_time = event_time;
                 k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
-                self.release_tapped_while_down(event).await;
+                self.process_key_action_normal(action, event).await;
             }
             KeyState::ProcessedButReleaseNotReportedYet(action) => {
                 self.held_buffer.remove_source(event.source);

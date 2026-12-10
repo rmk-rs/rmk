@@ -26,7 +26,7 @@ steps = [
   { tap = { pos = [1, 0], duration = 10 } },
   { release = [1, 1] },
 ]
-expect = [["B"], [], ["A"], []]
+expect = [["B"], ["B", "A"], ["B"], []]
 
 [[test]]
 name = "mt_1_1"
@@ -125,7 +125,7 @@ steps = [
   { release = [1, 0] },
   { release = [1, 1] },
 ]
-expect = [["A"], ["A", "B"], ["A"], []]
+expect = [["A"], ["A", "B"], ["B"], []]
 
 [[test]]
 name = "mt_timeout_4"
@@ -155,7 +155,7 @@ steps = [
   { delay = 260 },
   { release = [1, 1] },
 ]
-expect = [["B"], [], ["A"], []]
+expect = [["B"], ["B", "A"], ["B"], []]
 
 [[test]]
 name = "mt_timeout_8_1"
@@ -244,7 +244,7 @@ steps = [
   { release = [1, 0] },
   { release = [1, 8] },
 ]
-expect = [["A"], ["A", "D"], ["A"], []]
+expect = [["A"], ["A", "D"], ["D"], []]
 
 [[test]]
 name = "lt_timeout_4"
@@ -348,7 +348,7 @@ steps = [
   { tap = { pos = [1, 1], duration = 100 } },
   { release = [1, 8] },
 ]
-expect = [["Kp2"], [], ["A"], [], ["D"], [], ["B"], []]
+expect = [["Kp2"], [], ["A"], [], ["D"], ["D", "B"], ["D"], []]
 
 [[test]]
 name = "timeout_and_release_with_other_morse_key"
@@ -378,7 +378,7 @@ steps = [
   { delay = 100 },
   { release = [1, 0] },
 ]
-expect = [["B"], [], ["C"], [], ["A"], []]
+expect = [["B"], [], ["C"], ["C", "A"], ["A"], []]
 
 [[test]]
 name = "rolling_release_order_2"
@@ -430,7 +430,7 @@ steps = [
   { delay = 100 },
   { release = [1, 7] },
 ]
-expect = [["B"], [], ["C"], [], ["A"], []]
+expect = [["B"], ["B", "C"], ["B", "C", "A"], ["B", "C"], ["C"], []]
 
 [[test]]
 name = "complex_rolling"
@@ -449,7 +449,7 @@ steps = [
   { release = [1, 1] },  # Release B
   { release = [1, 7] },  # Release C
 ]
-expect = [["A"], ["A", "B"], ["A"], [], ["D"], [], ["C"], []]
+expect = [["A"], ["A", "B"], ["B"], ["D", "B"], ["D", "B", "C"], ["B", "C"], ["C"], []]
 
 [[test]]
 name = "flow_tap"
@@ -463,7 +463,7 @@ steps = [
   { release = [1, 1] },
   { release = [1, 7] },
 ]
-expect = [["A"], [], ["B"], [], ["C"], []]
+expect = [["A"], [], ["B"], ["B", "C"], ["C"], []]
 
 # Ref: https://github.com/rmk-rs/rmk/pull/496
 [[test]]
@@ -565,14 +565,14 @@ steps = [
   { tap = { pos = [1, 0], duration = 10 } },  # Same-hand tap -> B at A's release
   { release = [1, 1] },
 ]
-expect = [["B"], [], ["A"], []]
+expect = [["B"], ["B", "A"], ["B"], []]
 
 # Unilateral tap is the same for a tap dance as for a mod-tap.
 [[test]]
 name = "unilateral_tap_applies_to_tap_dance"
 behavior.morse.morses = [{ tap = "B", hold = "LShift", double_tap = "X" }]
 steps = [{ delay = 150 }, { press = [1, 2] }, { tap = { pos = [1, 4], duration = 10 } }, { release = [1, 2] }]
-expect = [["B"], [], ["E"], []]
+expect = [["B"], ["B", "E"], ["B"], []]
 
 # The dance's same-hand TH(S, LGui) is held past the timeout, so both hold.
 [[test]]

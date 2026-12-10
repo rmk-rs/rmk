@@ -86,7 +86,7 @@ steps = [
   { press = [3, 6] }, { delay = 100 }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 6] },
   { delay = 300 },  # another quick tap could follow until here
 ]
-expect = [["A"], ["A", "B"], ["A"], [], ["B"], ["B", "A"], ["B"], []]
+expect = [["A"], ["A", "B"], ["B"], [], ["B"], ["B", "A"], ["B"], []]
 
 [[test]]
 name = "quick_tap_after_long_held_flow_tap"
@@ -105,7 +105,7 @@ steps = [
   { delay = 1000 }, { tap = { pos = [1, 0], duration = 10 } }, { press = [3, 6] }, { delay = 20 }, { release = [3, 6] },
   { delay = 70 }, { press = [3, 6] }, { press = [1, 4] }, { release = [3, 6] }, { release = [1, 4] }, { delay = 300 },
 ]
-expect = [["A"], [], ["B"], [], ["B"], [], ["E"], []]
+expect = [["A"], [], ["B"], [], ["B"], ["B", "E"], ["E"], []]
 
 # The macro types A while the dance waits for its gap, so the re-tap is in a typing streak.
 # It still completes the double tap instead of flow-tapping over the pending tap.
@@ -117,3 +117,12 @@ steps = [
   { delay = 150 }, { tap = { pos = [1, 2], duration = 20 } }, { delay = 300 },
 ]
 expect = [["A"], [], ["D"], []]
+
+# A flow-tapped dance holds its tap until its own release, like a mod-tap.
+[[test]]
+name = "flow_tapped_dance_holds_tap_until_release"
+behavior.morse = { enable_flow_tap = true, morses = [{ tap = "Z", hold = "LShift", double_tap = "D" }] }
+steps = [
+  { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },
+]
+expect = [["E"], [], ["Z"], ["Z", "A"], ["Z"], []]
