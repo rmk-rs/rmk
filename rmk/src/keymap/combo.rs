@@ -4,28 +4,22 @@ use rmk_types::constants::MAX_COMBO_KEYS;
 
 use crate::event::{KeyboardEvent, KeyboardEventSource};
 
-// ComboState.captured is a u16 bitmask, so combos are limited to 16 keys.
+// ComboState.state is a u16 bitmask, so combos are limited to 16 keys.
 // Use core::assert! explicitly — the crate-level `assert!` macro dispatches to
 // defmt::assert! which is not const-compatible.
 const _: () = core::assert!(
     MAX_COMBO_KEYS <= 16,
-    "MAX_COMBO_KEYS exceeds 16 — ComboState.captured is u16 and cannot track more than 16 keys"
+    "MAX_COMBO_KEYS exceeds 16 — ComboState.state is u16 and cannot track more than 16 keys"
 );
 
 /// Runtime state for a single combo slot, paired by index with `CombosConfig::combos`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ComboState {
-    /// Members whose presses were captured and have not been released yet.
-    captured: u16,
-    /// New presses sent to the keymap, indexed by combo member.
-    repressed: [Option<KeyboardEventSource>; MAX_COMBO_KEYS],
+    /// Bitmask of currently pressed trigger keys in this combo.
+    state: u16,
+    pub(crate) forwarded: [Option<KeyboardEventSource>; MAX_COMBO_KEYS],
     /// Whether this combo has been triggered and is waiting for release.
     is_triggered: bool,
-}
-
-pub(crate) struct ComboRelease {
-    pub(crate) consume_key: bool,
-    pub(crate) release_output: bool,
 }
 
 impl ComboState {
@@ -51,49 +45,36 @@ impl ComboState {
 
         let action_idx = config.find_key_action_index(key_action);
         if let Some(i) = action_idx {
-            self.captured |= 1 << i;
+            self.state |= 1 << i;
         } else if !self.is_all_pressed(config) {
             self.reset();
         }
         action_idx.is_some()
     }
 
-    pub(crate) fn member_is_pressed(&self, member: usize) -> bool {
-        self.captured & (1 << member) != 0 || self.repressed[member].is_some()
+    /// Covers the case where the user releases one key of a held chord and presses
+    /// it again while the other combo key is still down.
+    pub(crate) fn member(&mut self, i: usize) -> (bool, &mut Option<KeyboardEventSource>) {
+        (self.state & (1 << i) != 0, &mut self.forwarded[i])
     }
 
-    pub(crate) fn repress(&mut self, member: usize, source: KeyboardEventSource) {
-        self.repressed[member] = Some(source);
-    }
+    /// Update the combo's state when a key is released.
+    /// When the combo is fully released from triggered state, this function returns true.
+    pub(crate) fn update_released(&mut self, i: usize, forwarded: bool) -> bool {
+        if forwarded || self.forwarded[i].is_none() {
+            self.state &= !(1 << i);
+            self.forwarded[i] = None;
+        }
 
-    pub(crate) fn repressed_member(&self, source: KeyboardEventSource) -> Option<usize> {
-        self.repressed.iter().position(|pressed| *pressed == Some(source))
-    }
-
-    /// Match the release by source when no fallback action was supplied.
-    pub(crate) fn update_released(
-        &mut self,
-        config: &ComboConfig,
-        fallback_action: Option<&KeyAction>,
-        source: KeyboardEventSource,
-    ) -> Option<ComboRelease> {
-        let consume_key = if let Some(action) = fallback_action {
-            self.captured &= !(1 << config.find_key_action_index(action)?);
-            true
-        } else {
-            let member = self.repressed_member(source)?;
-            self.repressed[member] = None;
-            false
-        };
-        let all_released = self.captured == 0 && self.repressed.iter().all(Option::is_none);
-        let release = self.is_triggered.then_some(ComboRelease {
-            consume_key,
-            release_output: all_released,
-        });
-        if all_released {
+        // Reset the combo if all keys are released
+        if self.state == 0 && self.forwarded.iter().all(Option::is_none) {
+            if self.is_triggered {
+                self.reset();
+                return true;
+            }
             self.reset();
         }
-        release
+        false
     }
 
     /// Mark the combo as done, if all actions are satisfied.
@@ -121,11 +102,13 @@ impl ComboState {
     /// Check if all keys of this combo are pressed, even if not yet dispatched.
     pub(crate) fn is_all_pressed(&self, config: &ComboConfig) -> bool {
         let cnt = config.size();
-        cnt > 0 && self.captured.count_ones() == cnt as u32
+        cnt > 0 && self.state.count_ones() == cnt as u32
     }
 
     pub(crate) fn reset(&mut self) {
-        *self = Self::default();
+        self.state = 0;
+        self.is_triggered = false;
+        self.forwarded.fill(None);
     }
 }
 

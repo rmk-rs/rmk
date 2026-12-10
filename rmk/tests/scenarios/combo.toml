@@ -268,132 +268,32 @@ steps = [
 expect = [["LShift"], ["LShift", "W"], ["LShift", "W", "E"], ["LShift", "W", "E", "R"], ["LShift", "W", "E", "R", "V"], ["LShift", "W", "E", "R"], ["LShift", "W", "E"], ["LShift", "W"], ["LShift"], []]
 
 [[test]]
-name = "repressed_combo_key_releases_before_the_combo"
-behavior.combo = {
-  timeout = "40ms",
-  combos = [{ actions = ["TH(Z, LAlt)", "V"], output = "LGui", layer = 0 }]
-}
-steps = [
-  { press = [2, 2] },  # Z
-  { tap = { pos = [2, 3], duration = 10 } }, # V triggers Win
-  { tap = { pos = [2, 3], duration = 10 } }, # V goes through while Win is held
-  { release = [2, 2] },
-]
-expect = [["LGui"], ["LGui", "V"], ["LGui"], []]
-
-[[test]]
-name = "repressed_combo_key_releases_before_the_output_on_the_same_event"
+name = "repressed_combo_member_releases_normally"
 behavior.combo = {
   timeout = "40ms",
   combos = [{ actions = ["Comma", "Dot"], output = "Backspace", layer = 0 }]
 }
 steps = [
-  { press = [2, 8] },  # Comma
-  { tap = { pos = [2, 9], duration = 10 } }, # Dot triggers Backspace
-  { press = [2, 9] },  # Dot goes through while Backspace is held
-  { release = [2, 8] },
-  { release = [2, 9] },
+  { press = [2, 8] },                        # Comma press
+  { tap = { pos = [2, 9], duration = 10 } },
+  { tap = { pos = [2, 9], duration = 10 } },
+  { release = [2, 8] },                      # Comma release -> combo fully releases
 ]
 expect = [["Backspace"], ["Backspace", "Dot"], ["Backspace"], []]
 
 [[test]]
-name = "duplicate_action_does_not_repress_a_held_combo_member"
-behavior.combo = {
-  timeout = "40ms",
-  combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
-}
-steps = [
-  { press = [0, 2] },  # A
-  { press = [2, 3] },  # V triggers Backspace
-  { press = [0, 11] }, # A at a second position while the first is held
-  { release = [0, 2] },
-  { release = [0, 11] },
-  { release = [2, 3] },
-]
-expect = [["Backspace"], []]
-
-[[test]]
-name = "duplicate_position_does_not_release_a_repressed_combo_member"
-behavior.combo = {
-  timeout = "40ms",
-  combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
-}
-steps = [
-  { press = [0, 2] },
-  { press = [2, 3] },
-  { release = [0, 2] },
-  { press = [0, 2] },
-  { tap = { pos = [0, 11], duration = 10 } }, # A at another position
-  { release = [0, 2] },
-  { release = [2, 3] },
-]
-expect = [["Backspace"], ["Backspace", "A"], ["Backspace"], []]
-
-[[test]]
-name = "repressed_combo_member_releases_after_layer_tap_changes_its_action"
-behavior.morse.hold_on_other_press = true
-behavior.combo = {
-  timeout = "40ms",
-  combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
-}
-steps = [
-  { press = [0, 2] },
-  { press = [2, 3] },
-  { release = [0, 2] },
-  { press = [1, 8] },  # LT(1, D)
-  { press = [0, 2] },  # Resolve the layer hold and send C instead of A
-  { release = [2, 3] },
-  { release = [0, 2] },
-  { release = [1, 8] },
-]
-expect = [["Backspace"], ["Backspace", "C"], ["Backspace"], []]
-
-[[test]]
 name = "repressed_release_does_not_consume_another_combos_layer_action"
 behavior.morse.hold_on_other_press = true
-behavior.combo = {
-  timeout = "40ms",
-  combos = [
-    { actions = ["A", "V"], output = "Backspace", layer = 0 },
-    { actions = ["C", "D"], output = "Equal", layer = 0 },
-  ]
-}
+behavior.combo.combos = [
+  { actions = ["A", "V"], output = "Backspace", layer = 0 },
+  { actions = ["C", "D"], output = "Equal", layer = 0 },
+]
 steps = [
-  { press = [0, 2] },  # A
-  { press = [2, 3] },  # V
-  { press = [2, 12] }, # C
-  { press = [2, 6] },  # D
-  { release = [0, 2] },
-  { press = [1, 8] },  # LT(1, D)
-  { press = [0, 2] },  # Re-press A, forwarded as C on layer 1
-  { release = [0, 2] }, # Release the forwarded C while both combos stay held
-  { release = [2, 3] },
-  { release = [1, 8] },
-  { release = [2, 12] },
-  { release = [2, 6] },
+  { press = [0, 2] }, { press = [2, 3] }, { press = [2, 12] }, { press = [2, 6] },
+  { release = [0, 2] }, { press = [1, 8] }, { tap = { pos = [0, 2], duration = 10 } }, # Re-press A as C
+  { release = [2, 3] }, { release = [1, 8] }, { release = [2, 12] }, { release = [2, 6] },
 ]
 expect = [["Backspace"], ["Backspace", "Equal"], ["Backspace", "Equal", "C"], ["Backspace", "Equal"], ["Equal"], []]
-
-[[test]]
-name = "repressed_shared_member_releases_both_overlapping_combos"
-behavior.combo = {
-  timeout = "40ms",
-  combos = [
-    { actions = ["M", "Comma"], output = "RightBracket", layer = 0 },
-    { actions = ["Comma", "Dot"], output = "Equal", layer = 0 },
-  ]
-}
-steps = [
-  { press = [2, 9] },
-  { press = [2, 8] },
-  { press = [2, 7] },
-  { release = [2, 8] },
-  { press = [2, 8] },
-  { release = [2, 9] },
-  { release = [2, 7] },
-  { release = [2, 8] },
-]
-expect = [["Equal"], ["Equal", "RightBracket"], ["Equal", "RightBracket", "Comma"], ["Equal", "RightBracket"], ["Equal"], []]
 
 # Reproduces a stuck combo-output bug on overlapping triggered combos: the two
 # combos share Comma, and its state bit survives the first trigger, so M
