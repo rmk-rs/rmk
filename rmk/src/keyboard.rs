@@ -4,7 +4,6 @@ use embassy_futures::yield_now;
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use heapless::Vec;
 use rmk_types::action::{Action, KeyAction, KeyboardAction};
-use rmk_types::constants::MAX_COMBO_KEYS;
 use rmk_types::fork::StateBits;
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::keycode::{ConsumerKey, HidKeyCode, KeyCode, SpecialKey, SystemControlKey, from_ascii};
@@ -142,9 +141,6 @@ pub struct Keyboard<'a> {
     /// Used for temporarily disabling combos
     combo_on: bool,
 
-    /// Re-pressed combo members whose ordinary presses need matching releases.
-    repressed_combo_keys: Vec<KeyboardEventSource, { MAX_COMBOS * MAX_COMBO_KEYS }>,
-
     /// Plover HID stenography chord accumulator
     #[cfg(feature = "steno")]
     steno: crate::keyboard::steno::StenoChord,
@@ -176,7 +172,6 @@ impl<'a> Keyboard<'a> {
             media_report: MediaKeyboardReport { usage_id: 0 },
             last_key_code: HidKeyCode::No,
             combo_on: true,
-            repressed_combo_keys: Vec::new(),
             #[cfg(feature = "steno")]
             steno: crate::keyboard::steno::StenoChord::new(),
             #[cfg(feature = "passkey_entry")]
@@ -319,7 +314,7 @@ impl<'a> Keyboard<'a> {
         // Process key
         let key_action = &self.keymap.get_action_with_layer_cache(event);
 
-        if self.process_combo(key_action, event, event_time).await {
+        if !self.combo_on || self.process_combo(key_action, event, event_time).await {
             self.process_key_action(key_action, event, event_time).await
         }
     }
@@ -987,20 +982,6 @@ impl<'a> Keyboard<'a> {
     /// Handle combos before the key is processed, returns `true` if the key
     /// should still be processed as a normal key.
     async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
-        let mut release_repressed_key = false;
-        if !event.pressed
-            && let Some(i) = self
-                .repressed_combo_keys
-                .iter()
-                .position(|source| *source == event.source)
-        {
-            self.repressed_combo_keys.swap_remove(i);
-            release_repressed_key = true;
-        }
-        if !self.combo_on && !release_repressed_key {
-            return true;
-        }
-
         let current_layer = self.keymap.active_layer();
 
         // A release can fire a pending combo before unwinding it.
@@ -1010,18 +991,19 @@ impl<'a> Keyboard<'a> {
 
         // Keep the combo held and dispatch the new press as an ordinary key.
         if event.pressed {
-            let reasserted = self.keymap.with_combo_states(|combos, states| {
-                let mut any = false;
+            let forward_press = self.keymap.with_combo_states(|combos, states| {
+                let mut forward = None;
                 for i in 0..MAX_COMBOS {
-                    if let Some(Combo(c)) = &combos[i] {
-                        any |= states[i].reassert_if_triggered(c, key_action);
+                    if let Some(Combo(combo)) = &combos[i]
+                        && let Some(was_released) = states[i].reassert_if_triggered(combo, key_action)
+                    {
+                        forward = Some(forward.unwrap_or(true) && was_released);
                     }
                 }
-                any
+                forward
             });
-            if reasserted {
-                // Only forward presses whose releases we can track.
-                return self.repressed_combo_keys.push(event.source).is_ok();
+            if let Some(forward) = forward_press {
+                return forward;
             }
         }
         // Combo idle cooldown: skip combo recording if within idle window
@@ -1081,18 +1063,14 @@ impl<'a> Keyboard<'a> {
                 // output that unwinds — not just the first — otherwise the others
                 // stay stuck on the host.
                 let mut combo_outputs: Vec<(u8, KeyAction), MAX_COMBOS> = Vec::new();
-                let mut releasing_triggered_combo = false;
+                let mut consume_key_release = None;
 
                 self.keymap.with_combo_states(|combos, states| {
                     for i in 0..MAX_COMBOS {
                         let Some(Combo(combo)) = &combos[i] else { continue };
-                        if combo.contains(key_action) {
-                            // Releasing a combo key in triggered combo
-                            releasing_triggered_combo |= states[i].is_triggered();
-                            info!("[Combo] releasing: {:?}", combo);
-
-                            // Release the combo key, check whether the combo is fully released
-                            if states[i].update_released(combo, key_action) {
+                        if let Some(release) = states[i].update_released(combo, key_action) {
+                            consume_key_release = Some(consume_key_release.unwrap_or(false) || release.consume_key);
+                            if release.release_output {
                                 debug!("[Combo] {:?} is released", combo.output);
                                 let _ = combo_outputs.push((i as u8, combo.output));
                             }
@@ -1100,9 +1078,9 @@ impl<'a> Keyboard<'a> {
                     }
                 });
 
-                if releasing_triggered_combo || release_repressed_key {
-                    // Release the ordinary key while the combo output is still held.
-                    if release_repressed_key {
+                if let Some(consume_key_release) = consume_key_release {
+                    // Release a forwarded member while the combo output is still held.
+                    if !consume_key_release {
                         self.process_key_action(key_action, event, event_time).await;
                     }
                     for (idx, output) in &combo_outputs {

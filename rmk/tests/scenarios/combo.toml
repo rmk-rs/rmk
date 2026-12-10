@@ -296,6 +296,22 @@ steps = [
 ]
 expect = [["Backspace"], ["Backspace", "Dot"], ["Backspace"], []]
 
+[[test]]
+name = "duplicate_action_does_not_repress_a_held_combo_member"
+behavior.combo = {
+  timeout = "40ms",
+  combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
+}
+steps = [
+  { press = [0, 2] },  # A
+  { press = [2, 3] },  # V triggers Backspace
+  { press = [0, 11] }, # A at a second position while the first is held
+  { release = [0, 2] },
+  { release = [0, 11] },
+  { release = [2, 3] },
+]
+expect = [["Backspace"], []]
+
 # Reproduces a stuck combo-output bug on overlapping triggered combos: the two
 # combos share Comma, and its state bit survives the first trigger, so M
 # completes `M+,` without a fresh Comma press. Releasing Comma must release

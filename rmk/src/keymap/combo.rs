@@ -17,8 +17,15 @@ const _: () = core::assert!(
 pub(crate) struct ComboState {
     /// Bitmask of currently pressed trigger keys in this combo.
     state: u16,
+    /// Members whose press was consumed when the combo triggered.
+    consumed: u16,
     /// Whether this combo has been triggered and is waiting for release.
     is_triggered: bool,
+}
+
+pub(crate) struct ComboRelease {
+    pub(crate) consume_key: bool,
+    pub(crate) release_output: bool,
 }
 
 impl ComboState {
@@ -51,35 +58,33 @@ impl ComboState {
         action_idx.is_some()
     }
 
-    /// Record a re-press without firing the combo again, so its output
-    /// stays held until all members are up.
-    pub(crate) fn reassert_if_triggered(&mut self, config: &ComboConfig, key_action: &KeyAction) -> bool {
+    /// Mark a member of an active combo as pressed again.
+    /// Returns whether it was up and this press should reach the host.
+    pub(crate) fn reassert_if_triggered(&mut self, config: &ComboConfig, key_action: &KeyAction) -> Option<bool> {
         if !self.is_triggered {
-            return false;
+            return None;
         }
-        if let Some(i) = config.find_key_action_index(key_action) {
-            self.state |= 1 << i;
-            return true;
-        }
-        false
+        let bit = 1 << config.find_key_action_index(key_action)?;
+        let was_released = self.state & bit == 0;
+        self.state |= bit;
+        Some(was_released)
     }
 
-    /// Update the combo's state when a key is released.
-    /// When the combo is fully released from triggered state, this function returns true.
-    pub(crate) fn update_released(&mut self, config: &ComboConfig, key_action: &KeyAction) -> bool {
-        if let Some(i) = config.find_key_action_index(key_action) {
-            self.state &= !(1 << i);
-        }
-
-        // Reset the combo if all keys are released
+    /// Update a member's state and report how to release it if the combo was active.
+    pub(crate) fn update_released(&mut self, config: &ComboConfig, key_action: &KeyAction) -> Option<ComboRelease> {
+        let bit = 1 << config.find_key_action_index(key_action)?;
+        // Another position can release the same action after its bit was cleared.
+        let consume_key = self.state & bit == 0 || self.consumed & bit != 0;
+        self.state &= !bit;
+        let release = self.is_triggered.then_some(ComboRelease {
+            consume_key,
+            release_output: self.state == 0,
+        });
+        self.consumed &= !bit;
         if self.state == 0 {
-            if self.is_triggered {
-                self.reset();
-                return true;
-            }
             self.reset();
         }
-        false
+        release
     }
 
     /// Mark the combo as done, if all actions are satisfied.
@@ -90,6 +95,7 @@ impl ComboState {
 
         if self.is_all_pressed(config) {
             self.is_triggered = true;
+            self.consumed = self.state;
         }
         config.output
     }
@@ -112,6 +118,7 @@ impl ComboState {
 
     pub(crate) fn reset(&mut self) {
         self.state = 0;
+        self.consumed = 0;
         self.is_triggered = false;
     }
 }
