@@ -268,7 +268,7 @@ steps = [
 expect = [["LShift"], ["LShift", "W"], ["LShift", "W", "E"], ["LShift", "W", "E", "R"], ["LShift", "W", "E", "R", "V"], ["LShift", "W", "E", "R"], ["LShift", "W", "E"], ["LShift", "W"], ["LShift"], []]
 
 [[test]]
-name = "repressed_combo_member_releases_normally"
+name = "repressed_member_does_not_extend_combo_hold"
 behavior.combo = {
   timeout = "40ms",
   combos = [{ actions = ["Comma", "Dot"], output = "Backspace", layer = 0 }]
@@ -276,10 +276,11 @@ behavior.combo = {
 steps = [
   { press = [2, 8] },                        # Comma press
   { tap = { pos = [2, 9], duration = 10 } },
-  { tap = { pos = [2, 9], duration = 10 } },
-  { release = [2, 8] },                      # Comma release -> combo fully releases
+  { press = [2, 9] },                        # Dot is now an independent press
+  { release = [2, 8] },                      # Backspace releases while Dot stays held
+  { release = [2, 9] },
 ]
-expect = [["Backspace"], ["Backspace", "Dot"], ["Backspace"], []]
+expect = [["Backspace"], ["Backspace", "Dot"], ["Dot"], []]
 
 [[test]]
 name = "repressed_release_does_not_consume_another_combos_layer_action"

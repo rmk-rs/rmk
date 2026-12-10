@@ -932,7 +932,9 @@ impl<'a> Keyboard<'a> {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
                     let Combo(c) = combos[i].as_ref()?;
-                    (states[i].is_pending(c) && (event.pressed || c.contains(key_action))).then_some((c.size(), i))
+                    let relevant =
+                        event.pressed || c.contains(key_action) && states[i].captured_member(event.source).is_some();
+                    (states[i].is_pending(c) && relevant).then_some((c.size(), i))
                 })
                 .max_by_key(|&(size, _)| size)
                 .map(|(_, i)| i)
@@ -984,39 +986,11 @@ impl<'a> Keyboard<'a> {
     async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
         let current_layer = self.keymap.active_layer();
 
-        let source = Some(event.source);
-        let forwarded = self
-            .keymap
-            .with_combo_states(|_, states| !event.pressed && states.iter().any(|s| s.forwarded.contains(&source)));
         // First, when releasing a key, check whether there's untriggered combo, if so, triggerer it first
-        if !event.pressed && !forwarded {
+        if !event.pressed {
             self.trigger_delayed_combo(key_action, event).await;
         }
 
-        // If this is a re-press of a key belonging to an already-triggered combo
-        // (the user released one chord key and pressed it again while the other
-        // is still down), record the source for the eventual release.
-        if event.pressed {
-            let forward_press = self.keymap.with_combo_states(|combos, states| {
-                let mut slots = Vec::<_, MAX_COMBOS>::new();
-                for (combo, state) in combos.iter().zip(states) {
-                    let Some(Combo(combo)) = combo else { continue };
-                    if state.is_triggered()
-                        && let Some(i) = combo.find_key_action_index(key_action)
-                    {
-                        let Some(slot) = state.free_slot(i) else {
-                            return Some(false);
-                        };
-                        let _ = slots.push(slot);
-                    }
-                }
-                slots.iter_mut().for_each(|slot| **slot = source);
-                (!slots.is_empty()).then_some(true)
-            });
-            if let Some(forward) = forward_press {
-                return forward;
-            }
-        }
         // Combo idle cooldown: skip combo recording if within idle window
         // Equivalent to ZMK's require-prior-idle-ms. Key still dispatches normally.
         let skip_combo = event.pressed
@@ -1079,18 +1053,13 @@ impl<'a> Keyboard<'a> {
                 self.keymap.with_combo_states(|combos, states| {
                     for i in 0..MAX_COMBOS {
                         let Some(Combo(combo)) = &combos[i] else { continue };
-                        let member = if forwarded {
-                            states[i].forwarded.iter().position(|key| *key == source)
-                        } else {
-                            combo.find_key_action_index(key_action)
-                        };
-                        if let Some(member) = member {
+                        if let Some(member) = states[i].captured_member(event.source) {
                             // Releasing a combo key in triggered combo
                             releasing_triggered_combo |= states[i].is_triggered();
                             info!("[Combo] releasing: {:?}", combo);
 
                             // Release the combo key, check whether the combo is fully released
-                            if states[i].update_released(member, forwarded) {
+                            if states[i].update_released(member) {
                                 debug!("[Combo] {:?} is released", combo.output);
                                 let _ = combo_outputs.push((i as u8, combo.output));
                             }
@@ -1098,9 +1067,6 @@ impl<'a> Keyboard<'a> {
                     }
                 });
 
-                if forwarded {
-                    self.process_key_action(key_action, event, event_time).await;
-                }
                 // Releasing a triggered combo: release every combo output whose combo
                 // fully unwound, in iteration order. A partial release (combo output
                 // still held) consumes the event without sending anything.

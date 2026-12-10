@@ -17,7 +17,7 @@ const _: () = core::assert!(
 pub(crate) struct ComboState {
     /// Bitmask of currently pressed trigger keys in this combo.
     state: u16,
-    pub(crate) forwarded: [Option<KeyboardEventSource>; MAX_COMBO_KEYS],
+    sources: [Option<KeyboardEventSource>; MAX_COMBO_KEYS],
     /// Whether this combo has been triggered and is waiting for release.
     is_triggered: bool,
 }
@@ -45,29 +45,32 @@ impl ComboState {
 
         let action_idx = config.find_key_action_index(key_action);
         if let Some(i) = action_idx {
-            self.state |= 1 << i;
+            let bit = 1 << i;
+            if self.state & bit != 0 {
+                return self.sources[i] == Some(key_event.source);
+            }
+            self.sources[i] = Some(key_event.source);
+            self.state |= bit;
         } else if !self.is_all_pressed(config) {
             self.reset();
         }
         action_idx.is_some()
     }
 
-    /// Covers the case where the user releases one key of a held chord and presses
-    /// it again while the other combo key is still down.
-    pub(crate) fn free_slot(&mut self, i: usize) -> Option<&mut Option<KeyboardEventSource>> {
-        (self.state & (1 << i) == 0 && self.forwarded[i].is_none()).then_some(&mut self.forwarded[i])
+    pub(crate) fn captured_member(&self, source: KeyboardEventSource) -> Option<usize> {
+        self.sources
+            .iter()
+            .enumerate()
+            .position(|(i, owner)| self.state & (1 << i) != 0 && *owner == Some(source))
     }
 
     /// Update the combo's state when a key is released.
     /// When the combo is fully released from triggered state, this function returns true.
-    pub(crate) fn update_released(&mut self, i: usize, forwarded: bool) -> bool {
-        if forwarded || self.forwarded[i].is_none() {
-            self.state &= !(1 << i);
-            self.forwarded[i] = None;
-        }
+    pub(crate) fn update_released(&mut self, member: usize) -> bool {
+        self.state &= !(1 << member);
 
         // Reset the combo if all keys are released
-        if self.state == 0 && self.forwarded.iter().all(Option::is_none) {
+        if self.state == 0 {
             if self.is_triggered {
                 self.reset();
                 return true;
@@ -108,7 +111,6 @@ impl ComboState {
     pub(crate) fn reset(&mut self) {
         self.state = 0;
         self.is_triggered = false;
-        self.forwarded.fill(None);
     }
 }
 
