@@ -267,22 +267,34 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "W"], ["LShift", "W", "E"], ["LShift", "W", "E", "R"], ["LShift", "W", "E", "R", "V"], ["LShift", "W", "E", "R"], ["LShift", "W", "E"], ["LShift", "W"], ["LShift"], []]
 
-# Reproduces a single-combo stuck-key bug: re-pressing a combo key while the
-# combo is still held leaked the re-press into the HID report and overwrote the
-# combo output's slot, leaving the re-pressed key stuck on full release.
 [[test]]
-name = "re_press_combo_key_while_triggered_does_not_leak_to_hid"
+name = "repressed_combo_key_releases_before_the_combo"
+behavior.combo = {
+  timeout = "40ms",
+  combos = [{ actions = ["TH(Z, LAlt)", "V"], output = "LGui", layer = 0 }]
+}
+steps = [
+  { press = [2, 2] },  # Z
+  { tap = { pos = [2, 3], duration = 10 } }, # V triggers Win
+  { tap = { pos = [2, 3], duration = 10 } }, # V goes through while Win is held
+  { release = [2, 2] },
+]
+expect = [["LGui"], ["LGui", "V"], ["LGui"], []]
+
+[[test]]
+name = "repressed_combo_key_releases_before_the_output_on_the_same_event"
 behavior.combo = {
   timeout = "40ms",
   combos = [{ actions = ["Comma", "Dot"], output = "Backspace", layer = 0 }]
 }
 steps = [
-  { press = [2, 8] },                        # Comma press
-  { tap = { pos = [2, 9], duration = 10 } },
-  { tap = { pos = [2, 9], duration = 10 } },
-  { release = [2, 8] },                      # Comma release -> combo fully releases
+  { press = [2, 8] },  # Comma
+  { tap = { pos = [2, 9], duration = 10 } }, # Dot triggers Backspace
+  { press = [2, 9] },  # Dot goes through while Backspace is held
+  { release = [2, 8] },
+  { release = [2, 9] },
 ]
-expect = [["Backspace"], []]
+expect = [["Backspace"], ["Backspace", "Dot"], ["Backspace"], []]
 
 # Reproduces a stuck combo-output bug on overlapping triggered combos: the two
 # combos share Comma, and its state bit survives the first trigger, so M

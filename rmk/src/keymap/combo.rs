@@ -51,15 +51,8 @@ impl ComboState {
         action_idx.is_some()
     }
 
-    /// Re-assert a combo key's bit in the state of an already-triggered combo.
-    ///
-    /// Covers the case where the user releases one key of a held chord and presses
-    /// it again while the other combo key is still down. The re-press must not
-    /// leak to HID (it would overwrite the combo output's slot), and the eventual
-    /// release must still complete the combo — so we re-set the bit here.
-    ///
-    /// Returns true iff this combo is triggered and `key_action` is one of its
-    /// actions, i.e. the caller should swallow the press.
+    /// Record a re-press without firing the combo again, so its output
+    /// stays held until all members are up.
     pub(crate) fn reassert_if_triggered(&mut self, config: &ComboConfig, key_action: &KeyAction) -> bool {
         if !self.is_triggered {
             return false;
