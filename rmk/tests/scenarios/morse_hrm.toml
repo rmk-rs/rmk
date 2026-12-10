@@ -42,9 +42,9 @@ expect = [["LShift"], ["LShift", "D"], ["LShift"], []]
 name = "mt_2"
 steps = [
   { delay = 150 },
-  { press = [1, 1] },  # Press MT(B, LShift)
-  { press = [1, 0] },  # Press A -> unilateral tap
-  { release = [1, 1] },
+  { press = [1, 1] },    # Press MT(B, LShift)
+  { press = [1, 0] },    # Press A on the same hand
+  { release = [1, 1] },  # Release MT first -> tap
   { release = [1, 0] },
 ]
 expect = [["B"], [], ["A"], []]

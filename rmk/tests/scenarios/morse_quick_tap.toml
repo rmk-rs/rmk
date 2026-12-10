@@ -4,8 +4,9 @@
 #
 # The fixture is the shared split board's TD(0)@(1,2), whose morse table each
 # test replaces with the shape it needs, plus MT(B, LShift, p0)@(3,6) for the
-# mod-tap cases and a plain E@(1,4) as the intervening key. The board's `p0`
-# profile is empty, so a test that names it states the whole profile.
+# mod-tap cases and a plain E@(1,4) as the intervening key. The last two cases
+# also use LT(1, D, p0)@(3,5) and MT(B, LShift, p1)@(3,7). The board's `p0` and
+# `p1` profiles are empty, so a test that names one states the whole profile.
 #
 # Timings are spelled out throughout: every case is about where a press lands
 # relative to the quick-tap window, the 250 ms hold timeout, and the 250 ms gap.
@@ -226,16 +227,19 @@ steps = [
 ]
 expect = [["C"], []]
 
-# After the quick-tap window, a tap-and-hold-only Morse key starts over instead of looking for tap-then-hold.
+# After the quick-tap window, a re-press starts over when tap-then-hold has no action,
+# so its hold waits for "--" and E's release goes first.
 [[test]]
-name = "re_press_after_window_resolves_hold_without_hold_after_tap"
-behavior.morse = { quick_tap_timeout = "150ms", morses = [{ tap = "A", hold = "LShift" }] }
+name = "re_press_after_window_starts_over_without_hold_after_tap"
+behavior.morse.quick_tap_timeout = "150ms"
+behavior.morse.morses = [{ morse_actions = [{ pattern = ".", action = "A" }, { pattern = "-", action = "LShift" }, { pattern = "--", action = "C" }] }]
 steps = [
-  { tap = { pos = [1, 2], duration = 50 } },
+  { press = [1, 4] }, { tap = { pos = [1, 2], duration = 50 } },
   { delay = 200 }, { press = [1, 2] },
-  { delay = 400 }, { release = [1, 2] },
+  { delay = 400 }, { release = [1, 4] },  # held past the hold timeout, still waiting for "--"
+  { release = [1, 2] },
 ]
-expect = [["A"], [], ["LShift"], []]
+expect = [["E"], ["E", "A"], ["E"], [], ["LShift"], []]
 
 # The quick tap already sent A, so a later re-tap starts over instead of making a double tap.
 [[test]]
@@ -266,3 +270,30 @@ steps = [
   { delay = 400 }, { release = [1, 2] }, { delay = 400 },
 ]
 expect = [["A"], [], ["A"], []]
+
+# MT(B, LShift, p1) is re-pressed inside its window while LT(1, D, p0) decides in Normal
+# mode, so it still quick-taps.
+[[test]]
+name = "queued_re_press_keeps_quick_tap_window"
+behavior.morse.hold_on_other_press = false
+behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "100ms", gap_timeout = "100ms" } }
+steps = [
+  { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] }, { press = [3, 5] }, { release = [3, 7] },
+  { delay = 40 }, { press = [3, 7] }, { delay = 240 }, { release = [3, 5] }, { release = [3, 7] }, { delay = 300 },
+]
+expect = [["B"], [], ["B"], [], ["D"], [], ["B"], []]
+
+# E was pressed before MT(B, LShift, p1)'s quick-tap window opened, so it doesn't end the
+# window. Normal mode keeps MT(B, LShift, p0) deciding until its timeout.
+[[test]]
+name = "earlier_queued_press_keeps_later_quick_tap_window"
+behavior.morse.hold_on_other_press = false
+behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "200ms" } }
+steps = [
+  { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] },
+  { press = [3, 6] }, { press = [1, 4] }, { release = [3, 7] }, { delay = 40 }, { press = [3, 7] },
+  { delay = 700 }, { release = [3, 7] }, { release = [1, 4] }, { release = [3, 6] }, { delay = 300 },
+]
+expect = [
+  ["B"], [], ["B"], [], ["LShift"], ["LShift", "E"], ["LShift", "E", "B"], ["LShift", "E"], ["LShift"], [],
+]
