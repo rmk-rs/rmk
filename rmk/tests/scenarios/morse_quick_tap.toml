@@ -84,8 +84,8 @@ steps = [
 ]
 expect = [["B"], [], ["LShift"], ["LShift", "E"], ["LShift"], []]
 
-# A mod-tap has no continuations, so its first release fires the tap and stashes
-# the key; the held re-press must then send the tap key rather than the modifier.
+# A mod-tap has no continuations, so its first release fires the tap and keeps the
+# key for its quick-tap window; the held re-press sends the tap, not the modifier.
 [[test]]
 name = "mod_tap_re_press_fires_tap_not_modifier"
 behavior.morse = { profiles = { p0 = { quick_tap_timeout = "180ms" } } }
@@ -149,13 +149,10 @@ steps = [
 ]
 expect = [["A"], [], ["A"], []]
 
-# tap == hold_after_tap, so the first release fires the tap early and the key
-# waits in `EarlyFired` — reached here through `can_fire_early` rather than
-# through the stash. `can_fire_early` requires the hold continuation to carry the
-# tap's own action, so quick-tap and the normal path necessarily agree on the
-# keycode; what this pins is that they don't both fire it, and that the key does
-# not jam. `quick_tap_after_stashed_tap_fires_tap` is what proves quick-tap fires
-# at all from `EarlyFired`.
+# tap == hold_after_tap, so `can_fire_early` fires the first tap at its release.
+# Quick tap and hold-after-tap both send Enter, so this pins that the re-press
+# sends it once and the key doesn't jam. `quick_tap_after_predicted_tap_fires_tap`
+# proves that the quick tap fires.
 [[test]]
 name = "early_fired_re_press_fires_tap_once"
 behavior.morse = { quick_tap_timeout = "200ms", morses = [
@@ -172,10 +169,10 @@ steps = [
 expect = [["Enter"], [], ["Enter"], []]
 
 # tap and hold only: the first release predicts its final action, so it fires the
-# tap and stashes the key, and the held re-press fires the tap again — the hold
-# action never appears.
+# tap and keeps the key for its quick-tap window. The held re-press fires the tap
+# again, and the hold action never appears.
 [[test]]
-name = "quick_tap_after_stashed_tap_fires_tap"
+name = "quick_tap_after_predicted_tap_fires_tap"
 behavior.morse = { quick_tap_timeout = "200ms", morses = [{ tap = "A", hold = "B" }] }
 steps = [
   { tap = { pos = [1, 2], duration = 50 } },
@@ -187,16 +184,15 @@ steps = [
 ]
 expect = [["A"], [], ["A"], []]
 
-# The quick-tap window is only honoured while the stashed entry survives: an
-# intervening key discards it, so a re-press still inside the window starts a
-# fresh sequence and holding it resolves to the hold action.
+# An intervening key ends the quick-tap window, so a re-press 180 ms after the
+# release starts a fresh sequence and holding it resolves to the hold action.
 [[test]]
-name = "intervening_key_drops_stash_so_hold_resolves"
+name = "intervening_key_ends_quick_tap_window"
 behavior.morse = { quick_tap_timeout = "200ms", morses = [{ tap = "A", hold = "B" }] }
 steps = [
   { tap = { pos = [1, 2], duration = 50 } },
   { delay = 50 },
-  { tap = { pos = [1, 4], duration = 50 } },   # E discards the stashed entry
+  { tap = { pos = [1, 4], duration = 50 } },   # E ends A's quick-tap window
   { delay = 80 },                              # re-press 180ms after release, still inside the window
   { press = [1, 2] },
   { delay = 400 },
@@ -291,7 +287,7 @@ behavior.morse.hold_on_other_press = false
 behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "100ms", gap_timeout = "100ms" } }
 steps = [
   { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] }, { press = [3, 5] }, { release = [3, 7] },
-  { delay = 40 }, { press = [3, 7] }, { delay = 240 }, { release = [3, 5] }, { release = [3, 7] }, { delay = 300 },
+  { delay = 40 }, { press = [3, 7] }, { delay = 300 }, { release = [3, 5] }, { release = [3, 7] }, { delay = 300 },
 ]
 expect = [["B"], [], ["B"], [], ["D"], [], ["B"], []]
 

@@ -500,7 +500,7 @@ name = "flow_tap_misorder"
 steps = [
   { delay = 150 },
   { press = [1, 7] },  # Press MT(C, LGui)
-  { delay = 120 },
+  { delay = 130 },     # Past the 120 ms flow window, so D isn't flow-tapped
   { press = [1, 8] },  # Press LT(1, D)
   { release = [1, 7] },
   { press = [1, 9] },  # Press MT(E, LAlt) -> flow tap
@@ -554,9 +554,10 @@ steps = [
   { release = [1, 0] },
   { release = [1, 8] },  # Release LT before the second key
   { delay = 20 },
-  { release = [1, 1] },  # Release B
+  { release = [1, 1] },  # Release Kp2
 ]
 expect = [["Kp1"], ["Kp1", "Kp2"], ["Kp2"], []]
+
 [[test]]
 name = "normal_mode_same_hand_roll_order"
 behavior.morse = { enable_flow_tap = false, permissive_hold = false, normal_mode = true }

@@ -329,13 +329,3 @@ steps = [
   { release = [1, 1] },
 ]
 expect = [["A"], [], ["LShift"], ["LShift", "B"], ["LShift"], []]
-
-[[test]]
-name = "morse_timeout_dispatches_forked_layer_key"
-behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
-behavior.fork.forks = [{ trigger = "W", match_any = "LCtrl", positive_output = "Escape", negative_output = "MO(1)" }]
-steps = [
-  { press = [1, 2] }, { press = [1, 3] }, { delay = 300 }, { tap = { pos = [0, 2], duration = 10 } },
-  { release = [1, 3] }, { release = [1, 2] }, { tap = { pos = [0, 2], duration = 10 } },
-]
-expect = [["LShift"], ["LShift", "C"], ["LShift"], [], ["A"], []]

@@ -111,3 +111,13 @@ steps = [
   { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },
 ]
 expect = [["E"], [], ["Z"], ["Z", "A"], ["Z"], []]
+
+# The flow-tapped dance is held past its gap, so its window starts at the release.
+[[test]]
+name = "flow_tapped_dance_continues_into_hold_after_tap_after_long_hold"
+behavior.morse = { enable_flow_tap = true, morses = [{ tap = "A", hold = "B", hold_after_tap = "C" }] }
+steps = [
+  { tap = { pos = [1, 4], duration = 10 } }, { delay = 30 }, { press = [1, 2] }, { delay = 300 }, { release = [1, 2] },
+  { delay = 50 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
+]
+expect = [["E"], [], ["A"], [], ["C"], []]
