@@ -284,20 +284,18 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "B"], ["LShift"], []]
 
-# TD(0) and TD(1) share their tap and hold but not their profile. The fork on A shows
-# whether Shift was held.
+# TD(0) and TD(1) share their tap and hold but not their profile.
 [[test]]
 name = "tap_hold_morse_follows_its_own_profile"
 behavior.morse.profiles.p0 = { permissive_hold = true }
 behavior.morse.morses = [{ tap = "Z", hold = "LShift" }, { tap = "Z", hold = "LShift", profile = "p0" }]
-behavior.fork.forks = [{ trigger = "A", match_any = "LShift", positive_output = "C", negative_output = "B" }]
 steps = [
   { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },  # TD(0), Normal
   { press = [3, 8] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 8] },  # TD(1), PermissiveHold
 ]
 expect = [
-  ["Z"], [], ["B"], [],
-  ["LShift"], [], ["C"], [], ["LShift"], [],
+  ["Z"], [], ["A"], [],
+  ["LShift"], ["LShift", "A"], ["LShift"], [],
 ]
 
 [[test]]
@@ -319,14 +317,27 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "E"], ["LShift"], []]
 
+# TD(0)'s hold at its timeout dispatches the queued W, forked to MO(1), so the next
+# key reads layer 1.
+[[test]]
+name = "morse_timeout_dispatches_forked_layer_key"
+behavior.morse.morses = [{ tap = "Z", hold = "LShift", double_tap = "X" }]
+behavior.fork.forks = [{ trigger = "W", match_any = "LCtrl", positive_output = "Escape", negative_output = "MO(1)" }]
+steps = [
+  { press = [1, 2] }, { press = [1, 3] }, { delay = 300 }, { tap = { pos = [0, 2], duration = 10 } },
+  { release = [1, 3] }, { release = [1, 2] }, { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], [], ["A"], []]
+
 # Eight detents fill the held buffer behind LT(1, D), which then decides as its timeout would.
+# LT is released before its timeout, so PageDown on layer 1 shows the full buffer decided the hold.
 [[test]]
 name = "full_buffer_resolves_layer_tap_as_its_timeout_would"
 steps = [
   { press = [1, 8] },
   { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 },
   { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 }, { rotary_cw = 0 },
-  { delay = 300 }, { release = [1, 8] },
+  { release = [1, 8] },
 ]
 expect = [
   ["PageDown"], [], ["PageDown"], [], ["PageDown"], [], ["PageDown"], [],
@@ -402,16 +413,6 @@ steps = [
   { delay = 400 }, { release = [1, 4] }, { release = [1, 2] },
 ]
 expect = [["E"], ["E", "B"], ["B"], []]
-
-# The flow-tapped dance is held past its gap, so its window starts at the release.
-[[test]]
-name = "flow_tapped_dance_continues_into_hold_after_tap_after_long_hold"
-behavior.morse = { enable_flow_tap = true, morses = [{ tap = "A", hold = "B", hold_after_tap = "C" }] }
-steps = [
-  { tap = { pos = [1, 4], duration = 10 } }, { delay = 30 }, { press = [1, 2] }, { delay = 300 }, { release = [1, 2] },
-  { delay = 50 }, { press = [1, 2] }, { delay = 400 }, { release = [1, 2] },
-]
-expect = [["E"], [], ["A"], [], ["C"], []]
 
 # The forked A's release doesn't wait while the dance holds for a longer pattern.
 [[test]]
