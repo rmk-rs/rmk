@@ -120,6 +120,10 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
         "pub const SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS: u32 = {};",
         bc.split_central_sleep_timeout_seconds
     ));
+    lines.push(format!(
+        "pub const OFF_TIMEOUT_SECONDS: u32 = {};",
+        bc.off_timeout_seconds
+    ));
     lines.push(format!("pub const MAX_MORSES: usize = {};", bc.max_morses));
     lines.push(format!(
         "pub const MAX_MORSE_PROFILES: usize = {};",
