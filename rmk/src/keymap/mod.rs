@@ -253,6 +253,12 @@ struct KeyMapInner<'a> {
     matrix_state: MatrixState,
 }
 
+enum InputIndex {
+    Matrix(usize),
+    Encoder(usize),
+    Touch(usize),
+}
+
 impl KeyMapInner<'_> {
     #[inline]
     fn layer_index(&self, layer: usize, row: usize, col: usize) -> usize {
@@ -412,31 +418,31 @@ impl KeyMapInner<'_> {
         self.behavior.default_layer
     }
 
-    fn source_cache(&mut self, source: KeyboardEventSource) -> Option<(&mut u8, usize)> {
-        let matrix_len = self.layer_cache.len();
-        let encoder_len = self.encoder_layer_cache.len();
-        let (cache, index, offset) = match source {
-            KeyboardEventSource::Key(pos) if (pos.row as usize) < self.row && (pos.col as usize) < self.col => {
-                let index = self.cache_index(pos.row as usize, pos.col as usize);
-                (&mut self.layer_cache, index, 0)
+    fn source_index(&self, source: KeyboardEventSource) -> Option<InputIndex> {
+        use KeyboardEventSource::{Key, RotaryEncoder, Touch};
+
+        match source {
+            Key(pos) if (pos.row as usize) < self.row && (pos.col as usize) < self.col => {
+                Some(InputIndex::Matrix(self.cache_index(pos.row as usize, pos.col as usize)))
             }
-            KeyboardEventSource::RotaryEncoder(pos) if pos.direction != Direction::None => {
-                let index = self.encoder_cache_index(pos.id as usize, pos.direction as usize);
-                (&mut self.encoder_layer_cache, index, matrix_len)
+            RotaryEncoder(pos) if (pos.id as usize) < self.num_encoder && pos.direction != Direction::None => Some(
+                InputIndex::Encoder(self.encoder_cache_index(pos.id as usize, pos.direction as usize)),
+            ),
+            Touch(pos) if (pos.id as usize) < self.num_touchpad => {
+                Some(InputIndex::Touch(self.touch_cache_index(pos.id as usize, pos.gesture)))
             }
-            KeyboardEventSource::Touch(pos) => {
-                let index = self.touch_cache_index(pos.id as usize, pos.gesture);
-                (&mut self.touch_layer_cache, index, matrix_len + encoder_len)
-            }
-            _ => return None,
-        };
-        Some((cache.get_mut(index)?, offset + index))
+            _ => None,
+        }
     }
 
     fn replace_layer_cache(&mut self, source: KeyboardEventSource, layer: u8) -> u8 {
-        let default_layer = self.behavior.default_layer;
-        self.source_cache(source)
-            .map_or(default_layer, |(cached, _)| core::mem::replace(cached, layer))
+        let cached = match self.source_index(source) {
+            Some(InputIndex::Matrix(index)) => &mut self.layer_cache[index],
+            Some(InputIndex::Encoder(index)) => &mut self.encoder_layer_cache[index],
+            Some(InputIndex::Touch(index)) => &mut self.touch_layer_cache[index],
+            None => return self.behavior.default_layer,
+        };
+        core::mem::replace(cached, layer)
     }
 
     fn update_fn_layer_state(&mut self) {
@@ -631,15 +637,22 @@ impl<'a> KeyMap<'a> {
 
     /// The layer a held key came from. Combos and macros use the top active layer.
     pub(crate) fn pressed_layer(&self, source: KeyboardEventSource) -> u8 {
-        let mut inner = self.inner.borrow_mut();
-        match inner.source_cache(source) {
-            Some((layer, _)) => *layer,
+        let inner = self.inner.borrow();
+        match inner.source_index(source) {
+            Some(InputIndex::Matrix(index)) => inner.layer_cache[index],
+            Some(InputIndex::Encoder(index)) => inner.encoder_layer_cache[index],
+            Some(InputIndex::Touch(index)) => inner.touch_layer_cache[index],
             None => inner.get_activated_layer(),
         }
     }
 
     pub(crate) fn combo_source_id(&self, source: KeyboardEventSource) -> Option<NonZeroU8> {
-        let (_, index) = self.inner.borrow_mut().source_cache(source)?;
+        let inner = self.inner.borrow();
+        let index = match inner.source_index(source)? {
+            InputIndex::Matrix(index) => index,
+            InputIndex::Encoder(index) => inner.layer_cache.len() + index,
+            InputIndex::Touch(index) => inner.layer_cache.len() + inner.encoder_layer_cache.len() + index,
+        };
         NonZeroU8::new(u8::try_from(index + 1).ok()?)
     }
 
