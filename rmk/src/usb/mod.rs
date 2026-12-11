@@ -262,6 +262,10 @@ fn new_usb_builder<'d, D: Driver<'d>>(
     static MSOS_DESC: StaticCell<[u8; MSOS_BUF_SIZE]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; CONTROL_BUF_SIZE]> = StaticCell::new();
 
+    #[cfg_attr(
+        not(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31")))),
+        allow(unused_mut)
+    )]
     let mut builder = Builder::new(
         driver,
         usb_config,
@@ -273,9 +277,6 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 
     #[cfg(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31"))))]
     builder.other_speed_config_descriptor(other_speed_buf);
-
-    static device_handler: StaticCell<UsbDeviceHandler> = StaticCell::new();
-    builder.handler(device_handler.init(UsbDeviceHandler::new()));
 
     builder
 }
@@ -380,6 +381,8 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
         #[cfg(feature = "_dfu")]
         let product_name = device_config.product_name;
         let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, descriptor_buf);
+        static DEVICE_HANDLER: StaticCell<UsbDeviceHandler> = StaticCell::new();
+        builder.handler(DEVICE_HANDLER.init(UsbDeviceHandler::new()));
         // Linux's usbhid driver auto-enables power/wakeup when it probes a
         // boot-protocol keyboard, so advertise Boot/Keyboard on the primary
         // HID interface.
@@ -577,6 +580,8 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
     static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
     #[cfg(feature = "_dfu")]
     let product_name = config.product_name;
+    // No `UsbDeviceHandler`: a peripheral's `ConnectionStatus` mirrors the
+    // central's host connection, so this device must not publish its own USB state.
     let mut builder = new_usb_builder(driver, config, DESCRIPTORS.init_with(|| [0; SIZE]));
 
     #[cfg(feature = "usb_log")]
