@@ -33,13 +33,14 @@ impl ComboState {
             return false;
         }
 
-        let action_idx = config.find_key_action_index(key_action);
-        if let Some(i) = action_idx {
+        if let Some(i) = config.find_key_action_index(key_action) {
             return *self.sources[i].get_or_insert(key_event.source) == key_event.source;
-        } else if !self.is_all_pressed(config) {
+        }
+
+        if !self.is_all_pressed(config) {
             self.reset();
         }
-        action_idx.is_some()
+        false
     }
 
     pub(crate) fn member(&self, source: KeyboardEventSource) -> Option<usize> {
@@ -51,15 +52,7 @@ impl ComboState {
     pub(crate) fn update_released(&mut self, member: usize) -> bool {
         self.sources[member] = None;
 
-        // Reset the combo if all keys are released
-        if self.sources.iter().all(Option::is_none) {
-            if self.is_triggered {
-                self.reset();
-                return true;
-            }
-            self.reset();
-        }
-        false
+        self.sources.iter().all(Option::is_none) && core::mem::take(&mut self.is_triggered)
     }
 
     /// Mark the combo as done, if all actions are satisfied.
