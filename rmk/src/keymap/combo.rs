@@ -1,13 +1,13 @@
+use core::num::NonZeroU8;
+
 use rmk_types::action::KeyAction;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MAX_COMBO_KEYS;
 
-use crate::event::{KeyboardEvent, KeyboardEventSource};
-
 /// Runtime state for a single combo slot, paired by index with `CombosConfig::combos`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ComboState {
-    sources: [Option<KeyboardEventSource>; MAX_COMBO_KEYS],
+    sources: [Option<NonZeroU8>; MAX_COMBO_KEYS],
     /// Whether this combo has been triggered and is waiting for release.
     is_triggered: bool,
 }
@@ -19,10 +19,10 @@ impl ComboState {
         &mut self,
         config: &ComboConfig,
         key_action: &KeyAction,
-        key_event: KeyboardEvent,
+        source: Option<NonZeroU8>,
         active_layer: u8,
     ) -> bool {
-        if !key_event.pressed || config.size() == 0 || self.is_triggered {
+        if config.size() == 0 || self.is_triggered {
             // Ignore combo without actions
             return false;
         }
@@ -33,8 +33,8 @@ impl ComboState {
             return false;
         }
 
-        if let Some(i) = config.find_key_action_index(key_action) {
-            return *self.sources[i].get_or_insert(key_event.source) == key_event.source;
+        if let (Some(i), Some(source)) = (config.find_key_action_index(key_action), source) {
+            return *self.sources[i].get_or_insert(source) == source;
         }
 
         if !self.is_all_pressed(config) {
@@ -43,7 +43,8 @@ impl ComboState {
         false
     }
 
-    pub(crate) fn member(&self, source: KeyboardEventSource) -> Option<usize> {
+    pub(crate) fn member(&self, source: Option<NonZeroU8>) -> Option<usize> {
+        let source = source?;
         self.sources.iter().position(|owner| *owner == Some(source))
     }
 
@@ -112,8 +113,8 @@ mod tests {
         let a = hid(HidKeyCode::A);
         let b = hid(HidKeyCode::B);
 
-        assert!(state.update(&config, &a, KeyboardEvent::key(0, 0, true), 0));
-        assert!(state.update(&config, &b, KeyboardEvent::key(0, 1, true), 0));
+        assert!(state.update(&config, &a, NonZeroU8::new(1), 0));
+        assert!(state.update(&config, &b, NonZeroU8::new(2), 0));
         assert!(state.is_all_pressed(&config));
 
         let output = state.trigger(&config);

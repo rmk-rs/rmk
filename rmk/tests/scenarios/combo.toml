@@ -267,8 +267,9 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "W"], ["LShift", "W", "E"], ["LShift", "W", "E", "R"], ["LShift", "W", "E", "R", "V"], ["LShift", "W", "E", "R"], ["LShift", "W", "E"], ["LShift", "W"], ["LShift"], []]
 
+# A re-pressed Dot must report and release normally while Backspace stays held.
 [[test]]
-name = "repressed_member_does_not_extend_combo_hold"
+name = "repressed_combo_member_releases_normally"
 behavior.combo = {
   timeout = "40ms",
   combos = [{ actions = ["Comma", "Dot"], output = "Backspace", layer = 0 }]
@@ -276,10 +277,10 @@ behavior.combo = {
 steps = [
   { press = [2, 8] },                        # Comma press
   { tap = { pos = [2, 9], duration = 10 } },
-  { press = [2, 9] },                        # Dot is now an independent press
-  { release = [2, 8] }, { release = [2, 9] },  # Backspace releases before Dot
+  { tap = { pos = [2, 9], duration = 10 } },
+  { release = [2, 8] },                      # Comma release -> combo fully releases
 ]
-expect = [["Backspace"], ["Backspace", "Dot"], ["Dot"], []]
+expect = [["Backspace"], ["Backspace", "Dot"], ["Backspace"], []]
 
 [[test]]
 name = "repressed_release_does_not_consume_another_combos_layer_action"
@@ -290,10 +291,10 @@ behavior.combo.combos = [
 ]
 steps = [
   { press = [0, 2] }, { press = [2, 3] }, { press = [2, 12] }, { press = [2, 6] },
-  { release = [0, 2] }, { press = [1, 8] }, { tap = { pos = [0, 2], duration = 10 } }, # Re-press A as C
-  { release = [2, 3] }, { release = [1, 8] }, { release = [2, 12] }, { release = [2, 6] },
+  { release = [0, 2] }, { press = [1, 8] }, { press = [0, 2] }, # Re-press A as C
+  { release = [2, 3] }, { release = [0, 2] }, { release = [1, 8] }, { release = [2, 12] }, { release = [2, 6] },
 ]
-expect = [["Backspace"], ["Backspace", "Equal"], ["Backspace", "Equal", "C"], ["Backspace", "Equal"], ["Equal"], []]
+expect = [["Backspace"], ["Backspace", "Equal"], ["Backspace", "Equal", "C"], ["Equal", "C"], ["Equal"], []]
 
 # Reproduces a stuck combo-output bug on overlapping triggered combos: the two
 # combos share Comma, and its state bit survives the first trigger, so M

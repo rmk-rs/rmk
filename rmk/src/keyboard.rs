@@ -928,11 +928,12 @@ impl<'a> Keyboard<'a> {
     /// - `event`: The keyboard event. When pressing (interrupting), trigger any delayed combo.
     ///   When releasing, only trigger combos that contain the key_action.
     async fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
+        let source = self.keymap.combo_source_id(event.source);
         let delayed = self.keymap.with_combo_states(|combos, states| {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
                     let Combo(c) = combos[i].as_ref()?;
-                    let relevant = event.pressed || c.contains(key_action) && states[i].member(event.source).is_some();
+                    let relevant = event.pressed || c.contains(key_action) && states[i].member(source).is_some();
                     (states[i].is_pending(c) && relevant).then_some((c.size(), i))
                 })
                 .max_by_key(|&(size, _)| size)
@@ -984,6 +985,7 @@ impl<'a> Keyboard<'a> {
     /// should still be processed as a normal key.
     async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
         let current_layer = self.keymap.active_layer();
+        let source = self.keymap.combo_source_id(event.source);
 
         // First, when releasing a key, check whether there's untriggered combo, if so, triggerer it first
         if !event.pressed {
@@ -998,14 +1000,14 @@ impl<'a> Keyboard<'a> {
                 .combo_prior_idle_time()
                 .is_some_and(|idle_time| self.last_press_time.elapsed() < idle_time);
 
-        let max_size_of_updated_combo = if skip_combo {
+        let max_size_of_updated_combo = if !event.pressed || skip_combo {
             0
         } else {
             self.keymap.with_combo_states(|combos, states| {
                 let mut max_size = 0;
                 for i in 0..MAX_COMBOS {
                     if let Some(Combo(c)) = &combos[i]
-                        && states[i].update(c, key_action, event, current_layer)
+                        && states[i].update(c, key_action, source, current_layer)
                     {
                         info!("Updated combo: {:?}", c);
                         max_size = max_size.max(c.size());
@@ -1052,7 +1054,7 @@ impl<'a> Keyboard<'a> {
                 self.keymap.with_combo_states(|combos, states| {
                     for i in 0..MAX_COMBOS {
                         let Some(Combo(combo)) = &combos[i] else { continue };
-                        if let Some(member) = states[i].member(event.source) {
+                        if let Some(member) = states[i].member(source) {
                             // Releasing a combo key in triggered combo
                             releasing_triggered_combo |= states[i].is_triggered();
                             info!("[Combo] releasing: {:?}", combo);
