@@ -271,7 +271,7 @@ expect = [["LShift"], ["LShift", "W"], ["LShift", "W", "E"], ["LShift", "W", "E"
 # combo is still held leaked the re-press into the HID report and overwrote the
 # combo output's slot, leaving the re-pressed key stuck on full release.
 [[test]]
-name = "re_press_combo_key_while_triggered_does_not_leak_to_hid"
+name = "repressed_combo_member_releases_normally"
 behavior.combo = {
   timeout = "40ms",
   combos = [{ actions = ["Comma", "Dot"], output = "Backspace", layer = 0 }]
@@ -282,7 +282,89 @@ steps = [
   { tap = { pos = [2, 9], duration = 10 } },
   { release = [2, 8] },                      # Comma release -> combo fully releases
 ]
-expect = [["Backspace"], []]
+expect = [["Backspace"], ["Backspace", "Dot"], ["Backspace"], []]
+
+[[test]]
+name = "repressed_release_does_not_consume_another_combos_layer_action"
+behavior.morse.hold_on_other_press = true
+behavior.combo.combos = [
+  { actions = ["A", "V"], output = "Backspace", layer = 0 },
+  { actions = ["C", "D"], output = "Equal", layer = 0 },
+]
+steps = [
+  { press = [0, 2] }, { press = [2, 3] }, { press = [2, 12] }, { press = [2, 6] },
+  { release = [0, 2] }, { press = [1, 8] }, { press = [0, 2] }, # Re-press A as C
+  { release = [2, 3] }, { release = [0, 2] }, { release = [1, 8] }, { release = [2, 12] }, { release = [2, 6] },
+]
+expect = [["Backspace"], ["Backspace", "Equal"], ["Backspace", "Equal", "C"], ["Equal", "C"], ["Equal"], []]
+
+# Different physical positions on the board can send the same action.
+[[test]]
+name = "duplicate_releases_first"
+behavior.combo.combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
+steps = [
+  { press = [0, 2] }, { press = [0, 11] }, { press = [2, 3] },
+  { release = [0, 11] }, { release = [2, 3] }, { release = [0, 2] },
+]
+expect = [["A"], ["A", "Backspace"], ["Backspace"], []]
+
+[[test]]
+name = "combo_releases_first"
+behavior.combo.combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
+steps = [
+  { press = [0, 2] }, { press = [0, 11] }, { press = [2, 3] },
+  { release = [2, 3] }, { release = [0, 2] }, { release = [0, 11] },
+]
+expect = [["A"], ["A", "Backspace"], ["A"], []]
+
+[[test]]
+name = "duplicate_releases_before_v"
+behavior.combo.combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
+steps = [
+  { press = [0, 2] }, { tap = { pos = [0, 11], duration = 10 } }, { press = [2, 3] },
+  { release = [2, 3] }, { release = [0, 2] },
+]
+expect = [["A"], [], ["Backspace"], []]
+
+[[test]]
+name = "duplicate_sources_can_complete_combo_after_prior_idle"
+behavior.combo.combos = [{ actions = ["A", "V"], output = "Backspace", layer = 0 }]
+behavior.combo.prior_idle_time = "50ms"
+steps = [
+  { delay = 85 }, { press = [0, 2] }, { press = [0, 11] },
+  { delay = 60 }, { press = [2, 3] },
+  { release = [0, 11] }, { release = [2, 3] }, { release = [0, 2] },
+]
+expect = [["A"], ["A", "Backspace"], ["Backspace"], []]
+
+[[test]]
+name = "duplicate_preserves_shared_combo_member"
+behavior.combo.combos = [
+  { actions = ["A", "V"], output = "Backspace", layer = 0 },
+  { actions = ["A", "M"], output = "Enter", layer = 0 },
+]
+steps = [
+  { press = [2, 3] }, { press = [0, 2] },              # A completes V+A and starts A+M
+  { tap = { pos = [0, 11], duration = 10 } },          # The other A sends an ordinary tap
+  { press = [2, 7] },                                 # M completes A+M
+  { release = [2, 3] }, { release = [2, 7] }, { release = [0, 2] },
+]
+expect = [["Backspace"], ["A", "Backspace"], ["Backspace"], ["Backspace", "Enter"], ["Enter"], []]
+
+[[test]]
+name = "combo_keeps_buffered_press_from_other_source"
+behavior.combo.combos = [
+  { actions = ["A", "V"], output = "Backspace", layer = 0 },
+  { actions = ["M", "N"], output = "Enter", layer = 0 },
+]
+steps = [
+  { press = [0, 2] },  # First A waits for V
+  { press = [2, 7] },  # M cancels the A+V candidate, while the first A stays buffered
+  { press = [0, 11] }, { press = [2, 3] }, # The second A completes A+V with V
+  { release = [0, 2] }, { release = [2, 7] },
+  { release = [2, 3] }, { release = [0, 11] },
+]
+expect = [["Backspace"], ["A", "Backspace"], ["A", "M", "Backspace"], ["M", "Backspace"], ["Backspace"], []]
 
 # Reproduces a stuck combo-output bug on overlapping triggered combos: the two
 # combos share Comma, and its state bit survives the first trigger, so M
