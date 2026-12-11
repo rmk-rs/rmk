@@ -1,14 +1,12 @@
-#[cfg(feature = "split")]
-use core::cell::Cell;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::future::{Future, poll_fn};
 use core::pin::pin;
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, Ordering};
 use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
-#[cfg(feature = "_ble")]
-use embassy_sync::watch::Watch;
+use embassy_sync::signal::Signal;
+use embassy_sync::watch::{Receiver, Watch};
 #[cfg(feature = "split")]
 use rmk_types::battery::BatteryStatus;
 use rmk_types::ble::BleState;
@@ -19,11 +17,13 @@ use rmk_types::led_indicator::LedIndicator;
 #[cfg(all(feature = "split", feature = "rynk"))]
 use rmk_types::protocol::rynk::PeripheralStatus;
 
-use crate::RawMutex;
 #[cfg(feature = "split")]
 use crate::event::{BatteryStatusEvent, PeripheralBatteryEvent, PeripheralConnectedEvent};
-use crate::event::{ConnectionStatusChangeEvent, LedIndicatorEvent, publish_event};
+use crate::event::{
+    ConnectionStatusChangeEvent, LedIndicatorEvent, SleepState, SleepStateEvent, SubscribableEvent, publish_event,
+};
 use crate::hid::{HidReaderTrait, Report};
+use crate::{RawMutex, SLEEP_STATE_EVENT_SUB_SIZE};
 
 /// Timestamp of the last key action, the value is the number of seconds since the boot.
 #[cfg(feature = "_ble")]
@@ -31,9 +31,6 @@ pub(crate) static LAST_KEY_TIMESTAMP: Watch<RawMutex, u32, { crate::NUM_HOST_LIN
 
 /// LED states for the keyboard HID report (updated by `run_led_reader`).
 pub(crate) static LOCK_LED_STATES: AtomicU8 = AtomicU8::new(0u8);
-
-/// Latched keyboard sleep state (`true` = idle/sleeping, `false` = awake).
-pub(crate) static SLEEPING_STATE: AtomicBool = AtomicBool::new(false);
 
 /// Read the current host-driven lock LED state as a typed [`LedIndicator`].
 pub(crate) fn current_led_indicator() -> LedIndicator {
@@ -62,9 +59,113 @@ pub(crate) fn current_usb_state() -> UsbState {
     current_connection_status().usb
 }
 
-/// Current unibody/central sleep state for host polling and split synchronization.
-pub(crate) fn current_sleep_state() -> bool {
-    SLEEPING_STATE.load(Ordering::Acquire)
+/// The node's sleep state. Each node has one writer: its sleep manager, or
+/// the node it follows (see the `sleep` module).
+static SLEEP_STATE: Watch<RawMutex, SleepStateEvent, SLEEP_STATE_EVENT_SUB_SIZE> =
+    Watch::new_with(SleepStateEvent(SleepState::Active));
+
+/// The node's current sleep state.
+pub fn current_sleep_state() -> SleepState {
+    SLEEP_STATE.try_get().expect("SLEEP_STATE starts with a value").0
+}
+
+/// Publish `state` if it differs from the current one. Only the `sleep` module
+/// calls this.
+pub(crate) fn set_sleep_state(state: SleepState) {
+    if current_sleep_state() != state {
+        debug!("Sleep state: {:?}", state);
+        SLEEP_STATE.sender().send(SleepStateEvent(state));
+    }
+}
+
+/// Number of parts not ready for `system_off`: live [`NotReadyForSystemOff`]s
+/// outside [`NotReadyForSystemOff::ready_while`].
+static SYSTEM_OFF_NOT_READY: Mutex<RawMutex, Cell<u16>> = Mutex::new(Cell::new(0));
+
+/// Signaled when the last part gets ready.
+static SYSTEM_OFF_READY: Signal<RawMutex, ()> = Signal::new();
+
+fn count_not_ready(delta: i16) {
+    let ready = SYSTEM_OFF_NOT_READY.lock(|n| {
+        n.set(n.get().wrapping_add_signed(delta));
+        n.get() == 0
+    });
+    if ready {
+        SYSTEM_OFF_READY.signal(());
+    }
+}
+
+/// Keeps the chip out of `system_off` while held. Hold one until your part is
+/// ready for the chip to power off and reset on wake: its work is done, and a
+/// wake source is armed. A part that waits armed for a wake-up, such as a
+/// matrix in `wait_for_key`, holds one for good and wraps that wait in
+/// [`ready_while`](Self::ready_while).
+#[derive(Debug)]
+#[must_use = "dropping it releases it at once"]
+pub struct NotReadyForSystemOff(());
+
+impl NotReadyForSystemOff {
+    /// Take it in thread mode, never from an interrupt executor: the chip
+    /// powers off in the same step it finds every part ready.
+    pub fn acquire() -> Self {
+        count_not_ready(1);
+        Self(())
+    }
+
+    /// For a `part` that is never ready. With `system_off` enabled, logs that
+    /// it keeps the chip on, so the reason is easy to find.
+    pub fn forever(part: &'static str) -> Self {
+        if crate::SYSTEM_OFF_ENABLED {
+            warn!("system_off disabled: {} keeps the chip on", part);
+        }
+        Self::acquire()
+    }
+
+    /// Count this part as ready for `system_off` while `armed` waits, and not
+    /// ready again once it completes or is dropped. `armed` must arm the
+    /// part's wake-up by the time its first poll returns `Pending`, as
+    /// embassy-nrf's `Input::wait_for_high` and `wait_for_low` do.
+    pub async fn ready_while<F: Future>(&self, armed: F) -> F::Output {
+        struct Ready;
+        impl Drop for Ready {
+            fn drop(&mut self) {
+                count_not_ready(1);
+            }
+        }
+        // Counted down and `armed` polled in the same step, so no task sees
+        // the part ready before its wake-up is armed.
+        count_not_ready(-1);
+        let _ready = Ready;
+        armed.await
+    }
+}
+
+impl Drop for NotReadyForSystemOff {
+    fn drop(&mut self) {
+        count_not_ready(-1);
+    }
+}
+
+/// Resolves once no part is not ready for `system_off`, in the same step as
+/// the check, so the caller can power off before any other task runs.
+pub(crate) async fn system_off_ready() {
+    while SYSTEM_OFF_NOT_READY.lock(Cell::get) > 0 {
+        SYSTEM_OFF_READY.wait().await;
+    }
+}
+
+impl SubscribableEvent for SleepStateEvent {
+    type Subscriber = Receiver<'static, RawMutex, SleepStateEvent, SLEEP_STATE_EVENT_SUB_SIZE>;
+
+    /// Subscribe to the sleep state changes after the current one.
+    fn subscriber() -> Self::Subscriber {
+        let mut rx = SLEEP_STATE.receiver().expect(
+            "Failed to create subscriber for sleep_state. Increase 'subs' in keyboard.toml [event.sleep_state].",
+        );
+        // Mark the current state seen, so `changed()` waits for the next one.
+        rx.try_get();
+        rx
+    }
 }
 
 /// The selected BLE profile's status, with the same subscribe-first rule as [`current_connection_status`].
@@ -119,8 +220,23 @@ pub fn set_usb_state(s: UsbState) {
     update_status(|c| c.usb = s);
 }
 
+/// A host's suspend belongs to one connection, and every state change starts
+/// or ends one.
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
-    update_status(|c| c.ble[profile as usize].state = state);
+    update_status(|c| {
+        let status = &mut c.ble[profile as usize];
+        status.state = state;
+        status.host_suspended = false;
+    });
+}
+
+/// Record HID suspend (`true`) or resume (`false`) from the host on `profile`.
+/// Ignored unless the profile is `Connected`.
+pub(crate) fn set_ble_host_suspended(profile: u8, suspended: bool) {
+    update_status(|c| {
+        let status = &mut c.ble[profile as usize];
+        status.host_suspended = suspended && status.state == BleState::Connected;
+    });
 }
 
 pub(crate) fn set_ble_bonded(profile: u8, bonded: bool) {
@@ -385,6 +501,18 @@ mod tests {
 
     #[cfg(feature = "_ble")]
     #[test]
+    fn a_reconnect_starts_with_the_host_awake() {
+        let _guard = state_test_lock().lock().unwrap();
+        reset_state();
+        set_ble_state(0, BleState::Connected);
+        super::set_ble_host_suspended(0, true);
+        set_ble_state(0, BleState::Inactive);
+        set_ble_state(0, BleState::Connected);
+        assert!(!super::current_connection_status().ble[0].host_suspended);
+    }
+
+    #[cfg(feature = "_ble")]
+    #[test]
     fn each_profile_update_publishes_a_status_event() {
         let _guard = state_test_lock().lock().unwrap();
         reset_state();
@@ -418,14 +546,16 @@ mod tests {
             status.ble[1],
             BleStatus {
                 state: BleState::Connected,
-                bonded: true
+                bonded: true,
+                host_suspended: false
             }
         );
         assert_eq!(
             status.selected_profile(),
             BleStatus {
                 state: BleState::Connected,
-                bonded: false
+                bonded: false,
+                host_suspended: false
             }
         );
         assert!(
@@ -565,5 +695,24 @@ mod tests {
         ));
 
         assert_eq!(USB_REPORT_CHANNEL.len(), crate::REPORT_CHANNEL_SIZE);
+    }
+
+    #[test]
+    fn system_off_is_ready_once_the_last_part_is_ready() {
+        use embassy_futures::poll_once;
+
+        use super::{NotReadyForSystemOff, system_off_ready};
+
+        let _lock = state_test_lock().lock().unwrap();
+        assert!(poll_once(system_off_ready()).is_ready());
+
+        let first = NotReadyForSystemOff::acquire();
+        let second = NotReadyForSystemOff::acquire();
+        let mut ready = core::pin::pin!(system_off_ready());
+        drop(first);
+        assert!(poll_once(ready.as_mut()).is_pending(), "one part is still not ready");
+
+        drop(second);
+        assert!(poll_once(ready.as_mut()).is_ready());
     }
 }

@@ -5,10 +5,14 @@ use rmk_types::dfu::DfuStatus;
 
 use crate::driver::gpio::OutputController;
 use crate::event::DfuStatusEvent;
+use crate::state::NotReadyForSystemOff;
 
 #[processor(subscribe = [DfuStatusEvent], poll_interval = 200)]
 pub struct DfuLedProcessor<P: StatefulOutputPin> {
     pin: OutputController<P>,
+    /// Held for good: an output keeps its level through `system_off`, so a lit
+    /// LED would stay on.
+    _not_ready: NotReadyForSystemOff,
     blink: bool,
 }
 
@@ -16,6 +20,7 @@ impl<P: StatefulOutputPin> DfuLedProcessor<P> {
     pub fn new(pin: P, low_active: bool) -> Self {
         Self {
             pin: OutputController::new(pin, low_active),
+            _not_ready: NotReadyForSystemOff::forever("DfuLedProcessor"),
             blink: false,
         }
     }

@@ -75,6 +75,7 @@ use rmk_types::dfu::DfuStatus;
 use crate::core_traits::Runnable;
 pub use crate::event::BLOCK_SIZE_DFU;
 use crate::event::{DfuCmd, DfuCmdEvent, DfuStatusEvent, DfuTarget, SubscribableEvent, publish_event};
+use crate::state::NotReadyForSystemOff;
 
 /// Total flash size passed to the embassy-rp Flash const generic.
 ///
@@ -174,6 +175,8 @@ pub fn partitions_from_linkerscript<'a, F: NorFlash>(
 /// need this free function if they use a swap-based bootloader outside of RMK
 /// and don't have a `FlashDfuHandler`.
 pub async fn mark_booted<STATE: NorFlash>(state: &mut STATE) {
+    // A reset mid-write would corrupt the boot state.
+    let _not_ready = NotReadyForSystemOff::acquire();
     let mut aligned = [0u8; 16];
     let mut firmware_state = FirmwareState::new(state, &mut aligned[..STATE::WRITE_SIZE]);
     if firmware_state.mark_booted().await.is_err() {
@@ -380,6 +383,8 @@ impl<DFU: NorFlash + Clone, STATE: NorFlash + Clone> Runnable for FlashDfuHandle
         let mut sub = DfuCmdEvent::subscriber();
         loop {
             let cmd_event = sub.next_message_pure().await;
+            // A command may write flash: finish it before the chip may power off.
+            let _not_ready = NotReadyForSystemOff::acquire();
             #[cfg(feature = "dfu_split")]
             if matches!(cmd_event.0, DfuCmd::ComputeCrc) {
                 let crc = self.compute_dfu_crc().await;

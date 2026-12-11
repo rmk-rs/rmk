@@ -11,8 +11,7 @@ use super::passkey::{PasskeyInputState, next_gatt_event};
 use crate::TOTAL_BLE_PROFILES;
 use crate::ble_stack::profile::ProfileManager;
 use crate::channel::LED_SIGNAL;
-use crate::sleep::{report_activity, request_sleep};
-use crate::state::set_ble_state;
+use crate::state::{set_ble_host_suspended, set_ble_state};
 use crate::storage::schema::ProfileInfo;
 
 /// Stream Events until the connection closes.
@@ -175,7 +174,7 @@ pub(super) async fn gatt_events_task(
                             debug!("Write GATT Event to Unknown: {:?}", event.handle());
                         }
 
-                        if control_point_write && profile_id == crate::state::current_profile() {
+                        if control_point_write {
                             info!("Write GATT Event to Control Point: {:?}", event.handle());
                             // Forward an HID Control Point write to sleep management.
                             // HID Class spec opcodes for the HID Control Point characteristic:
@@ -183,8 +182,8 @@ pub(super) async fn gatt_events_task(
                             //   - 1: HID_CTRL_EXIT_SUSPEND
                             if data_len == 1 {
                                 match data[0] {
-                                    0 => request_sleep(),
-                                    1 => report_activity(),
+                                    0 => set_ble_host_suspended(profile_id, true),
+                                    1 => set_ble_host_suspended(profile_id, false),
                                     _ => {}
                                 }
                             }
@@ -211,8 +210,8 @@ pub(super) async fn gatt_events_task(
                 // Update CCCD table after processing the event
                 if cccd_updated {
                     // When macOS wakes up from sleep mode, it won't send EXIT SUSPEND command
-                    // So we need to monitor the sleep state by using CCCD write event
-                    report_activity();
+                    // So we need to monitor the host's suspend by using CCCD write event
+                    set_ble_host_suspended(profile_id, false);
 
                     if let Some(table) = server.get_client_att_table(conn.raw())
                         && let Ok(bytes) = heapless::Vec::from_slice(table.raw())

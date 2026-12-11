@@ -1,5 +1,6 @@
 use std::sync::{Mutex, OnceLock};
 
+use embassy_futures::join::join;
 use embassy_futures::select::select3;
 use embassy_time::{Duration, MockDriver, Timer};
 use rmk_types::battery::{BatteryStatus, ChargeState};
@@ -7,7 +8,8 @@ use rmk_types::ble::{BleState, BleStatus};
 use trouble_host::prelude::characteristic;
 
 use super::fake_hci::FakeController;
-use crate::event::{Axis, AxisEvent, AxisValType, KeyboardEvent, PointingEvent, publish_event};
+use crate::event::{SleepState, SleepStateEvent, SubscribableEvent, publish_event};
+use crate::sleep::{report_activity, run_sleep_manager};
 use crate::state::current_ble_status;
 use crate::storage::schema::ProfileInfo;
 use crate::test_support::test_block_on as block_on;
@@ -80,7 +82,8 @@ fn with_keyboard(hci: FakeController, bonds: &[ProfileInfo], test: impl core::fu
             for bond in bonds {
                 storage.put(StorageItem::BondInfo(bond.clone())).await.unwrap();
             }
-            storage.run().await;
+            // The wait after an advertising timeout follows the sleep state.
+            join(storage.run(), run_sleep_manager()).await;
         },
         test,
     ));
@@ -122,7 +125,7 @@ fn pairing_current_profile_restores_bond_when_reselected_or_on_timeout() {
         BLE_PROFILE_CHANNEL.send(BleProfileAction::Disconnect(0)).await;
         wait_for_connection_status(|s| !s.selected_profile().bonded).await;
 
-        MockDriver::get().advance(Duration::from_secs(300));
+        idle_until_advertising_times_out().await;
         let expired = wait_for_connection_status(|s| s.selected_profile().state == BleState::Inactive).await;
         assert!(expired.selected_profile().bonded);
         let Some(StorageValue::BondInfo(saved)) = read(StorageKey::BondInfo(0)).await.unwrap() else {
@@ -204,31 +207,12 @@ fn advertising_follows_the_profile_count_and_wakes_on_input() {
 
     with_stalled_keyboard(&[], async {
         wait_for_connection_status(|s| s.selected_profile().state == BleState::Advertising).await;
-        for wake in 0..3 {
-            MockDriver::get().advance(Duration::from_secs(300));
+        for wake in 0..2 {
+            idle_until_advertising_times_out().await;
             wait_for_connection_status(|s| s.selected_profile().state == BleState::Inactive).await;
             match wake {
-                0 => publish_event(KeyboardEvent::key(0, 0, true)),
-                1 => publish_event(PointingEvent {
-                    device_id: 0,
-                    axes: [
-                        AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis: Axis::X,
-                            value: 1,
-                        },
-                        AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis: Axis::Y,
-                            value: 0,
-                        },
-                        AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis: Axis::Z,
-                            value: 0,
-                        },
-                    ],
-                }),
+                // Key and pointing input reach advertising as reported activity.
+                0 => report_activity(),
                 _ if TOTAL_BLE_PROFILES > 1 => BLE_PROFILE_CHANNEL.send(BleProfileAction::Switch(1)).await,
                 _ => {
                     BLE_PROFILE_CHANNEL.send(BleProfileAction::ClearBond(Some(0))).await;
@@ -236,7 +220,7 @@ fn advertising_follows_the_profile_count_and_wakes_on_input() {
                 }
             }
             let resumed = wait_for_connection_status(|s| s.selected_profile().state == BleState::Advertising).await;
-            assert_eq!(resumed.selected, u8::from(wake == 2 && TOTAL_BLE_PROFILES > 1));
+            assert_eq!(resumed.selected, u8::from(wake == 1 && TOTAL_BLE_PROFILES > 1));
         }
     });
 }
@@ -248,9 +232,9 @@ fn input_wakes_advertising_when_same_profile_switch_is_queued() {
 
     with_stalled_keyboard(&[], async {
         wait_for_connection_status(|s| s.selected_profile().state == BleState::Advertising).await;
-        MockDriver::get().advance(Duration::from_secs(300));
+        idle_until_advertising_times_out().await;
         wait_for_connection_status(|s| s.selected_profile().state == BleState::Inactive).await;
-        publish_event(KeyboardEvent::key(0, 0, true));
+        report_activity();
         BLE_PROFILE_CHANNEL
             .try_send(BleProfileAction::Switch(current_profile()))
             .unwrap();
@@ -298,6 +282,17 @@ fn bond(profile: u8, peer: [u8; 6]) -> ProfileInfo {
     bond.info.identity.addr = trouble_host::prelude::Address::random(peer);
     bond.info.security_level = trouble_host::prelude::SecurityLevel::Encrypted;
     bond
+}
+
+/// Let the user pause, as they would long before the 300 s advertising
+/// period ends, then let the period end. A single 300 s jump would expire
+/// the idle threshold and the period in the same step.
+async fn idle_until_advertising_times_out() {
+    MockDriver::get().advance(Duration::from_secs(10));
+    SleepStateEvent::subscriber()
+        .get_and(|e| e.0 != SleepState::Active)
+        .await;
+    MockDriver::get().advance(Duration::from_secs(290));
 }
 
 /// Wait until advertising has started more than `starts` times.
@@ -433,7 +428,8 @@ fn disconnecting_the_selected_link_waits_for_a_new_host() {
             current_ble_status(),
             BleStatus {
                 state: BleState::Advertising,
-                bonded: false
+                bonded: false,
+                host_suspended: false
             }
         );
     });

@@ -580,9 +580,19 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
     static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
     #[cfg(feature = "_dfu")]
     let product_name = config.product_name;
-    // No `UsbDeviceHandler`: a peripheral's `ConnectionStatus` mirrors the
+    // Not `UsbDeviceHandler`: a peripheral's `ConnectionStatus` mirrors the
     // central's host connection, so this device must not publish its own USB state.
+    // A peripheral follows the central into Off even when plugged in, so this
+    // keeps it out of `system_off`, which would drop the device.
+    struct PeripheralUsbHandler(Option<crate::state::NotReadyForSystemOff>);
+    impl Handler for PeripheralUsbHandler {
+        fn enabled(&mut self, enabled: bool) {
+            self.0 = enabled.then(crate::state::NotReadyForSystemOff::acquire);
+        }
+    }
+    static HANDLER: StaticCell<PeripheralUsbHandler> = StaticCell::new();
     let mut builder = new_usb_builder(driver, config, DESCRIPTORS.init_with(|| [0; SIZE]));
+    builder.handler(HANDLER.init(PeripheralUsbHandler(None)));
 
     #[cfg(feature = "usb_log")]
     let logger_fut = run_usb_logger(add_usb_logger!(&mut builder));

@@ -42,7 +42,7 @@ impl TopicSubscribers {
             e = self.layer.next_event().fuse() => TopicEvent::LayerChange(*e),
             e = self.wpm.next_event().fuse() => TopicEvent::WpmUpdate(*e),
             e = self.conn.next_event().fuse() => TopicEvent::ConnectionChange(e.0),
-            e = self.sleep.next_event().fuse() => TopicEvent::SleepState(*e),
+            e = self.sleep.next_event().fuse() => TopicEvent::SleepState(e.is_sleeping()),
             e = self.led.next_event().fuse() => TopicEvent::LedIndicatorChange(*e),
             e = self.battery.next_event().fuse() => TopicEvent::BatteryStatusChange(*e),
         }
