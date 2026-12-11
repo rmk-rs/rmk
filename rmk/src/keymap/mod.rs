@@ -6,14 +6,13 @@ pub(crate) mod macros;
 mod storage;
 
 use core::cell::RefCell;
-use core::num::NonZeroU8;
 
 use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
 use rmk_types::key_group::KeyGroupItem;
-use rmk_types::key_position::{Hand, KeyPos};
+use rmk_types::key_position::Hand;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
@@ -53,6 +52,7 @@ impl MatrixState {
     }
 
     pub fn update(&mut self, event: &KeyboardEvent) {
+        use rmk_types::key_position::KeyPos;
         if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
             if row as usize >= self.row || col as usize >= self.col {
                 warn!("Matrix read out of bounds");
@@ -411,16 +411,12 @@ impl KeyMapInner<'_> {
         self.behavior.default_layer
     }
 
-    fn key_source_index(&self, pos: KeyPos) -> Option<usize> {
-        let (row, col) = (pos.row as usize, pos.col as usize);
-        (row < self.row && col < self.col).then(|| self.cache_index(row, col))
-    }
-
     fn replace_layer_cache(&mut self, source: KeyboardEventSource, layer: u8) -> u8 {
         let default_layer = self.behavior.default_layer;
         let cache = match source {
             KeyboardEventSource::Key(key_pos) => {
-                self.key_source_index(key_pos).map(|index| &mut self.layer_cache[index])
+                let ci = self.cache_index(key_pos.row as usize, key_pos.col as usize);
+                self.layer_cache.get_mut(ci)
             }
             KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
                 let ci = self.encoder_cache_index(encoder_pos.id as usize, encoder_pos.direction as usize);
@@ -633,7 +629,10 @@ impl<'a> KeyMap<'a> {
     pub(crate) fn pressed_layer(&self, source: KeyboardEventSource) -> u8 {
         let inner = self.inner.borrow();
         let cache = match source {
-            KeyboardEventSource::Key(key_pos) => inner.key_source_index(key_pos).map(|index| &inner.layer_cache[index]),
+            KeyboardEventSource::Key(key_pos) => {
+                let ci = inner.cache_index(key_pos.row as usize, key_pos.col as usize);
+                inner.layer_cache.get(ci)
+            }
             KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
                 let ci = inner.encoder_cache_index(encoder_pos.id as usize, encoder_pos.direction as usize);
                 inner.encoder_layer_cache.get(ci)
@@ -649,25 +648,6 @@ impl<'a> KeyMap<'a> {
             | KeyboardEventSource::KeyCode(_) => None,
         };
         cache.copied().unwrap_or_else(|| inner.get_activated_layer())
-    }
-
-    /// Give each supported physical input a distinct one-byte ID for Combo matching.
-    pub(crate) fn combo_source_id(&self, source: KeyboardEventSource) -> Option<NonZeroU8> {
-        use KeyboardEventSource::{Key, RotaryEncoder, Touch};
-
-        let inner = self.inner.borrow();
-        let matrix_len = inner.layer_cache.len();
-        let index = match source {
-            Key(pos) => inner.key_source_index(pos)?,
-            RotaryEncoder(pos) if (pos.id as usize) < inner.num_encoder && pos.direction != Direction::None => {
-                matrix_len + inner.encoder_cache_index(pos.id as usize, pos.direction as usize)
-            }
-            Touch(pos) if (pos.id as usize) < inner.num_touchpad => {
-                matrix_len + inner.encoder_layer_cache.len() + inner.touch_cache_index(pos.id as usize, pos.gesture)
-            }
-            _ => return None,
-        };
-        NonZeroU8::new(u8::try_from(index + 1).ok()?)
     }
 
     /// Read the action currently bound to a `(layer, row, col)` position.

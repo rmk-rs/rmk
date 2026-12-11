@@ -929,12 +929,11 @@ impl<'a> Keyboard<'a> {
     /// - `event`: The keyboard event. When pressing (interrupting), trigger any delayed combo.
     ///   When releasing, only trigger combos that contain the key_action.
     async fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
-        let source = self.keymap.combo_source_id(event.source);
         let delayed = self.keymap.with_combo_states(|combos, states| {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
                     let Combo(c) = combos[i].as_ref()?;
-                    let relevant = event.pressed || c.contains(key_action) && states[i].member(source).is_some();
+                    let relevant = event.pressed || c.contains(key_action) && states[i].member(event.source).is_some();
                     (states[i].is_pending(c) && relevant).then_some((c.size(), i))
                 })
                 .max_by_key(|&(size, _)| size)
@@ -987,7 +986,6 @@ impl<'a> Keyboard<'a> {
     /// should still be processed as a normal key.
     async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
         let current_layer = self.keymap.active_layer();
-        let source = self.keymap.combo_source_id(event.source);
 
         // First, when releasing a key, check whether there's untriggered combo, if so, triggerer it first
         if !event.pressed {
@@ -1011,7 +1009,7 @@ impl<'a> Keyboard<'a> {
                     if let Some(Combo(c)) = &combos[i]
                         && !states[i].is_triggered
                         && c.layer.is_none_or(|layer| layer == current_layer)
-                        && states[i].press(c, key_action, source)
+                        && states[i].press(c, key_action, event.source)
                     {
                         info!("Updated combo: {:?}", c);
                         max_size = max_size.max(c.size());
@@ -1058,7 +1056,7 @@ impl<'a> Keyboard<'a> {
                 self.keymap.with_combo_states(|combos, states| {
                     for i in 0..MAX_COMBOS {
                         let Some(Combo(combo)) = &combos[i] else { continue };
-                        if let Some(release_output) = states[i].release(source) {
+                        if let Some(release_output) = states[i].release(event.source) {
                             releasing_triggered_combo = true;
                             if release_output {
                                 debug!("[Combo] {:?} is released", combo.output);

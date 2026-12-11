@@ -1,19 +1,19 @@
-use core::num::NonZeroU8;
-
 use rmk_types::action::KeyAction;
 use rmk_types::combo::Combo;
 use rmk_types::constants::MAX_COMBO_KEYS;
 
+use crate::event::KeyboardEventSource;
+
 /// Runtime state for a single combo slot, paired by index with `CombosConfig::combos`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ComboState {
-    sources: [Option<NonZeroU8>; MAX_COMBO_KEYS],
+    sources: [Option<KeyboardEventSource>; MAX_COMBO_KEYS],
     pub(crate) is_triggered: bool,
 }
 
 impl ComboState {
-    pub(crate) fn press(&mut self, config: &Combo, action: &KeyAction, source: Option<NonZeroU8>) -> bool {
-        if let Some((member, source)) = config.find_key_action_index(action).zip(source) {
+    pub(crate) fn press(&mut self, config: &Combo, action: &KeyAction, source: KeyboardEventSource) -> bool {
+        if let Some(member) = config.find_key_action_index(action) {
             return *self.sources[member].get_or_insert(source) == source;
         }
         if !self.is_pending(config) {
@@ -22,16 +22,19 @@ impl ComboState {
         false
     }
 
-    pub(crate) fn member(&self, source: Option<NonZeroU8>) -> Option<usize> {
-        let source = source?;
+    pub(crate) fn member(&self, source: KeyboardEventSource) -> Option<usize> {
         self.sources.iter().position(|owner| *owner == Some(source))
     }
 
     /// Returns whether the output should release if a triggered combo owned this press.
-    pub(crate) fn release(&mut self, source: Option<NonZeroU8>) -> Option<bool> {
+    pub(crate) fn release(&mut self, source: KeyboardEventSource) -> Option<bool> {
         self.sources[self.member(source)?] = None;
-        self.is_triggered
-            .then(|| self.sources.iter().all(Option::is_none) && core::mem::take(&mut self.is_triggered))
+        if !self.is_triggered {
+            return None;
+        }
+        let finished = self.sources.iter().all(Option::is_none);
+        self.is_triggered = !finished;
+        Some(finished)
     }
 
     pub(crate) fn is_pending(&self, config: &Combo) -> bool {
@@ -45,17 +48,20 @@ mod tests {
     use rmk_types::keycode::{HidKeyCode, KeyCode};
 
     use super::*;
+    use crate::event::KeyboardEvent;
 
     #[test]
     fn triggered_combo_releases_output_after_last_member() {
         let actions = [HidKeyCode::A, HidKeyCode::B].map(|key| KeyAction::Single(Action::Key(KeyCode::Hid(key))));
         let config = Combo::new(actions, KeyAction::No, None);
         let mut state = ComboState::default();
-        assert!(state.press(&config, &actions[0], NonZeroU8::new(1)));
-        assert!(state.press(&config, &actions[1], NonZeroU8::new(2)));
+        let first = KeyboardEvent::key(0, 0, true).source;
+        let second = KeyboardEvent::key(0, 1, true).source;
+        assert!(state.press(&config, &actions[0], first));
+        assert!(state.press(&config, &actions[1], second));
         assert!(state.is_pending(&config));
         state.is_triggered = true;
-        assert_eq!(state.release(NonZeroU8::new(1)), Some(false));
-        assert_eq!(state.release(NonZeroU8::new(2)), Some(true));
+        assert_eq!(state.release(first), Some(false));
+        assert_eq!(state.release(second), Some(true));
     }
 }
