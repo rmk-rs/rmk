@@ -1,167 +1,243 @@
-//! Keyboard-wide sleep management.
+//! Keyboard sleep state.
 //!
-//! One manager owns the keyboard's sleep state: it watches [`SLEEP_INPUT`],
-//! latches each decision in [`SLEEPING_STATE`] for pollers like the battery
-//! service, and publishes it as [`SleepStateEvent`] for everything else — the
-//! display, and on split centrals the per-link connection-parameter followers
-//! in `split::ble::central`.
+//! Each node has one writer of its [`SleepState`]: its sleep manager, or the
+//! node it follows. Modules read the state with
+//! [`current_sleep_state`](crate::state::current_sleep_state) or subscribe to
+//! `SleepStateEvent`; most only ask [`SleepState::is_sleeping`].
+//!
+//! A unibody keyboard or split central runs [`run_sleep_manager`], which derives
+//! the state from the time since the last activity and whether a host listens.
+//! A BLE split peripheral runs [`run_peripheral_sleep_manager`]: while linked it
+//! takes the central's last state, unlinked it derives its own. A serial
+//! peripheral is always linked and takes the central's state directly, and a
+//! dongle takes its keyboard's.
 
-use core::sync::atomic::Ordering;
+use core::cell::Cell;
 
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::select3;
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
+#[cfg(all(feature = "split", feature = "_ble"))]
+use futures::{FutureExt, select_biased};
+use rmk_types::connection::{ConnectionType, UsbState};
 
-use crate::SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS;
-use crate::event::{SleepStateEvent, publish_event};
-use crate::state::SLEEPING_STATE;
+#[cfg(all(feature = "split", feature = "_ble"))]
+use crate::event::{CentralConnectedEvent, KeyboardEvent, PointingEvent};
+use crate::event::{ConnectionStatusChangeEvent, EventSubscriber, SleepState, SubscribableEvent};
+use crate::state::{current_connection_status, set_sleep_state};
+use crate::{RawMutex, SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS};
 
-/// Input to [`run_sleep_manager`], same encoding as [`SLEEPING_STATE`]:
-/// - `true`: sleep now, without waiting out the idle timeout
-/// - `false`: activity — wake up, or restart the idle timeout
-static SLEEP_INPUT: Signal<crate::RawMutex, bool> = Signal::new();
+/// Time without activity after which the user counts as paused.
+const IDLE_AFTER: Duration = Duration::from_secs(5);
 
-/// Report keyboard activity: wake the keyboard up, or restart the idle timeout
-/// when it's already awake.
+/// Time without activity after which a listening host's keyboard sleeps; set
+/// in `keyboard.toml`, where 0 turns it off.
+const SLEEP_AFTER: Option<Duration> = match SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS {
+    0 => None,
+    secs => Some(Duration::from_secs(secs as u64)),
+};
+
+/// When the user last typed or moved a pointer on a unibody keyboard or split central.
+static LAST_ACTIVITY: Mutex<RawMutex, Cell<Instant>> = Mutex::new(Cell::new(Instant::from_ticks(0)));
+/// Makes the manager derive the state again.
+static WAKE_MANAGER: Signal<RawMutex, ()> = Signal::new();
+/// The state the central last sent over the split link.
+#[cfg(all(feature = "split", feature = "_ble"))]
+static CENTRAL_STATE: Signal<RawMutex, SleepState> = Signal::new();
+
+/// Report keyboard activity: wake the keyboard up and restart the timeouts.
 pub fn report_activity() {
-    SLEEP_INPUT.signal(false);
+    LAST_ACTIVITY.lock(|last| last.set(Instant::now()));
+    WAKE_MANAGER.signal(());
 }
 
-/// Ask the keyboard to sleep now instead of waiting out the idle timeout. Sent
-/// when the host suspends us or when advertising times out.
-pub fn request_sleep() {
-    SLEEP_INPUT.signal(true);
-}
-
-/// The keyboard's one sleep manager.
-///
-/// Started by `Keyboard::run` on a unibody or split central. Split peripherals
-/// follow the central's sleep events instead.
-///
-/// When `split_central_sleep_timeout_seconds` is 0 (the default), both automatic
-/// sleep and explicit sleep requests are disabled.
-pub(crate) async fn run_sleep_manager() {
-    if SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS == 0 {
-        info!("Sleep management disabled (timeout = 0)");
-        core::future::pending::<()>().await;
-        return;
-    }
-
-    info!(
-        "Sleep manager started with {}s timeout",
-        SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS
-    );
-    manage_sleep_state(Duration::from_secs(SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS.into())).await
-}
-
-/// The sleep state machine, separate from [`run_sleep_manager`] only so tests
-/// can drive it with a short timeout (the configured one is 0 in test builds).
-async fn manage_sleep_state(idle_timeout: Duration) -> ! {
-    loop {
-        // Awake: sleep once the keyboard has been idle for `idle_timeout`, or as
-        // soon as something asks us to. The input is polled first so activity
-        // racing the timeout wins the tie instead of causing a spurious sleep.
-        loop {
-            match select(SLEEP_INPUT.wait(), Timer::after(idle_timeout)).await {
-                Either::First(true) | Either::Second(_) => break,
-                Either::First(false) => debug!("Activity detected, resetting sleep timeout"),
-            }
+/// The state after `paused` without activity, and the pause at which it next
+/// changes without new input.
+fn derive(paused: Duration, host_listening: bool, sleep_after: Option<Duration>) -> (SleepState, Option<Duration>) {
+    // A sleep timeout below `IDLE_AFTER` goes straight from Active to Sleep.
+    let idle_after = sleep_after.map_or(IDLE_AFTER, |t| t.min(IDLE_AFTER));
+    if paused < idle_after {
+        (SleepState::Active, Some(idle_after))
+    } else if !host_listening {
+        // Without a listening host, nothing needs a fast response.
+        (SleepState::Dormant, None)
+    } else {
+        match sleep_after {
+            Some(t) if paused >= t => (SleepState::Sleep, None),
+            next => (SleepState::Idle, next),
         }
-        info!("Entering sleep mode");
-        SLEEPING_STATE.store(true, Ordering::Release);
-        publish_event(SleepStateEvent::new(true));
-
-        // Asleep: only activity wakes us; further sleep requests change nothing.
-        while SLEEP_INPUT.wait().await {}
-
-        info!("Waking up from sleep mode due to activity");
-        SLEEPING_STATE.store(false, Ordering::Release);
-        publish_event(SleepStateEvent::new(false));
     }
+}
+
+/// The sleep manager of a unibody keyboard or split central, started by
+/// `Keyboard::run`.
+pub(crate) async fn run_sleep_manager() -> ! {
+    // Subscribed before reading the connection status below so no change is lost.
+    let mut connection_events = ConnectionStatusChangeEvent::subscriber();
+    // The start counts as activity.
+    report_activity();
+    loop {
+        let status = current_connection_status();
+        let host_listening = match status.decide_active() {
+            None => false,
+            Some(ConnectionType::Usb) => status.usb != UsbState::Suspended,
+            Some(ConnectionType::Ble) => !status.selected_profile().host_suspended,
+        };
+        let last_activity = LAST_ACTIVITY.lock(Cell::get);
+        let paused = Instant::now().saturating_duration_since(last_activity);
+        let (state, next_change) = derive(paused, host_listening, SLEEP_AFTER);
+        set_sleep_state(state);
+        let timer = Timer::at(next_change.map_or(Instant::MAX, |t| last_activity + t));
+        if state == SleepState::Active {
+            // Nothing but time ends Active: activity only moves the deadline,
+            // which is read again once the timer fires.
+            timer.await;
+        } else {
+            select3(WAKE_MANAGER.wait(), connection_events.next_event(), timer).await;
+        }
+    }
+}
+
+/// The sleep manager of a BLE split peripheral, started by `run_rmk_split_peripheral`.
+#[cfg(all(feature = "split", feature = "_ble"))]
+pub(crate) async fn run_peripheral_sleep_manager() -> ! {
+    let mut keys = KeyboardEvent::subscriber();
+    let mut pointing = PointingEvent::subscriber();
+    let mut link = CentralConnectedEvent::subscriber();
+    // Local activity on this half; used only while unlinked.
+    let mut last_activity = Instant::now();
+    // The central's state while linked.
+    let mut linked: Option<SleepState> = None;
+    loop {
+        let (state, next_change) = match linked {
+            Some(state) => (state, None),
+            // Unlinked, no host listens.
+            None => derive(
+                Instant::now().saturating_duration_since(last_activity),
+                false,
+                SLEEP_AFTER,
+            ),
+        };
+        set_sleep_state(state);
+        select_biased! {
+            // Ahead of `link`, so a state that comes with the connect wins over the default.
+            state = CENTRAL_STATE.wait().fuse() => linked = Some(state),
+            _ = keys.next_event().fuse() => last_activity = Instant::now(),
+            _ = pointing.next_event().fuse() => last_activity = Instant::now(),
+            ev = link.next_event().fuse() => if ev.connected {
+                // Until the central sends its state, assume its user is active.
+                linked = linked.or(Some(SleepState::Active));
+            } else if linked.take().is_some() {
+                // The central's last activity is unknown, so count from the unlink.
+                last_activity = Instant::now();
+            },
+            _ = Timer::at(next_change.map_or(Instant::MAX, |t| last_activity + t)).fuse() => {}
+        }
+    }
+}
+
+/// Take the keyboard's sleep state, received by its dongle.
+#[cfg(feature = "dongle")]
+pub(crate) fn follow_keyboard(state: SleepState) {
+    set_sleep_state(state);
+}
+
+/// Take the central's sleep state, received over the split link.
+#[cfg(feature = "split")]
+pub(crate) fn follow_central(state: SleepState) {
+    #[cfg(feature = "_ble")]
+    CENTRAL_STATE.signal(state);
+    // A serial peripheral is always linked and runs no manager.
+    #[cfg(not(feature = "_ble"))]
+    set_sleep_state(state);
 }
 
 #[cfg(test)]
 mod tests {
+    use embassy_futures::select::select;
+
     use super::*;
+    use crate::event::publish_event;
+    use crate::state::current_sleep_state;
     use crate::test_support::test_block_on as block_on;
 
-    /// Run the state machine with a 1s idle timeout until `script` finishes.
-    fn with_sleep_manager(script: impl core::future::Future<Output = ()>) {
-        block_on(async {
-            select(manage_sleep_state(Duration::from_secs(1)), script).await;
-        });
-    }
-
+    /// Test builds have no host and no sleep timeout, so a paused keyboard is Dormant.
     fn sleeping() -> bool {
-        crate::state::current_sleep_state()
+        current_sleep_state() == SleepState::Dormant
     }
 
     #[test]
-    fn keyboard_runs_configured_sleep_manager() {
-        use rmk_types::action::KeyAction;
+    fn state_and_next_change_follow_the_pause_the_host_and_the_timeout() {
+        use SleepState::*;
 
-        use crate::config::{BehaviorConfig, PositionalConfig};
-        use crate::core_traits::Runnable;
-        use crate::keyboard::Keyboard;
-        use crate::keymap::{KeyMap, KeymapData};
-
-        block_on(async {
-            let mut behavior = BehaviorConfig::default();
-            let positional: PositionalConfig<1, 1> = PositionalConfig::default();
-            let mut data: KeymapData<1, 1, 1, 0> = KeymapData::new([[[KeyAction::No]]]);
-            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
-            let mut keyboard = Keyboard::new(&keymap);
-
-            select(keyboard.run(), async {
-                Timer::after_secs(u64::from(SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS) + 1).await;
-                assert_eq!(sleeping(), SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS != 0);
-                report_activity();
-                Timer::after_millis(1).await;
-                assert!(!sleeping(), "the keyboard's sleep manager must process activity");
-            })
-            .await;
-        });
+        let secs = Duration::from_secs;
+        // (paused, host listening, sleep timeout) -> (state, next change)
+        let cases = [
+            ((4, true, Some(20)), (Active, Some(5))),
+            ((5, true, Some(20)), (Idle, Some(20))),
+            ((20, true, Some(20)), (Sleep, None)),
+            ((5, false, Some(20)), (Dormant, None)),
+            ((1000, true, None), (Idle, None)),
+            // A timeout below the idle time skips Idle.
+            ((2, true, Some(3)), (Active, Some(3))),
+            ((3, true, Some(3)), (Sleep, None)),
+        ];
+        for ((paused, host, sleep), (state, next)) in cases {
+            assert_eq!(
+                derive(secs(paused), host, sleep.map(secs)),
+                (state, next.map(secs)),
+                "{paused}s {host} {sleep:?}"
+            );
+        }
     }
 
+    /// The manager moves on by itself, on host changes, and on activity.
     #[test]
-    fn zero_timeout_disables_idle_sleep_and_requests() {
-        assert_eq!(SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS, 0);
+    fn manager_reacts_to_time_host_changes_and_activity() {
+        use rmk_types::ble::BleState;
+
+        use crate::state::{set_ble_host_suspended, set_ble_state, set_preferred_connection, set_usb_state};
+
         block_on(async {
             select(run_sleep_manager(), async {
-                request_sleep();
-                Timer::after_secs(2).await;
-                assert!(!sleeping());
+                set_usb_state(UsbState::Configured);
+                Timer::after_secs(6).await;
+                assert_eq!(current_sleep_state(), SleepState::Idle);
+
+                set_usb_state(UsbState::Suspended);
+                Timer::after_millis(10).await;
+                assert_eq!(
+                    current_sleep_state(),
+                    SleepState::Dormant,
+                    "a host change is not activity"
+                );
+
+                set_preferred_connection(ConnectionType::Ble);
+                set_ble_state(0, BleState::Connected);
+                Timer::after_millis(10).await;
+                assert_eq!(current_sleep_state(), SleepState::Idle);
+                set_ble_host_suspended(0, true);
+                Timer::after_millis(10).await;
+                assert_eq!(
+                    current_sleep_state(),
+                    SleepState::Dormant,
+                    "a suspended host does not listen"
+                );
+                set_ble_host_suspended(0, false);
+                Timer::after_millis(10).await;
+                assert_eq!(current_sleep_state(), SleepState::Idle);
+
                 report_activity();
-                Timer::after_secs(2).await;
-                assert!(!sleeping());
+                Timer::after_millis(1).await;
+                assert_eq!(current_sleep_state(), SleepState::Active);
             })
             .await;
         });
     }
 
     #[test]
-    fn sleeps_when_idle_and_wakes_on_activity() {
-        use crate::event::{EventSubscriber, SubscribableEvent};
-
-        with_sleep_manager(async {
-            let mut events = SleepStateEvent::subscriber();
-            Timer::after_millis(900).await;
-            assert!(!sleeping(), "still inside the idle timeout");
-
-            Timer::after_millis(200).await;
-            assert!(sleeping(), "idle timeout elapsed");
-            assert_eq!(events.next_event().await, SleepStateEvent::new(true));
-
-            report_activity();
-            Timer::after_millis(10).await;
-            assert!(!sleeping(), "activity wakes the keyboard");
-            assert_eq!(events.next_event().await, SleepStateEvent::new(false));
-        });
-    }
-
-    #[test]
-    fn keyboard_activity_restarts_timeout_and_wakes_from_sleep() {
-        use embassy_futures::select::select3;
+    fn keyboard_reports_key_activity_to_its_sleep_manager() {
         use rmk_types::action::KeyAction;
 
         use crate::config::{BehaviorConfig, PositionalConfig};
@@ -177,21 +253,25 @@ mod tests {
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
             let mut keyboard = Keyboard::new(&keymap);
 
-            let script = async {
+            // `run` also starts the sleep manager.
+            select(keyboard.run(), async {
                 for pressed in [true, false, true, false] {
-                    Timer::after_millis(600).await;
-                    assert!(!sleeping(), "key activity must restart the idle timeout");
+                    Timer::after_secs(3).await;
+                    assert!(!sleeping(), "key activity must restart the timeout");
                     publish_event(KeyboardEvent::key(0, 0, pressed));
                     Timer::after_millis(1).await;
                 }
-                Timer::after_millis(1100).await;
+                Timer::after_millis(5100).await;
                 assert!(sleeping());
                 publish_event(KeyboardEvent::key(0, 0, true));
                 Timer::after_millis(1).await;
-                assert!(!sleeping(), "key activity must wake the keyboard");
-            };
-
-            select3(manage_sleep_state(Duration::from_secs(1)), keyboard.run(), script).await;
+                assert_eq!(
+                    current_sleep_state(),
+                    SleepState::Active,
+                    "key activity must wake the keyboard"
+                );
+            })
+            .await;
         });
     }
 
@@ -205,7 +285,7 @@ mod tests {
 
         use crate::config::{BehaviorConfig, PositionalConfig};
         use crate::core_traits::Runnable;
-        use crate::event::{Axis, AxisEvent, AxisValType, PointingEvent, publish_event};
+        use crate::event::{Axis, AxisEvent, AxisValType, PointingEvent};
         use crate::input_device::pointing::{PointingProcessor, PointingProcessorConfig};
         use crate::keymap::{KeyMap, KeymapData};
 
@@ -238,18 +318,17 @@ mod tests {
             let mut processor = PointingProcessor::new(&keymap, PointingProcessorConfig::default());
 
             let script = async {
-                // Same shape as `activity_restarts_the_idle_timeout`, with the
-                // ball as the only input: 1.8s of steady rolling, no key ever.
+                // 9 s of steady rolling, no key ever.
                 for _ in 0..3 {
-                    Timer::after_millis(600).await;
-                    assert!(!sleeping(), "ball motion must restart the idle timeout");
+                    Timer::after_secs(3).await;
+                    assert!(!sleeping(), "ball motion must restart the timeout");
                     publish_event(roll());
                     // Let the processor pick the event up before the next check.
                     Timer::after_millis(1).await;
                 }
             };
 
-            select3(manage_sleep_state(Duration::from_secs(1)), processor.run(), script).await;
+            select3(run_sleep_manager(), processor.run(), script).await;
         });
     }
 
@@ -280,13 +359,13 @@ mod tests {
             };
             let script = async {
                 for _ in 0..3 {
-                    Timer::after_millis(600).await;
-                    assert!(!sleeping(), "joystick motion must restart the idle timeout");
+                    Timer::after_secs(3).await;
+                    assert!(!sleeping(), "joystick motion must restart the timeout");
                     publish_event(sample(7, 200));
                     Timer::after_millis(1).await;
                 }
                 for _ in 0..3 {
-                    Timer::after_millis(400).await;
+                    Timer::after_secs(2).await;
                     // Bias and resolution turn this sample into zero output.
                     publish_event(sample(7, 105));
                     Timer::after_millis(1).await;
@@ -299,24 +378,46 @@ mod tests {
                 Timer::after_millis(1).await;
                 assert!(!sleeping(), "joystick motion must wake the keyboard");
             };
-            select3(manage_sleep_state(Duration::from_secs(1)), processor.run(), script).await;
+            select3(run_sleep_manager(), processor.run(), script).await;
         });
     }
 
+    #[cfg(all(feature = "split", feature = "_ble"))]
     #[test]
-    fn sleep_request_skips_the_idle_timeout() {
-        with_sleep_manager(async {
-            request_sleep();
-            Timer::after_millis(10).await;
-            assert!(sleeping(), "a sleep request doesn't wait for the timeout");
+    fn peripheral_takes_the_central_state_while_linked() {
+        use crate::event::{CentralConnectedEvent, KeyboardEvent};
 
-            request_sleep();
-            Timer::after_millis(10).await;
-            assert!(sleeping(), "a second request while asleep changes nothing");
+        block_on(async {
+            select(run_peripheral_sleep_manager(), async {
+                Timer::after_secs(6).await;
+                assert_eq!(current_sleep_state(), SleepState::Dormant, "unlinked, nobody listens");
+                publish_event(KeyboardEvent::key(0, 0, true));
+                Timer::after_millis(10).await;
+                assert_eq!(current_sleep_state(), SleepState::Active, "unlinked, local keys count");
 
-            report_activity();
-            Timer::after_millis(10).await;
-            assert!(!sleeping());
+                publish_event(CentralConnectedEvent { connected: true });
+                follow_central(SleepState::Sleep);
+                Timer::after_millis(10).await;
+                assert_eq!(current_sleep_state(), SleepState::Sleep);
+                publish_event(KeyboardEvent::key(0, 0, true));
+                Timer::after_secs(10).await;
+                assert_eq!(
+                    current_sleep_state(),
+                    SleepState::Sleep,
+                    "linked, only the central decides"
+                );
+
+                publish_event(CentralConnectedEvent { connected: false });
+                Timer::after_millis(4900).await;
+                assert_eq!(
+                    current_sleep_state(),
+                    SleepState::Active,
+                    "the unlink restarts the clock"
+                );
+                Timer::after_millis(200).await;
+                assert_eq!(current_sleep_state(), SleepState::Dormant);
+            })
+            .await;
         });
     }
 }

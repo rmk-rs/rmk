@@ -47,16 +47,43 @@ impl LedIndicatorEvent {
 
 impl_payload_wrapper!(LedIndicatorEvent, LedIndicator);
 
-/// Sleep state changed event
-#[event(channel_size = crate::SLEEP_STATE_EVENT_CHANNEL_SIZE, pubs = crate::SLEEP_STATE_EVENT_PUB_SIZE, subs = crate::SLEEP_STATE_EVENT_SUB_SIZE)]
+/// How much power the keyboard may save right now, from most to least
+/// responsive. A split central sends it to its peripherals and a keyboard to
+/// its dongle.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct SleepStateEvent(pub bool);
+pub enum SleepState {
+    /// The user is typing: every event needs minimal latency.
+    Active,
+    /// The user paused, and a host is listening.
+    Idle,
+    /// The user is gone past the sleep timeout, and a host is listening.
+    Sleep,
+    /// The user paused, and no host is listening: none is connected, or it is
+    /// suspended.
+    Dormant,
+}
 
-impl SleepStateEvent {
-    pub fn new(sleeping: bool) -> Self {
-        Self(sleeping)
+impl SleepState {
+    /// Whether nobody needs a fast response: the user is gone or no host listens.
+    pub fn is_sleeping(self) -> bool {
+        match self {
+            SleepState::Active | SleepState::Idle => false,
+            SleepState::Sleep | SleepState::Dormant => true,
+        }
     }
 }
 
-impl_payload_wrapper!(SleepStateEvent, bool);
+/// Sleep state changed event. Each node's state has one writer, so it can be
+/// subscribed to but not published.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct SleepStateEvent(pub SleepState);
+
+impl SleepStateEvent {
+    pub fn new(state: SleepState) -> Self {
+        Self(state)
+    }
+}
+
+impl_payload_wrapper!(SleepStateEvent, SleepState);

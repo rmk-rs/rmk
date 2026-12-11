@@ -34,9 +34,9 @@ use crate::channel::DONGLE_PROFILE;
 use crate::channel::{BLE_PROFILE_CHANNEL, BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::config::{BleBatteryConfig, DeviceConfig, RmkConfig};
 use crate::core_traits::Runnable;
-use crate::event::SubscribableEvent;
+use crate::event::{SleepState, SleepStateEvent, SubscribableEvent};
 use crate::hid::Report;
-use crate::sleep::{report_activity, request_sleep};
+use crate::sleep::report_activity;
 #[cfg(feature = "split")]
 use crate::split::PeripheralMatrixConfig;
 #[cfg(feature = "split")]
@@ -383,10 +383,10 @@ async fn run_ble_keyboard<
                 let start = match adv_start {
                     Some(start) => start,
                     None => {
-                        let mut keys = crate::event::KeyboardEvent::subscriber();
-                        let mut pointing = crate::event::PointingEvent::subscriber();
-                        let _ = select(keys.next_message_pure(), pointing.next_message_pure()).await;
-                        report_activity();
+                        // Advertising timed out: wait for the user to come back.
+                        SleepStateEvent::subscriber()
+                            .get_and(|e| e.0 == SleepState::Active)
+                            .await;
                         *adv_start.insert(Instant::now())
                     }
                 };
@@ -438,7 +438,6 @@ async fn run_ble_keyboard<
                     profile_manager.set_pairing(None);
                     adv_start = None;
                     set_ble_state(profile_id, BleState::Inactive);
-                    request_sleep();
                     continue;
                 }
                 Either3::First(Err(e)) => {
