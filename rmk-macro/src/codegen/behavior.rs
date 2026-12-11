@@ -3,15 +3,15 @@
 use std::collections::HashMap;
 
 use quote::{format_ident, quote};
-use rmk_config::resolved::Behavior;
 use rmk_config::resolved::behavior::{
-    AutoMouseLayer, Combos, Forks, KeyGroup, KeyGroupItem, MacroOperation, Macros, Morse,
-    MorseActionPair, MorseKey, MorseProfile,
+    AutoMouseLayer, AutoShift, Combos, Forks, KeyGroup, KeyGroupItem, MacroOperation, Macros,
+    Morse, MorseActionPair, MorseKey, MorseProfile,
 };
+use rmk_config::resolved::Behavior;
 
 use super::action_parser::{
-    SetterTable, expand_profile, expand_profile_name, parse_action, parse_key, parse_name_list,
-    sorted_profile_names,
+    expand_profile, expand_profile_name, morse_profile, parse_action, parse_key, parse_name_list,
+    sorted_profile_names, SetterTable,
 };
 
 fn expand_tri_layer(tri_layer: &Option<[u8; 3]>) -> proc_macro2::TokenStream {
@@ -488,6 +488,25 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
     }
 }
 
+fn expand_auto_shift(
+    auto_shift: &Option<AutoShift>,
+    profiles: &Option<HashMap<String, MorseProfile>>,
+) -> proc_macro2::TokenStream {
+    let Some(cfg) = auto_shift else {
+        return quote! { ::core::default::Default::default() };
+    };
+    let keys = expand_key_group(&cfg.keys);
+    let profile = morse_profile(cfg.profile.as_ref(), profiles);
+    quote! {
+        ::rmk::config::AutoShiftConfig {
+            enabled: true,
+            keys: #keys,
+            profile: #profile,
+            ..::core::default::Default::default()
+        }
+    }
+}
+
 pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenStream {
     let profiles = behavior
         .morse
@@ -504,6 +523,7 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
     let forks = expand_forks(&behavior.forks, &profiles);
     let morse = expand_morse(&behavior.morse);
     let auto_mouse_layer = expand_auto_mouse_layer(&behavior.auto_mouse_layer);
+    let auto_shift = expand_auto_shift(&behavior.auto_shift, &profiles);
     let mouse_key = if let Some(cfg) = &behavior.mouse_key {
         let args = [
             ("initial_speed", cfg.initial_speed),
@@ -539,6 +559,7 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
         behavior_config.keyboard_macros = #macros;
         behavior_config.mouse_key = #mouse_key;
         behavior_config.auto_mouse_layer = #auto_mouse_layer;
+        behavior_config.auto_shift = #auto_shift;
         #combos
         #forks
         #morse
@@ -625,5 +646,56 @@ mod tests {
         })
         .to_string();
         assert!(mouse.contains("KeyGroup :: mouse"), "{mouse}");
+    }
+
+    #[test]
+    fn expand_auto_shift_uses_default_keys_and_custom_key_group() {
+        let none = expand_auto_shift(&None, &None).to_string();
+        assert!(none.contains("Default :: default"), "{none}");
+
+        let default_keys = expand_auto_shift(
+            &Some(AutoShift {
+                keys: KeyGroup {
+                    builtins: vec!["ALPHA", "NUMBER", "SYMBOL"],
+                    items: vec![],
+                },
+                profile: None,
+            }),
+            &None,
+        )
+        .to_string();
+        assert!(
+            default_keys.contains("BuiltinKeyGroup :: ALPHA"),
+            "{default_keys}"
+        );
+        assert!(
+            default_keys.contains("BuiltinKeyGroup :: NUMBER"),
+            "{default_keys}"
+        );
+        assert!(
+            default_keys.contains("BuiltinKeyGroup :: SYMBOL"),
+            "{default_keys}"
+        );
+
+        let custom = expand_auto_shift(
+            &Some(AutoShift {
+                keys: KeyGroup {
+                    builtins: vec!["ALPHA"],
+                    items: vec![
+                        KeyGroupItem::Action("Tab".into()),
+                        KeyGroupItem::Pos { row: 1, col: 2 },
+                    ],
+                },
+                profile: None,
+            }),
+            &None,
+        )
+        .to_string();
+        assert!(custom.contains("BuiltinKeyGroup :: ALPHA"), "{custom}");
+        assert!(custom.contains("HidKeyCode :: Tab"), "{custom}");
+        assert!(
+            custom.contains("KeyPos { row : 1u8 , col : 2u8 }"),
+            "{custom}"
+        );
     }
 }

@@ -1,14 +1,25 @@
 use byteorder::{BigEndian, ByteOrder, LittleEndian};
 use rmk_types::action::KeyAction;
 use rmk_types::constants::{MAX_COMBO_KEYS, MAX_COMBOS, MAX_MORSES};
+use rmk_types::key_group::BuiltinKeyGroup;
 use rmk_types::morse::{DOUBLE_TAP, HOLD, HOLD_AFTER_TAP, Morse, MorseMode, TAP};
 use rmk_types::protocol::vial::{SettingKey, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, VialCommand, VialDynamic};
 
-use crate::config::VialConfig;
 use crate::config::behavior::Combo;
 use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
+use crate::config::{AutoShiftOptions, VialConfig};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
+
+/// Vial QSID 3 bit positions paired with their corresponding RMK built-in groups.
+const AUTO_SHIFT_VIAL_GROUPS: [(u8, BuiltinKeyGroup); 3] = [
+    (2, BuiltinKeyGroup::SYMBOL),
+    (3, BuiltinKeyGroup::NUMBER),
+    (4, BuiltinKeyGroup::ALPHA),
+];
+const AUTO_SHIFT_WITH_MODIFIERS: u8 = 1 << 1;
+const AUTO_SHIFT_REPEAT: u8 = 1 << 5;
+const AUTO_SHIFT_NO_REPEAT_ON_HOLD: u8 = 1 << 6;
 
 /// Note: vial uses little endian, while via uses big endian
 pub(crate) async fn process_vial<'a>(
@@ -101,15 +112,16 @@ pub(crate) async fn process_vial<'a>(
             let value = u16::from_le_bytes([report.output_data[2], report.output_data[3]]);
             if value <= 8 {
                 LittleEndian::write_u16(&mut report.input_data[0..2], 0x02);
-                LittleEndian::write_u16(&mut report.input_data[2..4], 0x06);
-                LittleEndian::write_u16(&mut report.input_data[4..6], 0x07);
-                LittleEndian::write_u16(&mut report.input_data[6..8], 0x12);
-                LittleEndian::write_u16(&mut report.input_data[8..10], 0x13);
-                LittleEndian::write_u16(&mut report.input_data[10..12], 0x16);
-                LittleEndian::write_u16(&mut report.input_data[12..14], 0x17);
-                LittleEndian::write_u16(&mut report.input_data[14..16], 0x19);
-                LittleEndian::write_u16(&mut report.input_data[16..18], 0x1A);
-                LittleEndian::write_u16(&mut report.input_data[18..20], 0x1B);
+                LittleEndian::write_u16(&mut report.input_data[2..4], 0x03);
+                LittleEndian::write_u16(&mut report.input_data[4..6], 0x06);
+                LittleEndian::write_u16(&mut report.input_data[6..8], 0x07);
+                LittleEndian::write_u16(&mut report.input_data[8..10], 0x12);
+                LittleEndian::write_u16(&mut report.input_data[10..12], 0x13);
+                LittleEndian::write_u16(&mut report.input_data[12..14], 0x16);
+                LittleEndian::write_u16(&mut report.input_data[14..16], 0x17);
+                LittleEndian::write_u16(&mut report.input_data[16..18], 0x19);
+                LittleEndian::write_u16(&mut report.input_data[18..20], 0x1A);
+                LittleEndian::write_u16(&mut report.input_data[20..22], 0x1B);
             }
         }
         VialCommand::GetBehaviorSetting => {
@@ -121,6 +133,18 @@ pub(crate) async fn process_vial<'a>(
                 SettingKey::ComboTimeout => {
                     let combo_timeout = ctx.combo_timeout().as_millis() as u16;
                     LittleEndian::write_u16(&mut report.input_data[1..3], combo_timeout);
+                }
+                SettingKey::AutoShift => {
+                    // Vial's flags are exclusions; RMK's KeyGroup builtins are inclusions.
+                    let builtin = ctx.auto_shift_keys().builtin;
+                    let options = ctx.auto_shift_options();
+                    let flags = u8::from(ctx.auto_shift_enabled())
+                        | (u8::from(options.with_modifiers) * AUTO_SHIFT_WITH_MODIFIERS)
+                        | (u8::from(options.repeat) * AUTO_SHIFT_REPEAT)
+                        | (u8::from(options.no_repeat_on_hold) * AUTO_SHIFT_NO_REPEAT_ON_HOLD);
+                    report.input_data[1] = AUTO_SHIFT_VIAL_GROUPS.iter().fold(flags, |flags, &(bit, group)| {
+                        flags | (u8::from((builtin & group).is_empty()) << bit)
+                    });
                 }
                 SettingKey::MorseTimeout => {
                     let tapping_term = ctx.morse_default_profile().hold_timeout_ms().unwrap_or(250);
@@ -181,6 +205,24 @@ pub(crate) async fn process_vial<'a>(
                 SettingKey::ComboTimeout => {
                     let combo_timeout = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
                     let _ = ctx.set_combo_timeout(combo_timeout).await;
+                }
+                SettingKey::AutoShift => {
+                    let flags = report.output_data[4];
+                    let mut keys = ctx.auto_shift_keys();
+                    for &(bit, group) in &AUTO_SHIFT_VIAL_GROUPS {
+                        if flags & (1 << bit) == 0 {
+                            keys.builtin |= group;
+                        } else {
+                            keys.builtin &= !group;
+                        }
+                    }
+                    let options = AutoShiftOptions {
+                        with_modifiers: flags & AUTO_SHIFT_WITH_MODIFIERS != 0,
+                        repeat: flags & AUTO_SHIFT_REPEAT != 0,
+                        no_repeat_on_hold: flags & AUTO_SHIFT_NO_REPEAT_ON_HOLD != 0,
+                    };
+                    let applied = matches!(ctx.set_auto_shift(flags & 1 != 0, keys, options).await, Ok(true));
+                    report.input_data[0] = if applied { 0 } else { 0xFF };
                 }
                 SettingKey::MorseTimeout => {
                     let timeout_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);

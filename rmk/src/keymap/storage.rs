@@ -1,10 +1,14 @@
 use embassy_time::Duration;
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
+#[cfg(feature = "host")]
 use rmk_types::combo::Combo as ComboConfig;
+#[cfg(feature = "host")]
 use rmk_types::constants::MACRO_CHUNK_SIZE;
 
+#[cfg(feature = "host")]
 use super::key_groups::KeyGroupPool;
 use crate::config::BehaviorConfig;
+#[cfg(feature = "host")]
 use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::keymap::KeymapData;
 use crate::storage::schema::{StorageItem, StorageKey, StorageValue};
@@ -19,6 +23,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
         behavior: &'a mut BehaviorConfig,
     ) -> impl core::future::Future<Output = Result<(), ()>> + 'a {
         storage.for_each_item(move |key, value| match (key, value) {
+            #[cfg(feature = "host")]
             (StorageKey::Keymap { layer, row, col }, StorageValue::KeyAction(action)) => {
                 let layer = layer as usize;
                 let row = row as usize;
@@ -27,6 +32,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     self.keymap[layer][row][col] = action;
                 }
             }
+            #[cfg(feature = "host")]
             (StorageKey::Encoder { layer, idx }, StorageValue::EncoderAction(action)) => {
                 let idx = idx as usize;
                 let layer = layer as usize;
@@ -36,6 +42,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
             (StorageKey::DefaultLayer, StorageValue::DefaultLayer(layer)) => behavior.default_layer = layer,
             (StorageKey::LayoutOption, StorageValue::LayoutOption(option)) => self.layout_option = option,
+            #[cfg(feature = "host")]
             (StorageKey::MacroChunk(idx), StorageValue::MacroChunk(bytes)) => {
                 if let Some(chunk) = self.macros.as_chunks_mut::<MACRO_CHUNK_SIZE>().0.get_mut(idx as usize) {
                     *chunk = bytes;
@@ -49,22 +56,36 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 behavior.one_shot.timeout = Duration::from_millis(c.one_shot_timeout as u64);
                 behavior.tap.tap_interval = c.tap_interval;
                 behavior.tap.tap_capslock_interval = c.tap_capslock_interval;
+                behavior.auto_shift.enabled = c.auto_shift_enabled;
+                behavior.auto_shift.options = c.auto_shift_options;
+                #[cfg(feature = "host")]
+                {
+                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+                    if !pool.update(&mut self.auto_shift_keys, &c.auto_shift_keys) {
+                        warn!("auto_shift: key group pool exhausted; custom keys ignored");
+                    }
+                    self.auto_shift_stored = true;
+                }
             }
+            #[cfg(feature = "host")]
             (StorageKey::Combo(idx), StorageValue::Combo(config)) => {
                 if let Some(slot) = behavior.combo.combos.get_mut(idx as usize) {
                     *slot = Some(Combo::new(config));
                 }
             }
+            #[cfg(feature = "host")]
             (StorageKey::Fork(idx), StorageValue::Fork(fork)) => {
                 if let Some(slot) = behavior.fork.forks.get_mut(idx as usize) {
                     *slot = fork;
                 }
             }
+            #[cfg(feature = "host")]
             (StorageKey::Morse(idx), StorageValue::Morse(morse)) => {
                 if let Some(slot) = behavior.morse.morses.get_mut(idx as usize) {
                     *slot = morse;
                 }
             }
+            #[cfg(feature = "host")]
             (StorageKey::AutoMouseLayer(idx), StorageValue::AutoMouseLayer(saved)) => {
                 let idx = idx as usize;
                 if let Some(slot) = behavior.auto_mouse_layer.get_mut(idx) {
@@ -80,8 +101,8 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
         })
     }
 
-    /// Overwrite every item the layout owns with the compiled-in defaults, so a value a host
-    /// wrote earlier stops shadowing what was flashed. Only `clear_layout` reaches here.
+    /// Overwrite every item the layout owns with the compiled-in defaults, so a persisted
+    /// change stops shadowing what was flashed. Only `clear_layout` reaches here.
     pub(crate) async fn write_to_storage<F: AsyncNorFlash>(
         &mut self,
         storage: &mut Storage<F>,
@@ -93,74 +114,77 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
         };
         put(StorageItem::BehaviorConfig(behavior.into())).await;
-        put(StorageItem::DefaultLayer(0)).await;
+        put(StorageItem::DefaultLayer(behavior.default_layer)).await;
         put(StorageItem::LayoutOption(0)).await;
 
-        for (layer, layer_data) in self.keymap.iter().enumerate() {
-            for (row, row_data) in layer_data.iter().enumerate() {
-                for (col, action) in row_data.iter().enumerate() {
-                    put(StorageItem::Keymap {
+        #[cfg(feature = "host")]
+        {
+            for (layer, layer_data) in self.keymap.iter().enumerate() {
+                for (row, row_data) in layer_data.iter().enumerate() {
+                    for (col, action) in row_data.iter().enumerate() {
+                        put(StorageItem::Keymap {
+                            layer: layer as u8,
+                            row: row as u8,
+                            col: col as u8,
+                            action: *action,
+                        })
+                        .await;
+                    }
+                }
+            }
+            for (layer, layer_data) in self.encoder_map.iter().enumerate() {
+                for (idx, action) in layer_data.iter().enumerate() {
+                    put(StorageItem::Encoder {
                         layer: layer as u8,
-                        row: row as u8,
-                        col: col as u8,
+                        idx: idx as u8,
                         action: *action,
                     })
                     .await;
                 }
             }
-        }
-        for (layer, layer_data) in self.encoder_map.iter().enumerate() {
-            for (idx, action) in layer_data.iter().enumerate() {
-                put(StorageItem::Encoder {
-                    layer: layer as u8,
+            // Write empty slots too, so a combo added over the host protocol is cleared.
+            for (idx, combo) in behavior.combo.combos.iter().enumerate() {
+                let config = combo.as_ref().map_or_else(ComboConfig::empty, |Combo(c)| c.clone());
+                put(StorageItem::Combo { idx: idx as u8, config }).await;
+            }
+            for (idx, fork) in behavior.fork.forks.iter().enumerate() {
+                put(StorageItem::Fork {
                     idx: idx as u8,
-                    action: *action,
+                    fork: *fork,
                 })
                 .await;
             }
+            for (idx, morse) in behavior.morse.morses.iter().enumerate() {
+                put(StorageItem::Morse {
+                    idx: idx as u8,
+                    morse: morse.clone(),
+                })
+                .await;
+            }
+            for (idx, cfg) in behavior.auto_mouse_layer.iter().enumerate() {
+                put(StorageItem::AutoMouseLayer {
+                    idx: idx as u8,
+                    config: AutoMouseLayer::from_config(cfg, cfg.deactivate_except.clone()),
+                })
+                .await;
+            }
+            // Write the whole buffer, so a macro written over the host protocol is reset to its
+            // default or cleared.
+            super::macros::encode_defaults(&mut self.macros, behavior.keyboard_macros);
+            for (idx, bytes) in self.macros.as_chunks::<MACRO_CHUNK_SIZE>().0.iter().enumerate() {
+                put(StorageItem::MacroChunk {
+                    idx: idx as u8,
+                    bytes: *bytes,
+                })
+                .await;
+            }
+            // Every chunk is in flash now, so later saves write only the chunks that changed.
+            self.macros_stored = true;
         }
-        // Write empty slots too, so a combo added over the host protocol is cleared.
-        for (idx, combo) in behavior.combo.combos.iter().enumerate() {
-            let config = combo.as_ref().map_or_else(ComboConfig::empty, |Combo(c)| c.clone());
-            put(StorageItem::Combo { idx: idx as u8, config }).await;
-        }
-        for (idx, fork) in behavior.fork.forks.iter().enumerate() {
-            put(StorageItem::Fork {
-                idx: idx as u8,
-                fork: *fork,
-            })
-            .await;
-        }
-        for (idx, morse) in behavior.morse.morses.iter().enumerate() {
-            put(StorageItem::Morse {
-                idx: idx as u8,
-                morse: morse.clone(),
-            })
-            .await;
-        }
-        for (idx, cfg) in behavior.auto_mouse_layer.iter().enumerate() {
-            put(StorageItem::AutoMouseLayer {
-                idx: idx as u8,
-                config: AutoMouseLayer::from_config(cfg, cfg.deactivate_except.clone()),
-            })
-            .await;
-        }
-        // Write the whole buffer, so a macro written over the host protocol is reset to its
-        // default or cleared.
-        super::macros::encode_defaults(&mut self.macros, behavior.keyboard_macros);
-        for (idx, bytes) in self.macros.as_chunks::<MACRO_CHUNK_SIZE>().0.iter().enumerate() {
-            put(StorageItem::MacroChunk {
-                idx: idx as u8,
-                bytes: *bytes,
-            })
-            .await;
-        }
-        // Every chunk is in flash now, so later saves write only the chunks that changed.
-        self.macros_stored = true;
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "host"))]
 mod tests {
     use rmk_types::action::Action;
     use rmk_types::keycode::{HidKeyCode, KeyCode};

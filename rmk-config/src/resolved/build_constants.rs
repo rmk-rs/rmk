@@ -358,7 +358,7 @@ impl crate::KeyboardTomlConfig {
             max_key_group_items: rmk.max_key_group_items,
             key_group_pool_size: rmk
                 .key_group_pool_size
-                .unwrap_or(max_auto_mouse_layers * (rmk.max_key_group_items + 1)),
+                .unwrap_or((max_auto_mouse_layers + 1) * (rmk.max_key_group_items + 1)),
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
             events,

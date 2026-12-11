@@ -357,15 +357,15 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
     match client.get_behavior().await {
         Ok(orig) => {
             info!("  ✓ {:<22} {orig:?}", "get behavior");
-            let mut changed = orig;
+            let mut changed = orig.clone();
             changed.combo_timeout_ms = orig.combo_timeout_ms.wrapping_add(5);
             ack(
                 &mut fails,
                 &format!("set behavior (combo_timeout={})", changed.combo_timeout_ms),
-                client.set_behavior(changed).await,
+                client.set_behavior(changed.clone()).await,
             );
             verify(&mut fails, "behavior", &changed, client.get_behavior().await);
-            ack(&mut fails, "restore behavior", client.set_behavior(orig).await);
+            ack(&mut fails, "restore behavior", client.set_behavior(orig.clone()).await);
             verify(&mut fails, "behavior", &orig, client.get_behavior().await);
         }
         other => report(&mut fails, "get behavior", other),
