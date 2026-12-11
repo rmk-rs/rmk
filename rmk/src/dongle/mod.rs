@@ -26,6 +26,7 @@ use embassy_futures::select::{Either, select, select3};
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
+use rmk_types::connection::UsbState;
 #[cfg(not(feature = "vial"))]
 use rmk_types::protocol::rynk::{RYNK_BLE_CHUNK_SIZE, RYNK_INPUT_CHAR_UUID, RYNK_OUTPUT_CHAR_UUID, RYNK_SERVICE_UUID};
 pub use router::DongleRouter;
@@ -44,10 +45,11 @@ use crate::ble_stack::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
 use crate::ble_stack::{CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID, wait_for_stack_started};
 use crate::core_traits::Runnable;
 use crate::event::{
-    DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent, SubscribableEvent, publish_event,
+    ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent,
+    SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
-use crate::state::send_hid_report;
+use crate::state::{current_usb_state, send_hid_report};
 use crate::storage::schema::ProfileInfo;
 use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex};
 
@@ -543,6 +545,26 @@ where
             }
         };
 
+        // Like a BLE host, report whether this dongle's host listens through the
+        // HID Control Point: 0 suspends, 1 resumes. A new link starts unsuspended,
+        // so only changes are sent.
+        let host_state_to_keyboard = async {
+            let mut changes = ConnectionStatusChangeEvent::subscriber();
+            let mut last_sent = Some(true);
+            loop {
+                let listening = current_usb_state() == UsbState::Configured;
+                if last_sent != Some(listening)
+                    && client
+                        .write_characteristic_without_response(&chars.hid_control_point, &[listening as u8])
+                        .await
+                        .is_ok()
+                {
+                    last_sent = Some(listening);
+                }
+                changes.next_event().await;
+            }
+        };
+
         let led_to_keyboard = async {
             let mut led_events = LedIndicatorEvent::subscriber();
             let mut last_sent = None;
@@ -582,23 +604,35 @@ where
             }
         };
 
-        // Three independent loops, not one combined one: an LED update must not
-        // wait behind a config write, or the other way around.
+        // Independent loops, not one combined one: an LED update must not wait
+        // behind a config write, or the other way around.
         #[cfg(not(feature = "custom_message"))]
-        select3(keyboard_to_host, led_to_keyboard, request_to_keyboard).await;
+        embassy_futures::select::select4(
+            keyboard_to_host,
+            host_state_to_keyboard,
+            led_to_keyboard,
+            request_to_keyboard,
+        )
+        .await;
         #[cfg(feature = "custom_message")]
-        embassy_futures::select::select4(keyboard_to_host, led_to_keyboard, request_to_keyboard, async {
-            let Some(characteristic) = chars.custom_to_keyboard.as_ref() else {
-                return core::future::pending().await;
-            };
-            // The dongle has one link, so everything queued goes out on it.
-            crate::custom_message::forward(None, async |encoded| {
-                client
-                    .write_characteristic_without_response(characteristic, encoded)
-                    .await
-            })
-            .await
-        })
+        embassy_futures::select::select5(
+            keyboard_to_host,
+            host_state_to_keyboard,
+            led_to_keyboard,
+            request_to_keyboard,
+            async {
+                let Some(characteristic) = chars.custom_to_keyboard.as_ref() else {
+                    return core::future::pending().await;
+                };
+                // The dongle has one link, so everything queued goes out on it.
+                crate::custom_message::forward(None, async |encoded| {
+                    client
+                        .write_characteristic_without_response(characteristic, encoded)
+                        .await
+                })
+                .await
+            },
+        )
         .await;
     }
 }
@@ -607,6 +641,8 @@ where
 struct KeyboardCharacteristics {
     keyboard_input: Characteristic<[u8]>,
     keyboard_output: Characteristic<[u8]>,
+    /// HID Control Point: whether the dongle's host is suspended.
+    hid_control_point: Characteristic<[u8]>,
     mouse: Characteristic<[u8]>,
     media: Characteristic<[u8]>,
     system: Characteristic<[u8]>,
@@ -634,12 +670,17 @@ impl KeyboardCharacteristics {
             .await
             .ok()?
             .into_iter();
-        let mut hid = ReportCharacteristics::discover(client, &hid_services.next()?).await?;
+        let hid_service = hid_services.next()?;
+        let mut hid = ReportCharacteristics::discover(client, &hid_service).await?;
         let keyboard_input = hid.take(CompositeReportType::Keyboard as u8, 1)?;
         let keyboard_output = hid.take(CompositeReportType::Keyboard as u8, 2)?;
         let mouse = hid.take(CompositeReportType::Mouse as u8, 1)?;
         let media = hid.take(CompositeReportType::Media as u8, 1)?;
         let system = hid.take(CompositeReportType::System as u8, 1)?;
+        let hid_control_point = client
+            .characteristic_by_uuid::<[u8]>(&hid_service, &Uuid::new_short(0x2a4c))
+            .await
+            .ok()?;
 
         #[cfg(not(feature = "vial"))]
         let (config_input, config_output) = {
@@ -695,6 +736,7 @@ impl KeyboardCharacteristics {
         Some(Self {
             keyboard_input,
             keyboard_output,
+            hid_control_point,
             mouse,
             media,
             system,
