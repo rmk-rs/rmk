@@ -12,30 +12,178 @@ use usbd_hid::descriptor::{AsInputReport, BufferOverflow, MediaKeyboardReport, S
 /// KeyboardReport describes a report and its companion descriptor that can be
 /// used to send keyboard button presses to a host and receive the status of the
 /// keyboard LEDs.
-#[gen_hid_descriptor(
-    (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
-        (usage_page = KEYBOARD, usage_min = 0xE0, usage_max = 0xE7) = {
-            #[packed_bits = 8] #[item_settings(data,variable,absolute)] modifier=input;
-        };
-        (logical_min = 0,) = {
-            #[item_settings(constant,variable,absolute)] reserved=input;
-        };
-        (usage_page = LEDS, usage_min = 0x01, usage_max = 0x05) = {
-            #[packed_bits = 5] #[item_settings(data,variable,absolute)] leds=output;
-        };
-        (usage_page = KEYBOARD, usage_min = 0x00, usage_max = 0xDD) = {
-            #[item_settings(data,array,absolute)] keycodes=input;
-        };
-    }
+#[cfg_attr(
+    not(feature = "usb_nkro"),
+    gen_hid_descriptor(
+        (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
+            (usage_page = KEYBOARD, usage_min = 0xE0, usage_max = 0xE7) = {
+                #[packed_bits = 8] #[item_settings(data,variable,absolute)] modifier=input;
+            };
+            (logical_min = 0,) = {
+                #[item_settings(constant,variable,absolute)] reserved=input;
+            };
+            (usage_page = LEDS, usage_min = 0x01, usage_max = 0x05) = {
+                #[packed_bits = 5] #[item_settings(data,variable,absolute)] leds=output;
+            };
+            (usage_page = KEYBOARD, usage_min = 0x00, usage_max = 0xDD) = {
+                #[item_settings(data,array,absolute)] keycodes=input;
+            };
+        }
+    )
 )]
 #[allow(dead_code)]
 #[derive(Default)]
+#[cfg_attr(feature = "usb_nkro", derive(Debug, Clone, Copy, Eq, PartialEq))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct KeyboardReport {
     pub modifier: u8, // ModifierCombination
     pub reserved: u8,
     pub leds: u8, // LedIndicator
     pub keycodes: [u8; 6],
+    #[cfg(feature = "usb_nkro")]
+    pub nkro: [u8; NKRO_REPORT_SIZE - 1],
+}
+
+#[cfg(feature = "usb_nkro")]
+pub(crate) const NKRO_REPORT_SIZE: usize = 29;
+
+#[cfg(feature = "usb_nkro")]
+impl KeyboardReport {
+    pub(crate) fn set_nkro_usage(&mut self, usage: u8) {
+        if let 0x04..=0xdf = usage {
+            let offset = usize::from(usage - 4);
+            self.nkro[offset / 8] |= 1 << (offset % 8);
+        }
+    }
+
+    pub(crate) fn usb_report(&self, report: &mut [u8; NKRO_REPORT_SIZE]) {
+        report[0] = self.modifier;
+        let mut keys = *self;
+        for usage in self.keycodes {
+            keys.set_nkro_usage(usage);
+        }
+        report[1..].copy_from_slice(&keys.nkro);
+    }
+
+    pub(crate) fn usb_boot_report(&self, report: &mut [u8; NKRO_REPORT_SIZE]) -> usize {
+        report[..8].copy_from_slice(&self.boot_bytes());
+        if self.nkro.iter().map(|byte| byte.count_ones()).sum::<u32>() > 6 {
+            report[2..8].fill(1);
+        }
+        8
+    }
+
+    fn boot_bytes(&self) -> [u8; 8] {
+        let [a, b, c, d, e, f] = self.keycodes;
+        [self.modifier, self.reserved, a, b, c, d, e, f]
+    }
+}
+
+#[cfg(feature = "usb_nkro")]
+impl AsInputReport for KeyboardReport {
+    fn serialize(&self, buffer: &mut [u8]) -> Result<usize, BufferOverflow> {
+        buffer
+            .get_mut(..8)
+            .ok_or(BufferOverflow)?
+            .copy_from_slice(&self.boot_bytes());
+        Ok(8)
+    }
+}
+
+// The descriptor macro only serializes packed scalars up to 32 bits. Use words
+// to describe the 220 consecutive key usages and pad the final word to a byte.
+// KeyboardReport keeps its separate eight-byte serializer for legacy callers.
+#[cfg(feature = "usb_nkro")]
+#[gen_hid_descriptor(
+    (collection = APPLICATION, usage_page = GENERIC_DESKTOP, usage = KEYBOARD) = {
+        (usage_page = KEYBOARD, usage_min = 0xE0, usage_max = 0xE7) = {
+            #[packed_bits = 8] #[item_settings(data,variable,absolute)] modifier=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x04, usage_max = 0x23) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_04=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x24, usage_max = 0x43) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_24=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x44, usage_max = 0x63) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_44=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x64, usage_max = 0x83) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_64=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0x84, usage_max = 0xA3) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_84=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0xA4, usage_max = 0xC3) = {
+            #[packed_bits = 32] #[item_settings(data,variable,absolute)] keys_a4=input;
+        };
+        (usage_page = KEYBOARD, usage_min = 0xC4, usage_max = 0xDF) = {
+            #[packed_bits = 28] #[item_settings(data,variable,absolute)] keys_c4=input;
+        };
+        (usage_page = LEDS, usage_min = 0x01, usage_max = 0x05) = {
+            #[packed_bits = 5] #[item_settings(data,variable,absolute)] leds=output;
+        };
+    }
+)]
+#[allow(dead_code)]
+struct UsbNkroDescriptor {
+    modifier: u8,
+    keys_04: u32,
+    keys_24: u32,
+    keys_44: u32,
+    keys_64: u32,
+    keys_84: u32,
+    keys_a4: u32,
+    keys_c4: u32,
+    leds: u8,
+}
+
+#[cfg(feature = "usb_nkro")]
+impl SerializedDescriptor for KeyboardReport {
+    fn desc() -> &'static [u8] {
+        UsbNkroDescriptor::desc()
+    }
+}
+
+#[cfg(test)]
+mod keyboard_report_tests {
+    use super::*;
+
+    #[cfg(not(feature = "usb_nkro"))]
+    #[test]
+    fn default_report_keeps_the_legacy_six_key_array() {
+        let keys = KeyboardReport {
+            modifier: 2,
+            reserved: 0,
+            leds: 0,
+            keycodes: [4, 5, 6, 7, 8, 9],
+        };
+        let mut wire = [0; 8];
+        assert_eq!(AsInputReport::serialize(&keys, &mut wire).unwrap(), 8);
+        assert_eq!(wire, [2, 0, 4, 5, 6, 7, 8, 9]);
+        assert!(KeyboardReport::desc().windows(2).any(|item| item == [0x81, 0x00]));
+    }
+
+    #[cfg(feature = "usb_nkro")]
+    #[test]
+    fn usb_report_retains_seven_keys_and_boot_report_signals_rollover() {
+        let mut keys = KeyboardReport {
+            modifier: 2,
+            keycodes: [4, 5, 6, 7, 8, 9],
+            ..KeyboardReport::default()
+        };
+        for usage in 4..=10 {
+            keys.set_nkro_usage(usage);
+        }
+        let mut usb = [0; NKRO_REPORT_SIZE];
+        keys.usb_report(&mut usb);
+        assert_eq!(usb[..2], [2, 0x7f]);
+        assert_eq!(keys.usb_boot_report(&mut usb), 8);
+        assert_eq!(usb[..8], [2, 0, 1, 1, 1, 1, 1, 1]);
+        let mut legacy = [0; 8];
+        AsInputReport::serialize(&keys, &mut legacy).unwrap();
+        assert_eq!(legacy, [2, 0, 4, 5, 6, 7, 8, 9]);
+    }
 }
 
 #[gen_hid_descriptor(
