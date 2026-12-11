@@ -21,7 +21,7 @@ hold_timeout = "250ms"
 gap_timeout = "250ms"
 
 # A double_tap continuation keeps the first release from resolving, so the key
-# waits in `Released(TAP)` and the re-press takes the quick-tap path from there.
+# waits in `Released(TAP)`. The re-press sends that pending tap, then quick-taps.
 [[test]]
 name = "held_re_press_inside_window_fires_tap"
 behavior.morse = { quick_tap_timeout = "200ms", morses = [
@@ -35,7 +35,7 @@ steps = [
   { release = [1, 2] },
   { delay = 300 },      # another quick tap could follow until here
 ]
-expect = [["A"], []]
+expect = [["A"], [], ["A"], []]
 
 # Control for the case above: the same input with the re-press moved past both
 # the quick-tap window and the gap timeout starts a fresh morse sequence, so
@@ -130,7 +130,7 @@ steps = [
   { release = [1, 2] },
   { delay = 300 },      # another quick tap could follow until here
 ]
-expect = [["A"], []]
+expect = [["A"], [], ["A"], []]
 
 # With the global default unset, the window comes from the morse's own profile.
 [[test]]
@@ -147,7 +147,7 @@ steps = [
   { release = [1, 2] },
   { delay = 300 },      # another quick tap could follow until here
 ]
-expect = [["A"], []]
+expect = [["A"], [], ["A"], []]
 
 # tap == hold_after_tap, so the first release fires the tap early and the key
 # waits in `EarlyFired` — reached here through `can_fire_early` rather than
@@ -241,7 +241,8 @@ steps = [
 ]
 expect = [["E"], ["E", "A"], ["E"], [], ["LShift"], []]
 
-# The quick tap already sent A, so a later re-tap starts over instead of making a double tap.
+# Each press types A. The quick tap already sent its A, so a later re-tap starts over
+# instead of making a double tap.
 [[test]]
 name = "tap_after_quick_tap_starts_over"
 behavior.morse = { quick_tap_timeout = "150ms", morses = [{ tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D" }] }
@@ -249,7 +250,18 @@ steps = [
   { tap = { pos = [1, 2], duration = 20 } }, { delay = 50 }, { tap = { pos = [1, 2], duration = 20 } },
   { delay = 200 }, { tap = { pos = [1, 2], duration = 20 } }, { delay = 300 },
 ]
-expect = [["A"], [], ["A"], []]
+expect = [["A"], [], ["A"], [], ["A"], []]
+
+# The second tap is past the 100 ms window, so ".." waits for a triple tap. The quick
+# re-press sends that pending D before its own A.
+[[test]]
+name = "quick_tap_sends_pending_double_tap_first"
+behavior.morse = { quick_tap_timeout = "100ms", morses = [{ morse_actions = [{ pattern = ".", action = "A" }, { pattern = "..", action = "D" }, { pattern = "...", action = "T" }] }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 20 } }, { delay = 150 }, { tap = { pos = [1, 2], duration = 20 } },
+  { delay = 50 }, { tap = { pos = [1, 2], duration = 20 } }, { delay = 300 },
+]
+expect = [["D"], [], ["A"], []]
 
 # An early-fired tap keeps its quick-tap window, even when it is longer than the gap.
 [[test]]

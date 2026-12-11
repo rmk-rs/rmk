@@ -44,7 +44,16 @@ impl<'a> Keyboard<'a> {
                 let tap_action = Self::action_from_pattern(self.keymap, key_action, TAP);
                 if tap_action != Action::No {
                     debug!("Quick-tap fire: {:?}", tap_action);
+                    let pending = matches!(k.state, KeyState::Released(_));
                     k.state = KeyState::QuickTapped(tap_action);
+                    // A pattern still waiting for its gap goes out first, so every press types once
+                    if pending {
+                        let action = match Self::action_from_pattern(self.keymap, key_action, pattern) {
+                            Action::No => tap_action,
+                            action => action,
+                        };
+                        self.process_key_action_tap(action, event).await;
+                    }
                     self.process_key_action_normal(tap_action, event).await;
                     return;
                 }
