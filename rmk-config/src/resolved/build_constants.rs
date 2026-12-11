@@ -1,6 +1,5 @@
 use serde::Deserialize;
 
-use crate::chip::ChipSeries;
 use crate::{DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS, MIN_PASSKEY_ENTRY_TIMEOUT_SECS, SplitSide};
 
 const SUBSCRIBER_DEFAULT_CONFIG: &str = include_str!("../default_config/subscriber_default.toml");
@@ -331,23 +330,6 @@ impl crate::KeyboardTomlConfig {
         validate_u8_capability("max_macros", rmk.max_macros)?;
         validate_u16_capability("macro_space_size", rmk.macro_space_size)?;
         validate_u16_capability("rynk_buffer_size", rmk.rynk_buffer_size)?;
-        if rmk.system_off && (rmk.off_timeout_seconds == 0 || !active_features.contains(&"async_matrix")) {
-            return Err(
-                "keyboard.toml: [rmk] system_off requires off_timeout_seconds > 0 and the `async_matrix` feature"
-                    .to_string(),
-            );
-        }
-        if rmk.system_off && matches!(self.get_chip_model(), Ok(chip) if chip.series != ChipSeries::Nrf52) {
-            return Err("keyboard.toml: [rmk] system_off is only supported on nRF52 chips".to_string());
-        }
-        // A display panel stays on through system_off.
-        if rmk.system_off && active_features.contains(&"display") {
-            return Err("keyboard.toml: [rmk] system_off can't be used with the `display` feature".to_string());
-        }
-        // A serial split peripheral can't wake the central.
-        if rmk.system_off && active_features.contains(&"split") && !active_features.contains(&"_ble") {
-            return Err("keyboard.toml: [rmk] system_off can't be used on a serial split keyboard".to_string());
-        }
         Ok(BuildConstants {
             max_custom_message_size: rmk.max_custom_message_size,
             max_combos: rmk.max_combos,
@@ -824,50 +806,6 @@ mod tests {
         assert_eq!(
             validate_u16_capability("rynk_buffer_size", 65536),
             Err("rynk_buffer_size (65536) exceeds the u16 host capability field (max 65535)".to_string())
-        );
-    }
-
-    #[test]
-    fn system_off_defaults_false_and_requires_off_timeout_and_async_matrix() {
-        let default_constants = parse("").build_constants(&[]).unwrap();
-        assert!(!default_constants.system_off);
-
-        let no_timeout = match parse("[rmk]\nsystem_off = true\n").build_constants(&["async_matrix"]) {
-            Ok(_) => panic!("expected system_off without off_timeout_seconds to fail"),
-            Err(err) => err,
-        };
-        assert!(no_timeout.contains("off_timeout_seconds"));
-
-        let no_async = match parse("[rmk]\noff_timeout_seconds = 60\nsystem_off = true\n").build_constants(&[]) {
-            Ok(_) => panic!("expected system_off without async_matrix to fail"),
-            Err(err) => err,
-        };
-        assert!(no_async.contains("async_matrix"));
-
-        let ok = parse("[rmk]\noff_timeout_seconds = 60\nsystem_off = true\n")
-            .build_constants(&["async_matrix"])
-            .unwrap();
-        assert!(ok.system_off);
-    }
-
-    #[test]
-    fn system_off_rejects_other_chips_displays_and_serial_splits() {
-        let system_off = "[rmk]\noff_timeout_seconds = 60\nsystem_off = true\n";
-        let rejected = |toml: &str, features: &[&str]| parse(toml).build_constants(features).err().unwrap();
-
-        let keyboard = |chip: &str| {
-            format!("[keyboard]\nname = \"kb\"\nvendor_id = 1\nproduct_id = 1\nchip = \"{chip}\"\n{system_off}")
-        };
-        assert!(rejected(&keyboard("rp2040"), &["async_matrix"]).contains("nRF52"));
-        assert!(rejected(system_off, &["async_matrix", "display"]).contains("display"));
-        assert!(rejected(system_off, &["async_matrix", "split"]).contains("serial split"));
-
-        let nrf_ble_split = keyboard("nrf52840");
-        assert!(
-            parse(&nrf_ble_split)
-                .build_constants(&["async_matrix", "split", "_ble"])
-                .unwrap()
-                .system_off
         );
     }
 }

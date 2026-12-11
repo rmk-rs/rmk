@@ -232,6 +232,9 @@ impl<F: AsyncNorFlash> Storage<F> {
             clear_layout: false,
         };
 
+        if crate::SYSTEM_OFF_ENABLED && storage_config.clear_storage {
+            warn!("clear_storage with system_off: every wake from system_off erases storage, BLE bonds included");
+        }
         let stored = storage.fetch(StorageKey::StorageConfig).await;
         if storage_config.clear_storage
             || !matches!(stored, Ok(Some(StorageValue::StorageConfig(schema_hash))) if schema_hash == SCHEMA_HASH)

@@ -4,8 +4,6 @@ use rmk_macro::input_device;
 use {core::future::pending, embassy_futures::select::select_array};
 
 use super::MatrixTrait;
-#[cfg(feature = "async_matrix")]
-use super::wait_armed;
 use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
 use crate::driver::gpio::MatrixInputPin;
 use crate::event::KeyboardEvent;
@@ -36,9 +34,9 @@ pub struct DirectPinMatrix<
     low_active: bool,
     /// Current scan pos: (row_idx, col_idx)
     scan_pos: (usize, usize),
-    /// Held unless the matrix waits in `wait_for_key` with its pins armed.
+    /// Released only while `wait_for_key` waits with its pins armed.
     #[cfg(feature = "async_matrix")]
-    not_ready: Option<NotReadyForSystemOff>,
+    not_ready: NotReadyForSystemOff,
 }
 
 impl<
@@ -62,7 +60,7 @@ impl<
             low_active,
             scan_pos: (0, 0),
             #[cfg(feature = "async_matrix")]
-            not_ready: Some(NotReadyForSystemOff::acquire()),
+            not_ready: NotReadyForSystemOff::acquire(),
         }
     }
 }
@@ -170,6 +168,6 @@ impl<
             });
             select_array(row_futs)
         }));
-        wait_armed(&mut self.not_ready, wait).await;
+        self.not_ready.ready_while(wait).await;
     }
 }

@@ -28,26 +28,6 @@ pub trait MatrixTrait<const ROW: usize, const COL: usize>: InputDevice {
     async fn wait_for_key(&mut self);
 }
 
-/// Await `wait`, which arms GPIO wake-ups by the time it first returns
-/// `Pending`, and release `not_ready` only while it waits armed.
-#[cfg(feature = "async_matrix")]
-pub(crate) async fn wait_armed<F: core::future::Future>(
-    not_ready: &mut Option<NotReadyForSystemOff>,
-    wait: F,
-) -> F::Output {
-    let mut wait = core::pin::pin!(wait);
-    let output = core::future::poll_fn(|cx| {
-        let poll = wait.as_mut().poll(cx);
-        if poll.is_pending() {
-            not_ready.take();
-        }
-        poll
-    })
-    .await;
-    not_ready.get_or_insert_with(NotReadyForSystemOff::acquire);
-    output
-}
-
 pub trait RowPins<const COL2ROW: bool> {
     type RowPinsType;
 }
@@ -94,9 +74,9 @@ pub struct Matrix<
     /// Re-scan needed flag
     #[cfg(feature = "async_matrix")]
     rescan_needed: bool,
-    /// Held unless the matrix waits in `wait_for_key` with its pins armed.
+    /// Released only while `wait_for_key` waits with its pins armed.
     #[cfg(feature = "async_matrix")]
-    not_ready: Option<NotReadyForSystemOff>,
+    not_ready: NotReadyForSystemOff,
 }
 
 impl<
@@ -210,7 +190,7 @@ impl<
     #[cfg(feature = "async_matrix")]
     async fn wait_input_pins(&mut self) {
         let futs = self.row_pins.each_mut().map(|input_pin| input_pin.wait_for_high());
-        let _ = select_array(futs).await;
+        let _ = self.not_ready.ready_while(select_array(futs)).await;
     }
 }
 
@@ -235,7 +215,7 @@ impl<
     #[cfg(feature = "async_matrix")]
     async fn wait_input_pins(&mut self) {
         let futs = self.col_pins.each_mut().map(|input_pin| input_pin.wait_for_high());
-        let _ = select_array(futs).await;
+        let _ = self.not_ready.ready_while(select_array(futs)).await;
     }
 }
 
@@ -271,7 +251,7 @@ where
             #[cfg(feature = "async_matrix")]
             rescan_needed: false,
             #[cfg(feature = "async_matrix")]
-            not_ready: Some(NotReadyForSystemOff::acquire()),
+            not_ready: NotReadyForSystemOff::acquire(),
         }
     }
 }
@@ -421,9 +401,7 @@ where
             out.set_high().ok();
         }
 
-        let mut not_ready = self.not_ready.take();
-        wait_armed(&mut not_ready, self.wait_input_pins()).await;
-        self.not_ready = not_ready;
+        self.wait_input_pins().await;
 
         // Set all output pins back to low
         for out in self.get_output_pins_mut().iter_mut() {
@@ -463,30 +441,32 @@ impl<const ROW: usize, const COL: usize> MatrixTrait<ROW, COL> for TestMatrix<RO
     async fn wait_for_key(&mut self) {}
 }
 
-#[cfg(all(test, feature = "async_matrix"))]
+#[cfg(test)]
 mod tests {
-    use embassy_futures::join::join;
-    use embassy_futures::yield_now;
+    use embassy_futures::poll_once;
     use embassy_sync::signal::Signal;
 
-    use super::wait_armed;
     use crate::RawMutex;
     use crate::state::{NotReadyForSystemOff, system_off_ready};
-    use crate::test_support::test_block_on as block_on;
 
     #[test]
-    fn matrix_is_ready_for_system_off_only_while_it_waits_armed() {
+    fn a_part_is_ready_for_system_off_only_while_it_waits_armed() {
         let key = Signal::<RawMutex, ()>::new();
-        let mut not_ready = Some(NotReadyForSystemOff::acquire());
-        assert!(!system_off_ready());
+        let not_ready = NotReadyForSystemOff::acquire();
+        assert!(poll_once(system_off_ready()).is_pending());
 
-        block_on(join(wait_armed(&mut not_ready, key.wait()), async {
-            yield_now().await;
-            assert!(system_off_ready(), "waiting armed");
-            key.signal(());
-        }));
+        let mut wait = core::pin::pin!(not_ready.ready_while(key.wait()));
+        assert!(poll_once(wait.as_mut()).is_pending());
+        assert!(poll_once(system_off_ready()).is_ready(), "waiting armed");
+        key.signal(());
+        assert!(poll_once(wait.as_mut()).is_ready());
+        assert!(poll_once(system_off_ready()).is_pending(), "scanning after the key");
 
-        assert!(not_ready.is_some());
-        assert!(!system_off_ready(), "scanning after the key");
+        // A scan task cancelled mid-wait disarms its pins.
+        {
+            let mut wait = core::pin::pin!(not_ready.ready_while(key.wait()));
+            assert!(poll_once(wait.as_mut()).is_pending());
+        }
+        assert!(poll_once(system_off_ready()).is_pending(), "wait dropped");
     }
 }

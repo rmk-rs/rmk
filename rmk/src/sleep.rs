@@ -14,7 +14,9 @@
 
 use core::cell::Cell;
 
-use embassy_futures::select::select4;
+#[cfg(all(feature = "split", feature = "_ble"))]
+use embassy_futures::select::select;
+use embassy_futures::select::select3;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
@@ -25,7 +27,7 @@ use rmk_types::connection::{ConnectionType, UsbState};
 #[cfg(all(feature = "split", feature = "_ble"))]
 use crate::event::{CentralConnectedEvent, KeyboardEvent, PointingEvent};
 use crate::event::{ConnectionStatusChangeEvent, EventSubscriber, SleepState, SubscribableEvent};
-use crate::state::{SYSTEM_OFF_READY, current_connection_status, set_sleep_state};
+use crate::state::{current_connection_status, set_sleep_state};
 use crate::{OFF_TIMEOUT_SECONDS, RawMutex, SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS};
 
 /// Time without activity after which the user counts as paused.
@@ -53,9 +55,45 @@ static WAKE_MANAGER: Signal<RawMutex, ()> = Signal::new();
 #[cfg(all(feature = "split", feature = "_ble"))]
 static CENTRAL_STATE: Signal<RawMutex, SleepState> = Signal::new();
 
-/// Power the chip off if the node is Off and every part is ready for it.
-/// Waking up resets the chip.
-fn try_system_off() {
+// `system_off` wakes the chip only through armed matrix pins, and a display
+// panel stays on through it.
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED || OFF_AFTER.is_some(),
+    "keyboard.toml: [rmk] system_off requires off_timeout_seconds > 0"
+);
+#[cfg(not(feature = "async_matrix"))]
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED,
+    "keyboard.toml: [rmk] system_off requires the `async_matrix` feature"
+);
+#[cfg(not(any(
+    feature = "nrf52840",
+    feature = "nrf52833",
+    feature = "nrf52832",
+    feature = "nrf52820",
+    feature = "nrf52811",
+    feature = "nrf52810",
+)))]
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED,
+    "keyboard.toml: [rmk] system_off is only supported on nRF52 chips"
+);
+#[cfg(feature = "display")]
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED,
+    "keyboard.toml: [rmk] system_off can't be used with the `display` feature"
+);
+// A serial split peripheral can't wake the central.
+#[cfg(all(feature = "split", not(feature = "_ble")))]
+const _: () = core::assert!(
+    !crate::SYSTEM_OFF_ENABLED,
+    "keyboard.toml: [rmk] system_off can't be used on a serial split keyboard"
+);
+
+/// Power the chip off once every part is ready for it; never resolves if
+/// `system_off` is disabled. Only awaited while the node is Off. Waking up
+/// resets the chip.
+async fn system_off_when_ready() -> ! {
     #[cfg(any(
         feature = "nrf52840",
         feature = "nrf52833",
@@ -65,22 +103,14 @@ fn try_system_off() {
         feature = "nrf52810",
     ))]
     if crate::SYSTEM_OFF_ENABLED {
-        use embassy_nrf::pac::POWER;
-        use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, RawMutex as _};
-
-        use crate::state::{current_sleep_state, system_off_ready};
-
-        // No interrupt may run between the check and the power-off.
-        CriticalSectionRawMutex::new().lock(|| {
-            if current_sleep_state().is_off() && system_off_ready() {
-                POWER.systemoff().write(|w| w.set_systemoff(true));
-                // A debugger only emulates System OFF and keeps the CPU running.
-                loop {
-                    core::hint::spin_loop();
-                }
-            }
-        });
+        crate::state::system_off_ready().await;
+        embassy_nrf::pac::POWER.systemoff().write(|w| w.set_systemoff(true));
+        // A debugger only emulates System OFF and keeps the CPU running.
+        loop {
+            core::hint::spin_loop();
+        }
     }
+    core::future::pending().await
 }
 
 /// Report keyboard activity: wake the keyboard up and restart the timeouts.
@@ -138,23 +168,23 @@ pub(crate) async fn run_sleep_manager() -> ! {
         let paused = Instant::now().saturating_duration_since(last_activity);
         let (state, next_change) = derive(paused, host_listening, usb_unplugged, SLEEP_AFTER, OFF_AFTER);
         set_sleep_state(state);
-        if state.is_off() {
-            try_system_off();
-        }
         let timer = Timer::at(next_change.map_or(Instant::MAX, |t| last_activity + t));
-        if state == SleepState::Active {
+        match state {
             // Nothing but time ends Active: activity only moves the deadline,
             // which is read again once the timer fires.
-            timer.await;
-        } else {
-            select4(
-                WAKE_MANAGER.wait(),
-                connection_events.next_event(),
-                timer,
-                // While Off, the last part getting ready lets the chip power off.
-                SYSTEM_OFF_READY.wait(),
-            )
-            .await;
+            SleepState::Active => timer.await,
+            // Off lasts until activity or USB power.
+            SleepState::Off => {
+                select3(
+                    WAKE_MANAGER.wait(),
+                    connection_events.next_event(),
+                    system_off_when_ready(),
+                )
+                .await;
+            }
+            _ => {
+                select3(WAKE_MANAGER.wait(), connection_events.next_event(), timer).await;
+            }
         }
     }
 }
@@ -183,14 +213,7 @@ pub(crate) async fn run_peripheral_sleep_manager() -> ! {
         if state.is_off() {
             // The radio goes down, so nothing but a local key can end Off. Not
             // pointing: an analog joystick reports even while centered.
-            loop {
-                try_system_off();
-                select_biased! {
-                    _ = keys.next_event().fuse() => break,
-                    // The last part is ready: try again.
-                    _ = SYSTEM_OFF_READY.wait().fuse() => {}
-                }
-            }
+            select(keys.next_event(), system_off_when_ready()).await;
             // Forget the central's states: the link is gone or going.
             CENTRAL_STATE.reset();
             linked = None;
