@@ -32,9 +32,12 @@ impl ComboState {
         if !self.is_triggered {
             return None;
         }
-        let finished = self.sources.iter().all(Option::is_none);
-        self.is_triggered = !finished;
-        Some(finished)
+        self.is_triggered = self.sources.iter().any(Option::is_some);
+        Some(!self.is_triggered)
+    }
+
+    pub(crate) fn source_for(&self, config: &Combo, action: &KeyAction) -> Option<KeyboardEventSource> {
+        self.sources[config.find_key_action_index(action)?]
     }
 
     pub(crate) fn is_pending(&self, config: &Combo) -> bool {
