@@ -929,7 +929,7 @@ impl<'a> Keyboard<'a> {
     /// - `event`: The keyboard event. When pressing (interrupting), trigger any delayed combo.
     ///   When releasing, only trigger combos that contain the key_action.
     async fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
-        let source = ComboState::source_id(self.keymap, event.source);
+        let source = self.keymap.combo_source_id(event.source);
         let delayed = self.keymap.with_combo_states(|combos, states| {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
@@ -987,7 +987,7 @@ impl<'a> Keyboard<'a> {
     /// should still be processed as a normal key.
     async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
         let current_layer = self.keymap.active_layer();
-        let source = ComboState::source_id(self.keymap, event.source);
+        let source = self.keymap.combo_source_id(event.source);
 
         // First, when releasing a key, check whether there's untriggered combo, if so, triggerer it first
         if !event.pressed {

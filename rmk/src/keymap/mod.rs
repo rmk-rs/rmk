@@ -6,6 +6,7 @@ pub(crate) mod macros;
 mod storage;
 
 use core::cell::RefCell;
+use core::num::NonZeroU8;
 
 use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
@@ -411,28 +412,31 @@ impl KeyMapInner<'_> {
         self.behavior.default_layer
     }
 
+    fn source_cache(&mut self, source: KeyboardEventSource) -> Option<(&mut u8, usize)> {
+        let matrix_len = self.layer_cache.len();
+        let encoder_len = self.encoder_layer_cache.len();
+        let (cache, index, offset) = match source {
+            KeyboardEventSource::Key(pos) if (pos.row as usize) < self.row && (pos.col as usize) < self.col => {
+                let index = self.cache_index(pos.row as usize, pos.col as usize);
+                (&mut self.layer_cache, index, 0)
+            }
+            KeyboardEventSource::RotaryEncoder(pos) if pos.direction != Direction::None => {
+                let index = self.encoder_cache_index(pos.id as usize, pos.direction as usize);
+                (&mut self.encoder_layer_cache, index, matrix_len)
+            }
+            KeyboardEventSource::Touch(pos) => {
+                let index = self.touch_cache_index(pos.id as usize, pos.gesture);
+                (&mut self.touch_layer_cache, index, matrix_len + encoder_len)
+            }
+            _ => return None,
+        };
+        Some((cache.get_mut(index)?, offset + index))
+    }
+
     fn replace_layer_cache(&mut self, source: KeyboardEventSource, layer: u8) -> u8 {
         let default_layer = self.behavior.default_layer;
-        let cache = match source {
-            KeyboardEventSource::Key(key_pos) => {
-                let ci = self.cache_index(key_pos.row as usize, key_pos.col as usize);
-                self.layer_cache.get_mut(ci)
-            }
-            KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
-                let ci = self.encoder_cache_index(encoder_pos.id as usize, encoder_pos.direction as usize);
-                self.encoder_layer_cache.get_mut(ci)
-            }
-            KeyboardEventSource::Touch(touch_pos) => {
-                let ci = self.touch_cache_index(touch_pos.id as usize, touch_pos.gesture);
-                self.touch_layer_cache.get_mut(ci)
-            }
-            KeyboardEventSource::RotaryEncoder(_)
-            | KeyboardEventSource::Combo(_)
-            | KeyboardEventSource::Macro
-            | KeyboardEventSource::Virtual(_)
-            | KeyboardEventSource::KeyCode(_) => None,
-        };
-        cache.map_or(default_layer, |cache| core::mem::replace(cache, layer))
+        self.source_cache(source)
+            .map_or(default_layer, |(cached, _)| core::mem::replace(cached, layer))
     }
 
     fn update_fn_layer_state(&mut self) {
@@ -627,27 +631,16 @@ impl<'a> KeyMap<'a> {
 
     /// The layer a held key came from. Combos and macros use the top active layer.
     pub(crate) fn pressed_layer(&self, source: KeyboardEventSource) -> u8 {
-        let inner = self.inner.borrow();
-        let cache = match source {
-            KeyboardEventSource::Key(key_pos) => {
-                let ci = inner.cache_index(key_pos.row as usize, key_pos.col as usize);
-                inner.layer_cache.get(ci)
-            }
-            KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
-                let ci = inner.encoder_cache_index(encoder_pos.id as usize, encoder_pos.direction as usize);
-                inner.encoder_layer_cache.get(ci)
-            }
-            KeyboardEventSource::Touch(touch_pos) => {
-                let ci = inner.touch_cache_index(touch_pos.id as usize, touch_pos.gesture);
-                inner.touch_layer_cache.get(ci)
-            }
-            KeyboardEventSource::RotaryEncoder(_)
-            | KeyboardEventSource::Combo(_)
-            | KeyboardEventSource::Macro
-            | KeyboardEventSource::Virtual(_)
-            | KeyboardEventSource::KeyCode(_) => None,
-        };
-        cache.copied().unwrap_or_else(|| inner.get_activated_layer())
+        let mut inner = self.inner.borrow_mut();
+        match inner.source_cache(source) {
+            Some((layer, _)) => *layer,
+            None => inner.get_activated_layer(),
+        }
+    }
+
+    pub(crate) fn combo_source_id(&self, source: KeyboardEventSource) -> Option<NonZeroU8> {
+        let (_, index) = self.inner.borrow_mut().source_cache(source)?;
+        NonZeroU8::new(u8::try_from(index + 1).ok()?)
     }
 
     /// Read the action currently bound to a `(layer, row, col)` position.
