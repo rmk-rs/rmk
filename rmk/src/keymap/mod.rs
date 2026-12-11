@@ -961,7 +961,7 @@ impl<'a> KeyMap<'a> {
         }
         let mut inner = self.inner.borrow_mut();
         inner.behavior.combo.combos[idx] = combo;
-        inner.combo_states[idx].reset();
+        inner.combo_states[idx] = ComboState::default();
         true
     }
 

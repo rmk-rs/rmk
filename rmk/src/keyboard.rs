@@ -266,10 +266,10 @@ impl<'a> Keyboard<'a> {
                     self.keymap.with_combo_states(|combos, states| {
                         for i in 0..MAX_COMBOS {
                             if let Some(Combo(combo)) = &combos[i]
-                                && !states[i].is_triggered()
+                                && !states[i].is_triggered
                                 && combo.contains(&key.action)
                             {
-                                states[i].reset();
+                                states[i] = ComboState::default();
                             }
                         }
                     });
@@ -952,7 +952,8 @@ impl<'a> Keyboard<'a> {
     async fn fire_combo(&mut self, idx: usize, at: Instant) {
         let Some((output, chord)) = self.keymap.with_combo_states(|combos, states| {
             let Combo(c) = combos.get(idx)?.as_ref()?;
-            Some((states.get_mut(idx)?.trigger(c), c.actions.clone()))
+            states[idx].is_triggered = true;
+            Some((c.output, c.actions.clone()))
         }) else {
             return;
         };
@@ -976,7 +977,7 @@ impl<'a> Keyboard<'a> {
                     && c.actions.iter().any(|a| triggered_actions.contains(a))
                 {
                     info!("Resetting shadowed combo: {:?}", c);
-                    states[i].reset();
+                    states[i] = ComboState::default();
                 }
             }
         });
@@ -1008,6 +1009,7 @@ impl<'a> Keyboard<'a> {
                 let mut max_size = 0;
                 for i in 0..MAX_COMBOS {
                     if let Some(Combo(c)) = &combos[i]
+                        && !states[i].is_triggered
                         && c.layer.is_none_or(|layer| layer == current_layer)
                         && states[i].press(c, key_action, source)
                     {
@@ -1056,13 +1058,9 @@ impl<'a> Keyboard<'a> {
                 self.keymap.with_combo_states(|combos, states| {
                     for i in 0..MAX_COMBOS {
                         let Some(Combo(combo)) = &combos[i] else { continue };
-                        if let Some(member) = states[i].member(source) {
-                            // Releasing a combo key in triggered combo
-                            releasing_triggered_combo |= states[i].is_triggered();
-                            info!("[Combo] releasing: {:?}", combo);
-
-                            // Release the combo key, check whether the combo is fully released
-                            if states[i].update_released(member) {
+                        if let Some(release_output) = states[i].release(source) {
+                            releasing_triggered_combo = true;
+                            if release_output {
                                 debug!("[Combo] {:?} is released", combo.output);
                                 let _ = combo_outputs.push((i as u8, combo.output));
                             }
@@ -1112,8 +1110,8 @@ impl<'a> Keyboard<'a> {
         // Keep triggered combos intact so their releases can still be matched.
         self.keymap.with_combo_states(|_, states| {
             for state in states {
-                if !state.is_triggered() {
-                    state.reset();
+                if !state.is_triggered {
+                    *state = ComboState::default();
                 }
             }
         });

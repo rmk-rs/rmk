@@ -11,24 +11,16 @@ use crate::event::{Direction, KeyboardEventSource};
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ComboState {
     sources: [Option<NonZeroU8>; MAX_COMBO_KEYS],
-    /// Whether this combo has been triggered and is waiting for release.
-    is_triggered: bool,
+    pub(crate) is_triggered: bool,
 }
 
 impl ComboState {
-    /// Update the combo's state when a key is pressed.
-    /// Returns true if the combo is updated.
-    pub(crate) fn press(&mut self, config: &ComboConfig, key_action: &KeyAction, source: Option<NonZeroU8>) -> bool {
-        if config.size() == 0 || self.is_triggered {
-            // Ignore combo without actions
-            return false;
+    pub(crate) fn press(&mut self, config: &ComboConfig, action: &KeyAction, source: Option<NonZeroU8>) -> bool {
+        if let Some((member, source)) = config.find_key_action_index(action).zip(source) {
+            return *self.sources[member].get_or_insert(source) == source;
         }
-
-        let action_idx = config.find_key_action_index(key_action);
-        if let Some((i, source)) = action_idx.zip(source) {
-            return *self.sources[i].get_or_insert(source) == source;
-        } else if !self.is_all_pressed(config) {
-            self.reset();
+        if !self.is_pending(config) {
+            *self = Self::default();
         }
         false
     }
@@ -38,49 +30,15 @@ impl ComboState {
         self.sources.iter().position(|owner| *owner == Some(source))
     }
 
-    /// Update the combo's state when a key is released.
-    /// When the combo is fully released from triggered state, this function returns true.
-    pub(crate) fn update_released(&mut self, member: usize) -> bool {
-        self.sources[member] = None;
-
-        // Reset the combo if all keys are released
-        if self.sources.iter().all(Option::is_none) {
-            return core::mem::take(&mut self.is_triggered);
-        }
-        false
-    }
-
-    /// Mark the combo as done, if all actions are satisfied.
-    pub(crate) fn trigger(&mut self, config: &ComboConfig) -> KeyAction {
-        if self.is_triggered() {
-            return config.output;
-        }
-
-        if self.is_all_pressed(config) {
-            self.is_triggered = true;
-        }
-        config.output
-    }
-
-    /// Fully pressed but not fired yet.
-    pub(crate) fn is_pending(&self, config: &ComboConfig) -> bool {
-        self.is_all_pressed(config) && !self.is_triggered()
-    }
-
-    /// Check if the combo is dispatched into key event.
-    pub(crate) fn is_triggered(&self) -> bool {
+    /// Returns whether the output should release if a triggered combo owned this press.
+    pub(crate) fn release(&mut self, source: Option<NonZeroU8>) -> Option<bool> {
+        self.sources[self.member(source)?] = None;
         self.is_triggered
+            .then(|| self.sources.iter().all(Option::is_none) && core::mem::take(&mut self.is_triggered))
     }
 
-    /// Check if all keys of this combo are pressed, even if not yet dispatched.
-    pub(crate) fn is_all_pressed(&self, config: &ComboConfig) -> bool {
-        let cnt = config.size();
-        cnt > 0 && self.sources[..cnt].iter().all(Option::is_some)
-    }
-
-    pub(crate) fn reset(&mut self) {
-        self.sources = [None; MAX_COMBO_KEYS];
-        self.is_triggered = false;
+    pub(crate) fn is_pending(&self, config: &ComboConfig) -> bool {
+        !self.is_triggered && config.size() != 0 && self.sources[..config.size()].iter().all(Option::is_some)
     }
 
     /// Number matrix positions, encoder directions, and touch gestures consecutively.
@@ -111,31 +69,16 @@ mod tests {
 
     use super::*;
 
-    fn hid(k: HidKeyCode) -> KeyAction {
-        KeyAction::Single(Action::Key(KeyCode::Hid(k)))
-    }
-
-    // A combo whose output is empty (`KC_NO`) must still mark itself triggered
-    // once all its keys are pressed. `is_triggered` is what makes the release
-    // path consume the combo keys' releases (see `process_combo`). Without it a
-    // combo swallows the presses but forwards the releases, leaving a stateful
-    // key such as a mouse wheel with an unpaired release that repeats forever.
     #[test]
-    fn empty_output_combo_still_triggers_so_releases_are_consumed() {
-        let config = ComboConfig::new([hid(HidKeyCode::A), hid(HidKeyCode::B)], KeyAction::No, None);
+    fn triggered_combo_releases_output_after_last_member() {
+        let actions = [HidKeyCode::A, HidKeyCode::B].map(|key| KeyAction::Single(Action::Key(KeyCode::Hid(key))));
+        let config = ComboConfig::new(actions, KeyAction::No, None);
         let mut state = ComboState::default();
-        let a = hid(HidKeyCode::A);
-        let b = hid(HidKeyCode::B);
-
-        assert!(state.press(&config, &a, NonZeroU8::new(1)));
-        assert!(state.press(&config, &b, NonZeroU8::new(2)));
-        assert!(state.is_all_pressed(&config));
-
-        let output = state.trigger(&config);
-        assert_eq!(output, KeyAction::No, "empty-output combo still emits nothing");
-        assert!(
-            state.is_triggered(),
-            "a KC_NO combo must trigger so the release path consumes the releases"
-        );
+        assert!(state.press(&config, &actions[0], NonZeroU8::new(1)));
+        assert!(state.press(&config, &actions[1], NonZeroU8::new(2)));
+        assert!(state.is_pending(&config));
+        state.is_triggered = true;
+        assert_eq!(state.release(NonZeroU8::new(1)), Some(false));
+        assert_eq!(state.release(NonZeroU8::new(2)), Some(true));
     }
 }
