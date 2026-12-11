@@ -6,7 +6,6 @@ pub(crate) mod macros;
 mod storage;
 
 use core::cell::RefCell;
-use core::num::NonZeroU8;
 
 use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
@@ -508,12 +507,6 @@ impl<'a> KeyMap<'a> {
         behavior: &'a mut BehaviorConfig,
         positional_config: &'a PositionalConfig<ROW, COL>,
     ) -> Self {
-        const {
-            core::assert!(
-                crate::MAX_COMBOS == 0 || ROW * COL + NUM_ENCODER * 2 + NUM_TOUCHPAD * TouchGesture::COUNT <= 255,
-                "compact combo source IDs require at most 255 input positions",
-            );
-        }
         let layers = data.keymap.as_mut_slice().as_flattened_mut().as_flattened_mut();
         let encoders = data.encoder_map.as_mut_slice().as_flattened_mut();
         let layer_state = &mut data.layer_state;
@@ -630,26 +623,6 @@ impl<'a> KeyMap<'a> {
 
     pub(crate) fn get_action_at(&self, source: KeyboardEventSource, layer: usize) -> KeyAction {
         self.inner.borrow().get_action_at(source, layer)
-    }
-
-    /// Number matrix positions, encoder directions, and touch gestures consecutively.
-    pub(crate) fn combo_source_id(&self, source: KeyboardEventSource) -> Option<NonZeroU8> {
-        use KeyboardEventSource::{Key, RotaryEncoder, Touch};
-        let inner = self.inner.borrow();
-        let matrix_len = inner.layer_cache.len();
-        let index = match source {
-            Key(pos) if (pos.row as usize) < inner.row && (pos.col as usize) < inner.col => {
-                inner.cache_index(pos.row as usize, pos.col as usize)
-            }
-            RotaryEncoder(pos) if (pos.id as usize) < inner.num_encoder && pos.direction != Direction::None => {
-                matrix_len + inner.encoder_cache_index(pos.id as usize, pos.direction as usize)
-            }
-            Touch(pos) if (pos.id as usize) < inner.num_touchpad => {
-                matrix_len + inner.encoder_layer_cache.len() + inner.touch_cache_index(pos.id as usize, pos.gesture)
-            }
-            _ => return None,
-        };
-        NonZeroU8::new((index + 1) as u8)
     }
 
     /// The layer a held key came from. Combos and macros use the top active layer.

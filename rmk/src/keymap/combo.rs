@@ -4,6 +4,9 @@ use rmk_types::action::KeyAction;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MAX_COMBO_KEYS;
 
+use super::KeyMap;
+use crate::event::{Direction, KeyboardEventSource};
+
 /// Runtime state for a single combo slot, paired by index with `CombosConfig::combos`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct ComboState {
@@ -15,29 +18,16 @@ pub(crate) struct ComboState {
 impl ComboState {
     /// Update the combo's state when a key is pressed.
     /// Returns true if the combo is updated.
-    pub(crate) fn update(
-        &mut self,
-        config: &ComboConfig,
-        key_action: &KeyAction,
-        source: Option<NonZeroU8>,
-        active_layer: u8,
-    ) -> bool {
+    pub(crate) fn press(&mut self, config: &ComboConfig, key_action: &KeyAction, source: Option<NonZeroU8>) -> bool {
         if config.size() == 0 || self.is_triggered {
             // Ignore combo without actions
             return false;
         }
 
-        if let Some(layer) = config.layer
-            && layer != active_layer
-        {
-            return false;
-        }
-
-        if let (Some(i), Some(source)) = (config.find_key_action_index(key_action), source) {
+        let action_idx = config.find_key_action_index(key_action);
+        if let Some((i, source)) = action_idx.zip(source) {
             return *self.sources[i].get_or_insert(source) == source;
-        }
-
-        if !self.is_all_pressed(config) {
+        } else if !self.is_all_pressed(config) {
             self.reset();
         }
         false
@@ -53,7 +43,11 @@ impl ComboState {
     pub(crate) fn update_released(&mut self, member: usize) -> bool {
         self.sources[member] = None;
 
-        self.sources.iter().all(Option::is_none) && core::mem::take(&mut self.is_triggered)
+        // Reset the combo if all keys are released
+        if self.sources.iter().all(Option::is_none) {
+            return core::mem::take(&mut self.is_triggered);
+        }
+        false
     }
 
     /// Mark the combo as done, if all actions are satisfied.
@@ -88,6 +82,26 @@ impl ComboState {
         self.sources = [None; MAX_COMBO_KEYS];
         self.is_triggered = false;
     }
+
+    /// Number matrix positions, encoder directions, and touch gestures consecutively.
+    pub(crate) fn source_id(keymap: &KeyMap<'_>, source: KeyboardEventSource) -> Option<NonZeroU8> {
+        use KeyboardEventSource::{Key, RotaryEncoder, Touch};
+        let inner = keymap.inner.borrow();
+        let matrix_len = inner.layer_cache.len();
+        let index = match source {
+            Key(pos) if (pos.row as usize) < inner.row && (pos.col as usize) < inner.col => {
+                inner.cache_index(pos.row as usize, pos.col as usize)
+            }
+            RotaryEncoder(pos) if (pos.id as usize) < inner.num_encoder && pos.direction != Direction::None => {
+                matrix_len + inner.encoder_cache_index(pos.id as usize, pos.direction as usize)
+            }
+            Touch(pos) if (pos.id as usize) < inner.num_touchpad => {
+                matrix_len + inner.encoder_layer_cache.len() + inner.touch_cache_index(pos.id as usize, pos.gesture)
+            }
+            _ => return None,
+        };
+        NonZeroU8::new(u8::try_from(index + 1).ok()?)
+    }
 }
 
 #[cfg(test)]
@@ -113,8 +127,8 @@ mod tests {
         let a = hid(HidKeyCode::A);
         let b = hid(HidKeyCode::B);
 
-        assert!(state.update(&config, &a, NonZeroU8::new(1), 0));
-        assert!(state.update(&config, &b, NonZeroU8::new(2), 0));
+        assert!(state.press(&config, &a, NonZeroU8::new(1)));
+        assert!(state.press(&config, &b, NonZeroU8::new(2)));
         assert!(state.is_all_pressed(&config));
 
         let output = state.trigger(&config);

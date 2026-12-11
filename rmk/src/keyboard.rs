@@ -26,6 +26,7 @@ use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
 use crate::keyboard::mouse::MouseState;
 use crate::keyboard::oneshot::OneShotState;
 use crate::keymap::KeyMap;
+use crate::keymap::combo::ComboState;
 use crate::sleep::report_activity;
 use crate::{MAX_COMBOS, MAX_FORKS, boot};
 
@@ -928,7 +929,7 @@ impl<'a> Keyboard<'a> {
     /// - `event`: The keyboard event. When pressing (interrupting), trigger any delayed combo.
     ///   When releasing, only trigger combos that contain the key_action.
     async fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
-        let source = self.keymap.combo_source_id(event.source);
+        let source = ComboState::source_id(self.keymap, event.source);
         let delayed = self.keymap.with_combo_states(|combos, states| {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
@@ -985,7 +986,7 @@ impl<'a> Keyboard<'a> {
     /// should still be processed as a normal key.
     async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
         let current_layer = self.keymap.active_layer();
-        let source = self.keymap.combo_source_id(event.source);
+        let source = ComboState::source_id(self.keymap, event.source);
 
         // First, when releasing a key, check whether there's untriggered combo, if so, triggerer it first
         if !event.pressed {
@@ -1007,7 +1008,8 @@ impl<'a> Keyboard<'a> {
                 let mut max_size = 0;
                 for i in 0..MAX_COMBOS {
                     if let Some(Combo(c)) = &combos[i]
-                        && states[i].update(c, key_action, source, current_layer)
+                        && c.layer.is_none_or(|layer| layer == current_layer)
+                        && states[i].press(c, key_action, source)
                     {
                         info!("Updated combo: {:?}", c);
                         max_size = max_size.max(c.size());

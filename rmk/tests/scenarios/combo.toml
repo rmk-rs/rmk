@@ -267,7 +267,9 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "W"], ["LShift", "W", "E"], ["LShift", "W", "E", "R"], ["LShift", "W", "E", "R", "V"], ["LShift", "W", "E", "R"], ["LShift", "W", "E"], ["LShift", "W"], ["LShift"], []]
 
-# A re-pressed Dot must report and release normally while Backspace stays held.
+# Reproduces a single-combo stuck-key bug: re-pressing a combo key while the
+# combo is still held leaked the re-press into the HID report and overwrote the
+# combo output's slot, leaving the re-pressed key stuck on full release.
 [[test]]
 name = "repressed_combo_member_releases_normally"
 behavior.combo = {
