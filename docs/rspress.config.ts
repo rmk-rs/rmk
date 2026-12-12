@@ -1,7 +1,5 @@
 import * as path from 'node:path'
 import { defineConfig } from '@rspress/core'
-import { pluginLlms } from '@rspress/plugin-llms';
-import { pluginSitemap } from '@rspress/plugin-sitemap'
 import { pluginTailwindcss } from '@rsbuild/plugin-tailwindcss'
 
 import versions from './versions.json' with { type: 'json' }
@@ -15,12 +13,20 @@ export default defineConfig({
     dark: '/logo.svg'
   },
   outDir: 'dist',
-  plugins: [
-    pluginSitemap({
-      siteUrl: 'https://rmk.rs'
-    }),
-    pluginLlms()
-  ],
+  sitemap: {
+    siteUrl: 'https://rmk.rs'
+  },
+  markdown: {
+    link: {
+      checkAnchors: {
+        // Broken anchors in the archived v0.8 and v0.7.8 docs, which live on release branches.
+        excludes: [
+          './keyboard_matrix.md#key-matrix',
+          './2-2_local_compilation.md#_2-choose-your-hardware-and-install-the-target'
+        ]
+      }
+    }
+  },
   builderConfig: {
     plugins: [pluginTailwindcss()]
   },

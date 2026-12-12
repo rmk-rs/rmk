@@ -74,7 +74,7 @@ pub use embassy_futures;
 #[cfg(not(any(cortex_m)))]
 pub use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as RawMutex;
 #[cfg(cortex_m)]
-pub use embassy_sync::blocking_mutex::raw::ThreadModeRawMutex as RawMutex;
+pub use mutex::raw_impls::single_core_thread_mode::ThreadModeRawMutex as RawMutex;
 pub use embassy_time;
 pub use futures;
 pub use heapless;

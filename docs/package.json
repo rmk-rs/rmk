@@ -12,18 +12,16 @@
     "preview": "rspress preview"
   },
   "dependencies": {
-    "@rspress/core": "^2.0.14"
+    "@rspress/core": "^2.1.6"
   },
   "devDependencies": {
-    "@iconify/json": "^2.2.484",
+    "@iconify/json": "^2.2.566",
     "@iconify/tailwind4": "^1.2.3",
-    "@rsbuild/plugin-tailwindcss": "^2.0.2",
-    "@rspress/plugin-llms": "^2.0.14",
-    "@rspress/plugin-sitemap": "^2.0.14",
-    "@types/react": "^19.2.17",
-    "prettier": "3.8.3",
-    "tailwindcss": "^4.3.0",
-    "tsx": "^4.22.4"
+    "@rsbuild/plugin-tailwindcss": "^2.0.4",
+    "@types/react": "^19.3.3",
+    "prettier": "3.10.2",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.15"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
