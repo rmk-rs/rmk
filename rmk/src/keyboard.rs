@@ -564,7 +564,8 @@ impl<'a> Keyboard<'a> {
             }
             None => pattern,
         };
-        self.input_time = at;
+        // A typing streak counts from the key's own input, not from its timeout
+        self.input_time = key.press_time;
         self.input_order = key.order;
         // An unbound pattern falls back to the plain tap or hold
         let action = match Self::action_from_pattern(self.keymap, &key.action, pattern) {
@@ -1333,8 +1334,9 @@ impl<'a> Keyboard<'a> {
 
         // Pre-check
         if event.pressed {
-            // Record last press time, only for the simple key
-            if key.is_simple_key() {
+            // Record last press time, only for the simple key. A macro plays on its own schedule,
+            // so its output isn't a key press.
+            if key.is_simple_key() && event.source != KeyboardEventSource::Macro {
                 self.last_press_time = self.last_press_time.max(self.input_time);
                 for pending in &mut self.held_buffer.keys {
                     if (self.input_time, self.input_order) < (pending.press_time, pending.order) {

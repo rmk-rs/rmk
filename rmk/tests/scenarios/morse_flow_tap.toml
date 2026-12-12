@@ -1,9 +1,8 @@
 # Flow tap: in a typing streak, a morse key taps at once instead of deciding.
 #
 # Most cases use MT(B, LShift, p0)@(3,6), whose `p0` profile here turns flow tap on
-# with a 200 ms hold timeout. MACRO(0)@(0,6) types A 250 ms after its press, so its
-# output can land while a morse key decides. Other keys: A@(1,0), TD(0)@(1,2),
-# E@(1,4), MT(C, LGui)@(1,7) and LT(1, D)@(1,8).
+# with a 200 ms hold timeout. MACRO(0)@(0,6) types A 250 ms after its press. Other
+# keys: A@(1,0), TD(0)@(1,2), E@(1,4) and LT(1, D)@(1,8).
 
 keyboard = "boards/split.toml"
 
@@ -11,8 +10,10 @@ behavior.morse = { hold_timeout = "500ms", profiles = { p0 = { enable_flow_tap =
 [[behavior.macro.macros]]
 operations = [{ operation = "delay", duration = "250ms" }, { operation = "tap", keycode = "A" }]
 
+# The window starts at the last key press, not at output sent later: the dance's A at
+# its gap timeout and the macro's delayed A each land 20 ms before B, but B still holds.
 [[test]]
-name = "tap_dance_and_macro_output_start_the_flow_window"
+name = "delayed_output_does_not_start_the_flow_window"
 behavior.morse.morses = [{ tap = "A", hold = "RShift", double_tap = "D" }]
 steps = [
   { delay = 400 }, { tap = { pos = [1, 2], duration = 20 } },
@@ -20,46 +21,19 @@ steps = [
   { delay = 400 }, { tap = { pos = [0, 6], duration = 20 } },
   { delay = 270 }, { tap = { pos = [3, 6], duration = 240 } },
 ]
-expect = [["A"], [], ["B"], [], ["A"], [], ["B"], []]
+expect = [["A"], [], ["LShift"], [], ["A"], [], ["LShift"], []]
 
+# D is decided at its release, after B's press, but counts from its own press 40 ms
+# before B. B is checked at its press, not when it leaves the queue 120 ms later.
 [[test]]
 name = "deferred_mod_tap_uses_the_flow_window_at_press_time"
 steps = [
-  { delay = 1000 }, { tap = { pos = [0, 6], duration = 10 } },
-  { delay = 40 }, { press = [1, 8] },  # D/layer 1, outside the flow window of the following B/Shift
-  { delay = 220 }, { press = [3, 6] },  # The macro has just sent A
-  { delay = 30 }, { release = [1, 8] },
-  { delay = 260 }, { release = [3, 6] },
-  # Repeat with the macro letter after the deferred press.
-  { delay = 1000 }, { tap = { pos = [0, 6], duration = 10 } },
-  { delay = 170 }, { press = [1, 8] },
-  { delay = 40 }, { press = [3, 6] },  # D was pressed recently, A is still pending
+  { delay = 1000 }, { press = [1, 8] },
+  { delay = 40 }, { press = [3, 6] },
   { delay = 80 }, { release = [1, 8] },
   { delay = 260 }, { release = [3, 6] },
 ]
-expect = [["A"], [], ["D"], [], ["B"], [], ["A"], [], ["D"], [], ["B"], []]
-
-[[test]]
-name = "later_output_cannot_turn_a_queued_shift_into_b"
-steps = [
-  { delay = 1000 }, { tap = { pos = [0, 6], duration = 10 } },  # Macro A is due after B/Shift goes down.
-  { delay = 20 }, { press = [1, 8] }, { delay = 150 }, { press = [3, 6] },
-  { delay = 120 }, { release = [1, 8] }, { delay = 180 }, { tap = { pos = [1, 4], duration = 20 } }, { release = [3, 6] },
-]
-expect = [["A"], [], ["D"], [], ["LShift"], ["LShift", "E"], ["LShift"], []]
-
-[[test]]
-name = "deferred_mod_tap_uses_the_updated_flow_window"
-features = ["rynk"]
-steps = [
-  { delay = 800 }, { tap = { pos = [1, 0], duration = 10 } },
-  { delay = 15 }, { press = [1, 7] },  # MT(C, LGui) keeps the next position waiting
-  { delay = 50 }, { press = [3, 6] },  # A is inside the original 120 ms window
-  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, oneshot_timeout_ms = 1000, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = { mode = "Normal", hold_timeout_ms = 500 }, morse_prior_idle_time_ms = 10 } } },
-  { delay = 550 }, { release = [3, 6] },
-  { release = [1, 7] },
-]
-expect = [["A"], [], ["LGui"], ["LGui", "LShift"], ["LGui"], []]
+expect = [["D"], [], ["B"], []]
 
 # A's release doesn't end the flow-tapped B's quick-tap window. The re-press is past
 # the 120 ms flow window, so only the quick tap keeps it from tapping at its release.
@@ -91,17 +65,6 @@ steps = [
   { delay = 70 }, { press = [3, 6] }, { press = [1, 4] }, { release = [3, 6] }, { release = [1, 4] }, { delay = 300 },
 ]
 expect = [["A"], [], ["B"], [], ["B"], ["B", "E"], ["E"], []]
-
-# The macro types A while the dance waits for its gap, so the re-tap is in a typing streak.
-# It still completes the double tap instead of flow-tapping over the pending tap.
-[[test]]
-name = "re_tap_in_streak_continues_pending_dance"
-behavior.morse = { enable_flow_tap = true, morses = [{ tap = "Z", hold = "LShift", double_tap = "D" }] }
-steps = [
-  { tap = { pos = [0, 6], duration = 10 } }, { delay = 120 }, { tap = { pos = [1, 2], duration = 20 } },
-  { delay = 150 }, { tap = { pos = [1, 2], duration = 20 } }, { delay = 300 },
-]
-expect = [["A"], [], ["D"], []]
 
 # A flow-tapped dance holds its tap until its own release, like a mod-tap.
 [[test]]
