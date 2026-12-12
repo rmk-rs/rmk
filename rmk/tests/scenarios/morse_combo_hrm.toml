@@ -90,6 +90,8 @@ steps = [
 ]
 expect = [["Z"], []]
 
+# The chord misses the combo window. B taps at its release, then D and C each flow-tap
+# because they follow the key before them within 120 ms.
 [[test]]
 name = "three_key_misses_window"
 steps = [
