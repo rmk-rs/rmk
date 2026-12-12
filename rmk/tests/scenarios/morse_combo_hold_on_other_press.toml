@@ -29,6 +29,15 @@ steps = [
 ]
 expect = [["X"], []]
 
+# TH(A, LShift) reads the combo's X like any other key's press.
+[[test]]
+name = "tap_hold_counts_combo_as_other_key"
+steps = [
+  { press = [2, 0] }, { press = [1, 1] }, { tap = { pos = [1, 7], duration = 10 } },
+  { release = [1, 1] }, { release = [2, 0] },
+]
+expect = [["LShift"], ["LShift", "X"], ["LShift"], []]
+
 [[test]]
 name = "two_key_misses_window_both_held"
 steps = [
@@ -40,7 +49,7 @@ steps = [
   { release = [1, 1] },  # Release B — held on the other press, so it is a mod
   { release = [1, 7] },  # Release C
 ]
-expect = [["LShift"], [], ["C"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], []]
 
 [[test]]
 name = "three_key_in_window"

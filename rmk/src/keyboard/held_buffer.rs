@@ -28,31 +28,23 @@ impl HeldBuffer {
         }
     }
 
-    /// Find a held key by the key action
-    pub fn find_action(&self, action: &KeyAction) -> Option<&HeldKey> {
-        self.keys.iter().find(|x| x.action == *action)
+    /// Input that is queued or waiting for a combo isn't held yet.
+    fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
+        self.keys.iter().position(|key| {
+            key.event.source == source && !matches!(key.state, KeyState::Queued | KeyState::WaitingCombo)
+        })
     }
 
-    /// Find a held key by the KeyboardEventSource
     pub fn find_source(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
-        self.keys.iter().find(|x| x.event.source == source)
+        self.source_index(source).map(|i| &self.keys[i])
     }
 
-    /// Find a mutable held key by the KeyboardEventSource
     pub fn find_source_mut(&mut self, source: KeyboardEventSource) -> Option<&mut HeldKey> {
-        self.keys.iter_mut().find(|x| x.event.source == source)
+        self.source_index(source).map(|i| &mut self.keys[i])
     }
 
-    /// Remove a held key from the buffer, keep the order
-    pub fn remove_if<P>(&mut self, predicate: P) -> Option<HeldKey>
-    where
-        P: FnMut(&HeldKey) -> bool,
-    {
-        if let Some(i) = self.keys.iter().position(predicate) {
-            Some(self.keys.remove(i))
-        } else {
-            None
-        }
+    pub(super) fn remove_source(&mut self, source: KeyboardEventSource) -> Option<HeldKey> {
+        self.source_index(source).map(|i| self.keys.remove(i))
     }
 
     /// Get the key with the earliest timeout among those matching `predicate`.
@@ -78,10 +70,16 @@ impl HeldBuffer {
     pub fn sort_by_press_time(&mut self) {
         for i in 1..self.keys.len() {
             let mut j = i;
-            while j > 0 && self.keys[j - 1].press_time > self.keys[j].press_time {
+            while j > 0
+                && (self.keys[j - 1].press_time, self.keys[j - 1].order) > (self.keys[j].press_time, self.keys[j].order)
+            {
                 self.keys.swap(j - 1, j);
                 j -= 1;
             }
+        }
+        // Compact equal-tick order before replay. Fresh input sorts after every observed key.
+        for (order, key) in self.keys.iter_mut().enumerate() {
+            key.order = order as u8;
         }
     }
 }
@@ -90,6 +88,9 @@ impl HeldBuffer {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
+    /// Input that happened at `press_time` and waits to be processed in time order
+    Queued,
+
     /// The current key is a component of a combo, and it's waiting for other combo components
     WaitingCombo,
 
@@ -97,23 +98,25 @@ pub enum KeyState {
     /// The data represents the previously completed morse pattern
     Pressed(MorsePattern),
 
-    /// After a press event is received and the hold timeout is reached.
-    /// The data represents the previously completed morse pattern
-    /// including the current hold
+    /// After a press event is received and the hold timeout is reached, while a longer
+    /// pattern can still follow. The data includes the current hold.
     Holding(MorsePattern),
 
     /// After a release event is received for a key still kept in the HeldBuffer - so morse pattern may continue
     /// The data represents the already completed morse pattern
     Released(MorsePattern),
 
-    /// After a tap has been fired early (early fire optimization), but the key
-    /// remains in the buffer to allow hold_after_tap continuation.
+    /// After a tap has been sent, while a re-press can still continue it into a quick tap
+    /// or a hold-after-tap.
     EarlyFired(MorsePattern),
 
-    /// After flow-tap resolved the key as a tap: the tap action's press HID report
-    /// is sent and held while the key is physically held. On release the action is
-    /// released and the key is kept as `EarlyFired` so hold_after_tap can continue.
+    /// A flow tap went out at the press and is held while the key is down. On release the
+    /// action is released and the key becomes `EarlyFired`.
     FlowTapped(Action),
+
+    /// A quick tap holds the tap action while the key is down. On release the action is
+    /// released and the key is kept as `EarlyFired`, so another quick tap can follow.
+    QuickTapped(Action),
 
     /// The corresponding action is already executed (so the Pressed HID report is sent),
     /// but the release HID report is not sent yet (will be sent only when the corresponding
@@ -131,6 +134,9 @@ pub struct HeldKey {
     pub state: KeyState,
     /// The press time for the key
     pub press_time: Instant,
+    /// The latest simple press preceding this input.
+    pub(crate) prior_press: Instant,
+    pub(super) order: u8,
     /// The timeout time for the key
     pub timeout_time: Instant,
 }
@@ -142,6 +148,8 @@ impl HeldKey {
         state: KeyState,
         press_time: Instant,
         timeout_time: Instant,
+        prior_press: Instant,
+        order: u8,
     ) -> Self {
         Self {
             event,
@@ -149,6 +157,12 @@ impl HeldKey {
             state,
             press_time,
             timeout_time,
+            prior_press,
+            order,
         }
+    }
+
+    pub(super) fn queued_from(&self, source: KeyboardEventSource) -> bool {
+        matches!(self.state, KeyState::Queued) && self.event.source == source
     }
 }

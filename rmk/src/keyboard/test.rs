@@ -137,7 +137,7 @@ fn tap_hold_alone_notifies_pending_battery_updates() {
 async fn force_timeout_first_hold(keyboard: &mut Keyboard<'static>) {
     let key = keyboard.next_buffered_key().unwrap();
     embassy_time::Timer::at(key.timeout_time).await;
-    keyboard.fire_buffered_key_timeout(key).await;
+    keyboard.process_queued().await;
 }
 
 fn create_test_keyboard_with_forks(fork1: Fork, fork2: Fork) -> Keyboard<'static> {
@@ -571,7 +571,7 @@ fn test_key_action_transparent() {
         let mut keyboard = create_test_keyboard();
 
         // Activate layer 1
-        keyboard.process_action_layer_switch(1, KeyboardEvent::key(0, 0, true));
+        keyboard.process_action_layer_switch(1, true);
 
         // Press Transparent key (Q on lower layer)
         keyboard.process_inner(KeyboardEvent::key(1, 1, true)).await;

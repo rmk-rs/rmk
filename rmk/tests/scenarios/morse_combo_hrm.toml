@@ -90,6 +90,8 @@ steps = [
 ]
 expect = [["Z"], []]
 
+# The chord misses the combo window. B taps at its release, then D and C each flow-tap
+# because they follow the key before them within 120 ms.
 [[test]]
 name = "three_key_misses_window"
 steps = [
@@ -104,7 +106,7 @@ steps = [
   { release = [1, 8] },  # Release D
   { release = [1, 7] },  # Release C
 ]
-expect = [["B"], [], ["D"], [], ["C"], []]
+expect = [["B"], [], ["D"], ["D", "C"], ["C"], []]
 
 [[test]]
 name = "three_key_misses_window_rolled_release"
@@ -117,7 +119,7 @@ steps = [
   { press = [1, 7] },    # Press MT(C, LGui)
   { delay = 20 },
   { release = [1, 1] },  # Release B
-  { release = [1, 7] },  # Release C -> unilateral tap of LT(1, D) fires before B resolves
+  { release = [1, 7] },  # Release C while D is still down
   { release = [1, 8] },  # Release D
 ]
 expect = [["B"], [], ["D"], ["D", "C"], ["D"], []]
@@ -133,7 +135,7 @@ steps = [
   { press = [1, 7] },    # Press MT(C, LGui)
   { delay = 20 },
   { release = [1, 1] },  # Release B
-  { release = [1, 7] },  # Release C -> unilateral tap of LT(1, D) fires before B resolves
+  { release = [1, 7] },  # Release C while D is still down
   { release = [1, 8] },  # Release D
 ]
-expect = [["LShift"], [], ["D"], ["D", "C"], ["D"], []]
+expect = [["LShift"], ["LShift", "D"], ["LShift", "D", "C"], ["D", "C"], ["D"], []]

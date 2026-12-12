@@ -104,7 +104,7 @@ steps = [
   { release = [0, 0] },  # Release OSM(LShift)
   { release = [0, 3] },  # Release TH(B, C)
 ]
-expect = [["LShift", "B"], []]
+expect = [["LShift", "B"], ["LShift"], []]
 
 # A tap-hold pressed inside the window keeps the OSM even if the deadline passes
 # while it is still unresolved. Regression: the expiry fired during that wait, so
@@ -391,3 +391,60 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } },
 ]
 expect = [["A"], [], ["C"], [], ["A"], []]
+
+# (0,11) is pressed under the one-shot layer while LT(1, D) decides. C's release used
+# to skip ahead and end the layer, so (0,11) read layer 0 as A instead of B.
+[[test]]
+name = "osl_layer_covers_press_queued_before_its_key_releases"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },                     # OSL(1)
+  { press = [0, 2] }, { press = [3, 5] }, { press = [0, 11] },  # C, LT(1, D), B on layer 1
+  { release = [0, 2] }, { release = [3, 5] }, { release = [0, 11] },
+]
+expect = [["C"], ["C", "D"], ["C"], ["C", "B"], ["B"], []]
+
+# The flow-tapped D and the layer both last until LT(1, D) is released.
+[[test]]
+name = "osl_layer_lasts_until_flow_tapped_key_releases"
+behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },   # A
+  { tap = { pos = [0, 1], duration = 10 } },   # OSL(1)
+  { press = [3, 5] }, { press = [0, 11] },     # Flow-tapped D, then B on layer 1
+  { release = [3, 5] }, { release = [0, 11] },
+  { tap = { pos = [0, 11], duration = 10 } },  # A: the layer ended at LT(1, D)'s release
+]
+expect = [["A"], [], ["D"], ["D", "B"], ["B"], [], ["A"], []]
+
+# The flow-tapped D goes out while OSL(1) is held, so OSL(1)'s release ends the layer.
+[[test]]
+name = "flow_tap_under_held_osl_ends_layer_at_osl_release"
+behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },   # A
+  { press = [0, 1] }, { press = [3, 5] },      # OSL(1) held, flow-tapped D
+  { release = [3, 5] }, { release = [0, 1] },
+  { tap = { pos = [1, 0], duration = 10 } },   # A, not Kp1
+]
+expect = [["A"], [], ["D"], [], ["A"], []]
+
+# A flow-tapped one-shot layer is for the next key, so its own release keeps it.
+[[test]]
+name = "flow_tapped_osl_applies_to_next_key"
+behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms", morses = [{ tap = "OSL(1)", hold = "LShift" }] }
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },   # A
+  { tap = { pos = [1, 2], duration = 10 } },   # Flow-tapped OSL(1)
+  { tap = { pos = [1, 0], duration = 10 } },   # Kp1 on layer 1
+]
+expect = [["A"], [], ["Kp1"], []]
+
+# The flow-tapped OSL(1) is held like an OSL key, so A's release doesn't end it.
+[[test]]
+name = "flow_tapped_osl_survives_earlier_key_release"
+behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms", morses = [{ tap = "OSL(1)", hold = "LShift" }] }
+steps = [
+  { press = [0, 2] }, { press = [1, 2] }, { release = [0, 2] }, { release = [1, 2] },  # A, flow-tapped OSL(1)
+  { tap = { pos = [1, 0], duration = 10 } },                                           # Kp1 on layer 1
+]
+expect = [["A"], [], ["Kp1"], []]

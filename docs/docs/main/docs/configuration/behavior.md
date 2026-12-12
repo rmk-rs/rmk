@@ -272,7 +272,7 @@ The `profile` of a morse key contains all tunable configurations of this morse k
 
 A profile contains the following fields:
 
-- `unilateral_tap`: (Experimental) Enables unilateral tap mode. When enabled, tap action will be triggered when a key from "same" hand is pressed. In current experimental version, the "same" hand is calculated using the `<hand>`, which can be given in `layout.map`. This option is recommended to set to true when `enable_flow_tap` is set to true. In `normal_mode` the tap resolves when the same-hand key is pressed; in `permissive_hold` mode, when it is released. `hold_on_other_press` mode ignores this option, because the hold fires on the other key's press first.
+- `unilateral_tap` (experimental) uses the hand assignments in `layout.map`. A same-hand key tapped while the morse key is held makes it a tap at that key's release. A same-hand key held past `hold_timeout` makes it a hold, so same-hand shortcuts and stacked modifiers still work. It applies in every mode and goes first: the mode only sees keys on the other hand. When keys on both hands are involved, whichever decides first wins. Keys without a hand, such as bilateral thumb keys, count as the other hand.
 
 - The morse mode, which can be set by enabling one of these:
   - `permissive_hold`: Enables permissive hold mode. When enabled, hold action will be triggered when a key is pressed and released during tap-hold decision. This option is recommended to set to true when `enable_flow_tap` is set to true.
@@ -280,10 +280,13 @@ A profile contains the following fields:
   - `normal_mode` : this is the default mode, when nor the `permissive_hold` nor the `hold_on_other_press` is set.
 
 - `hold_timeout`: Defines the duration a tap-hold key must be pressed to determine hold behavior. If tap-hold key is released within this time, the key is recognized as a "tap". Holding it beyond this duration triggers the "hold" action when that hold pattern is final; if a longer configured morse pattern can still continue from the hold, RMK keeps the morse key unresolved until the sequence is completed. Defaults to 250ms. Maximum 8191ms (13-bit field).
-- `gap_timeout`: Defines the duration a tap-hold key must be released to terminate a morse sequence. Buffered non-morse keys remain behind unresolved morse keys until the sequence resolves, preserving typing order during rollovers. Defaults to 250ms. Maximum 8191ms (13-bit field). Note that only morse and tap-dance needs this setting, simple tap-hold does not.
+- `gap_timeout`: Defines the duration a tap-hold key must be released to terminate a morse sequence. Pressing another key also ends the sequence. Defaults to 250ms. Maximum 8191ms (13-bit field). Note that only morse and tap-dance needs this setting, simple tap-hold does not.
 - `quick_tap_timeout`: If the same morse/tap-hold key is pressed again within this window after its last release, the tap action fires immediately on press and stays held while the key is held. This lets the OS auto-repeat the tap action instead of triggering the hold action. Disabled by default. Maximum 8191ms (13-bit field).
   - Setting `quick_tap_timeout = "0ms"` explicitly disables quick-tap for that profile, even if a non-zero global default is configured. This lets you opt out on a per-profile basis. Omitting the field entirely causes the profile to inherit the global default.
-  - A re-press within the window resolves as a tap even if a `double_tap` action is configured, so double-tapping faster than `quick_tap_timeout` produces two taps instead of the `double_tap` action.
+  - A re-press within the window resolves as a tap even if a `double_tap` action is configured, so double-tapping faster than `quick_tap_timeout` types the tap twice instead of the `double_tap` action.
+  - For a tap dance where you want both a `double_tap` action and auto-repeat, set `hold_after_tap` to the tap action instead of using `quick_tap_timeout`.
+
+All morse keys, including `MT`, `LT`, `TH`, and `TD`, resolve in press order and differ only by their profile. A following key, encoder turn, or touch gesture waits for the decision and uses the resulting layer, even if you released it during the wait. For example, hold a layer-tap and press a home-row mod that maps to `4` on that layer. When the layer activates, RMK sends `4`. A pattern that ends in a tap takes effect at the press that completed it, so a double-tap `TG(1)` applies to keys rolled after the second press. A tap decided while the key is still down, by flow tap or unilateral tap, stays pressed until you release the key, so the OS can auto-repeat it. A pattern without an action falls back to the key's tap or hold action. Tap and hold timing still uses the original press and release times. Combos are the exception: RMK matches them as you press the keys, using the layer that is active at that moment.
 
 #### Default profile for Morse/TapDance/TapHold
 

@@ -610,3 +610,14 @@ steps = [
   { release = [1, 1] },
 ]
 expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
+
+# R waits behind LT(1, D), but it was still typed right before W and E.
+[[test]]
+name = "press_queued_behind_tap_hold_counts_for_prior_idle_time"
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 8] }, { press = [1, 5] }, { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 4] }, { release = [1, 3] }, { release = [1, 5] }, { release = [1, 8] },
+]
+expect = [["D"], [], ["R"], ["R", "W"], ["R", "W", "E"], ["R", "W"], ["R"], []]

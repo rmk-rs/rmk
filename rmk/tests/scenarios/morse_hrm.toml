@@ -42,12 +42,12 @@ expect = [["LShift"], ["LShift", "D"], ["LShift"], []]
 name = "mt_2"
 steps = [
   { delay = 150 },
-  { press = [1, 1] },  # Press MT(B, LShift)
-  { press = [1, 0] },  # Press A -> unilateral tap
-  { release = [1, 1] },
+  { press = [1, 1] },    # Press MT(B, LShift)
+  { press = [1, 0] },    # Press A on the same hand
+  { release = [1, 1] },  # Release MT first -> tap
   { release = [1, 0] },
 ]
-expect = [["B"], ["B", "A"], ["A"], []]
+expect = [["B"], [], ["A"], []]
 
 [[test]]
 name = "mt_2_1"
@@ -210,7 +210,7 @@ steps = [
   { release = [1, 8] },
   { release = [1, 0] },
 ]
-expect = [["D"], ["D", "A"], ["A"], []]
+expect = [["D"], [], ["A"], []]
 
 [[test]]
 name = "lt_timeout_1"
@@ -378,7 +378,7 @@ steps = [
   { delay = 100 },
   { release = [1, 0] },
 ]
-expect = [["B"], ["B", "A"], ["A"], ["C", "A"], ["A"], []]
+expect = [["B"], [], ["C"], ["C", "A"], ["A"], []]
 
 [[test]]
 name = "rolling_release_order_2"
@@ -396,7 +396,7 @@ steps = [
   { delay = 100 },
   { release = [1, 0] },
 ]
-expect = [["LShift"], ["LShift", "C"], ["LShift", "C", "A"], ["LShift", "A"], ["A"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "A"], ["A"], []]
 
 [[test]]
 name = "rolling_release_order_3"
@@ -414,23 +414,23 @@ steps = [
   { delay = 50 },
   { release = [1, 1] },  # Release B
 ]
-expect = [["LShift"], ["LShift", "C"], ["LShift", "C", "A"], ["LShift", "A"], ["LShift"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "A"], ["LShift"], []]
 
 [[test]]
-name = "multiple_permissive_hold"
+name = "tap_under_two_mods_taps_same_hand_and_holds_other_hand"
 steps = [
   { delay = 150 },
   { press = [1, 1] },  # Press MT(B, LShift)
+  { delay = 130 },
+  { press = [1, 7] },  # Press MT(C, LGui), past B's flow window
   { delay = 30 },
-  { press = [1, 7] },  # Press MT(C, LGui)
-  { delay = 30 },
-  { tap = { pos = [1, 0], duration = 100 } },
+  { tap = { pos = [1, 0], duration = 30 } },  # Same hand as B: tap. Other hand to C: hold
   { delay = 50 },
   { release = [1, 1] },
   { delay = 100 },
   { release = [1, 7] },
 ]
-expect = [["B"], ["LGui", "B"], ["LGui", "B", "A"], ["LGui", "B"], ["LGui"], []]
+expect = [["B"], ["B", "LGui"], ["B", "LGui", "A"], ["B", "LGui"], ["LGui"], []]
 
 [[test]]
 name = "complex_rolling"
@@ -500,14 +500,14 @@ name = "flow_tap_misorder"
 steps = [
   { delay = 150 },
   { press = [1, 7] },  # Press MT(C, LGui)
-  { delay = 120 },
+  { delay = 130 },     # Past the 120 ms flow window, so D isn't flow-tapped
   { press = [1, 8] },  # Press LT(1, D)
   { release = [1, 7] },
   { press = [1, 9] },  # Press MT(E, LAlt) -> flow tap
   { release = [1, 8] },
   { release = [1, 9] },
 ]
-expect = [["C"], [], ["D"], ["D", "E"], ["E"], []]
+expect = [["C"], [], ["D"], [], ["E"], []]
 
 [[test]]
 name = "mt_lt_combination"
@@ -539,7 +539,7 @@ steps = [
   { release = [1, 1] },
   { release = [1, 8] },
 ]
-expect = [["Kp1"], [], ["Kp2"], []]
+expect = [["Kp1"], ["Kp1", "Kp2"], ["Kp2"], []]
 
 [[test]]
 name = "lt_opposite_hand_roll_permissive_hold_early_modifier_release"
@@ -554,15 +554,42 @@ steps = [
   { release = [1, 0] },
   { release = [1, 8] },  # Release LT before the second key
   { delay = 20 },
-  { release = [1, 1] },  # Release B
+  { release = [1, 1] },  # Release Kp2
 ]
-expect = [["Kp1"], [], ["B"], []]
+expect = [["Kp1"], ["Kp1", "Kp2"], ["Kp2"], []]
+
 [[test]]
 name = "normal_mode_same_hand_roll_order"
 behavior.morse = { enable_flow_tap = false, permissive_hold = false, normal_mode = true }
 steps = [
   { press = [1, 1] },  # Press MT(B, LShift) — HRM, Left hand
-  { tap = { pos = [1, 0], duration = 10 } },
+  { tap = { pos = [1, 0], duration = 10 } },  # Same-hand tap -> B at A's release
   { release = [1, 1] },
 ]
 expect = [["B"], ["B", "A"], ["B"], []]
+
+# Unilateral tap is the same for a tap dance as for a mod-tap.
+[[test]]
+name = "unilateral_tap_applies_to_tap_dance"
+behavior.morse.morses = [{ tap = "B", hold = "LShift", double_tap = "X" }]
+steps = [{ delay = 150 }, { press = [1, 2] }, { tap = { pos = [1, 4], duration = 10 } }, { release = [1, 2] }]
+expect = [["B"], ["B", "E"], ["B"], []]
+
+# The dance's same-hand TH(S, LGui) is held past the timeout, so both hold.
+[[test]]
+name = "same_hand_modifiers_stack_under_unilateral_tap"
+behavior.morse.morses = [{ tap = "B", hold = "LShift", double_tap = "X" }]
+steps = [
+  { delay = 150 },
+  { press = [1, 2] }, { delay = 30 }, { press = [2, 1] }, { delay = 300 },
+  { tap = { pos = [1, 10], duration = 10 } }, { release = [2, 1] }, { release = [1, 2] },
+]
+expect = [["LShift"], ["LShift", "LGui"], ["LShift", "LGui", "Y"], ["LShift", "LGui"], ["LShift"], []]
+
+# An encoder turn has no hand, so unilateral tap doesn't apply and permissive hold makes Shift+Right.
+[[test]]
+name = "encoder_turn_under_home_row_mod_holds"
+steps = [
+  { delay = 200 }, { press = [1, 1] }, { delay = 50 }, { rotary_cw = 0 }, { delay = 50 }, { release = [1, 1] },
+]
+expect = [["LShift"], ["LShift", "Right"], ["LShift"], []]
