@@ -417,7 +417,7 @@ steps = [
 expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "A"], ["LShift"], []]
 
 [[test]]
-name = "multiple_permissive_hold"
+name = "tap_under_two_mods_taps_same_hand_and_holds_other_hand"
 steps = [
   { delay = 150 },
   { press = [1, 1] },  # Press MT(B, LShift)
@@ -585,3 +585,11 @@ steps = [
   { tap = { pos = [1, 10], duration = 10 } }, { release = [2, 1] }, { release = [1, 2] },
 ]
 expect = [["LShift"], ["LShift", "LGui"], ["LShift", "LGui", "Y"], ["LShift", "LGui"], ["LShift"], []]
+
+# An encoder turn has no hand, so unilateral tap doesn't apply and permissive hold makes Shift+Right.
+[[test]]
+name = "encoder_turn_under_home_row_mod_holds"
+steps = [
+  { delay = 200 }, { press = [1, 1] }, { delay = 50 }, { rotary_cw = 0 }, { delay = 50 }, { release = [1, 1] },
+]
+expect = [["LShift"], ["LShift", "Right"], ["LShift"], []]

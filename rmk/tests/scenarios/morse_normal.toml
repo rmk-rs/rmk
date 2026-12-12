@@ -429,3 +429,13 @@ expect = [["B"], [], ["X"], []]
 name = "key_with_modifier_release_passes_undecided_tap_hold"
 steps = [{ press = [0, 5] }, { press = [3, 6] }, { release = [0, 5] }, { release = [3, 6] }]
 expect = [["LGui", "B"], [], ["B"], []]
+
+# An encoder turn waits for LT(1, D) like a key: D then Right when tapped, PageDown on layer 1 when held.
+[[test]]
+name = "encoder_turn_waits_for_layer_tap"
+steps = [
+  { press = [1, 8] }, { delay = 50 }, { rotary_cw = 0 }, { delay = 50 }, { release = [1, 8] },
+  { delay = 300 },
+  { press = [1, 8] }, { delay = 50 }, { rotary_cw = 0 }, { delay = 300 }, { release = [1, 8] },
+]
+expect = [["D"], [], ["Right"], [], ["PageDown"], []]

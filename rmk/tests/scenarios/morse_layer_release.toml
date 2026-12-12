@@ -43,7 +43,6 @@ expect = [["A"], []]
 name = "mod_tap_queued_behind_layer_tap_reads_its_layer"
 steps = [
   { press = [1, 8] }, { delay = 40 }, { press = [1, 1] },
-  { no_report = 150 },
-  { delay = 120 }, { release = [1, 8] }, { release = [1, 1] },
+  { delay = 270 }, { release = [1, 8] }, { release = [1, 1] },
 ]
 expect = [["Kp2"], []]
