@@ -9,18 +9,18 @@ importers:
   .:
     dependencies:
       '@rspress/core':
-        specifier: ^2.1.6
-        version: 2.1.6(@rspack/core@2.3.6(@swc/helpers@0.5.24))(micromark-util-types@2.0.3)(micromark@4.0.3)
+        specifier: ^2.2.0
+        version: 2.2.0(@rspack/core@2.3.6(@swc/helpers@0.5.24))(micromark-util-types@2.0.3)(micromark@4.0.3)
     devDependencies:
       '@iconify/json':
-        specifier: ^2.2.566
-        version: 2.2.566
+        specifier: ^2.2.568
+        version: 2.2.568
       '@iconify/tailwind4':
         specifier: ^1.2.3
         version: 1.2.3(tailwindcss@4.3.5)
       '@rsbuild/plugin-tailwindcss':
-        specifier: ^2.0.4
-        version: 2.0.4(@rsbuild/core@2.3.8)(@rspack/core@2.3.6(@swc/helpers@0.5.24))
+        specifier: ^2.0.5
+        version: 2.0.5(@rsbuild/core@2.3.8)(@rspack/core@2.3.6(@swc/helpers@0.5.24))
       '@types/react':
         specifier: ^19.3.3
         version: 19.3.3
@@ -31,8 +31,8 @@ importers:
         specifier: ^4.3.5
         version: 4.3.5
       tsx:
-        specifier: ^4.23.15
-        version: 4.23.15
+        specifier: ^4.23.16
+        version: 4.23.16
 
 packages:
 
@@ -211,8 +211,11 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@iconify/json@2.2.566':
-    resolution: {integrity: sha512-GKQdrhysx+zWEbK4Q4Ch0waeO26PU/YPPhwt3qnyuWXks7OXwXg5/eo8eNCRWmGtJ5P6mXuB7qJaDn9vvNfFDw==}
+  '@fumari/image-size@0.1.1':
+    resolution: {integrity: sha512-iaiV2wyzJ4mW358NX4CX3yGit+WjKYzpaQ+rldK9BjL/5jFpeV6ruWnZVq7MEyMn3Gd0DLi8g/79NZAAQaGscw==}
+
+  '@iconify/json@2.2.568':
+    resolution: {integrity: sha512-q2oo2xxFJFsN1C/HOtZhQgwjMuZa1giodfmVVnkEryamd/Lnv7EZMqPqsFRTG3TXY6xrHYT/McEDkEd1RHDzMg==}
 
   '@iconify/tailwind4@1.2.3':
     resolution: {integrity: sha512-z8SKiMHRASJKF/IY//87MF88lcB7ulxh8vlhQXXLWsBkNtOh6ese9R41MyGpQeqXdRvQVt+/fX2glQtHFjQ+MA==}
@@ -278,8 +281,8 @@ packages:
       '@rsbuild/core':
         optional: true
 
-  '@rsbuild/plugin-tailwindcss@2.0.4':
-    resolution: {integrity: sha512-ozyoqhF0kPFme4V9f+ME1Eo2EIfCSsNatPJSnOzaDfWG64jdCYo+QHXFFdtiqP5/xUxssaUboYk5sCESwul6Tw==}
+  '@rsbuild/plugin-tailwindcss@2.0.5':
+    resolution: {integrity: sha512-trm+PVFZqtm8ldldXPbgZ77FNfa51CUR1DpFmqyM+UBVuT16cAEi2HUSJQEGVO8yNH9JOEnHfG9HkLZFnEnRuQ==}
     peerDependencies:
       '@rsbuild/core': ^2.0.0
     peerDependenciesMeta:
@@ -387,13 +390,13 @@ packages:
       '@rspack/core':
         optional: true
 
-  '@rspress/core@2.1.6':
-    resolution: {integrity: sha512-a+CBJcslana9Zmr6j2o3RP6O19y+rcyfa8jeDToC1b29e/RGiD+xpAQJF2eBvnjNUHouXARTaFa7pE1myyV0Rg==}
+  '@rspress/core@2.2.0':
+    resolution: {integrity: sha512-yVitaSRwvlSgC7H7QiRZJZgeXPNdDcFtraj7YMddltSnfG2oxC9DsbsVOe5dLyP2ElDDi9y/FRCsoGSxZ+DYYQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
 
-  '@rspress/shared@2.1.6':
-    resolution: {integrity: sha512-ecHmNItlMsMU5FEf0CeBKZa4XNCE5fpwCED+1/lmcwIhozyBvd4j4Ook/8IyTT3UqgruJDZ2DwQqfyvCW7zmLg==}
+  '@rspress/shared@2.2.0':
+    resolution: {integrity: sha512-dFoAnw6Mdx8cMAOl2XJwNXgfGPVd6xjmpBmB7Ht0biUSHNLa/RT6iA/IyoEPQdRKb/zoUDSlazSg1Cyh6mN9Vg==}
 
   '@shikijs/core@4.6.0':
     resolution: {integrity: sha512-bfd4OKgvoyXYiYmMRuleA656P4V7M/Du9lcTl38Ngm6KszMj7bq4J1IGZwSYR4c95Tv5UQALtYNWUwaI9UT3xw==}
@@ -1365,8 +1368,8 @@ packages:
   tslib@2.9.1:
     resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
-  tsx@4.23.15:
-    resolution: {integrity: sha512-Yiex1Ovn8z2xPpOWckIiysV1SSyRMY9BkLF++q0yKiDxCqRhosKfMg3janKkiLBwZ5c/YryloKwGZcrEmtwxKw==}
+  tsx@4.23.16:
+    resolution: {integrity: sha512-AdAQF29QXfohymtFo7DAJVTfkiWrfPNVxlfs0vrS9Sly/FZfPBJRG308k51LNHY6lxPCdjIlxKwCGVY2kyqmKA==}
     engines: {node: '>=18.0.0'}
     hasBin: true
 
@@ -1519,7 +1522,9 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@iconify/json@2.2.566':
+  '@fumari/image-size@0.1.1': {}
+
+  '@iconify/json@2.2.568':
     dependencies:
       '@iconify/types': 2.0.0
       pathe: 2.0.3
@@ -1627,7 +1632,7 @@ snapshots:
     transitivePeerDependencies:
       - '@rspack/core'
 
-  '@rsbuild/plugin-tailwindcss@2.0.4(@rsbuild/core@2.3.8)(@rspack/core@2.3.6(@swc/helpers@0.5.24))':
+  '@rsbuild/plugin-tailwindcss@2.0.5(@rsbuild/core@2.3.8)(@rspack/core@2.3.6(@swc/helpers@0.5.24))':
     dependencies:
       '@tailwindcss/webpack': 4.3.5(@rspack/core@2.3.6(@swc/helpers@0.5.24))
     optionalDependencies:
@@ -1711,13 +1716,14 @@ snapshots:
     optionalDependencies:
       '@rspack/core': 2.3.6(@swc/helpers@0.5.24)
 
-  '@rspress/core@2.1.6(@rspack/core@2.3.6(@swc/helpers@0.5.24))(micromark-util-types@2.0.3)(micromark@4.0.3)':
+  '@rspress/core@2.2.0(@rspack/core@2.3.6(@swc/helpers@0.5.24))(micromark-util-types@2.0.3)(micromark@4.0.3)':
     dependencies:
+      '@fumari/image-size': 0.1.1
       '@mdx-js/mdx': 3.1.1
       '@mdx-js/react': 3.1.1(@types/react@19.3.3)(react@19.3.1)
       '@rsbuild/core': 2.3.8
       '@rsbuild/plugin-react': 2.1.1(@rsbuild/core@2.3.8)(@rspack/core@2.3.6(@swc/helpers@0.5.24))
-      '@rspress/shared': 2.1.6
+      '@rspress/shared': 2.2.0
       '@shikijs/rehype': 4.6.0
       '@shikijs/transformers': 4.6.0
       '@types/mdast': 4.0.4
@@ -1762,7 +1768,7 @@ snapshots:
       - micromark-util-types
       - supports-color
 
-  '@rspress/shared@2.1.6':
+  '@rspress/shared@2.2.0':
     dependencies:
       '@rsbuild/core': 2.3.8
       '@shikijs/rehype': 4.6.0
@@ -3119,7 +3125,7 @@ snapshots:
   tslib@2.9.1:
     optional: true
 
-  tsx@4.23.15:
+  tsx@4.23.16:
     dependencies:
       esbuild: 0.28.2
     optionalDependencies:

@@ -12,16 +12,16 @@
     "preview": "rspress preview"
   },
   "dependencies": {
-    "@rspress/core": "^2.1.6"
+    "@rspress/core": "^2.2.0"
   },
   "devDependencies": {
-    "@iconify/json": "^2.2.566",
+    "@iconify/json": "^2.2.568",
     "@iconify/tailwind4": "^1.2.3",
-    "@rsbuild/plugin-tailwindcss": "^2.0.4",
+    "@rsbuild/plugin-tailwindcss": "^2.0.5",
     "@types/react": "^19.3.3",
     "prettier": "3.10.2",
     "tailwindcss": "^4.3.5",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

@@ -1,7 +1,7 @@
 use core::cell::Cell;
 use core::fmt::Write as _;
 
-use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync_08::blocking_mutex::raw::NoopRawMutex;
 #[cfg(all(feature = "dongle", feature = "custom_message"))]
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::ble::BLE_ADV_NAME_MAX_LEN;

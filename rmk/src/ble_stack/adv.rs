@@ -1,6 +1,6 @@
 //! Every advertisement RMK sends, in one place.
 
-use embassy_sync::blocking_mutex::raw::RawMutex;
+use embassy_sync_08::blocking_mutex::raw::RawMutex;
 use embassy_time::{Duration, with_timeout};
 use trouble_host::prelude::appearance::human_interface_device::KEYBOARD;
 use trouble_host::prelude::service::{BATTERY, HUMAN_INTERFACE_DEVICE};

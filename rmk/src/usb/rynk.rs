@@ -1,9 +1,7 @@
 //! Rynk over a vendor-specific USB bulk interface.
 
-#[cfg(not(any(feature = "esp32s3", feature = "esp32s31")))]
-use embassy_usb::EndpointOptions;
 use embassy_usb::driver::{Driver, Endpoint, EndpointIn, EndpointOut};
-use embassy_usb::{Builder, msos};
+use embassy_usb::{Builder, EndpointOptions, msos};
 use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
 use rmk_types::protocol::rynk::{RYNK_USB_INTERFACE_CLASS, RYNK_USB_INTERFACE_PROTOCOL, RYNK_USB_INTERFACE_SUBCLASS};
 
@@ -52,10 +50,7 @@ pub(crate) fn build_host_usb<D: Driver<'static>>(
         RYNK_USB_INTERFACE_PROTOCOL,
         None,
     );
-    #[cfg(not(any(feature = "esp32s3", feature = "esp32s31")))]
     let options = EndpointOptions::new();
-    #[cfg(any(feature = "esp32s3", feature = "esp32s31"))]
-    let options = RYNK_USB_MAX_PACKET_SIZE as u16;
     let ep_out = alt.endpoint_bulk_out(None, options);
     let ep_in = alt.endpoint_bulk_in(None, options);
     (

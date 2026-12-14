@@ -73,8 +73,6 @@ pub use defmt as __defmt;
 pub use embassy_futures;
 #[cfg(not(any(cortex_m)))]
 pub use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as RawMutex;
-#[cfg(cortex_m)]
-pub use mutex::raw_impls::single_core_thread_mode::ThreadModeRawMutex as RawMutex;
 pub use embassy_time;
 pub use futures;
 pub use heapless;
@@ -87,6 +85,8 @@ pub use keymap::KeymapData;
 #[cfg(feature = "log")]
 #[doc(hidden)]
 pub use log as __log;
+#[cfg(cortex_m)]
+pub use mutex::raw_impls::single_core_thread_mode::ThreadModeRawMutex as RawMutex;
 pub use rmk_macro as macros;
 // Spells a macro's text as `MacroOp::Char`s: `text!("hi")`.
 pub use rmk_macro::text;

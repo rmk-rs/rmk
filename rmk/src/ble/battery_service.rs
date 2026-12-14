@@ -2,7 +2,7 @@ use core::cell::Cell;
 use core::sync::atomic::Ordering;
 
 use embassy_futures::select::select;
-use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync_08::blocking_mutex::raw::NoopRawMutex;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use rmk_types::battery::{BatteryStatus, BleBatteryId};
 use trouble_host::prelude::*;
