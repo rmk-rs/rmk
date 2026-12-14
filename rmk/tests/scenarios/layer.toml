@@ -1,7 +1,8 @@
 # Layer switching: LM release ordering, PDF default-layer selection, and layer
 # keys released while a layer-tap decides. Shared split board keys:
 # OSL(1)@(0,1), PDF(1)@(0,10), A@(0,11) (layer 1: B), LM(1, LShift)@(0,12),
-# A@(1,0) (layer 1: Kp1), MO(1)@(3,0), LT(1, D, p0)@(3,5) (layer 1: transparent).
+# A@(1,0) (layer 1: Kp1), MO(1)@(3,0), LT(1, D, p0)@(3,5) and
+# TH(Space, LM(1, LShift))@(3,12) (both transparent on layer 1).
 
 keyboard = "boards/split.toml"
 
@@ -43,6 +44,25 @@ steps = [
   { delay = 300 }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 5] },
 ]
 expect = [["Kp1"], []]
+
+# Same for a tap-hold whose hold is LM(1, LShift). The guard used to match only
+# MO's action, so MO(1)'s release turned layer 1 off under the hold.
+[[test]]
+name = "layer_mod_hold_keeps_layer_after_mo_release"
+steps = [
+  { press = [3, 0] }, { press = [3, 12] }, { release = [3, 0] },
+  { delay = 300 }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 12] },
+]
+expect = [["LShift"], ["LShift", "Kp1"], ["LShift"], []]
+
+# Control: the hold's own release still turns layer 1 off.
+[[test]]
+name = "layer_mod_hold_release_turns_layer_off"
+steps = [
+  { press = [3, 12] }, { delay = 300 }, { release = [3, 12] },
+  { tap = { pos = [1, 0], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], []]
 
 # LM(1, LShift)'s release and re-press wait behind the layer-tap, so its tap D is
 # still shifted, and the layer is off once LM is up.

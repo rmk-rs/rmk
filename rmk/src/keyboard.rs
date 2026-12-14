@@ -1401,10 +1401,17 @@ impl<'a> Keyboard<'a> {
     /// Process layer switch action.
     fn process_action_layer_switch(&mut self, layer_num: u8, pressed: bool) {
         // A release keeps the layer while a decided tap-hold still holds it
-        let held = KeyState::ProcessedButReleaseNotReportedYet(Action::LayerOn(layer_num));
+        let holds = |k: &HeldKey| match k.state {
+            KeyState::ProcessedButReleaseNotReportedYet(Action::LayerOn(l) | Action::LayerOnWithModifier(l, _)) => {
+                l == layer_num
+            }
+            KeyState::ProcessedButReleaseNotReportedYet(Action::TriLayerLower) => layer_num == 1,
+            KeyState::ProcessedButReleaseNotReportedYet(Action::TriLayerUpper) => layer_num == 2,
+            _ => false,
+        };
         if pressed {
             self.keymap.activate_layer(layer_num);
-        } else if !self.held_buffer.keys.iter().any(|k| k.state == held) {
+        } else if !self.held_buffer.keys.iter().any(holds) {
             self.keymap.deactivate_layer(layer_num);
         }
     }

@@ -40,7 +40,7 @@ keys = """
 OSM(LShift)    OSL(1)         A            TH(B, C)  OSM(LCtrl)  WM(B, LGui)   MACRO(0)           MACRO(1)           MouseWheelUp  MouseAccel2  PDF(1)     A      LM(1, LShift)  User0
 A              MT(B, LShift)  TD(0)        W         E           R             T                  MT(C, LGui)        LT(1, D)      MT(E, LAlt)  Y          U      I              O
 TH(A, LShift)  TH(S, LGui)    TH(Z, LAlt)  V         B           N             D                  M                  Comma         Dot          L          X      C              F
-MO(1)          No             A            A         Space       LT(1, D, p0)  MT(B, LShift, p0)  MT(B, LShift, p1)  TD(1)         Enter        Backspace  TD(2)  No             No
+MO(1)          No             A            A         Space       LT(1, D, p0)  MT(B, LShift, p0)  MT(B, LShift, p1)  TD(1)         Enter        Backspace  TD(2)  TH(Space, LM(1, LShift))  No
 Kc1            Kc2            Kc3          Kc4       Kc5         Kc6           Escape             Enter              Kc7           Kc8          Kc9        Kc0    Backspace      No
 """
 encoders = [["Right", "Left"], ["Down", "Up"]]
@@ -50,7 +50,7 @@ keys = """
 OSM(LShift | LCtrl)  No   C    D   E   F   No  No   No   No   No  B   No  No
 Kp1                  Kp2  Kp5  No  No  No  No  Kp3  Kp4  Kp5  No  No  No  No
 No                   No   No   No  No  No  No  No   No   No   No  No  No  No
-_                    B    _    No  No  _   No  Kp1  No   No   No  No  No  No
+_                    B    _    No  No  _   No  Kp1  No   No   No  No  _   No
 No                   No   No   No  No  No  No  No   No   No   No  No  No  No
 """
 encoders = [["PageDown", "PageUp"], ["End", "Home"]]
