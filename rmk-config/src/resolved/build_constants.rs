@@ -174,6 +174,8 @@ impl crate::KeyboardTomlConfig {
             }
             // Both the HID writer and the PHY task wait for connection status.
             event_config.connection_status_change.subs += 2 * num_host_links;
+            // Each link's battery notification task waits for the keyboard to wake.
+            event_config.sleep_state.subs += num_host_links;
         }
         // host/rynk/topics.rs: each host link opens its own Rynk session.
         if active_features.contains(&"rynk") {
@@ -578,10 +580,12 @@ mod tests {
     fn each_host_link_reserves_both_of_its_connection_status_waits() {
         let mut config: KeyboardTomlConfig = toml::from_str("").unwrap();
         config.rmk.num_ble_profiles = 3;
+        // One more than the host links need: the sleep manager reads the
+        // connection status on every keyboard.
         for (features, max_connections, expected) in [
-            (&[][..], None, 1),
-            (&["_ble"], None, 3),
-            (&["_ble", "_ext_adv"], Some(3), 7),
+            (&[][..], None, 2),
+            (&["_ble"], None, 4),
+            (&["_ble", "_ext_adv"], Some(3), 8),
         ] {
             config.ble = Some(BleConfig {
                 max_connections,
@@ -771,20 +775,18 @@ mod tests {
     }
 
     #[test]
-    fn ble_reserves_advertising_timeout_wake_subscribers() {
-        // ble/mod.rs subscribes to KeyboardEvent/PointingEvent when advertising
-        // times out, on top of every permanent subscriber. Without a reserved
-        // slot that call panics instead of sleeping until the next key press.
+    fn ble_reserves_its_sleep_state_waits() {
+        // The wait after an advertising timeout and the battery notification
+        // task of the one host link subscribe to SleepStateEvent on top of every
+        // other subscriber. Without reserved slots they panic instead of waiting.
         let base = parse("").build_constants(&[]).unwrap();
         let ble = parse("").build_constants(&["_ble"]).unwrap();
 
-        for event in ["keyboard", "pointing"] {
-            assert_eq!(
-                subscriber_count(&ble, event),
-                subscriber_count(&base, event) + 1,
-                "{event} needs a wake subscriber slot under _ble"
-            );
-        }
+        assert_eq!(
+            subscriber_count(&ble, "sleep_state"),
+            subscriber_count(&base, "sleep_state") + 2,
+            "sleep_state needs two wait subscriber slots under _ble"
+        );
     }
 
     #[test]

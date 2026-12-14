@@ -14,7 +14,7 @@ use crate::ble_stack::ExtAdvCmds;
 use crate::ble_stack::adv::{Adv, advertise};
 #[cfg(feature = "custom_message")]
 use crate::custom_message::{CustomMessage, CustomMessageTarget, forward};
-use crate::event::{CentralConnectedEvent, KeyboardEvent, SleepStateEvent, SubscribableEvent, publish_event};
+use crate::event::{CentralConnectedEvent, SleepState, SleepStateEvent, SubscribableEvent, publish_event};
 use crate::split::driver::{SplitDriverError, SplitReader, SplitWriter};
 use crate::split::peripheral::SplitPeripheral;
 use crate::state::update_status;
@@ -226,7 +226,6 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
         loop {
             update_status(|c| *c = ConnectionStatus::new());
             publish_event(CentralConnectedEvent { connected: false });
-            publish_event(SleepStateEvent::new(false));
             match split_peripheral_advertise(id, central_addr, &mut peripheral, &server).await {
                 Ok(conn) => {
                     info!("Connected to the central");
@@ -260,12 +259,11 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
                     info!("Disconnected from the central");
                 }
                 Err(BleHostError::BleHost(Error::Timeout)) => {
-                    // Timeout, wait new keys to continue
+                    // Timeout: wait for activity on this half.
                     error!("Connect to central timeout");
-                    publish_event(SleepStateEvent::new(true));
-                    let mut sub = KeyboardEvent::subscriber();
-                    sub.clear();
-                    let _ = sub.next_message_pure().await;
+                    SleepStateEvent::subscriber()
+                        .get_and(|e| e.0 == SleepState::Active)
+                        .await;
                     continue;
                 }
                 Err(e) => {
