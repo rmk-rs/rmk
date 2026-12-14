@@ -5,6 +5,8 @@ use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
 use crate::driver::flex_pin::FlexPin;
 use crate::event::KeyboardEvent;
 use crate::matrix::MatrixTrait;
+#[cfg(feature = "async_matrix")]
+use crate::state::NotReadyForSystemOff;
 
 pub enum ScanLocation {
     Pins(usize, usize),
@@ -30,6 +32,9 @@ pub struct BidirectionalMatrix<
     scan_pos: (usize, usize),
     /// Scan map
     scan_map: [[ScanLocation; COL]; ROW],
+    /// Held for good: BidirectionalMatrix can't arm its pins to wake the chip.
+    #[cfg(feature = "async_matrix")]
+    _not_ready: NotReadyForSystemOff,
 }
 
 impl<Pin: FlexPin, D: DebouncerTrait<ROW, COL>, const PIN_NUM: usize, const ROW: usize, const COL: usize>
@@ -43,6 +48,8 @@ impl<Pin: FlexPin, D: DebouncerTrait<ROW, COL>, const PIN_NUM: usize, const ROW:
             key_state: [[KeyState::new(); COL]; ROW],
             scan_pos: (0, 0),
             scan_map,
+            #[cfg(feature = "async_matrix")]
+            _not_ready: NotReadyForSystemOff::forever("BidirectionalMatrix"),
         }
     }
 }

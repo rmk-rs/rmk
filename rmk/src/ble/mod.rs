@@ -7,7 +7,7 @@ use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
 #[cfg(feature = "split")]
 use embassy_futures::join::join3;
 use embassy_futures::join::{join, join5};
-use embassy_futures::select::{Either, Either3, select, select_slice, select3};
+use embassy_futures::select::{Either, Either4, select, select_slice, select4};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Instant, Timer};
@@ -34,14 +34,16 @@ use crate::channel::DONGLE_PROFILE;
 use crate::channel::{BLE_PROFILE_CHANNEL, BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::config::{BleBatteryConfig, DeviceConfig, RmkConfig};
 use crate::core_traits::Runnable;
-use crate::event::SubscribableEvent;
+use crate::event::{SleepState, SleepStateEvent, SubscribableEvent};
 use crate::hid::Report;
-use crate::sleep::{report_activity, request_sleep};
+use crate::sleep::report_activity;
 #[cfg(feature = "split")]
 use crate::split::PeripheralMatrixConfig;
 #[cfg(feature = "split")]
 use crate::split::ble::central::{run_peripheral_sessions, scan_and_connect_peripherals};
-use crate::state::{run_led_reader, set_ble_state, wait_for_connection_status};
+use crate::state::{
+    NotReadyForSystemOff, current_sleep_state, run_led_reader, set_ble_state, wait_for_connection_status,
+};
 use crate::{TOTAL_BLE_PROFILES, poll_separately};
 
 mod battery_service;
@@ -328,12 +330,16 @@ async fn run_ble_keyboard<
 
     // When a connection is ended, the worker sends `completed` signal to `connection_loop` where the u8 indicates the profile number,
     // then `connection_loop` determines whether to start advertising again.
-    let accepted_connections: Channel<NoopRawMutex, (GattConnection<'_, '_, DefaultPacketPool>, u8), 1> =
-        Channel::new();
+    // Each link carries its guard, so it holds the chip on until its worker has ended it.
+    let accepted_connections: Channel<
+        NoopRawMutex,
+        (GattConnection<'_, '_, DefaultPacketPool>, u8, NotReadyForSystemOff),
+        1,
+    > = Channel::new();
     let completed: Channel<NoopRawMutex, u8, NUM_HOST_LINKS> = Channel::new();
     let mut workers = array_from_fn::<_, NUM_HOST_LINKS>(|_| async {
         loop {
-            let (conn, profile_id) = accepted_connections.receive().await;
+            let (conn, profile_id, _not_ready) = accepted_connections.receive().await;
             let session = serve_keyboard_connection(
                 server,
                 &conn,
@@ -366,8 +372,27 @@ async fn run_ble_keyboard<
         let mut adv_start = Some(Instant::now());
         // Let USB detection run before the first advertisement.
         Timer::after_millis(10).await;
+        let mut sleep_events = SleepStateEvent::subscriber();
 
         loop {
+            if current_sleep_state().is_off() {
+                profile_manager.set_pairing(None);
+                set_ble_state(crate::state::current_profile(), BleState::Inactive);
+                for conn in host_connections.values() {
+                    conn.disconnect();
+                }
+                // A link ends when its worker does, which may be after Off: a
+                // link still up on wake ends through `completed` below.
+                while let Either::Second(ended) =
+                    select(sleep_events.get_and(|e| !e.is_off()), completed.receive()).await
+                {
+                    host_connections.remove(&ended);
+                    set_ble_state(ended, BleState::Inactive);
+                }
+                adv_start = Some(Instant::now());
+                continue;
+            }
+
             let profile_id = crate::state::current_profile();
             let name = server.profile_name(profile_id);
             let local_address = cfg!(feature = "ext_adv")
@@ -380,15 +405,8 @@ async fn run_ble_keyboard<
                     return core::future::pending().await;
                 }
 
-                let start = match adv_start {
-                    Some(start) => start,
-                    None => {
-                        let mut keys = crate::event::KeyboardEvent::subscriber();
-                        let mut pointing = crate::event::PointingEvent::subscriber();
-                        let _ = select(keys.next_message_pure(), pointing.next_message_pure()).await;
-                        report_activity();
-                        *adv_start.insert(Instant::now())
-                    }
+                let Some(start) = adv_start else {
+                    return core::future::pending().await;
                 };
 
                 let fast_until = start + FAST_ADV;
@@ -419,35 +437,37 @@ async fn run_ble_keyboard<
                 .await
             };
 
-            // Consume queued wake input before a profile action can cancel the connection flow.
-            let gatt_conn = match select3(
+            // Off tears the links down; Active brings advertising back after it timed out.
+            let sleep_wake = sleep_events.get_and(|e| e.is_off() || (adv_start.is_none() && e.0 == SleepState::Active));
+
+            let gatt_conn = match select4(
                 advertise_and_connect,
                 BLE_PROFILE_CHANNEL.receive(),
                 completed.receive(),
+                sleep_wake,
             )
             .await
             {
-                Either3::First(Ok(gatt_conn)) => gatt_conn,
+                Either4::First(Ok(gatt_conn)) => gatt_conn,
                 // Only fast advertising ended; the advertising period continues.
-                Either3::First(Err(BleHostError::BleHost(Error::Timeout)))
+                Either4::First(Err(BleHostError::BleHost(Error::Timeout)))
                     if adv_start.is_some_and(|start| Instant::now() < start + ADV_PERIOD) =>
                 {
                     continue;
                 }
-                Either3::First(Err(BleHostError::BleHost(Error::Timeout))) => {
+                Either4::First(Err(BleHostError::BleHost(Error::Timeout))) => {
                     profile_manager.set_pairing(None);
                     adv_start = None;
                     set_ble_state(profile_id, BleState::Inactive);
-                    request_sleep();
                     continue;
                 }
-                Either3::First(Err(e)) => {
+                Either4::First(Err(e)) => {
                     set_ble_state(profile_id, BleState::Inactive);
                     error!("Advertise error: {:?}", e);
                     Timer::after_millis(200).await;
                     continue;
                 }
-                Either3::Second(action) => {
+                Either4::Second(action) => {
                     use crate::channel::BleProfileAction::{ClearBond, Disconnect, Next, Previous, Switch};
 
                     let last_host = crate::NUM_BLE_PROFILES.saturating_sub(1) as u8;
@@ -501,12 +521,18 @@ async fn run_ble_keyboard<
                     profile_manager.switch_profile(target);
                     continue;
                 }
-                Either3::Third(ended) => {
+                Either4::Third(ended) => {
                     host_connections.remove(&ended);
                     if ended == profile_id && crate::state::current_ble_status().state == BleState::Connected {
                         adv_start = Some(Instant::now());
                     }
                     set_ble_state(ended, BleState::Inactive);
+                    continue;
+                }
+                Either4::Fourth(e) => {
+                    if adv_start.is_none() && e.0 == SleepState::Active {
+                        adv_start = Some(Instant::now());
+                    }
                     continue;
                 }
             };
@@ -552,7 +578,9 @@ async fn run_ble_keyboard<
                 }
             }
             let _ = host_connections.insert(profile_id, conn.clone());
-            accepted_connections.send((gatt_conn, profile_id)).await;
+            accepted_connections
+                .send((gatt_conn, profile_id, NotReadyForSystemOff::acquire()))
+                .await;
         }
     };
 
