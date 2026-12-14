@@ -39,6 +39,12 @@ pub struct Crc32 {
     state: u32,
 }
 
+impl Default for Crc32 {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Crc32 {
     /// Create a new CRC-32 calculator initialised to `0xFFFF_FFFF`.
     pub const fn new() -> Self {
@@ -96,7 +102,7 @@ mod tests {
         let data = b"The quick brown fox jumps over the lazy dog";
         assert_eq!(crc32(data), 0x414F_A339);
 
-        let mut c = Crc32::new();
+        let mut c = Crc32::default();
         c.update(b"The quick brown ");
         c.update(b"fox jumps over ");
         c.update(b"the lazy dog");
