@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "dfu_split")]
 use serde::{Deserializer, Serializer};
 
-use crate::event::{BatteryStatusEvent, KeyboardEvent, PointingEvent};
+use crate::event::{BatteryStatusEvent, KeyboardEvent, PointingEvent, SleepState};
 
 #[cfg(feature = "_ble")]
 pub mod ble;
@@ -60,8 +60,8 @@ pub(crate) enum SplitMessage {
     /// Modifier state from central to peripheral
     #[cfg(feature = "display")]
     Modifier(u8),
-    /// Sleep state from central to peripheral.
-    SleepState(bool),
+    /// Sleep state from central to peripheral, sent on every change.
+    SleepState(SleepState),
     /// Battery status, from peripheral to central
     BatteryStatus(BatteryStatusEvent),
 

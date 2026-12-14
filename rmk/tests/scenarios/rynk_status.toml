@@ -54,7 +54,7 @@ name = "connection_reads_agree_with_each_other"
 features = ["!dongle"]
 steps = [
   { rynk = { cmd = "GetConnectionType", reply = "Usb" } },
-  { rynk = { cmd = "GetConnectionStatus", reply = { usb = "Configured", ble = [{ state = "Inactive", bonded = false }, { state = "Inactive", bonded = false }, { state = "Inactive", bonded = false }], selected = 0, preferred = "Usb" } } },
+  { rynk = { cmd = "GetConnectionStatus", reply = { usb = "Configured", ble = [{ state = "Inactive", bonded = false, host_suspended = false }, { state = "Inactive", bonded = false, host_suspended = false }, { state = "Inactive", bonded = false, host_suspended = false }], selected = 0, preferred = "Usb" } } },
 ]
 
 # Profile bounds come from `num_ble_profiles`; a profile past them is refused

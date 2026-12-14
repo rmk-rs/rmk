@@ -282,10 +282,12 @@ fn exemplars() -> Exemplars {
             BleStatus {
                 state: BleState::Connected,
                 bonded: true,
+                host_suspended: false,
             },
             BleStatus {
                 state: BleState::Advertising,
                 bonded: true,
+                host_suspended: false,
             },
         ])
         .unwrap(),
@@ -542,6 +544,7 @@ fn wire_values_locked() {
             encode(&BleStatus {
                 state: BleState::Connected,
                 bonded: true,
+                host_suspended: false,
             })
         ),
         ("UsbState::Disabled", encode(&UsbState::Disabled)),

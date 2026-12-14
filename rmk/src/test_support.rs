@@ -22,6 +22,11 @@ pub fn set_ble_state(profile: u8, state: rmk_types::ble::BleState) {
     crate::state::set_ble_state(profile, state);
 }
 
+/// Set the connection status as the USB and BLE stacks would, publishing the change.
+pub fn set_connection_status(status: rmk_types::connection::ConnectionStatus) {
+    crate::state::update_status(|c| *c = status);
+}
+
 pub fn reset_connection_status() {
     crate::state::update_status(|c| *c = Default::default());
 }

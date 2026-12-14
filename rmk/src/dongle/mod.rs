@@ -49,6 +49,7 @@ use crate::event::{
     SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
+use crate::sleep::follow_keyboard;
 use crate::state::{current_usb_state, send_hid_report};
 use crate::storage::schema::ProfileInfo;
 use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex};
@@ -536,7 +537,16 @@ where
                 } else if chars.event.as_ref().is_some_and(|ch| ch.handle == handle) {
                     // One notification is one whole event, so there is nothing to reassemble.
                     match postcard::from_bytes::<DongleEvent>(data) {
-                        Ok(event) => publish_event(event),
+                        Ok(event) => match event {
+                            DongleEvent::Action(e) => publish_event(e),
+                            DongleEvent::Modifier(e) => publish_event(e),
+                            DongleEvent::Layer(e) => publish_event(e),
+                            DongleEvent::Wpm(e) => publish_event(e),
+                            DongleEvent::Sleep(e) => follow_keyboard(e.0),
+                            DongleEvent::Battery(e) => publish_event(e),
+                            #[cfg(feature = "split")]
+                            DongleEvent::PeripheralBattery(e) => publish_event(e),
+                        },
                         Err(_) => warn!("[dongle] undecodable event notify dropped"),
                     }
                 } else if let Some(report) = chars.report(handle, data) {
