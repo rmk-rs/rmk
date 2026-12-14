@@ -528,7 +528,7 @@ impl<'a> Keyboard<'a> {
         let mode = Self::tap_hold_mode(self.keymap, &key.action);
         let keys = &self.held_buffer.keys;
         let mut interrupted = false;
-        let mut at_own_release = false;
+        let mut own_release = None;
         let mut decided = None;
         for (i, k) in keys.iter().enumerate().skip(h + 1) {
             if k.press_time >= key.timeout_time && !matches!(key.state, KeyState::Holding(_)) {
@@ -545,7 +545,7 @@ impl<'a> Keyboard<'a> {
                 // quick re-press ends a released pattern before the releases queued ahead of it.
                 // Otherwise its own input goes first.
                 if pressed && interrupted {
-                    at_own_release = true;
+                    own_release = Some(k.press_time);
                     decided = Some(pattern.followed_by_tap());
                 } else if !pressed
                     && pattern.is_all_taps()
@@ -618,25 +618,30 @@ impl<'a> Keyboard<'a> {
         };
         let mut event = key.event;
         event.pressed = true;
-        if released {
+        // A key decided at its own release after another key ended the pattern taps now, at the
+        // press that completed it. A one-shot tap is held until that release, like a one-shot key.
+        let released_at = if released {
+            Some(key.press_time)
+        } else {
+            own_release.filter(|_| !matches!(action, Action::OneShotLayer(_) | Action::OneShotModifier(_)))
+        };
+        let quick = Self::quick_tap_window(self.keymap, &key.action).filter(|_| pattern.is_all_taps());
+        if let Some(released_at) = released_at {
             // An all-tap pattern stays open for a quick tap until its window ends
-            match Self::quick_tap_window(self.keymap, &key.action) {
-                Some(window) if pattern.is_all_taps() && key.press_time + window > at => {
-                    self.held_buffer.keys[h].state = KeyState::EarlyFired(pattern);
-                    self.held_buffer.keys[h].timeout_time = key.press_time + window;
+            match quick {
+                Some(window) if released_at + window > at => {
+                    let k = &mut self.held_buffer.keys[h];
+                    k.state = KeyState::EarlyFired(pattern);
+                    k.press_time = released_at;
+                    k.timeout_time = released_at + window;
                 }
                 _ => {
                     self.held_buffer.keys.remove(h);
                 }
             }
-            self.process_key_action_tap(action, event).await;
-        } else if at_own_release && !matches!(action, Action::OneShotLayer(_) | Action::OneShotModifier(_)) {
-            // Decided at its own release after another key ended the pattern, so the tap goes out
-            // now, at the press that completed it. A one-shot layer armed before ends at the key's
-            // own release, not at this tap's.
-            self.held_buffer.keys.remove(h);
+            // A one-shot layer armed before ends at the key's own release, not at this tap's
             let osl = match self.osl_state {
-                OneShotState::Single(_) => core::mem::take(&mut self.osl_state),
+                OneShotState::Single(_) if !released => core::mem::take(&mut self.osl_state),
                 _ => OneShotState::None,
             };
             self.process_key_action_tap(action, event).await;
@@ -644,9 +649,13 @@ impl<'a> Keyboard<'a> {
                 self.osl_state = osl;
             }
         } else {
-            // Decided while the key is down, so its tap or hold is released with the key. So is a
-            // one-shot tap, like a one-shot key.
-            self.held_buffer.keys[h].state = KeyState::ProcessedButReleaseNotReportedYet(action);
+            // Decided while the key is down, so its tap or hold is released with the key. A tap
+            // then stays open for a quick tap.
+            self.held_buffer.keys[h].state = if quick.is_some() {
+                KeyState::HeldTap(action)
+            } else {
+                KeyState::ProcessedButReleaseNotReportedYet(action)
+            };
             self.process_key_action_normal(action, event).await;
         }
         true

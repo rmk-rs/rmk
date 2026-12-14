@@ -14,10 +14,14 @@ impl Keyboard<'_> {
         {
             use crate::NUM_BLE_PROFILES;
             use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
+            use crate::keyboard::held_buffer::KeyState;
             if event.pressed {
                 // Start the 5s hold gesture for any user key. `fire_user_hold` decides
                 // which ids actually do something, so the id list lives in one place.
-                self.user_hold = Some((Instant::now() + Duration::from_secs(5), id));
+                // Input still queued came after this press, so it cancels the hold.
+                if self.held_buffer.keys.iter().all(|k| k.state != KeyState::Queued) {
+                    self.user_hold = Some((self.input_time + Duration::from_secs(5), id));
+                }
                 // Profile keys select on press, so a hold only has to start re-pairing.
                 if id < NUM_BLE_PROFILES as u8 {
                     info!("Switch to profile: {}", id);

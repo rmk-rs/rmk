@@ -75,7 +75,7 @@ impl<'a> Keyboard<'a> {
                     // next keypress. Expiry is deadline-driven from `run()`, so the
                     // keyboard task keeps serving other events in the meantime.
                     self.osm_state = OneShotState::Single(cur_modifiers);
-                    self.osm_deadline = Some(Instant::now() + self.keymap.one_shot_timeout());
+                    self.osm_deadline = Some(self.input_time + self.keymap.one_shot_timeout());
                 }
                 OneShotState::Held(cur_modifiers) => {
                     let was_active = cur_modifiers & new_modifiers == new_modifiers;
@@ -131,7 +131,7 @@ impl<'a> Keyboard<'a> {
                     // next keypress. Expiry is deadline-driven from `run()`, so the
                     // keyboard task keeps serving other events in the meantime.
                     self.osl_state = OneShotState::Single(l);
-                    self.osl_deadline = Some(Instant::now() + self.keymap.one_shot_timeout());
+                    self.osl_deadline = Some(self.input_time + self.keymap.one_shot_timeout());
                 }
                 OneShotState::Held(layer_num) => {
                     self.osl_state = OneShotState::None;

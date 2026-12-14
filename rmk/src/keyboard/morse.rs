@@ -68,7 +68,11 @@ impl<'a> Keyboard<'a> {
             return;
         }
 
-        let Some(k) = self.held_buffer.find_source_mut(event.source) else {
+        let Some(k) = self
+            .held_buffer
+            .find_source_mut(event.source)
+            .filter(|k| !matches!(k.state, KeyState::EarlyFired(_)))
+        else {
             // Its tap went out while it was down. A one-shot layer armed before ends here.
             self.update_osl(event);
             return;

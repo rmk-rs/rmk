@@ -350,3 +350,27 @@ steps = [
 expect = [
   ["B"], [], ["B"], [], ["LShift"], ["LShift", "E"], ["LShift", "E", "B"], ["LShift", "E"], ["LShift"], [],
 ]
+
+# A tap decided at its own release, after another key interrupted it, keeps its
+# quick-tap window, so the held re-press repeats it.
+[[test]]
+name = "re_press_after_interrupted_tap_fires_tap"
+behavior.morse.hold_on_other_press = false
+behavior.morse.profiles = { p0 = { quick_tap_timeout = "200ms" } }
+steps = [
+  { press = [3, 6] }, { press = [1, 4] }, { release = [3, 6] }, { release = [1, 4] },
+  { delay = 50 }, { press = [3, 6] }, { delay = 400 }, { release = [3, 6] }, { delay = 300 },
+]
+expect = [["B"], [], ["E"], [], ["B"], []]
+
+# Same for a unilateral tap, decided while the key is still down.
+[[test]]
+name = "re_press_after_unilateral_tap_fires_tap"
+behavior.morse.unilateral_tap = true
+behavior.morse.hold_on_other_press = false
+behavior.morse.profiles = { p0 = { quick_tap_timeout = "200ms" } }
+steps = [
+  { press = [3, 6] }, { tap = { pos = [1, 4], duration = 10 } }, { release = [3, 6] },
+  { delay = 50 }, { press = [3, 6] }, { delay = 400 }, { release = [3, 6] }, { delay = 300 },
+]
+expect = [["B"], ["B", "E"], ["B"], [], ["B"], []]

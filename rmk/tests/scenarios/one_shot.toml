@@ -181,6 +181,37 @@ steps = [
 ]
 expect = [["D"], [], ["A"], []]
 
+# An OSM tapped while a tap-hold decides expires 100ms after its own release, not after
+# it is replayed, so A doesn't get it.
+[[test]]
+name = "osm_tapped_behind_tap_hold_expires_from_its_release"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse.hold_timeout = "500ms"
+steps = [
+  { press = [1, 8] },                         # LT(1, D)
+  { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift)
+  { delay = 270 },
+  { press = [0, 2] },                         # A
+  { release = [1, 8] },                       # LT taps D
+  { release = [0, 2] },
+]
+expect = [["D"], [], ["A"], []]
+
+# Same for an OSL: A reads layer 0.
+[[test]]
+name = "osl_tapped_behind_tap_hold_expires_from_its_release"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse.hold_timeout = "500ms"
+steps = [
+  { press = [1, 8] },                         # LT(1, D)
+  { tap = { pos = [0, 1], duration = 10 } },  # OSL(1)
+  { delay = 270 },
+  { press = [0, 2] },                         # A, C on layer 1
+  { release = [1, 8] },                       # LT taps D
+  { release = [0, 2] },
+]
+expect = [["D"], [], ["A"], []]
+
 # Two OSMs stack onto the same next key.
 [[test]]
 name = "osm_combined_modifiers"
