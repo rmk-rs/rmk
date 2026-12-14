@@ -407,6 +407,11 @@ impl<'a> Keyboard<'a> {
             // releases stay in order.
             let passes = |e: &HeldKey| {
                 let source = e.event.source;
+                // A morse key decided while down releases the action it resolved to
+                let action = match self.held_buffer.find_source(source).map(|k| k.state) {
+                    Some(KeyState::HeldTap(a) | KeyState::ProcessedButReleaseNotReportedYet(a)) => KeyAction::Single(a),
+                    _ => e.action,
+                };
                 head.is_none_or(|h| source == keys[h].event.source)
                     || !e.event.pressed && repressed
                     || !e.event.pressed
@@ -423,7 +428,7 @@ impl<'a> Keyboard<'a> {
                             // Mouse motion, media and system keys only update their own report, once
                             // their press has gone out
                             || !keys.iter().any(|p| p.event.pressed && p.queued_from(source))
-                                && matches!(e.action, KeyAction::Single(Action::Key(key)) if match key {
+                                && matches!(action, KeyAction::Single(Action::Key(key)) if match key {
                                     KeyCode::Hid(k) => !k.is_keyboard_key()
                                         && !(HidKeyCode::MouseBtn1..=HidKeyCode::MouseBtn8).contains(&k),
                                     KeyCode::Consumer(_) | KeyCode::SystemControl(_) => true,
@@ -649,9 +654,12 @@ impl<'a> Keyboard<'a> {
                 self.osl_state = osl;
             }
         } else {
-            // Decided while the key is down, so its tap or hold is released with the key. A tap
-            // then stays open for a quick tap.
-            self.held_buffer.keys[h].state = if quick.is_some() {
+            // Decided while the key is down, so its tap or hold is released with the key. Like a
+            // flow tap, a tap can then continue into a quick tap or a hold-after-tap.
+            self.held_buffer.keys[h].state = if pattern.is_all_taps()
+                && (quick.is_some()
+                    || Self::action_from_pattern(self.keymap, &key.action, TAP.followed_by_hold()) != Action::No)
+            {
                 KeyState::HeldTap(action)
             } else {
                 KeyState::ProcessedButReleaseNotReportedYet(action)
@@ -1185,10 +1193,8 @@ impl<'a> Keyboard<'a> {
 
         if event.pressed {
             self.process_key_action_normal(action, event).await;
-
-            // Wait 10ms, then send release
-            Timer::after_millis(10).await;
-
+            // The release happens now, so a one-shot it arms times out from now
+            self.input_time = Instant::now();
             event.pressed = false;
             self.process_key_action_normal(action, event).await;
         }
@@ -1494,7 +1500,6 @@ impl<'a> Keyboard<'a> {
             ..press
         };
         match op {
-            // Held for the same 10ms as a tap-hold's tap.
             MacroOp::Tap(action) => self.process_key_action_tap(action, press).await,
             MacroOp::Press(action) => self.process_key_action_normal(action, press).await,
             MacroOp::Release(action) => self.process_key_action_normal(action, release).await,

@@ -105,3 +105,14 @@ steps = [
   { delay = 200 }, { release = [1, 2] }, { delay = 150 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
 ]
 expect = [["E"], [], ["A"], ["A", "E"], ["A"], [], ["C"], []]
+
+# A dance flow-tapped to the wheel stops scrolling at its release while MT(B, LShift, p1)@(3,7)
+# decides. Its release used to wait, so the wheel kept repeating until the hold.
+[[test]]
+name = "flow_tapped_wheel_release_passes_undecided_key"
+behavior.morse.morses = [{ profile = "p0", tap = "MouseWheelUp", hold = "RShift" }]
+steps = [
+  { tap = { pos = [1, 0], duration = 10 } }, { press = [1, 2] }, { press = [3, 7] }, { release = [1, 2] },
+  { delay = 600 }, { release = [3, 7] },
+]
+expect = [["A"], [], { mouse = { wheel = 1 } }, ["LShift"], []]

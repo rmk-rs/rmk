@@ -212,6 +212,30 @@ steps = [
 ]
 expect = [["D"], [], ["A"], []]
 
+# A morse key's one-shot tap times out from when the tap goes out, so a dance decided
+# at its 250ms gap timeout still arms OSL(1) for C.
+[[test]]
+name = "dance_osl_decided_after_the_timeout_still_applies"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse.morses = [{ tap = "OSL(1)", double_tap = "X" }]
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } },
+  { delay = 300 },
+  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1
+]
+expect = [["C"], []]
+
+# Same for a tap held longer than the one-shot timeout.
+[[test]]
+name = "osm_tap_held_past_the_timeout_still_applies"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse.morses = [{ tap = "OSM(LShift)", hold = "LCtrl" }]
+steps = [
+  { tap = { pos = [1, 2], duration = 150 } },
+  { tap = { pos = [1, 0], duration = 10 } },  # A
+]
+expect = [["LShift", "A"], []]
+
 # Two OSMs stack onto the same next key.
 [[test]]
 name = "osm_combined_modifiers"
