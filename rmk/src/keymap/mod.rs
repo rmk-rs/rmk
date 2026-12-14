@@ -28,11 +28,21 @@ use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
 use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
 
+// USB can remain suspended while each BLE host runs its own tester.
+#[cfg(feature = "rynk")]
+const MATRIX_TEST_SLOTS: usize = 1 + if cfg!(feature = "_ble") {
+    crate::NUM_HOST_LINKS
+} else {
+    0
+};
+
 /// Recording the matrix pressed state for host unlock and matrix queries.
 #[cfg(feature = "host_lock")]
 pub struct MatrixState {
     // 30 bytes is the limit by Vial and 240 keys is enough for most keyboards
     state: [u8; 30],
+    #[cfg(feature = "rynk")]
+    tested: [Option<[u8; 30]>; MATRIX_TEST_SLOTS],
     row: usize,
     col: usize,
     row_len: usize,
@@ -45,6 +55,8 @@ impl MatrixState {
         assert!(row * row_len <= 30, "Matrix too large for MatrixState");
         Self {
             state: [0; 30],
+            #[cfg(feature = "rynk")]
+            tested: [None; MATRIX_TEST_SLOTS],
             row,
             col,
             row_len,
@@ -63,6 +75,12 @@ impl MatrixState {
             let byte_index = index / 8;
             let bit_index = index % 8;
             self.state[byte_index] = self.state[byte_index] & !(1 << bit_index) | ((pressed as u8) << bit_index);
+            #[cfg(feature = "rynk")]
+            if pressed {
+                for tested in self.tested.iter_mut().flatten() {
+                    tested[byte_index] |= 1 << bit_index;
+                }
+            }
         }
     }
 
@@ -82,6 +100,35 @@ impl MatrixState {
         let byte_index = index / 8;
         let bit_index = index % 8;
         self.state[byte_index] & (1 << bit_index) != 0
+    }
+}
+
+#[cfg(feature = "rynk")]
+pub(crate) struct MatrixCapture<'a> {
+    keymap: &'a KeyMap<'a>,
+    slot: usize,
+}
+
+#[cfg(feature = "rynk")]
+impl MatrixCapture<'_> {
+    pub(crate) fn reset(&self) {
+        let mut inner = self.keymap.inner.borrow_mut();
+        inner.matrix_state.tested[self.slot] = Some(inner.matrix_state.state);
+    }
+
+    pub(crate) fn read(&self, pressed: &mut [u8], tested: &mut [u8]) {
+        let inner = self.keymap.inner.borrow();
+        let matrix = &inner.matrix_state;
+        matrix.read_all(pressed);
+        let n = matrix.row * matrix.row_len;
+        tested[..n].copy_from_slice(&matrix.tested[self.slot].as_ref().expect("capture owns its slot")[..n]);
+    }
+}
+
+#[cfg(feature = "rynk")]
+impl Drop for MatrixCapture<'_> {
+    fn drop(&mut self) {
+        self.keymap.inner.borrow_mut().matrix_state.tested[self.slot] = None;
     }
 }
 
@@ -1036,6 +1083,15 @@ impl<'a> KeyMap<'a> {
     #[cfg(feature = "host_lock")]
     pub(crate) fn read_matrix_state(&self, target: &mut [u8]) {
         self.inner.borrow().matrix_state.read_all(target);
+    }
+
+    #[cfg(feature = "rynk")]
+    pub(crate) fn start_matrix_capture(&'a self) -> Option<MatrixCapture<'a>> {
+        let mut inner = self.inner.borrow_mut();
+        let matrix = &mut inner.matrix_state;
+        let slot = matrix.tested.iter().position(Option::is_none)?;
+        matrix.tested[slot] = Some(matrix.state);
+        Some(MatrixCapture { keymap: self, slot })
     }
 
     #[cfg(feature = "host_lock")]

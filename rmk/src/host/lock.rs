@@ -1,6 +1,8 @@
 //! Physical-presence unlock gate shared by the Vial and Rynk host services.
 
 use core::cell::Cell;
+#[cfg(feature = "rynk")]
+use core::cell::RefCell;
 
 use embassy_time::{Duration, Instant};
 #[cfg(feature = "rynk")]
@@ -21,6 +23,8 @@ pub(crate) struct HostLock<'a> {
     window: Duration,
     unlock_keys: &'a [(u8, u8)],
     keymap: &'a KeyMap<'a>,
+    #[cfg(feature = "rynk")]
+    pub(super) matrix_capture: RefCell<Option<crate::keymap::MatrixCapture<'a>>>,
 }
 
 impl<'a> HostLock<'a> {
@@ -33,6 +37,8 @@ impl<'a> HostLock<'a> {
             window,
             unlock_keys,
             keymap,
+            #[cfg(feature = "rynk")]
+            matrix_capture: RefCell::new(None),
         }
     }
 
@@ -74,6 +80,10 @@ impl<'a> HostLock<'a> {
 
     pub fn lock(&self) {
         self.unlocked.set(false);
+        #[cfg(feature = "rynk")]
+        if !self.insecure {
+            self.matrix_capture.borrow_mut().take();
+        }
     }
 
     /// Challenge keys not currently held — no arm, no commit.
@@ -95,7 +105,11 @@ impl<'a> HostLock<'a> {
 }
 
 #[cfg(feature = "rynk")]
-impl HostLock<'_> {
+impl<'a> HostLock<'a> {
+    pub(super) fn keymap(&self) -> &'a KeyMap<'a> {
+        self.keymap
+    }
+
     /// Side-effect-free snapshot for `GetLockStatus`: reports the current lock
     /// state and challenge without arming an attempt (lazy window-expiry aside).
     pub fn status(&self) -> LockStatus {

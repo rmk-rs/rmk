@@ -19,6 +19,27 @@ pub struct MatrixState {
     pub pressed_bitmap: heapless::Vec<u8, MATRIX_BITMAP_SIZE>,
 }
 
+/// Matrix tester commands scoped to one unlocked connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
+pub enum MatrixTestMode {
+    /// Start capturing or reset the current capture.
+    Start,
+    /// Read current and accumulated state without clearing it.
+    Sample,
+    /// Release the capture. Returns the final state, if any.
+    Stop,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
+pub struct MatrixTestState {
+    pub pressed: MatrixState,
+    pub tested: MatrixState,
+}
+
 /// Status of a single split peripheral. Peripherals without battery reporting
 /// have `battery: Unavailable`.
 #[cfg(feature = "split")]
