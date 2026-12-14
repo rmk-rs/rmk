@@ -37,6 +37,24 @@ steps = [
 ]
 expect = [["A"], [], ["A"], []]
 
+# The quick re-press sends the pending tap first, so LShift, released before the
+# re-press, still shifts it.
+[[test]]
+name = "quick_re_press_sends_pending_tap_before_earlier_release"
+behavior.morse = { quick_tap_timeout = "200ms", morses = [
+  { tap = "A", hold = "B", double_tap = "D" },
+] }
+steps = [
+  { press = [3, 6] },                          # MT(B, LShift), held once the dance is pressed
+  { tap = { pos = [1, 2], duration = 10 } },
+  { release = [3, 6] },
+  { press = [1, 2] },                          # 20ms after release, inside the window
+  { delay = 50 },
+  { release = [1, 2] },
+  { delay = 300 },
+]
+expect = [["LShift"], ["LShift", "A"], ["LShift"], [], ["A"], []]
+
 # Control for the case above: the same input with the re-press moved past both
 # the quick-tap window and the gap timeout starts a fresh morse sequence, so
 # holding it resolves to the hold action.

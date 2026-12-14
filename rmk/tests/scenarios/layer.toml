@@ -1,7 +1,7 @@
 # Layer switching: LM release ordering, PDF default-layer selection, and layer
 # keys released while a layer-tap decides. Shared split board keys:
 # OSL(1)@(0,1), PDF(1)@(0,10), A@(0,11) (layer 1: B), LM(1, LShift)@(0,12),
-# A@(1,0) (layer 1: Kp1), MO(1)@(3,0), LT(1, D, p0)@(3,5) and
+# A@(1,0) (layer 1: Kp1), TD(0)@(1,2), MO(1)@(3,0), LT(1, D, p0)@(3,5) and
 # TH(Space, LM(1, LShift))@(3,12) (both transparent on layer 1).
 
 keyboard = "boards/split.toml"
@@ -63,6 +63,17 @@ steps = [
   { tap = { pos = [1, 0], duration = 10 } },
 ]
 expect = [["LShift"], [], ["A"], []]
+
+# A quick-tapped MO(1) keeps layer 1 on after another MO(1) is tapped.
+[[test]]
+name = "quick_tapped_layer_keeps_layer_after_mo_release"
+behavior.morse = { quick_tap_timeout = "200ms", morses = [{ tap = "MO(1)", hold = "LShift" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] },
+  { tap = { pos = [3, 0], duration = 10 } }, { tap = { pos = [1, 0], duration = 10 } },
+  { release = [1, 2] }, { delay = 300 },
+]
+expect = [["Kp1"], []]
 
 # LM(1, LShift)'s release and re-press wait behind the layer-tap, so its tap D is
 # still shifted, and the layer is off once LM is up.

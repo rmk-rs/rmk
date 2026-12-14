@@ -120,9 +120,6 @@ pub struct Keyboard<'a> {
     /// Expiry deadline while the oneshot layer is armed (`Single`)
     osl_deadline: Option<Instant>,
 
-    /// A morse key whose OSL tap went out while it was down. Its release releases the OSL, like an OSL key's.
-    osl_tap_source: Option<KeyboardEventSource>,
-
     /// Oneshot Modifier state
     osm_state: OneShotState<ModifierCombination>,
 
@@ -175,7 +172,6 @@ impl<'a> Keyboard<'a> {
             input_order: u8::MAX,
             osl_state: OneShotState::default(),
             osl_deadline: None,
-            osl_tap_source: None,
             osm_state: OneShotState::default(),
             osm_deadline: None,
             #[cfg(feature = "_ble")]
@@ -225,19 +221,11 @@ impl<'a> Keyboard<'a> {
     /// The earliest time `run()` must wake up. Every deadline returned here has to be
     /// cleared or moved forward by `fire_expired`, otherwise `run()` busy-loops on it.
     fn next_deadline(&self) -> Option<Instant> {
-        let buffered = self.next_buffered_key().map(|k| k.timeout_time);
-        // A buffered key may still use the one-shot it was pressed under, so the
-        // one-shot can only expire when the buffer is empty.
-        let one_shot = if buffered.is_some() {
-            None
-        } else {
-            [self.osm_deadline, self.osl_deadline].into_iter().flatten().min()
-        };
         [
-            one_shot,
+            self.one_shot_deadline(),
             #[cfg(feature = "_ble")]
             self.user_hold.map(|(at, _)| at),
-            buffered,
+            self.next_buffered_key().map(|k| k.timeout_time),
             self.mouse.next_deadline(),
             self.keymap.macros(|m| m.is_playing()).then_some(self.macro_due),
         ]
@@ -249,7 +237,7 @@ impl<'a> Keyboard<'a> {
     /// Handle every deadline that is due. Each step checks its own deadline, so
     /// calling this too early does nothing.
     async fn fire_expired(&mut self) {
-        if self.next_buffered_key().is_none() {
+        if self.one_shot_deadline().is_some() {
             self.fire_oneshot_timeout().await;
         }
         self.input_time = Instant::now();
@@ -258,6 +246,20 @@ impl<'a> Keyboard<'a> {
         self.fire_user_hold().await;
         self.update_mouse(None).await;
         self.fire_macro().await;
+    }
+
+    /// The one-shot expiry, unless a key not decided yet may still use the one-shot it was
+    /// pressed under.
+    fn one_shot_deadline(&self) -> Option<Instant> {
+        if self.held_buffer.keys.iter().any(|k| {
+            matches!(
+                k.state,
+                KeyState::WaitingCombo | KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_)
+            )
+        }) {
+            return None;
+        }
+        [self.osm_deadline, self.osl_deadline].into_iter().flatten().min()
     }
 
     /// Resolve `key`, whose timeout has passed: dispatch the combo it waits on, or drop
@@ -449,15 +451,8 @@ impl<'a> Keyboard<'a> {
             }
             self.held_buffer.keys.remove(index);
             // Another key's press ends an early-fired tap's chance to continue, unless its window
-            // opened after this press. A flow-tapped key still releases its tap with the key.
+            // opened after this press. A held tap's window opens at its release.
             if event.pressed {
-                for k in self.held_buffer.keys.iter_mut() {
-                    if let KeyState::FlowTapped(tap) = k.state
-                        && k.event.source != event.source
-                    {
-                        k.state = KeyState::ProcessedButReleaseNotReportedYet(tap);
-                    }
-                }
                 self.held_buffer.keys.retain(|k| {
                     !matches!(k.state, KeyState::EarlyFired(_)) || k.event.source == event.source || k.press_time > at
                 });
@@ -483,7 +478,7 @@ impl<'a> Keyboard<'a> {
                 let state = if Self::quick_tap_window(self.keymap, &action).is_some()
                     || Self::action_from_pattern(self.keymap, &action, TAP.followed_by_hold()) != Action::No
                 {
-                    KeyState::FlowTapped(tap)
+                    KeyState::HeldTap(tap)
                 } else {
                     KeyState::ProcessedButReleaseNotReportedYet(tap)
                 };
@@ -520,13 +515,22 @@ impl<'a> Keyboard<'a> {
                 continue;
             }
             if source == key.event.source {
-                // An interrupted press ends as a tap at its release, which then waits its turn.
+                // An interrupted press ends as a tap at its release, which then waits its turn. A
+                // quick re-press ends a released pattern before the releases queued ahead of it.
                 // Otherwise its own input goes first.
-                if !(pressed && interrupted) {
+                if pressed && interrupted {
+                    at_own_release = true;
+                    decided = Some(pattern.followed_by_tap());
+                } else if !pressed
+                    && pattern.is_all_taps()
+                    && Self::quick_tap_window(self.keymap, &key.action)
+                        .is_some_and(|w| k.press_time <= key.press_time + w)
+                    && Self::action_from_pattern(self.keymap, &key.action, TAP) != Action::No
+                {
+                    decided = Some(pattern);
+                } else {
                     return false;
                 }
-                at_own_release = true;
-                decided = Some(pattern.followed_by_tap());
             } else if k.event.pressed {
                 // Another press ends the pattern. While the key is still down, the profile picks
                 // tap or hold, but a same-hand press waits for unilateral tap.
@@ -573,8 +577,9 @@ impl<'a> Keyboard<'a> {
             }
             None => pattern,
         };
-        // A typing streak counts from the key's own input, not from its timeout
-        self.input_time = key.press_time;
+        // A typing streak counts from the key's own press, not from its release or timeout
+        let released = matches!(key.state, KeyState::Released(_));
+        self.input_time = if released { key.prior_press } else { key.press_time };
         self.input_order = key.order;
         // An unbound pattern falls back to the plain tap or hold
         let action = match Self::action_from_pattern(self.keymap, &key.action, pattern) {
@@ -587,7 +592,7 @@ impl<'a> Keyboard<'a> {
         };
         let mut event = key.event;
         event.pressed = true;
-        if matches!(key.state, KeyState::Released(_)) {
+        if released {
             // An all-tap pattern stays open for a quick tap until its window ends
             match Self::quick_tap_window(self.keymap, &key.action) {
                 Some(window) if pattern.is_all_taps() && key.press_time + window > at => {
@@ -599,47 +604,26 @@ impl<'a> Keyboard<'a> {
                 }
             }
             self.process_key_action_tap(action, event).await;
-        } else if at_own_release {
+        } else if at_own_release && !matches!(action, Action::OneShotLayer(_) | Action::OneShotModifier(_)) {
             // Decided at its own release after another key ended the pattern, so the tap goes out
-            // now, at the press that completed it, and nothing can continue it
+            // now, at the press that completed it. A one-shot layer armed before ends at the key's
+            // own release, not at this tap's.
             self.held_buffer.keys.remove(h);
-            self.tap_while_down(action, event).await;
+            let osl = match self.osl_state {
+                OneShotState::Single(_) => core::mem::take(&mut self.osl_state),
+                _ => OneShotState::None,
+            };
+            self.process_key_action_tap(action, event).await;
+            if matches!(self.osl_state, OneShotState::None) {
+                self.osl_state = osl;
+            }
         } else {
-            // Decided while the key is down, so its tap or hold is released with the key
+            // Decided while the key is down, so its tap or hold is released with the key. So is a
+            // one-shot tap, like a one-shot key.
             self.held_buffer.keys[h].state = KeyState::ProcessedButReleaseNotReportedYet(action);
             self.process_key_action_normal(action, event).await;
         }
         true
-    }
-
-    /// Tap the action of a morse key that is still down in input order. A one-shot layer
-    /// ends at the key's own release, not at this tap's.
-    async fn tap_while_down(&mut self, action: Action, event: KeyboardEvent) {
-        if matches!(action, Action::OneShotLayer(_)) {
-            self.osl_tap_source = Some(event.source);
-            return self.process_key_action_normal(action, event).await;
-        }
-        let osl = match self.osl_state {
-            OneShotState::Single(_) => core::mem::take(&mut self.osl_state),
-            _ => OneShotState::None,
-        };
-        self.process_key_action_tap(action, event).await;
-        if matches!(self.osl_state, OneShotState::None) {
-            self.osl_state = osl;
-        }
-    }
-
-    /// The release of a morse key whose tap went out while it was down. It releases its own OSL
-    /// tap, or ends a one-shot layer armed before.
-    async fn release_tapped_while_down(&mut self, event: KeyboardEvent) {
-        if self.osl_tap_source == Some(event.source) {
-            self.osl_tap_source = None;
-            if let Some(&l) = self.osl_state.value() {
-                self.process_action_osl(l, event).await;
-            }
-        } else {
-            self.update_osl(event);
-        }
     }
 
     /// Whether `key` taps when a key at `source` interrupts it: unilateral tap is on and both are on the same hand.
@@ -1402,11 +1386,12 @@ impl<'a> Keyboard<'a> {
     fn process_action_layer_switch(&mut self, layer_num: u8, pressed: bool) {
         // A release keeps the layer while a decided tap-hold still holds it
         let holds = |k: &HeldKey| match k.state {
-            KeyState::ProcessedButReleaseNotReportedYet(Action::LayerOn(l) | Action::LayerOnWithModifier(l, _)) => {
-                l == layer_num
-            }
-            KeyState::ProcessedButReleaseNotReportedYet(Action::TriLayerLower) => layer_num == 1,
-            KeyState::ProcessedButReleaseNotReportedYet(Action::TriLayerUpper) => layer_num == 2,
+            KeyState::ProcessedButReleaseNotReportedYet(action) | KeyState::HeldTap(action) => match action {
+                Action::LayerOn(l) | Action::LayerOnWithModifier(l, _) => l == layer_num,
+                Action::TriLayerLower => layer_num == 1,
+                Action::TriLayerUpper => layer_num == 2,
+                _ => false,
+            },
             _ => false,
         };
         if pressed {

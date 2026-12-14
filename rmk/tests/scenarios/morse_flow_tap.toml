@@ -23,6 +23,17 @@ steps = [
 ]
 expect = [["A"], [], ["LShift"], [], ["A"], [], ["LShift"], []]
 
+# A pending dance tap counts from its press: B lands 80 ms after the dance's release
+# but 380 ms after its press, so it holds.
+[[test]]
+name = "pending_dance_tap_counts_from_its_press"
+behavior.morse.morses = [{ tap = "A", hold = "RShift", double_tap = "D" }]
+steps = [
+  { delay = 400 }, { press = [1, 2] }, { delay = 300 }, { release = [1, 2] },
+  { delay = 80 }, { tap = { pos = [3, 6], duration = 240 } },
+]
+expect = [["A"], [], ["LShift"], []]
+
 # D is decided at its release, after B's press, but counts from its own press 40 ms
 # before B. B is checked at its press, not when it leaves the queue 120 ms later.
 [[test]]
@@ -84,3 +95,13 @@ steps = [
   { delay = 50 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
 ]
 expect = [["E"], [], ["A"], [], ["C"], []]
+
+# E is pressed before the flow tap's window opens at its release, so it doesn't end it.
+[[test]]
+name = "press_while_flow_tapped_keeps_hold_after_tap_window"
+behavior.morse = { enable_flow_tap = true, morses = [{ tap = "A", hold = "B", hold_after_tap = "C" }] }
+steps = [
+  { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 4], duration = 10 } },
+  { delay = 200 }, { release = [1, 2] }, { delay = 150 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
+]
+expect = [["E"], [], ["A"], ["A", "E"], ["A"], [], ["C"], []]

@@ -134,6 +134,21 @@ steps = [
 ]
 expect = [["LShift", "C"], []]
 
+# Same for a dance holding past its timeout while a longer pattern can follow.
+[[test]]
+name = "osm_outlives_deadline_while_dance_holds"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse = { hold_timeout = "80ms", morses = [{ morse_actions = [{ pattern = "-", action = "B" }, { pattern = "--", action = "C" }] }] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift), deadline at 110ms
+  { delay = 40 },
+  { press = [1, 2] },                         # TD(0) at 50ms, holding from 130ms
+  { delay = 200 },
+  { release = [1, 2] },                       # B at the gap timeout
+  { delay = 300 },
+]
+expect = [["LShift", "B"], []]
+
 # Two OSMs stack onto the same next key.
 [[test]]
 name = "osm_combined_modifiers"
@@ -448,3 +463,26 @@ steps = [
   { tap = { pos = [1, 0], duration = 10 } },                                           # Kp1 on layer 1
 ]
 expect = [["A"], [], ["Kp1"], []]
+
+# The tapped OSL(1) still expires on time while its key waits for a quick tap.
+[[test]]
+name = "morse_osl_tap_expires_inside_quick_tap_window"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse = { quick_tap_timeout = "300ms", morses = [{ tap = "OSL(1)", hold = "LShift" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } },  # OSL(1), deadline at 120ms
+  { delay = 200 },
+  { tap = { pos = [1, 0], duration = 10 } },  # A, not Kp1
+]
+expect = [["A"], []]
+
+# An OSM tap decided at the morse key's release is held like an OSM key, so it
+# shifts every key rolled while the morse key was down.
+[[test]]
+name = "rolled_morse_osm_tap_shifts_every_rolled_key"
+behavior.morse = { morses = [{ tap = "OSM(LShift)", hold = "LCtrl" }] }
+steps = [
+  { press = [1, 2] }, { press = [1, 0] }, { press = [1, 4] },
+  { release = [1, 2] }, { release = [1, 0] }, { release = [1, 4] },
+]
+expect = [["LShift", "A"], ["LShift", "A", "E"], ["A", "E"], ["E"], []]

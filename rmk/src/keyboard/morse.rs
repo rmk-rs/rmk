@@ -37,23 +37,16 @@ impl<'a> Keyboard<'a> {
             let (KeyState::Released(pattern) | KeyState::EarlyFired(pattern)) = k.state else {
                 return;
             };
-            // `k.press_time` is the last release here.
-            if pattern.is_all_taps()
+            // `k.press_time` is the last release here. A pending pattern was sent by `decide_morse`
+            // before its quick re-press, so only an early-fired tap quick-taps.
+            if matches!(k.state, KeyState::EarlyFired(_))
+                && pattern.is_all_taps()
                 && quick.is_some_and(|window| event_time.saturating_duration_since(k.press_time) <= window)
             {
                 let tap_action = Self::action_from_pattern(self.keymap, key_action, TAP);
                 if tap_action != Action::No {
                     debug!("Quick-tap fire: {:?}", tap_action);
-                    let pending = matches!(k.state, KeyState::Released(_));
-                    k.state = KeyState::QuickTapped(tap_action);
-                    // A pattern still waiting for its gap goes out first, so every press types once
-                    if pending {
-                        let action = match Self::action_from_pattern(self.keymap, key_action, pattern) {
-                            Action::No => tap_action,
-                            action => action,
-                        };
-                        self.process_key_action_tap(action, event).await;
-                    }
+                    k.state = KeyState::HeldTap(tap_action);
                     self.process_key_action_normal(tap_action, event).await;
                     return;
                 }
@@ -76,10 +69,13 @@ impl<'a> Keyboard<'a> {
         }
 
         let Some(k) = self.held_buffer.find_source_mut(event.source) else {
-            self.release_tapped_while_down(event).await;
+            // Its tap went out while it was down. A one-shot layer armed before ends here.
+            self.update_osl(event);
             return;
         };
         let pressed_at = (k.press_time, k.order);
+        // A pending tap counts from this press, though `press_time` moves to the release
+        k.prior_press = k.press_time;
         k.order = self.input_order;
         let mut press_event = event;
         press_event.pressed = true;
@@ -109,7 +105,7 @@ impl<'a> Keyboard<'a> {
                         && action != Action::No
                     {
                         k.state = KeyState::EarlyFired(pattern);
-                        k.timeout_time = event_time + gap.max(window);
+                        k.timeout_time = event_time + window;
                     } else {
                         self.held_buffer.remove_source(event.source);
                     }
@@ -128,8 +124,8 @@ impl<'a> Keyboard<'a> {
                 k.press_time = event_time;
                 k.timeout_time = event_time + gap;
             }
-            // A flow tap fired at the press, so its window starts now.
-            KeyState::FlowTapped(action) => {
+            // The tap fired at the press, so its window starts now.
+            KeyState::HeldTap(action) => {
                 k.state = KeyState::EarlyFired(TAP);
                 k.press_time = event_time;
                 k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
@@ -137,19 +133,6 @@ impl<'a> Keyboard<'a> {
             }
             KeyState::ProcessedButReleaseNotReportedYet(action) => {
                 self.held_buffer.remove_source(event.source);
-                self.process_key_action_normal(action, event).await;
-            }
-            KeyState::QuickTapped(action) => {
-                // Released, a quick tap can follow again, or continue into hold-after-tap.
-                if quick.is_some()
-                    || Self::action_from_pattern(self.keymap, key_action, TAP.followed_by_hold()) != Action::No
-                {
-                    k.state = KeyState::EarlyFired(TAP);
-                    k.press_time = event_time;
-                    k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
-                } else {
-                    self.held_buffer.remove_source(event.source);
-                }
                 self.process_key_action_normal(action, event).await;
             }
             _ => {}
