@@ -92,6 +92,25 @@ steps = [
 ]
 expect = [["C"], [], ["A"], ["A", "B"], ["B"], []]
 
+# Clearing the last combo while one of its member presses is still buffered
+# must still flush that press before the release runs; skipping `process_combo`
+# when all combo slots are empty let the release overtake the press, emitting
+# `[]` and then `["A"]` at timeout and leaving A stuck down.
+[[test]]
+name = "clearing_the_last_combo_still_dispatches_a_buffered_press"
+steps = [
+  { rynk = { cmd = "SetCombo", payload = { index = 0, config = { actions = [
+    { Single = { Key = { Hid = "A" } } },
+    { Single = { Key = { Hid = "B" } } },
+  ], output = { Single = { Key = { Hid = "C" } } } } } } },
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 200, oneshot_timeout_ms = 1000, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = {}, morse_prior_idle_time_ms = 120 } } },
+  { press = [0, 0] },
+  { rynk = { cmd = "SetCombo", payload = { index = 0, config = { actions = [], output = "No" } } } },
+  { release = [0, 0] },
+  { delay = 250 },
+]
+expect = [["A"], []]
+
 # The written profile leaves flow-tap unset and the read returns it unchanged:
 # the profile stores exactly what the host wrote, and an unset bit keeps
 # inheriting the config-level switch at use time.
@@ -178,6 +197,20 @@ steps = [
   { tap = { pos = [0, 0], duration = 10 } },
 ]
 expect = [["B"], []]
+
+# Clearing the last fork while its triggered key is held must still release the
+# press-time replacement; short-circuiting on an empty fork table before the
+# release lookup sent an empty keyboard report instead of releasing the
+# consumer key, leaving Volume Up stuck down on the host.
+[[test]]
+name = "clearing_the_last_fork_still_releases_the_active_replacement"
+steps = [
+  { rynk = { cmd = "SetFork", payload = { index = 0, config = { trigger = { Single = { Key = { Hid = "A" } } }, negative_output = { Single = { Key = { Consumer = "VolumeIncrement" } } }, positive_output = { Single = { Key = { Hid = "C" } } }, match_any = { modifiers = { left_shift = true }, leds = {}, mouse = {} }, match_none = { modifiers = {}, leds = {}, mouse = {} }, kept_modifiers = {}, bindable = false, layers = 0xFFFFFFFF } } } },
+  { press = [0, 0] },
+  { rynk = { cmd = "SetFork", payload = { index = 0, config = { trigger = "No", negative_output = "No", positive_output = "No", match_any = { modifiers = {}, leds = {}, mouse = {} }, match_none = { modifiers = {}, leds = {}, mouse = {} }, kept_modifiers = {}, bindable = false, layers = 0xFFFFFFFF } } } },
+  { release = [0, 0] },
+]
+expect = [{ consumer = ["AudioVolUp"] }, { consumer = [] }]
 
 [[test]]
 name = "fork_read_returns_what_was_written"

@@ -780,10 +780,6 @@ impl<'a> Keyboard<'a> {
     /// is kept until the key is released.
     /// Also returns whether the fork suppresses held modifiers.
     fn try_start_forks(&mut self, key_action: &KeyAction, event: KeyboardEvent) -> (KeyAction, bool) {
-        if self.keymap.forks_is_empty() {
-            return (*key_action, false);
-        }
-
         if !event.pressed {
             // Release the replacement; the fork is deactivated after the release report is sent
             if let Some(active) = self
@@ -795,6 +791,10 @@ impl<'a> Keyboard<'a> {
                 debug!("replace input with fork action {:?}", active);
                 return (active.replacement, false);
             }
+            return (*key_action, false);
+        }
+
+        if self.keymap.forks_is_empty() {
             return (*key_action, false);
         }
 
@@ -981,7 +981,13 @@ impl<'a> Keyboard<'a> {
     /// Handle combos before the key is processed, returns `true` if the key
     /// should still be processed as a normal key.
     async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
-        if self.keymap.with_combos(|combos| combos.iter().all(Option::is_none)) {
+        if self.keymap.with_combos(|combos| combos.iter().all(Option::is_none))
+            && !self
+                .held_buffer
+                .keys
+                .iter()
+                .any(|key| key.state == KeyState::WaitingCombo)
+        {
             return true;
         }
         let current_layer = self.keymap.active_layer();
