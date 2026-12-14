@@ -102,6 +102,10 @@ pub struct Keyboard<'a> {
     /// Buffered held keys
     pub held_buffer: HeldBuffer,
 
+    /// A key release whose triggered combos didn't all fit in the full held buffer, and when
+    /// it happened
+    paused_combo_release: Option<(KeyboardEventSource, Instant)>,
+
     /// Record the timestamp of last **simple key** press.
     /// It's used in tap-hold prior-idle-time check.
     last_press_time: Instant,
@@ -181,6 +185,7 @@ impl<'a> Keyboard<'a> {
             fork_states: [None; MAX_FORKS],
             fork_keep_mask: ModifierCombination::default(),
             held_buffer: HeldBuffer::new(),
+            paused_combo_release: None,
             registered: Vec::new(),
             mouse: MouseState::new(),
             media_report: MediaKeyboardReport { usage_id: 0 },
@@ -238,7 +243,7 @@ impl<'a> Keyboard<'a> {
     /// calling this too early does nothing.
     async fn fire_expired(&mut self) {
         if self.one_shot_deadline().is_some() {
-            self.fire_oneshot_timeout().await;
+            self.fire_oneshot_timeout(Instant::now()).await;
         }
         self.input_time = Instant::now();
         self.input_order = u8::MAX;
@@ -367,6 +372,15 @@ impl<'a> Keyboard<'a> {
     /// input except its own and the releases that can't change how it is read.
     async fn process_queued(&mut self) {
         loop {
+            // A combo release left on a full buffer goes on once there is room. Its release time
+            // is the newest input, so queueing it late keeps the press order.
+            if let Some((source, at)) = self.paused_combo_release
+                && !self.held_buffer.keys.is_full()
+            {
+                self.input_order = u8::MAX;
+                self.paused_combo_release = self.release_triggered_combos(source, at).1.then_some((source, at));
+                continue;
+            }
             self.held_buffer.sort_by_press_time();
             // Later input waits for it, so at most one morse key is undecided.
             let head = self.held_buffer.keys.iter().position(|k| {
@@ -381,22 +395,27 @@ impl<'a> Keyboard<'a> {
                 continue;
             }
             let keys = &self.held_buffer.keys;
-            // Only a press can decide a key holding past its timeout, and a released key re-pressed
-            // in its gap is decided at or after that press, so releases queued before go first.
-            let repressed = head.is_some_and(|h| match keys[h].state {
-                KeyState::Holding(_) => true,
-                KeyState::Released(_) => keys[h + 1..].iter().any(|k| k.queued_from(keys[h].event.source)),
-                _ => false,
+            // A released key re-pressed in its gap is decided at or after that press, so releases
+            // queued before go first.
+            let repressed = head.is_some_and(|h| {
+                matches!(keys[h].state, KeyState::Released(_))
+                    && keys[h + 1..].iter().any(|k| k.queued_from(keys[h].event.source))
             });
+            let held = self.resolve_explicit_modifiers(true);
             // A plain key's release only updates the report. An armed one-shot layer ends at the
-            // next release, so that release stays in order.
+            // next release, and a fork's release brings back the held modifiers it hides, so those
+            // releases stay in order.
             let passes = |e: &HeldKey| {
                 let source = e.event.source;
                 head.is_none_or(|h| source == keys[h].event.source)
                     || !e.event.pressed && repressed
                     || !e.event.pressed
                         && !matches!(self.osl_state, OneShotState::Single(_))
-                        && !self.fork_states.iter().flatten().any(|f| f.source == source)
+                        && !self
+                            .fork_states
+                            .iter()
+                            .flatten()
+                            .any(|f| f.source == source && (f.suppress & held).into_bits() != 0)
                         && (self
                             .registered
                             .iter()
@@ -419,6 +438,11 @@ impl<'a> Keyboard<'a> {
                 self.input_time = key.timeout_time;
                 self.input_order = u8::MAX;
                 self.fire_buffered_key_timeout(key).await;
+                continue;
+            }
+            // A one-shot that expired before this input doesn't apply to it
+            if self.one_shot_deadline().is_some_and(|d| d <= at) {
+                self.fire_oneshot_timeout(at).await;
                 continue;
             }
             let Some(index) = next else { return };
@@ -454,7 +478,9 @@ impl<'a> Keyboard<'a> {
             // opened after this press. A held tap's window opens at its release.
             if event.pressed {
                 self.held_buffer.keys.retain(|k| {
-                    !matches!(k.state, KeyState::EarlyFired(_)) || k.event.source == event.source || k.press_time > at
+                    !matches!(k.state, KeyState::EarlyFired(_))
+                        || k.event.source == event.source
+                        || (k.press_time, k.order) > (at, order)
                 });
             }
             if event.pressed
@@ -941,29 +967,13 @@ impl<'a> Keyboard<'a> {
             if !event.pressed {
                 info!("Releasing keys in combo: {:?} {:?}", event, key_action);
 
-                // Overlapping triggered combos can each fully release on the same key
-                // (e.g. `M+,` and `,+.` both sharing Comma), so collect every combo
-                // output that unwinds — not just the first — otherwise the others
-                // stay stuck on the host.
-                let mut releasing_triggered_combo = false;
-
-                self.keymap.with_combo_states(|combos, states| {
-                    for i in 0..MAX_COMBOS {
-                        let Some(Combo(combo)) = &combos[i] else { continue };
-                        if let Some(release_output) = states[i].release(event.source) {
-                            releasing_triggered_combo = true;
-                            if release_output {
-                                debug!("[Combo] {:?} is released", combo.output);
-                                self.queue(KeyboardEvent::combo(i as u8, false), event_time, combo.output);
-                            }
-                        }
-                    }
-                });
-
-                // Releasing a triggered combo: release every combo output whose combo
-                // fully unwound, in iteration order. A partial release (combo output
-                // still held) consumes the event without sending anything.
-                if releasing_triggered_combo {
+                // A release of a triggered combo's key is consumed, even when the combo output
+                // stays held for its other keys.
+                let (owned, left) = self.release_triggered_combos(event.source, event_time);
+                if left {
+                    self.paused_combo_release = Some((event.source, event_time));
+                }
+                if owned || left {
                     return false;
                 }
             }
@@ -988,6 +998,32 @@ impl<'a> Keyboard<'a> {
             }
             true
         }
+    }
+
+    /// Release `source` from every combo. Overlapping triggered combos can each fully unwind on
+    /// the same key (e.g. `M+,` and `,+.` sharing Comma), so each one queues its output release.
+    /// A triggered combo whose release doesn't fit in the full buffer keeps `source` for a later
+    /// call. Returns whether a triggered combo owned `source` and whether one is left.
+    fn release_triggered_combos(&mut self, source: KeyboardEventSource, at: Instant) -> (bool, bool) {
+        let mut owned = false;
+        let mut left = false;
+        self.keymap.with_combo_states(|combos, states| {
+            for i in 0..MAX_COMBOS {
+                let Some(Combo(combo)) = &combos[i] else { continue };
+                if states[i].is_triggered && states[i].member(source).is_some() && self.held_buffer.keys.is_full() {
+                    left = true;
+                    continue;
+                }
+                if let Some(release_output) = states[i].release(source) {
+                    owned = true;
+                    if release_output {
+                        debug!("[Combo] {:?} is released", combo.output);
+                        self.queue(KeyboardEvent::combo(i as u8, false), at, combo.output);
+                    }
+                }
+            }
+        });
+        (owned, left)
     }
 
     // Dispatch combo keys buffered in the held buffer when the combo isn't being triggered.

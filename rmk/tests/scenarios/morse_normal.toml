@@ -424,6 +424,25 @@ steps = [
 ]
 expect = [["B"], [], ["X"], []]
 
+# MT(B, LShift)'s release waits while the dance holds for a longer pattern, so X comes
+# out shifted, as it does from a plain hold.
+[[test]]
+name = "modifier_release_waits_for_dance_holding_for_longer_pattern"
+behavior.morse.morses = [{ morse_actions = [{ pattern = "-", action = "X" }, { pattern = "--", action = "C" }] }]
+steps = [
+  { press = [1, 1] }, { delay = 300 }, { press = [1, 2] }, { release = [1, 1] },
+  { delay = 300 }, { release = [1, 2] }, { delay = 300 },
+]
+expect = [["LShift"], ["LShift", "X"], ["LShift"], []]
+
+# The forked A hides no held modifier, so its release goes ahead of the undecided
+# MT(C, LGui) like a plain key's.
+[[test]]
+name = "fork_release_passes_undecided_tap_hold"
+behavior.fork.forks = [{ trigger = "A", match_any = "LCtrl", positive_output = "C", negative_output = "B" }]
+steps = [{ press = [1, 0] }, { press = [1, 7] }, { release = [1, 0] }, { release = [1, 7] }]
+expect = [["B"], [], ["C"], []]
+
 # WM(B, LGui)'s release goes out before MT(B, LShift) taps B, so the host sees two presses.
 [[test]]
 name = "key_with_modifier_release_passes_undecided_tap_hold"

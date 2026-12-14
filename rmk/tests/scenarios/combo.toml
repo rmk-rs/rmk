@@ -388,6 +388,31 @@ steps = [
 ]
 expect = [["Equal"], ["Equal", "RightBracket"], ["Equal"], []]
 
+# Same, while LT(1, D)@(1,8) holds 15 inputs back. Only the first combo's release fits in
+# the buffer; the second waits for room instead of being dropped.
+[[test]]
+name = "overlapping_triggered_combos_release_all_outputs_from_full_buffer"
+behavior.morse.hold_timeout = "1000ms"
+behavior.combo = {
+  timeout = "40ms",
+  combos = [
+    { actions = ["M", "Comma"], output = "RightBracket", layer = 0 },
+    { actions = ["Comma", "Dot"], output = "Equal", layer = 0 },
+  ]
+}
+steps = [
+  { press = [2, 9] }, { press = [2, 8] }, { press = [2, 7] }, { release = [2, 9] }, { release = [2, 7] },
+  { press = [1, 8] },
+  # Seven taps of No@(3,13) queue behind the undecided LT
+  { tap = { pos = [3, 13], duration = 10 } }, { tap = { pos = [3, 13], duration = 10 } },
+  { tap = { pos = [3, 13], duration = 10 } }, { tap = { pos = [3, 13], duration = 10 } },
+  { tap = { pos = [3, 13], duration = 10 } }, { tap = { pos = [3, 13], duration = 10 } },
+  { tap = { pos = [3, 13], duration = 10 } },
+  { release = [2, 8] },
+  { delay = 1100 }, { release = [1, 8] },
+]
+expect = [["Equal"], ["Equal", "RightBracket"], ["Equal"], []]
+
 [[test]]
 name = "combo_with_one_shot_modifier_quick_release"
 behavior.one_shot = { timeout = "300ms" }

@@ -178,9 +178,7 @@ impl<'a> Keyboard<'a> {
     /// deactivate the timed-out one-shot layer. Called from `run()`'s deadline
     /// race; each deadline is re-checked against the current time, so a call
     /// before expiry is a no-op.
-    pub(crate) async fn fire_oneshot_timeout(&mut self) {
-        let now = Instant::now();
-
+    pub(crate) async fn fire_oneshot_timeout(&mut self, now: Instant) {
         if self.osm_deadline.is_some_and(|d| d <= now) {
             self.osm_deadline = None;
             self.osm_state = OneShotState::None;

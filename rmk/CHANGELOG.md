@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A new host can pair with the selected BLE profile while its bonded host is away, replacing the old bond. Bonded and re-pairing profiles advertise at 50 ms for the first 30 s, then at 200 ms.
 - Holding a BLE profile key or the dongle key for 5 seconds keeps the old bond until a new host or dongle pairs, instead of erasing it at once. Tapping the key again, or selecting that profile through Rynk, cancels the re-pairing and restores the bond. Profile and dongle keys now switch on press instead of release.
 - Morse keys (`MT`, `LT`, `TH`, `TD`) resolve in press order. Keys, combos, encoder turns and touch gestures that follow an undecided morse key wait for its decision, so output keeps the typing order and a key pressed under a winning Shift hold comes out shifted. Pressing another key ends a tap-dance sequence, and every press inside the quick-tap window types the tap.
+- `unilateral_tap` applies in every mode and goes before the mode: a same-hand key tapped while the morse key is held makes it a tap at that key's release, and a same-hand key held past `hold_timeout` makes it a hold. Before, Normal mode tapped at the same-hand key's press, and `hold_on_other_press` ignored `unilateral_tap`.
 
 ### Added
 
