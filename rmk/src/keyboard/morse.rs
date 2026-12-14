@@ -41,7 +41,7 @@ impl<'a> Keyboard<'a> {
             // before its quick re-press, so only an early-fired tap quick-taps.
             if matches!(k.state, KeyState::EarlyFired(_))
                 && pattern.is_all_taps()
-                && quick.is_some_and(|window| event_time.saturating_duration_since(k.press_time) <= window)
+                && quick.is_some_and(|window| event_time.saturating_duration_since(k.press_time) < window)
             {
                 let tap_action = Self::action_from_pattern(self.keymap, key_action, TAP);
                 if tap_action != Action::No {

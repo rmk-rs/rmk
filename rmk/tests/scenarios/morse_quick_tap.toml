@@ -72,6 +72,20 @@ steps = [
 ]
 expect = [["A"], [], ["B"], []]
 
+# The window ends at its timeout, so a re-press exactly then continues the pattern.
+[[test]]
+name = "re_press_at_window_end_double_taps"
+behavior.morse = { quick_tap_timeout = "200ms", morses = [
+  { tap = "A", hold = "B", double_tap = "D" },
+] }
+steps = [
+  { tap = { pos = [1, 2], duration = 50 } },
+  { delay = 200 },       # exactly when the 200ms window ends
+  { tap = { pos = [1, 2], duration = 50 } },
+  { delay = 300 },
+]
+expect = [["D"], []]
+
 # Control for the feature as a whole: with `quick_tap_timeout` unset, the held
 # re-press must still resolve through the normal morse path to hold-after-tap.
 [[test]]
@@ -130,6 +144,19 @@ steps = [
   { delay = 300 },
 ]
 expect = [["B"], [], ["B"], [], ["B"], []]
+
+# A quick tap's window ends at its timeout too, so a held re-press exactly then holds.
+[[test]]
+name = "re_press_at_window_end_after_quick_tap_holds"
+behavior.morse = { profiles = { p0 = { quick_tap_timeout = "200ms" } } }
+steps = [
+  { tap = { pos = [3, 6], duration = 50 } },
+  { delay = 100 }, { press = [3, 6] },
+  { delay = 50 }, { release = [3, 6] },
+  { delay = 200 }, { press = [3, 6] },    # exactly when its 200ms window ends
+  { delay = 400 }, { release = [3, 6] },
+]
+expect = [["B"], [], ["B"], [], ["LShift"], []]
 
 # A per-morse profile that sets the other timeouts but omits `quick_tap_timeout`
 # still picks the window up from the global default.

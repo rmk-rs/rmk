@@ -464,7 +464,7 @@ impl<'a> Keyboard<'a> {
                 && !self.held_buffer.find_source(event.source).is_some_and(|k| {
                     !matches!(k.state, KeyState::EarlyFired(_))
                         || Self::quick_tap_window(self.keymap, &action)
-                            .is_some_and(|window| at.saturating_duration_since(k.press_time) <= window)
+                            .is_some_and(|window| at.saturating_duration_since(k.press_time) < window)
                 })
                 && at
                     .checked_duration_since(prior_press)
@@ -524,7 +524,7 @@ impl<'a> Keyboard<'a> {
                 } else if !pressed
                     && pattern.is_all_taps()
                     && Self::quick_tap_window(self.keymap, &key.action)
-                        .is_some_and(|w| k.press_time <= key.press_time + w)
+                        .is_some_and(|w| k.press_time < key.press_time + w)
                     && Self::action_from_pattern(self.keymap, &key.action, TAP) != Action::No
                 {
                     decided = Some(pattern);
