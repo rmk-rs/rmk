@@ -1,12 +1,13 @@
 # Consumer, system-control and mouse keys report on their own HID pages, not in
 # the keyboard report. Consumer, system and mouse-button keys send an
 # all-released report on release; mouse movement and wheel keys report while
-# held and send nothing on release. The file has its own board because no
-# other file needs these keys.
+# held and send nothing on release. MT(A, LCtrl) checks which of their
+# releases wait behind an undecided tap-hold. The file has its own board
+# because no other file needs these keys.
 #
 # Layer 0: AudioVolUp@(0,0) SystemSleep@(0,1) MouseRight@(0,2) MO(1)@(0,3)
 # LShift@(1,0) LShift@(1,1) WM(MouseBtn1, LCtrl)@(1,2) MouseWheelUp@(1,3)
-# MouseBtn1@(2,0) MouseWheelRight@(2,1) MouseUp@(2,2)
+# MouseBtn1@(2,0) MouseWheelRight@(2,1) MouseUp@(2,2) MT(A, LCtrl)@(2,3)
 # Encoder 0: MouseWheelUp clockwise, MouseWheelDown counter-clockwise.
 #
 # Layer 1 holds the rollover cases: row 1 pairs plain keycodes with their
@@ -30,7 +31,7 @@ encoders = [["MouseWheelUp", "MouseWheelDown"]]
 keys = """
 AudioVolUp  SystemSleep  MouseRight  MO(1)
 LShift      LShift       WM(MouseBtn1, LCtrl)  MouseWheelUp
-MouseBtn1   MouseWheelRight  MouseUp  No
+MouseBtn1   MouseWheelRight  MouseUp  MT(A, LCtrl)
 """
 
 [[keymap.layer]]
@@ -214,3 +215,42 @@ expect = [
   ["Kc9"],
   [],
 ]
+
+# A mouse movement key pressed before MT and released while MT decides stops at
+# once. Its release used to wait behind MT, so the pointer kept moving until
+# MT's hold timeout.
+[[test]]
+name = "mouse_motion_release_passes_undecided_mod_tap"
+steps = [
+  { press = [0, 2] }, { delay = 1 }, { press = [2, 3] }, { delay = 1 }, { release = [0, 2] },
+  { delay = 300 }, { release = [2, 3] },
+]
+expect = [{ mouse = { x = 1 } }, ["LCtrl"], []]
+
+# Same for a media key, which used to stay down on the host until MT decided.
+[[test]]
+name = "consumer_release_passes_undecided_mod_tap"
+steps = [
+  { press = [0, 0] }, { delay = 1 }, { press = [2, 3] }, { delay = 1 }, { release = [0, 0] },
+  { delay = 300 }, { release = [2, 3] },
+]
+expect = [{ consumer = ["AudioVolUp"] }, { consumer = [] }, ["LCtrl"], []]
+
+# A mouse key pressed and released while MT decides still sends its press
+# first. Its release going first would leave the pointer moving left.
+[[test]]
+name = "mouse_tap_inside_undecided_mod_tap_presses_before_release"
+steps = [
+  { press = [2, 3] }, { delay = 50 }, { press = [0, 2] }, { delay = 1 }, { release = [0, 2] },
+  { delay = 300 }, { release = [2, 3] },
+]
+expect = [["LCtrl"], { mouse = { x = 1 } }, []]
+
+# A mouse button release stays in order behind MT, since forks read the buttons.
+[[test]]
+name = "mouse_button_release_waits_for_undecided_mod_tap"
+steps = [
+  { press = [2, 0] }, { delay = 1 }, { press = [2, 3] }, { delay = 1 }, { release = [2, 0] },
+  { delay = 300 }, { release = [2, 3] },
+]
+expect = [{ mouse = { buttons = 1 } }, ["LCtrl"], { mouse = {} }, []]

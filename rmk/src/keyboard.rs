@@ -395,10 +395,19 @@ impl<'a> Keyboard<'a> {
                     || !e.event.pressed
                         && !matches!(self.osl_state, OneShotState::Single(_))
                         && !self.fork_states.iter().flatten().any(|f| f.source == source)
-                        && self
+                        && (self
                             .registered
                             .iter()
                             .any(|k| k.source == source && k.keycode != HidKeyCode::No)
+                            // Mouse motion, media and system keys only update their own report, once
+                            // their press has gone out
+                            || !keys.iter().any(|p| p.event.pressed && p.queued_from(source))
+                                && matches!(e.action, KeyAction::Single(Action::Key(key)) if match key {
+                                    KeyCode::Hid(k) => !k.is_keyboard_key()
+                                        && !(HidKeyCode::MouseBtn1..=HidKeyCode::MouseBtn8).contains(&k),
+                                    KeyCode::Consumer(_) | KeyCode::SystemControl(_) => true,
+                                    _ => false,
+                                }))
             };
             let next = keys
                 .iter()
