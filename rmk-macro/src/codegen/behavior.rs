@@ -61,22 +61,6 @@ fn expand_morse_action_pair(
     quote! { (rmk::types::morse::MorsePattern::from_u16(#pattern), #action.to_action()) }
 }
 
-fn expand_morse_actions(
-    actions: &[MorseActionPair],
-    profiles: &Option<HashMap<String, MorseProfile>>,
-) -> proc_macro2::TokenStream {
-    if !actions.is_empty() {
-        let action_pair_def = actions
-            .iter()
-            .map(|action_pair| expand_morse_action_pair(action_pair, profiles));
-        quote! {
-            actions: ::rmk::heapless::LinearMap::from_iter([#(#action_pair_def),*]),
-        }
-    } else {
-        quote! {}
-    }
-}
-
 /// Statements filling `behavior_config.morse` in place.
 fn expand_morse(morse: &Option<Morse>) -> proc_macro2::TokenStream {
     if let Some(config) = morse {
@@ -217,13 +201,12 @@ fn expand_morses(
                 panic!("\n❌ keyboard.toml: `morse_actions` cannot be used together with `tap_actions`, `hold_actions`, `tap`, `hold`, `hold_after_tap`, or `double_tap`.");
             }
 
-            let actions_def = expand_morse_actions(morse_actions, profiles);
+            let actions = morse_actions.iter().map(|pair| expand_morse_action_pair(pair, profiles));
 
             quote! {
                 ::rmk::types::morse::Morse {
                     profile: #profile,
-                    #actions_def
-                    ..Default::default()
+                    actions: ::rmk::heapless::LinearMap::from_iter([#(#actions),*]),
                 }
             }
 

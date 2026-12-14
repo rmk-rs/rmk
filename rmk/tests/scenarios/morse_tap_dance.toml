@@ -35,6 +35,19 @@ hold_after_tap = "Kp2"
 double_tap = "LGui"
 
 [[test]]
+name = "empty_morse_actions_preserve_the_next_slot"
+behavior.morse.morses = [
+  { morse_actions = [] },
+  { morse_actions = [{ pattern = "0", action = "X" }] },
+]
+steps = [
+  { tap = { pos = [1, 2], duration = 20 } },
+  { no_report = 300 },
+  { tap = { pos = [3, 8], duration = 20 } },
+]
+expect = [["X"], []]
+
+[[test]]
 name = "hold"
 steps = [
   { delay = 150 },
