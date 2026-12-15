@@ -1683,7 +1683,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         }
 
         if self.finish_sticky_key_for_key(event, is_basic_keyboard_key) {
-            self.send_keyboard_report_with_resolved_modifiers(true).await;
+            self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
         }
     }
 

@@ -393,6 +393,7 @@ impl StickyModifierEffect {
 #[derive(Clone, Copy, Debug, Default)]
 struct StickyKeyUpdate {
     modifier_consumed: bool,
+    modifier_released_by_layer_exit: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -888,6 +889,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 self.keymap.activate_layer(layer);
                 return StickyEffect::None;
             }
+            let mut layer_events = StickyKeyReleaseMode::new();
             if let Some(index) = self.sticky_key_state.layer_index() {
                 let previous = self.sticky_key_state.active[index]
                     .as_ref()
@@ -896,26 +898,36 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                     return self.release_sticky_entry_effect(index);
                 }
                 if previous.layer() == Some(layer) {
-                    self.keymap.activate_layer(layer);
+                    let entered = self.keymap.activate_layer(layer);
                     self.sticky_key_state.active[index]
                         .as_mut()
                         .expect("layer index must contain an entry")
                         .begin_press(source, policy, event_time);
-                    return StickyEffect::None;
+                    return if entered {
+                        self.release_other_sticky_on_layer_event_effect(index, StickyKeyReleaseMode::LAYER_ENTER)
+                    } else {
+                        StickyEffect::None
+                    };
                 }
                 let previous_layer = previous.layer().expect("layer index must contain a layer action");
                 self.sticky_key_state.take(index);
-                self.keymap.deactivate_layer_if_active(previous_layer);
+                if self.keymap.deactivate_layer_if_active(previous_layer) {
+                    layer_events = layer_events.with_layer_exit(true);
+                }
             }
-            if self
+            let Ok(new_index) = self
                 .sticky_key_state
                 .insert(StickyEntry::new(Action::LayerOn(layer), source, policy, event_time))
-                .is_err()
-            {
+            else {
                 warn!("No capacity for Sticky layer action");
                 return StickyEffect::None;
+            };
+            if self.keymap.activate_layer(layer) {
+                layer_events = layer_events.with_layer_enter(true);
             }
-            self.keymap.activate_layer(layer);
+            if layer_events.into_bits() != 0 {
+                return self.release_other_sticky_on_layer_event_effect(new_index, layer_events);
+            }
         } else if let Some(index) = self.sticky_key_state.layer_index() {
             let release = self.sticky_key_state.active[index]
                 .as_mut()
@@ -1024,6 +1036,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     /// Apply a foreign key event uniformly to all active entries.
     fn update_sticky_key(&mut self, event: KeyboardEvent) -> StickyKeyUpdate {
         let mut update = StickyKeyUpdate::default();
+        let mut layer_exited = false;
 
         for index in 0..MAX_ACTIVE_STICKY_KEYS {
             let Some(entry) = self.sticky_key_state.active[index].as_mut() else {
@@ -1050,7 +1063,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                             update.modifier_consumed = true;
                         }
                         Action::LayerOn(layer) => {
-                            self.keymap.deactivate_layer_if_active(layer);
+                            layer_exited |= self.keymap.deactivate_layer_if_active(layer);
                         }
                         _ => unreachable!("tap-key and unsupported entries are not foreign-key candidates"),
                     }
@@ -1063,6 +1076,14 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 }
                 _ => {}
             }
+        }
+        if layer_exited
+            && let Some(index) = self.sticky_key_state.modifier_index()
+            && self.sticky_key_state.active[index]
+                .is_some_and(|entry| entry.policy.release_mode.intersects(StickyKeyReleaseMode::LAYER_EXIT))
+        {
+            self.sticky_key_state.take(index);
+            update.modifier_released_by_layer_exit = true;
         }
         update
     }
@@ -1077,6 +1098,22 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
 
         (is_basic_keyboard_key && event.pressed && modifier_releases_on_press && update.modifier_consumed)
             || (!is_basic_keyboard_key && update.modifier_consumed && modifier_was_host_visible)
+            || (update.modifier_released_by_layer_exit && modifier_was_host_visible)
+    }
+
+    fn release_other_sticky_on_layer_event_effect(
+        &mut self,
+        exclude_index: usize,
+        event: StickyKeyReleaseMode,
+    ) -> StickyEffect {
+        for index in 0..MAX_ACTIVE_STICKY_KEYS {
+            if index != exclude_index
+                && self.sticky_key_state.active[index].is_some_and(|entry| entry.policy.release_mode.intersects(event))
+            {
+                return self.release_sticky_entry_effect(index);
+            }
+        }
+        StickyEffect::None
     }
 
     pub(crate) async fn release_sticky_key_on_layer_event(&mut self, event: StickyKeyReleaseMode) {
@@ -1122,8 +1159,11 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 }
             }
             Action::LayerOn(layer) => {
-                self.keymap.deactivate_layer_if_active(layer);
-                StickyEffect::None
+                if self.keymap.deactivate_layer_if_active(layer) {
+                    self.release_other_sticky_on_layer_event_effect(index, StickyKeyReleaseMode::LAYER_EXIT)
+                } else {
+                    StickyEffect::None
+                }
             }
             Action::KeyWithModifier(key, _) => {
                 if matches!(entry.phase, StickyPhase::Pressed | StickyPhase::PressDeadlineInactive) {

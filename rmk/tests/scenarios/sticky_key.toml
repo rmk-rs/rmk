@@ -260,3 +260,82 @@ steps = [
   { tap = { pos = [0, 3], duration = 10 } },
 ]
 expect = [["B"], [], ["A"], []]
+
+# Regression: process_layer_effect previously ignored activate_layer's return
+# value, so entering layer 1 via SK(MO(1)) left LAlt (@short, layer_enter)
+# armed and emitted ["LAlt", "B"] instead of ["B"].
+[[test]]
+name = "sticky_layer_enter_releases_modifier_with_layer_enter_profile"
+steps = [
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], []]
+
+[[test]]
+name = "sticky_layer_with_layer_enter_profile_does_not_release_itself"
+behavior.sticky_key = { release_mode = "layer_enter | other_key_press" }
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], [], ["A"], []]
+
+[[test]]
+name = "sticky_layer_enter_releases_host_visible_modifier_before_next_key"
+behavior.sticky_key.profiles.visible = { activate_on_keypress = true, timeout = "1s", release_after_hold = "100ms", release_mode = "layer_enter" }
+steps = [
+  { tap = { pos = [0, 10], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], [], ["B"], []]
+
+[[test]]
+name = "sticky_layer_repress_after_external_exit_releases_layer_enter_modifier"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 9], duration = 10 } },
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], []]
+
+[[test]]
+name = "sticky_layer_double_tap_exit_releases_layer_exit_modifier"
+behavior.sticky_key.release_mode = "other_key_press | double_tap"
+behavior.sticky_key.profiles.visible = { activate_on_keypress = true, timeout = "1s", release_after_hold = "100ms", release_mode = "layer_exit" }
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 10], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], []]
+
+[[test]]
+name = "sticky_layer_repress_while_active_keeps_modifier_until_layer_exits"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "B"], ["B"], [], ["A"], []]
+
+[[test]]
+name = "sticky_layer_hold_release_exits_layer_and_releases_layer_exit_modifier"
+behavior.sticky_key.release_after_hold = "50ms"
+behavior.sticky_key.profiles.visible = { activate_on_keypress = true, timeout = "1s", release_after_hold = "100ms", release_mode = "layer_exit" }
+steps = [
+  { press = [0, 2] },
+  { tap = { pos = [0, 10], duration = 10 } },
+  { delay = 60 },
+  { release = [0, 2] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], []]

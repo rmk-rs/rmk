@@ -72,3 +72,14 @@ steps = [
   { tap = { pos = [0, 5], duration = 10 } },
 ]
 expect = [["LShift", "C"], ["C"], []]
+
+[[test]]
+name = "different_layer_replacement_releases_layer_exit_modifier"
+behavior.sticky_key.profiles.very_long = { timeout = "4s", release_mode = "layer_exit" }
+steps = [
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 4], duration = 10 } },
+  { tap = { pos = [0, 5], duration = 10 } },
+]
+expect = [["C"], []]

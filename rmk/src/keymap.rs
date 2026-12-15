@@ -617,14 +617,15 @@ impl<'a> KeyMap<'a> {
     /// deactivates when the layer is currently active. Skips the
     /// `update_tri_layer` call (which would publish a `LayerChangeEvent`) when
     /// the layer is already inactive, avoiding a redundant event publish.
-    pub(crate) fn deactivate_layer_if_active(&self, layer_num: u8) {
+    pub(crate) fn deactivate_layer_if_active(&self, layer_num: u8) -> bool {
         let mut inner = self.inner.borrow_mut();
         let idx = layer_num as usize;
         if idx >= inner.num_layer || !inner.layer_state[idx] {
-            return;
+            return false;
         }
         inner.layer_state[idx] = false;
         inner.update_tri_layer();
+        true
     }
 
     pub(crate) fn auto_mouse_layer_configs(
