@@ -352,3 +352,16 @@ steps = [
   { tap = { pos = [0, 3], duration = 10 } },
 ]
 expect = [["B"], [], ["B"], []]
+
+# The MO tap neither uses the latch nor extends its 150ms deadline.
+[[test]]
+name = "non_consuming_press_does_not_restart_timeout"
+behavior.sticky_key = { timeout = "150ms", release_mode = "other_key_press" }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { delay = 100 },
+  { tap = { pos = [0, 8], duration = 10 } },
+  { delay = 100 },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["A"], []]

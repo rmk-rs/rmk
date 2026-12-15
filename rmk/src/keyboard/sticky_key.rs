@@ -85,6 +85,7 @@ struct StickyEntry {
     /// Active deadline in `Pressed`/`Latched`, or the chord start while a
     /// physical producer is down and no wakeup is needed.
     timing_marker: OptionalInstant,
+    /// A press that may consume the latch is unresolved, so the deadline waits for it.
     buffered_claim: bool,
 }
 
@@ -169,7 +170,7 @@ impl StickyEntry {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        if matches!(self.phase, StickyPhase::Pressed | StickyPhase::Latched) {
+        if matches!(self.phase, StickyPhase::Pressed | StickyPhase::Latched) && !self.buffered_claim {
             self.timing_marker.instant()
         } else {
             None
@@ -292,14 +293,6 @@ impl StickyEntry {
     fn claim_buffered_press(&mut self, source: KeyboardEventSource) {
         if self.phase == StickyPhase::Latched && self.source != source && self.trigger_for_key(true) {
             self.buffered_claim = true;
-            self.timing_marker = OptionalInstant::NONE;
-        }
-    }
-
-    fn finish_buffered_claim(&mut self) {
-        if self.buffered_claim {
-            self.buffered_claim = false;
-            self.timing_marker = deadline_from(Instant::now(), self.timeout);
         }
     }
 
@@ -526,7 +519,7 @@ impl StickyKeyState {
 
     pub(crate) fn finish_buffered_claim(&mut self) {
         for entry in self.active.iter_mut().flatten() {
-            entry.finish_buffered_claim();
+            entry.buffered_claim = false;
         }
     }
 
@@ -1668,13 +1661,16 @@ mod tests {
             PhysicalRelease::Latched
         );
 
-        latch.claim_buffered_press(direct(1));
-        assert!(latch.buffered_claim);
-        assert_eq!(latch.timing_marker.instant(), None);
+        let deadline = latch.deadline();
+        assert!(deadline.is_some());
+        let mut state = StickyKeyState::default();
+        state.insert(latch).unwrap();
 
-        latch.finish_buffered_claim();
-        assert!(!latch.buffered_claim);
-        assert!(latch.timing_marker.instant().is_some());
+        state.claim_buffered_press(KeyboardEvent::key(0, 1, true));
+        assert_eq!(state.deadline(), None);
+
+        state.finish_buffered_claim();
+        assert_eq!(state.deadline(), deadline);
     }
 
     #[test]
