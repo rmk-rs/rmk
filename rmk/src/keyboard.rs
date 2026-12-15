@@ -134,6 +134,9 @@ pub struct Keyboard<'a> {
     /// Any key event cancels it.
     #[cfg(feature = "_ble")]
     user_hold: Option<(Instant, u8)>,
+    /// When the latest key event arrived
+    #[cfg(feature = "_ble")]
+    last_input: Instant,
 
     /// Caps Word state machine
     caps_word: CapsWordState,
@@ -180,6 +183,8 @@ impl<'a> Keyboard<'a> {
             osm_deadline: None,
             #[cfg(feature = "_ble")]
             user_hold: None,
+            #[cfg(feature = "_ble")]
+            last_input: Instant::now(),
             caps_word: CapsWordState::default(),
             macro_due: Instant::from_ticks(0),
             fork_states: [None; MAX_FORKS],
@@ -319,6 +324,7 @@ impl<'a> Keyboard<'a> {
         #[cfg(feature = "_ble")]
         {
             self.user_hold = None;
+            self.last_input = Instant::now();
         }
 
         // Check for mode transitions (e.g., entering/exiting passkey entry)
