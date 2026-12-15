@@ -47,14 +47,20 @@ impl<'a> HostLock<'a> {
     }
 
     pub fn unlocking(&self) {
+        let now = Instant::now();
         self.unlocking.set(true);
-        self.last_poll.set(Instant::now());
+        self.last_poll.set(now);
+        if !self.is_unlocked() && !self.unlock_keys.is_empty() {
+            self.keymap
+                .set_unlock_challenge(Some((self.unlock_keys, now + self.window)));
+        }
     }
 
     pub fn unlock(&self) {
         if self.unlocking.get() {
             self.unlocked.set(true);
             self.unlocking.set(false);
+            self.keymap.set_unlock_challenge(None);
         }
     }
 
@@ -73,6 +79,9 @@ impl<'a> HostLock<'a> {
     }
 
     pub fn lock(&self) {
+        if self.unlocking.replace(false) {
+            self.keymap.set_unlock_challenge(None);
+        }
         self.unlocked.set(false);
     }
 

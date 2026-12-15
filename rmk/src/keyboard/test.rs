@@ -57,6 +57,69 @@ fn create_test_keyboard() -> Keyboard<'static> {
     create_test_keyboard_with_config(BehaviorConfig::default())
 }
 
+#[cfg(all(feature = "host", feature = "host_lock", feature = "_ble"))]
+#[test]
+fn unlock_chord_skips_profile_actions_on_press_and_release() {
+    use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
+    use crate::host::lock::HostLock;
+
+    let mut keyboard = create_test_keyboard();
+    let lock = HostLock::new(&[(0, 0), (0, 1)], keyboard.keymap, false, Duration::from_millis(500));
+    let switch = KeyboardEvent::key(0, 0, true);
+    let next = KeyboardEvent::key(0, 1, true);
+    keyboard.keymap.set_action_at(switch.source, 0, crate::user!(1));
+    keyboard.keymap.set_action_at(
+        next.source,
+        0,
+        KeyAction::Single(Action::User(crate::NUM_BLE_PROFILES as u8)),
+    );
+    BLE_PROFILE_CHANNEL.clear();
+
+    lock.unlocking();
+    block_on(keyboard.process_inner(switch));
+    assert!(BLE_PROFILE_CHANNEL.is_empty());
+    assert!(keyboard.user_hold.is_none());
+    assert_eq!(lock.check_unlock(), 1);
+    block_on(keyboard.process_inner(next));
+    assert_eq!(lock.check_unlock(), 0);
+    assert!(lock.is_unlocked());
+    for event in [switch, next] {
+        block_on(keyboard.process_inner(KeyboardEvent {
+            pressed: false,
+            ..event
+        }));
+    }
+    assert!(BLE_PROFILE_CHANNEL.is_empty());
+    block_on(keyboard.process_inner(switch));
+    assert!(matches!(
+        BLE_PROFILE_CHANNEL.try_receive(),
+        Ok(BleProfileAction::Switch(1))
+    ));
+}
+
+#[cfg(all(feature = "host", feature = "host_lock"))]
+#[test]
+fn unlock_only_captures_fresh_challenge_presses_until_timeout() {
+    use crate::host::lock::HostLock;
+
+    let mut keyboard = create_test_keyboard();
+    let lock = HostLock::new(&[(0, 0), (0, 1)], keyboard.keymap, false, Duration::from_millis(500));
+    block_on(async {
+        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        lock.unlocking();
+        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+        keyboard.process_inner(KeyboardEvent::key(0, 1, true)).await;
+        keyboard.process_inner(KeyboardEvent::key(0, 2, true)).await;
+        assert_eq!(lock.check_unlock(), 1);
+        assert_eq!(keyboard.registered.len(), 1);
+        assert!(keyboard.held_keycodes().contains(&HidKeyCode::Kc2));
+        embassy_time::MockDriver::get().advance(Duration::from_millis(501));
+        keyboard.process_inner(KeyboardEvent::key(0, 1, false)).await;
+        keyboard.process_inner(KeyboardEvent::key(0, 1, true)).await;
+        assert!(keyboard.held_keycodes().contains(&HidKeyCode::Kc1));
+    });
+}
+
 /// The clear key must not snapshot the selected profile: a queued profile action makes that
 /// snapshot stale. It sends a clear that names no profile instead, resolved when the BLE task
 /// applies it.

@@ -295,13 +295,15 @@ impl<'a> Keyboard<'a> {
         #[cfg(feature = "passkey_entry")]
         self.passkey_entry_state.check_mode_transition();
 
-        #[cfg(feature = "host_lock")]
-        self.keymap.update_matrix_state(&event);
-
         // Report activity for sleep management
         report_activity();
         #[cfg(feature = "_ble")]
         LAST_KEY_TIMESTAMP.sender().send(Instant::now().as_secs() as u32);
+
+        #[cfg(feature = "host_lock")]
+        if self.keymap.update_matrix_state(&event) {
+            return;
+        }
 
         if let KeyboardEventSource::KeyCode(keycode) = event.source {
             self.process_key_action_normal(Action::Key(KeyCode::Hid(keycode)), event)
