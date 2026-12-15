@@ -23,9 +23,9 @@ use rmk_types::morse::Morse;
 use rmk_types::protocol::rynk::{
     BehaviorConfig, Cmd, DeviceCapabilities, DeviceInfo, GetComboBulkRequest, GetComboBulkResponse, GetEncoderRequest,
     GetKeymapBulkRequest, GetKeymapBulkResponse, GetMorseBulkRequest, GetMorseBulkResponse, KeyPosition, LockStatus,
-    MatrixState, MatrixTestMode, MatrixTestState, PeripheralStatus, ProtocolVersion, SetComboBulkRequest,
-    SetComboRequest, SetEncoderRequest, SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest,
-    SetMorseBulkRequest, SetMorseRequest, StorageResetMode, command,
+    MatrixState, PeripheralStatus, ProtocolVersion, SetComboBulkRequest, SetComboRequest, SetEncoderRequest,
+    SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest, SetMorseBulkRequest, SetMorseRequest,
+    StorageResetMode, command,
 };
 #[cfg(feature = "alloc")]
 use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, RynkError, max_wire_size};
@@ -328,10 +328,6 @@ impl Client {
     /// Read the matrix state: a bitmap of which keys are physically pressed.
     pub async fn get_matrix_state(&self) -> Result<MatrixState, RynkHostError> {
         self.request::<command::GetMatrixState>(&()).await
-    }
-
-    pub async fn matrix_test(&self, mode: MatrixTestMode) -> Result<MatrixTestState, RynkHostError> {
-        self.request::<command::MatrixTest>(&mode).await
     }
 
     /// Read battery status independently of the keyboard's transport.

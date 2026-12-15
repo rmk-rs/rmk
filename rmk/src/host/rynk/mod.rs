@@ -66,7 +66,7 @@ impl<'a> RynkService<'a> {
     /// Whether `cmd` needs an unlocked device.
     fn requires_unlock(&self, cmd: Cmd) -> bool {
         match cmd {
-            Cmd::BootloaderJump | Cmd::StorageReset | Cmd::GetMatrixState | Cmd::MatrixTest => true,
+            Cmd::BootloaderJump | Cmd::StorageReset | Cmd::GetMatrixState => true,
             // Deleting or hiding a bond opens a re-pair hijack window; BLE-only commands.
             #[cfg(feature = "_ble")]
             Cmd::ClearBleProfile | Cmd::DisconnectBleProfile => true,
@@ -132,7 +132,6 @@ impl<'a> RynkService<'a> {
 
             Cmd::GetCurrentLayer => serve::<command::GetCurrentLayer, _>(self, msg).await,
             Cmd::GetMatrixState => serve::<command::GetMatrixState, _>(self, msg).await,
-            Cmd::MatrixTest => serve::<command::MatrixTest, _>(locker, msg).await,
             Cmd::GetBatteryStatus => serve::<command::GetBatteryStatus, _>(self, msg).await,
             #[cfg(feature = "split")]
             Cmd::GetPeripheralStatus => serve::<command::GetPeripheralStatus, _>(self, msg).await,
@@ -244,8 +243,7 @@ mod tests {
     use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
     use rmk_types::action::KeyAction;
     use rmk_types::protocol::rynk::{
-        DeviceInfo, LockStatus, MatrixState, MatrixTestMode, MatrixTestState, ProtocolVersion, RYNK_HEADER_SIZE,
-        RynkHeader, encode_frame,
+        DeviceInfo, LockStatus, MatrixState, ProtocolVersion, RYNK_HEADER_SIZE, RynkHeader, encode_frame,
     };
 
     use super::*;
@@ -451,99 +449,17 @@ mod tests {
 
         let mut chunks2 = VecDeque::new();
         chunks2.push_back(req(Cmd::GetMatrixState.raw(), 0));
-        chunks2.push_back(req_with(Cmd::MatrixTest.raw(), 1, &MatrixTestMode::Start));
         let mut rx2 = ChunkRead { chunks: chunks2 };
         let mut tx2 = VecWrite { captured: Vec::new() };
         block_on(service.run(&mut rx2, &mut tx2));
 
         let resp2 = decode_frames(&tx2.captured);
-        assert_eq!(resp2.len(), 2);
+        assert_eq!(resp2.len(), 1);
         assert_eq!(
             postcard::from_bytes::<Result<MatrixState, RynkError>>(&resp2[0].2).unwrap(),
             Err(RynkError::Locked),
             "a fresh session has independent locked state"
         );
-        assert_eq!(
-            postcard::from_bytes::<Result<MatrixTestState, RynkError>>(&resp2[1].2).unwrap(),
-            Err(RynkError::Locked)
-        );
-    }
-
-    #[test]
-    fn matrix_test_retains_released_presses_until_reset_and_releases_capture_on_lock() {
-        use super::handlers::Handle;
-
-        let mut behavior = BehaviorConfig::default();
-        let positional = PositionalConfig::<2, 2>::default();
-        let mut data = KeymapData::new([[[KeyAction::No; 2]; 2]]);
-        let keymap = block_on(KeyMap::new(&mut data, &mut behavior, &positional));
-        let first = HostLock::new(&[], &keymap, false, RYNK_UNLOCK_WINDOW);
-        first.unlocking();
-        first.unlock();
-        let second = HostLock::new(&[], &keymap, true, RYNK_UNLOCK_WINDOW);
-        let test =
-            |locker: &HostLock<'_>, mode| block_on(<HostLock<'_> as Handle<command::MatrixTest>>::handle(locker, mode));
-
-        test(&first, MatrixTestMode::Start).unwrap();
-        keymap.update_matrix_state(&KeyboardEvent::key(1, 1, true));
-        keymap.update_matrix_state(&KeyboardEvent::key(1, 1, false));
-        let sample = test(&first, MatrixTestMode::Sample).unwrap();
-        assert_eq!(sample.pressed.pressed_bitmap[1], 0);
-        assert_eq!(sample.tested.pressed_bitmap[1], 0b10);
-        assert_eq!(test(&first, MatrixTestMode::Sample).unwrap(), sample);
-        assert_eq!(test(&first, MatrixTestMode::Start).unwrap().tested.pressed_bitmap[1], 0);
-
-        first.lock();
-        assert_eq!(test(&first, MatrixTestMode::Sample), Err(RynkError::Invalid));
-        keymap.update_matrix_state(&KeyboardEvent::key(0, 0, true));
-        keymap.update_matrix_state(&KeyboardEvent::key(0, 0, false));
-        let sample = test(&second, MatrixTestMode::Start).unwrap();
-        assert!(sample.tested.pressed_bitmap.iter().all(|byte| *byte == 0));
-        second.lock();
-        assert_eq!(test(&second, MatrixTestMode::Sample).unwrap(), sample);
-        drop(second);
-        test(&first, MatrixTestMode::Start).unwrap();
-        test(&first, MatrixTestMode::Stop).unwrap();
-        assert_eq!(test(&first, MatrixTestMode::Sample), Err(RynkError::Invalid));
-    }
-
-    #[cfg(feature = "_ble")]
-    #[test]
-    fn a_suspended_usb_tester_cannot_block_or_clear_the_ble_tester() {
-        use super::handlers::Handle;
-
-        let mut behavior = BehaviorConfig::default();
-        let positional = PositionalConfig::<2, 2>::default();
-        let mut data = KeymapData::new([[[KeyAction::No; 2]; 2]]);
-        let keymap = block_on(KeyMap::new(&mut data, &mut behavior, &positional));
-        let usb = HostLock::new(&[], &keymap, true, RYNK_UNLOCK_WINDOW);
-        let ble = HostLock::new(&[], &keymap, true, RYNK_UNLOCK_WINDOW);
-        let test =
-            |locker: &HostLock<'_>, mode| block_on(<HostLock<'_> as Handle<command::MatrixTest>>::handle(locker, mode));
-
-        test(&usb, MatrixTestMode::Start).unwrap();
-        keymap.update_matrix_state(&KeyboardEvent::key(0, 0, true));
-        keymap.update_matrix_state(&KeyboardEvent::key(0, 0, false));
-
-        // Removing the USB data lines can leave the powered USB session suspended.
-        let start = test(&ble, MatrixTestMode::Start).unwrap();
-        assert!(start.tested.pressed_bitmap.iter().all(|byte| *byte == 0));
-        keymap.update_matrix_state(&KeyboardEvent::key(1, 1, true));
-        keymap.update_matrix_state(&KeyboardEvent::key(1, 1, false));
-        let sample = test(&ble, MatrixTestMode::Sample).unwrap();
-        assert_eq!(&sample.tested.pressed_bitmap[..2], &[0, 2]);
-        assert_eq!(
-            &test(&usb, MatrixTestMode::Sample).unwrap().tested.pressed_bitmap[..2],
-            &[1, 2]
-        );
-
-        test(&usb, MatrixTestMode::Start).unwrap();
-        drop(usb);
-        assert_eq!(test(&ble, MatrixTestMode::Sample).unwrap(), sample);
-        let reconnected = HostLock::new(&[], &keymap, true, RYNK_UNLOCK_WINDOW);
-        assert_eq!(test(&reconnected, MatrixTestMode::Start).unwrap(), start);
-        test(&reconnected, MatrixTestMode::Stop).unwrap();
-        assert_eq!(test(&ble, MatrixTestMode::Sample).unwrap(), sample);
     }
 
     #[test]

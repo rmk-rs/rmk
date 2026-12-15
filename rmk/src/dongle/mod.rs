@@ -49,7 +49,7 @@ use crate::event::{
     SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
-use crate::state::{current_usb_state, send_hid_report};
+use crate::state::{current_led_indicator, current_usb_state, send_hid_report};
 use crate::storage::schema::ProfileInfo;
 use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex};
 
@@ -567,9 +567,9 @@ where
 
         let led_to_keyboard = async {
             let mut led_events = LedIndicatorEvent::subscriber();
+            let mut bits = current_led_indicator().into_bits();
             let mut last_sent = None;
             loop {
-                let bits = led_events.next_event().await.0.into_bits();
                 if last_sent != Some(bits)
                     && client
                         .write_characteristic_without_response(&chars.keyboard_output, &[bits])
@@ -578,6 +578,7 @@ where
                 {
                     last_sent = Some(bits);
                 }
+                bits = led_events.next_event().await.0.into_bits();
             }
         };
 

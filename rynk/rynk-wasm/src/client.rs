@@ -23,8 +23,8 @@ use rynk::rmk_types::led_indicator::LedIndicator;
 use rynk::rmk_types::morse::Morse;
 use rynk::rmk_types::protocol::rynk::{
     BehaviorConfig, DeviceCapabilities, DeviceInfo, GetComboBulkResponse, GetKeymapBulkResponse, GetMorseBulkResponse,
-    LockStatus, MatrixState, MatrixTestMode, MatrixTestState, PeripheralStatus, ProtocolVersion, SetComboBulkRequest,
-    SetKeymapBulkRequest, SetMorseBulkRequest, StorageResetMode,
+    LockStatus, MatrixState, PeripheralStatus, ProtocolVersion, SetComboBulkRequest, SetKeymapBulkRequest,
+    SetMorseBulkRequest, StorageResetMode,
 };
 use rynk::{Client, Driver, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
 use tsify::Ts;
@@ -181,7 +181,6 @@ endpoints! {
     // status
     get_current_layer() -> u8,
     get_matrix_state() -> Ts<MatrixState>,
-    matrix_test(mode: Ts<MatrixTestMode>) -> Ts<MatrixTestState>,
     get_battery_status() -> Ts<BatteryStatus>,
     get_led_indicator() -> LedIndicator,
     get_peripheral_status(slot: u8) -> Ts<PeripheralStatus>,

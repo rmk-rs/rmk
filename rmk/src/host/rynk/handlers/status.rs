@@ -9,11 +9,11 @@ use rmk_types::protocol::rynk::PeripheralStatus;
 #[cfg(feature = "split")]
 use rmk_types::protocol::rynk::command::GetPeripheralStatus;
 use rmk_types::protocol::rynk::command::{
-    GetBatteryStatus, GetCurrentLayer, GetLedIndicator, GetMatrixState, GetSleepState, GetWpm, MatrixTest,
+    GetBatteryStatus, GetCurrentLayer, GetLedIndicator, GetMatrixState, GetSleepState, GetWpm,
 };
-use rmk_types::protocol::rynk::{MATRIX_BITMAP_SIZE, MatrixState, MatrixTestMode, MatrixTestState, RynkError};
+use rmk_types::protocol::rynk::{MATRIX_BITMAP_SIZE, MatrixState, RynkError};
 
-use super::super::{HostLock, RynkService};
+use super::super::RynkService;
 use super::Handle;
 
 impl Handle<GetCurrentLayer> for RynkService<'_> {
@@ -33,39 +33,6 @@ impl Handle<GetMatrixState> for RynkService<'_> {
         self.ctx.read_matrix_state(&mut bitmap);
 
         Ok(MatrixState { pressed_bitmap: bitmap })
-    }
-}
-
-impl Handle<MatrixTest> for HostLock<'_> {
-    async fn handle(&self, mode: MatrixTestMode) -> Result<MatrixTestState, RynkError> {
-        let mut capture = self.matrix_capture.borrow_mut();
-        if mode == MatrixTestMode::Start {
-            if let Some(capture) = capture.as_ref() {
-                capture.reset();
-            } else {
-                *capture = Some(self.keymap().start_matrix_capture().ok_or(RynkError::Busy)?);
-            }
-        }
-
-        let mut pressed = heapless::Vec::new();
-        let mut tested = heapless::Vec::new();
-        if let Some(active) = capture.as_ref() {
-            pressed.resize_default(MATRIX_BITMAP_SIZE).expect("bitmap size matches");
-            tested.resize_default(MATRIX_BITMAP_SIZE).expect("bitmap size matches");
-            active.read(&mut pressed, &mut tested);
-        } else if mode == MatrixTestMode::Sample {
-            return Err(RynkError::Invalid);
-        }
-        if mode == MatrixTestMode::Stop {
-            capture.take();
-        }
-
-        Ok(MatrixTestState {
-            pressed: MatrixState {
-                pressed_bitmap: pressed,
-            },
-            tested: MatrixState { pressed_bitmap: tested },
-        })
     }
 }
 

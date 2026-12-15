@@ -82,11 +82,9 @@ A request's response is postcard `Result<T, RynkError>`; the `Err` side is one o
 
 ## Lock
 
-Commands that can flash firmware, wipe storage, or read the matrix sit behind a physical-presence unlock. `BootloaderJump`, `StorageReset`, `GetMatrixState`, `MatrixTest`, and (with `_ble`) `ClearBleProfile` and `DisconnectBleProfile` always need an unlocked connection; every `Set*` command joins them when the firmware was built with `[host] write_requires_unlock = true`. A gated command on a locked connection answers `Locked` and does nothing. `GetLockStatus`, `UnlockPoll`, and `Lock` are never gated.
+Commands that can flash firmware, wipe storage, or read the matrix sit behind a physical-presence unlock. `BootloaderJump`, `StorageReset`, `GetMatrixState`, and (with `_ble`) `ClearBleProfile` and `DisconnectBleProfile` always need an unlocked connection; every `Set*` command joins them when the firmware was built with `[host] write_requires_unlock = true`. A gated command on a locked connection answers `Locked` and does nothing. `GetLockStatus`, `UnlockPoll`, and `Lock` are never gated.
 
 The lock belongs to the connection and starts locked; `Lock` or disconnection relocks it. To unlock, a host polls `UnlockPoll` while the user holds the challenge keys that `LockStatus.key_positions` reports (`[host].unlock_keys`); the connection is unlocked once `locked` clears. With no `unlock_keys` configured the challenge is empty and the gated commands can never be unlocked; a firmware built with `[host] insecure = true` starts unlocked and ignores `Lock`. See [Rynk](../features/rynk#locking-dangerous-operations) for the user-facing side.
-
-`MatrixTest` is an optional addition to protocol 0.3. On older firmware, fall back to `GetMatrixState` after `UnknownCmd`. `Start` acquires or resets the capture, `Sample` reports held positions and all positions pressed since `Start`, and `Stop` releases it. Each unlocked connection has its own capture. Locking or ending the session releases only that connection's capture.
 
 ## Endpoints
 
@@ -136,7 +134,6 @@ The lock belongs to the connection and starts locked; `Lock` or disconnection re
 | `0x0805` | `GetWpm`               | `()`                   | `u16`                   |         | Latest WPM, sourced from the `WpmUpdate` topic snapshot.                     |
 | `0x0806` | `GetSleepState`        | `()`                   | `bool`                  |         | Latest sleep flag, sourced from the `SleepState` topic snapshot.             |
 | `0x0807` | `GetLedIndicator`      | `()`                   | `LedIndicator`          |         | Latest HID LED bitmap, sourced from the `LedIndicatorChange` topic snapshot. |
-| `0x0808` | `MatrixTest`           | `MatrixTestMode`       | `MatrixTestState`       |         | Unlocked matrix capture with a bitmap of all positions pressed since Start.  |
 
 ## Topics
 
