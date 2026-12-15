@@ -17,41 +17,9 @@ use crate::event::{KeyboardEvent, KeyboardEventSource};
 use crate::keyboard::{Keyboard, LastKeyboardModifierReport};
 use crate::keymap::{StickyKeyPolicy, StickyKeyShape};
 
-/// Compact representation of an optional [`Instant`] using `u64::MAX` as the
-/// absent sentinel so `StickyEntry` avoids a 16-byte `Option<Instant>`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct OptionalInstant(u64);
-
-const _: [(); core::mem::size_of::<Instant>()] = [(); core::mem::size_of::<OptionalInstant>()];
-
-impl OptionalInstant {
-    const NONE: Self = Self(u64::MAX);
-
-    const fn from_option(instant: Option<Instant>) -> Self {
-        match instant {
-            Some(instant) if instant.as_ticks() != u64::MAX => Self(instant.as_ticks()),
-            _ => Self::NONE,
-        }
-    }
-
-    const fn from_instant(instant: Instant) -> Self {
-        Self::from_option(Some(instant))
-    }
-
-    const fn instant(self) -> Option<Instant> {
-        if self.0 == u64::MAX {
-            None
-        } else {
-            Some(Instant::from_ticks(self.0))
-        }
-    }
-}
-
-fn deadline_from(start: Instant, duration: Duration) -> OptionalInstant {
-    if duration == Duration::MAX {
-        return OptionalInstant::NONE;
-    }
-    OptionalInstant::from_option(start.checked_add(duration))
+/// `Instant::MAX` stands for "no deadline", which keeps `StickyEntry` smaller than `Option<Instant>`.
+fn deadline_from(start: Instant, duration: Duration) -> Instant {
+    start.checked_add(duration).unwrap_or(Instant::MAX)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,8 +51,8 @@ struct StickyEntry {
     phase: StickyPhase,
     repeat_count: u16,
     /// Active deadline in `Pressed`/`Latched`, or the chord start while a
-    /// physical producer is down and no wakeup is needed.
-    timing_marker: OptionalInstant,
+    /// physical producer is down and no wakeup is needed. `Instant::MAX` if neither applies.
+    timing_marker: Instant,
     /// A press that may consume the latch is unresolved, so the deadline waits for it.
     buffered_claim: bool,
 }
@@ -170,31 +138,23 @@ impl StickyEntry {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        if matches!(self.phase, StickyPhase::Pressed | StickyPhase::Latched) && !self.buffered_claim {
-            self.timing_marker.instant()
-        } else {
-            None
-        }
+        let armed = matches!(self.phase, StickyPhase::Pressed | StickyPhase::Latched) && !self.buffered_claim;
+        (armed && self.timing_marker != Instant::MAX).then_some(self.timing_marker)
     }
 
-    fn press_state(policy: StickyKeyPolicy, chord_started_at: Instant, now: Instant) -> (StickyPhase, OptionalInstant) {
-        let Some(hold_duration) = policy.release_after_hold.duration() else {
-            return (
-                StickyPhase::PressDeadlineInactive,
-                OptionalInstant::from_instant(chord_started_at),
-            );
-        };
-
-        match deadline_from(chord_started_at, hold_duration).instant() {
-            Some(deadline) if deadline > now => (StickyPhase::Pressed, OptionalInstant::from_instant(deadline)),
-            Some(_) => (
-                StickyPhase::HoldQualified,
-                OptionalInstant::from_instant(chord_started_at),
-            ),
-            None => (
-                StickyPhase::PressDeadlineInactive,
-                OptionalInstant::from_instant(chord_started_at),
-            ),
+    fn press_state(policy: StickyKeyPolicy, chord_started_at: Instant, now: Instant) -> (StickyPhase, Instant) {
+        let deadline = policy
+            .release_after_hold
+            .duration()
+            .map_or(Instant::MAX, |hold_duration| {
+                deadline_from(chord_started_at, hold_duration)
+            });
+        if deadline == Instant::MAX {
+            (StickyPhase::PressDeadlineInactive, chord_started_at)
+        } else if deadline > now {
+            (StickyPhase::Pressed, deadline)
+        } else {
+            (StickyPhase::HoldQualified, chord_started_at)
         }
     }
 
@@ -217,11 +177,10 @@ impl StickyEntry {
     fn begin_modifier_press(&mut self, source: KeyboardEventSource, policy: StickyKeyPolicy, pressed_at: Instant) {
         let chord_started_at = match self.phase {
             StickyPhase::Pressed => self
-                .timing_marker
-                .instant()
-                .zip(self.release_after_hold.duration())
-                .map(|(deadline, hold_duration)| deadline - hold_duration),
-            StickyPhase::PressDeadlineInactive | StickyPhase::HoldQualified => self.timing_marker.instant(),
+                .release_after_hold
+                .duration()
+                .map(|hold_duration| self.timing_marker - hold_duration),
+            StickyPhase::PressDeadlineInactive | StickyPhase::HoldQualified => Some(self.timing_marker),
             StickyPhase::Latched | StickyPhase::AwaitingKeyRelease | StickyPhase::Held => None,
         }
         .unwrap_or(pressed_at);
@@ -247,11 +206,9 @@ impl StickyEntry {
         }
         match self.phase {
             StickyPhase::Pressed => {
-                if self.release_after_hold.duration().is_some()
-                    && self.timing_marker.instant().is_some_and(|deadline| deadline <= now)
-                {
+                if self.timing_marker <= now {
                     self.phase = StickyPhase::HoldQualified;
-                    self.timing_marker = OptionalInstant::NONE;
+                    self.timing_marker = Instant::MAX;
                     return PhysicalRelease::Released;
                 }
                 self.phase = StickyPhase::Latched;
@@ -264,7 +221,7 @@ impl StickyEntry {
                 PhysicalRelease::Latched
             }
             StickyPhase::Held | StickyPhase::HoldQualified => {
-                self.timing_marker = OptionalInstant::NONE;
+                self.timing_marker = Instant::MAX;
                 PhysicalRelease::Released
             }
             StickyPhase::Latched | StickyPhase::AwaitingKeyRelease => PhysicalRelease::Ignored,
@@ -277,7 +234,7 @@ impl StickyEntry {
             StickyPhase::Pressed | StickyPhase::PressDeadlineInactive | StickyPhase::HoldQualified
         ) {
             self.phase = StickyPhase::Held;
-            self.timing_marker = OptionalInstant::NONE;
+            self.timing_marker = Instant::MAX;
         }
     }
 
@@ -309,11 +266,10 @@ impl StickyEntry {
             return DeadlineDisposition::Pending;
         };
         if self.phase == StickyPhase::Pressed {
-            self.timing_marker = OptionalInstant::from_option(
-                self.release_after_hold
-                    .duration()
-                    .map(|hold_duration| deadline - hold_duration),
-            );
+            self.timing_marker = self
+                .release_after_hold
+                .duration()
+                .map_or(Instant::MAX, |hold_duration| deadline - hold_duration);
             self.phase = StickyPhase::HoldQualified;
             DeadlineDisposition::Deferred
         } else {
@@ -1107,7 +1063,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 // consumes it, so the timeout must not end it while the key is down.
                 StickyPhase::Latched if event.pressed && entry.trigger_for_key(false) => {
                     entry.phase = StickyPhase::AwaitingKeyRelease;
-                    entry.timing_marker = OptionalInstant::NONE;
+                    entry.timing_marker = Instant::MAX;
                 }
                 _ => {}
             }
@@ -1418,13 +1374,13 @@ mod tests {
 
         assert_eq!(latch.phase, StickyPhase::PressDeadlineInactive);
         assert_eq!(latch.deadline(), None);
-        assert_eq!(latch.timing_marker.instant(), Some(pressed_at));
+        assert_eq!(latch.timing_marker, pressed_at);
         assert_eq!(
             latch.on_physical_release(None, pressed_at + Duration::from_secs(2)),
             PhysicalRelease::Latched
         );
         assert_eq!(latch.phase, StickyPhase::Latched);
-        assert!(latch.timing_marker.instant().is_some());
+        assert_ne!(latch.timing_marker, Instant::MAX);
     }
 
     #[test]
@@ -1432,12 +1388,12 @@ mod tests {
         let mut hold_policy = policy(StickyKeyReleaseMode::OTHER_KEY_RELEASE);
         hold_policy.release_after_hold = StickyKeyHoldDuration::from_duration(Duration::from_millis(300));
         let mut latch = modifier_entry(ModifierCombination::LCTRL, direct(0), hold_policy, Instant::now());
-        let deadline = latch.timing_marker.instant().unwrap();
+        let deadline = latch.timing_marker;
 
         assert_eq!(latch.deadline_disposition(deadline), DeadlineDisposition::Deferred);
         assert_eq!(latch.phase, StickyPhase::HoldQualified);
         assert_eq!(latch.on_physical_release(None, deadline), PhysicalRelease::Released);
-        assert_eq!(latch.timing_marker.instant(), None);
+        assert_eq!(latch.timing_marker, Instant::MAX);
     }
 
     #[test]
@@ -1445,7 +1401,7 @@ mod tests {
         let mut hold_policy = policy(StickyKeyReleaseMode::OTHER_KEY_RELEASE);
         hold_policy.release_after_hold = StickyKeyHoldDuration::from_duration(Duration::from_millis(300));
         let mut short_press = modifier_entry(ModifierCombination::LCTRL, direct(0), hold_policy, Instant::now());
-        let threshold = short_press.timing_marker.instant().unwrap();
+        let threshold = short_press.timing_marker;
         let just_before_threshold = threshold - Duration::from_millis(1);
 
         assert_eq!(
@@ -1453,19 +1409,16 @@ mod tests {
             PhysicalRelease::Latched
         );
         assert_eq!(short_press.phase, StickyPhase::Latched);
-        assert_eq!(
-            short_press.timing_marker.instant(),
-            Some(just_before_threshold + hold_policy.timeout)
-        );
+        assert_eq!(short_press.timing_marker, just_before_threshold + hold_policy.timeout);
 
         let mut threshold_press = modifier_entry(ModifierCombination::LCTRL, direct(0), hold_policy, Instant::now());
-        let threshold = threshold_press.timing_marker.instant().unwrap();
+        let threshold = threshold_press.timing_marker;
 
         assert_eq!(
             threshold_press.on_physical_release(None, threshold),
             PhysicalRelease::Released
         );
-        assert_eq!(threshold_press.timing_marker.instant(), None);
+        assert_eq!(threshold_press.timing_marker, Instant::MAX);
     }
 
     #[test]
@@ -1479,7 +1432,7 @@ mod tests {
 
         assert_eq!(latch.on_physical_release(None, released_at), PhysicalRelease::Latched);
         assert_eq!(latch.phase, StickyPhase::Latched);
-        assert_eq!(latch.timing_marker.instant(), Some(released_at + hold_policy.timeout));
+        assert_eq!(latch.timing_marker, released_at + hold_policy.timeout);
     }
 
     #[test]
@@ -1947,26 +1900,16 @@ mod tests {
             bool,
         );
 
-        assert_eq!(size_of::<OptionalInstant>(), size_of::<Instant>());
         assert_eq!(size_of::<Option<StickyEntry>>(), size_of::<StickyEntry>());
         assert!(size_of::<StickyEntry>() < size_of::<OptionBasedEntry>());
     }
 
     #[test]
-    fn deadline_from_saturates_to_none_on_tick_overflow() {
+    fn deadline_from_saturates_on_tick_overflow() {
         let start = Instant::from_ticks(10);
-        assert_eq!(deadline_from(start, Duration::MAX), OptionalInstant::NONE);
-        assert_eq!(
-            deadline_from(start, Duration::from_ticks(u64::MAX - 5)),
-            OptionalInstant::NONE
-        );
-        assert_eq!(
-            deadline_from(start, Duration::from_ticks(u64::MAX - 10)),
-            OptionalInstant::NONE
-        );
-        assert_eq!(
-            deadline_from(start, Duration::from_ticks(5)).instant(),
-            Some(Instant::from_ticks(15))
-        );
+        assert_eq!(deadline_from(start, Duration::MAX), Instant::MAX);
+        assert_eq!(deadline_from(start, Duration::from_ticks(u64::MAX - 5)), Instant::MAX);
+        assert_eq!(deadline_from(start, Duration::from_ticks(u64::MAX - 10)), Instant::MAX);
+        assert_eq!(deadline_from(start, Duration::from_ticks(5)), Instant::from_ticks(15));
     }
 }
