@@ -57,7 +57,7 @@ wrote your own `build.rs`, copy the `generate_vial_config` step from an [example
 
 VIA and Vial encode only default-profile Sticky modifiers and Sticky layers, shown through their standard one-shot keycodes. VIA limits those layers to 0 through 31. Named-profile Sticky actions and modified Sticky tap keys such as `SK(Tab, [LAlt])` cannot be represented; editing or round-tripping those cells through Vial loses the action. Vial's "One Shot Timeout" setting changes only the default Sticky timeout. See [Sticky Keys](../configuration/behavior#host-tools-and-storage) for the complete boundary.
 
-Tap-dance slots and macros cannot hold Sticky Keys. A tap-dance write that contains a one-shot keycode is rejected as a whole and the keyboard keeps its existing binding; Vial still shows the rejected entry until it reloads the keyboard. One-shot keycodes in a Vial macro are skipped during playback.
+Tap-dance slots and Vial macros accept `OSM` and `OSL`, which run as default-profile Sticky Keys. Named profiles and `SK(key, [modifiers])` cannot be written there. A one-shot layer or modifier in a tap-dance slot or macro behaves like the same key in the keymap.
 
 ## Disable Vial
 

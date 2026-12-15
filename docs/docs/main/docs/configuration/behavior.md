@@ -114,7 +114,7 @@ The legacy `[behavior.one_shot]` and `[behavior.one_shot_modifiers]` tables rema
 
 ### Host tools and storage
 
-VIA and Vial can represent only default-profile Sticky modifiers and Sticky layers through their standard one-shot keycodes. VIA layers are limited to 0 through 31. Named-profile Sticky actions and `SK(key, [modifiers])` have no VIA encoding and convert to `No` with a firmware warning. Editing or round-tripping those cells through Vial loses the action. Vial's "One Shot Timeout" setting changes only the canonical default Sticky timeout.
+VIA and Vial can represent only default-profile Sticky modifiers and Sticky layers through their standard one-shot keycodes. VIA layers are limited to 0 through 31. Named-profile Sticky actions and `SK(key, [modifiers])` have no VIA encoding and convert to `No` with a firmware warning. Editing or round-tripping those cells through Vial loses the action. Vial's "One Shot Timeout" setting changes only the canonical default Sticky timeout. Vial tap-dance slots and macros accept `OSM` and `OSL` with the default profile.
 
 Rynk can read and write all three Sticky action shapes and their existing numeric profile indices. Its behavior endpoint exposes only the default Sticky timeout as `oneshot_timeout_ms`; it does not edit Sticky profile definitions or the other profile fields.
 
@@ -172,7 +172,7 @@ operations = [
 ]
 ```
 
-- `keycode` takes a [keycode](./keymap_configuration/keycodes.md) or a single action such as `WM(A, LCtrl)`, `MO(1)` or `Macro(n)`. Tap-hold and tap-dance keys (`MT`, `LT`, `TH`, `TT`, `TD`) are not accepted. Firmware macros cannot emit Sticky actions (`SK`, `OSM`, or `OSL`).
+- `keycode` takes a [keycode](./keymap_configuration/keycodes.md) or a single action such as `WM(A, LCtrl)`, `MO(1)` or `Macro(n)`. Tap-hold and tap-dance keys (`MT`, `LT`, `TH`, `TT`, `TD`) are not accepted. Macros in `keyboard.toml` cannot emit Sticky actions (`SK`, `OSM`, or `OSL`); Vial macros can emit `OSM` and `OSL`.
 - `duration` takes a time such as `100ms` or `1s`, at most 65535 ms.
 - `text` is ASCII.
 
