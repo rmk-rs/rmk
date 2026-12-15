@@ -39,12 +39,3 @@ It can take a second or third attempt.
 When the DK is attached to a USB host, RMK will prefer USB mode by default until you switch the
 saved connection mode. If you want to test BLE first, power it without enumerating USB or toggle to
 BLE mode from RMK once the board is running.
-
-## Checking USB enumeration
-
-Use J4 for power and debugging and connect J3 to the USB host. After a reset, check that
-`RMK nRF54LM20A` (`4c4b:4643`) appears on the host and that RMK GUI can read the keymap over
-WebUSB. Disconnect and reconnect J3 while keeping J4 powered, then repeat the check.
-
-Run both checks when updating Embassy. The OTG driver in Embassy commit `0181f765d` gates
-the USB clocks on suspend, which can prevent this board from completing enumeration.
