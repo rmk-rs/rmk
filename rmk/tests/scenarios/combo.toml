@@ -768,6 +768,27 @@ expect = [
   ["C"], [],
 ]
 
+# A@(0,2), a combo key still waiting for T when TD(0)@(1,2)'s gap ends and taps the
+# text, goes after the whole text.
+[[test]]
+name = "combo_key_pressed_in_dance_gap_waits_for_tapped_text"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "mnopqrstuv" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", double_tap = "Z" }] }
+behavior.combo = { timeout = "50ms", combos = [{ actions = ["A", "T"], output = "X" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } },
+  { delay = 230 },
+  { press = [0, 2] },
+  { delay = 300 },
+  { release = [0, 2] },
+  { delay = 300 },
+]
+expect = [
+  ["M"], [], ["N"], [], ["O"], [], ["P"], [], ["Q"], [],
+  ["R"], [], ["S"], [], ["T"], [], ["U"], [], ["V"], [], [],
+  ["A"], [],
+]
+
 # E's earlier tap replays on layer 1 once LT holds, so E's release reads layer 1. The
 # delayed E+R combo still fires on that release.
 [[test]]

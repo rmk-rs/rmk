@@ -386,20 +386,6 @@ impl<'a> Keyboard<'a> {
     async fn process_queued(&mut self) {
         let mut playing = true;
         loop {
-            // A macro started by the previous step plays before the input queued after it, as it
-            // would have live. The run loop paces it, so new input keeps its time. One already
-            // playing keeps its own pace.
-            let was_playing = playing;
-            playing = self.keymap.macros(|m| m.is_playing());
-            self.macro_holds_queue = playing
-                && !self.held_buffer.keys.is_full()
-                && (self.macro_holds_queue
-                    || !was_playing
-                        && self
-                            .held_buffer
-                            .keys
-                            .iter()
-                            .any(|k| matches!(k.state, KeyState::Queued(_))));
             // A combo release left on a full buffer goes on once there is room. Its release time
             // is the newest input, so queueing it late keeps the press order.
             if let Some((source, at)) = self.paused_combo_release
@@ -417,6 +403,21 @@ impl<'a> Keyboard<'a> {
                     KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_)
                 )
             });
+            // A macro started by the previous step plays before the input queued after it, as it
+            // would have live. The run loop paces it, so new input keeps its time. One already
+            // playing keeps its own pace, and an undecided morse key holds input back itself.
+            let was_playing = playing;
+            playing = self.keymap.macros(|m| m.is_playing());
+            self.macro_holds_queue = playing
+                && head.is_none()
+                && !self.held_buffer.keys.is_full()
+                && (self.macro_holds_queue
+                    || !was_playing
+                        && self
+                            .held_buffer
+                            .keys
+                            .iter()
+                            .any(|k| matches!(k.state, KeyState::Queued(_) | KeyState::WaitingCombo(_))));
             if let Some(h) = head
                 && self.decide_morse(h).await
             {

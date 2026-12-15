@@ -262,6 +262,31 @@ expect = [
   ["LShift", "E"], [],
 ]
 
+# MACRO(0)@(0,6)'s release passes TD(0)@(1,2), which waits in its gap with its
+# re-press queued, and starts the release half. The dance keeps holding its input
+# back, so the keyboard doesn't hang when its gap ends first.
+[[test]]
+name = "macro_release_half_passing_a_waiting_dance_does_not_hang"
+behavior.macro = { macros = [{ operations = [
+  { operation = "text", text = "aaaJ" },
+  { operation = "pause_for_release" },
+  { operation = "tap", keycode = "B" },
+] }] }
+behavior.morse = { gap_timeout = "45ms", morses = [{ tap = "X", double_tap = "Z" }] }
+steps = [
+  { press = [0, 6] },
+  { delay = 5 }, { press = [1, 2] },
+  { delay = 5 }, { release = [1, 2] },
+  { delay = 5 }, { release = [0, 6] },
+  { delay = 25 }, { press = [1, 2] },
+  { delay = 100 }, { release = [1, 2] },
+  { delay = 300 }, { tap = { pos = [1, 4], duration = 10 } },
+]
+expect = [
+  ["A"], [], ["A"], [], ["A"], [], ["LShift", "J"], ["LShift"], [],
+  ["B"], [], ["Z"], [], ["E"], [],
+]
+
 # The keyboard keeps working while a macro waits: a key typed during the delay
 # lands between the macro's two halves, after the tap's 10ms hold.
 [[test]]
