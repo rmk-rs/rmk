@@ -5,7 +5,6 @@ use rmk_types::morse::{HOLD, MorseMode, MorsePattern, MorseProfile, TAP};
 use crate::event::KeyboardEvent;
 use crate::keyboard::Keyboard;
 use crate::keyboard::held_buffer::{HeldKey, KeyState};
-use crate::keyboard::sticky_key::StickyKeyDispatch;
 use crate::keymap::KeyMap;
 
 // 'morse' is an alias for the superset of tap dance and tap hold keys, since their handling have many similarities
@@ -13,10 +12,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     Keyboard<'a, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
 {
     // When a morse key reaches timeout after press / release
-    pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey) {
         assert!(key.action.is_morse());
 
         match key.state {
@@ -66,9 +62,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         key_action: &KeyAction,
         event: KeyboardEvent,
         event_time: Instant,
-    ) where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    ) {
         debug!("Processing morse keys: {:?}", event);
         assert!(key_action.is_morse());
 
@@ -269,10 +263,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         }
     }
 
-    pub(crate) async fn fire_held_non_morse_keys(&mut self)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    pub(crate) async fn fire_held_non_morse_keys(&mut self) {
         self.held_buffer.sort_by_press_time();
 
         // Trigger all non morse keys in the buffer

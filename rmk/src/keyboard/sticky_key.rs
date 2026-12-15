@@ -4,8 +4,6 @@
 //! confined to applying and releasing the effect; modifier and layer entries
 //! may coexist, while a modified tap key remains deliberately exclusive.
 
-use core::future::Future;
-
 use embassy_time::{Duration, Instant};
 use rmk_types::action::Action;
 use rmk_types::keycode::{HidKeyCode, KeyCode};
@@ -498,199 +496,6 @@ impl StickyKeyState {
     }
 }
 
-// Each enabled shape returns the same effect future without an async wrapper.
-// Const-generic dispatch still omits unconfigured state transitions.
-trait ModifierStickyDispatch<const ENABLED: bool> {
-    fn dispatch_modifier<const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>(
-        keyboard: &mut Keyboard<'_, ENABLED, STICKY_LAYER, STICKY_TAP_KEY>,
-        modifiers: ModifierCombination,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()>;
-}
-
-impl ModifierStickyDispatch<true> for () {
-    fn dispatch_modifier<const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>(
-        keyboard: &mut Keyboard<'_, true, STICKY_LAYER, STICKY_TAP_KEY>,
-        modifiers: ModifierCombination,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()> {
-        let policy = keyboard.keymap.sticky_key_profile(profile, StickyKeyShape::PureMod);
-        let effect = keyboard.process_modifier_effect(modifiers, policy, event, event_time);
-        keyboard.apply_sticky_effect(effect)
-    }
-}
-
-// Keep the disabled implementations in the same explicit-future form as the
-// enabled implementations. This dispatch boundary is flash-sensitive and was
-// measured in this form when the unused handlers were eliminated.
-#[allow(clippy::manual_async_fn)]
-impl ModifierStickyDispatch<false> for () {
-    fn dispatch_modifier<const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>(
-        _keyboard: &mut Keyboard<'_, false, STICKY_LAYER, STICKY_TAP_KEY>,
-        _modifiers: ModifierCombination,
-        _profile: u8,
-        _event: KeyboardEvent,
-        _event_time: Instant,
-    ) -> impl Future<Output = ()> {
-        async { warn!("Sticky modifier omitted from this static firmware") }
-    }
-}
-
-trait LayerStickyDispatch<const ENABLED: bool> {
-    fn dispatch_layer<const STICKY_MODIFIER: bool, const STICKY_TAP_KEY: bool>(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, ENABLED, STICKY_TAP_KEY>,
-        layer: u8,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()>;
-}
-
-impl LayerStickyDispatch<true> for () {
-    fn dispatch_layer<const STICKY_MODIFIER: bool, const STICKY_TAP_KEY: bool>(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, true, STICKY_TAP_KEY>,
-        layer: u8,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()> {
-        let policy = keyboard.keymap.sticky_key_profile(profile, StickyKeyShape::Layer);
-        let effect = keyboard.process_layer_effect(layer, policy, event, event_time);
-        keyboard.apply_sticky_effect(effect)
-    }
-}
-
-#[allow(clippy::manual_async_fn)]
-impl LayerStickyDispatch<false> for () {
-    fn dispatch_layer<const STICKY_MODIFIER: bool, const STICKY_TAP_KEY: bool>(
-        _keyboard: &mut Keyboard<'_, STICKY_MODIFIER, false, STICKY_TAP_KEY>,
-        _layer: u8,
-        _profile: u8,
-        _event: KeyboardEvent,
-        _event_time: Instant,
-    ) -> impl Future<Output = ()> {
-        async { warn!("Sticky layer omitted from this static firmware") }
-    }
-}
-
-trait TapKeyStickyDispatch<const ENABLED: bool> {
-    fn dispatch_tap_key<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool>(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, ENABLED>,
-        key: HidKeyCode,
-        modifiers: ModifierCombination,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()>;
-}
-
-impl TapKeyStickyDispatch<true> for () {
-    fn dispatch_tap_key<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool>(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, true>,
-        key: HidKeyCode,
-        modifiers: ModifierCombination,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()> {
-        let policy = keyboard.keymap.sticky_key_profile(profile, StickyKeyShape::TapKey);
-        let effect = keyboard.process_tap_key_effect(key, modifiers, policy, event, event_time);
-        keyboard.apply_sticky_effect(effect)
-    }
-}
-
-#[allow(clippy::manual_async_fn)]
-impl TapKeyStickyDispatch<false> for () {
-    fn dispatch_tap_key<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool>(
-        _keyboard: &mut Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, false>,
-        _key: HidKeyCode,
-        _modifiers: ModifierCombination,
-        _profile: u8,
-        _event: KeyboardEvent,
-        _event_time: Instant,
-    ) -> impl Future<Output = ()> {
-        async { warn!("Sticky tap key omitted from this static firmware") }
-    }
-}
-
-/// One internal dispatch bound for the three independently selected shapes.
-/// The blanket implementation keeps the public `Keyboard` type usable with
-/// default consts while concrete generated builds still monomorphize each
-/// effect call independently.
-pub(crate) trait StickyKeyDispatch<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool> {
-    fn modifier(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-        modifiers: ModifierCombination,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()>;
-
-    fn layer(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-        layer: u8,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()>;
-
-    fn tap_key(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-        key: HidKeyCode,
-        modifiers: ModifierCombination,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()>;
-}
-
-impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>
-    StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY> for ()
-where
-    (): ModifierStickyDispatch<STICKY_MODIFIER>,
-    (): LayerStickyDispatch<STICKY_LAYER>,
-    (): TapKeyStickyDispatch<STICKY_TAP_KEY>,
-{
-    fn modifier(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-        modifiers: ModifierCombination,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()> {
-        <() as ModifierStickyDispatch<STICKY_MODIFIER>>::dispatch_modifier(
-            keyboard, modifiers, profile, event, event_time,
-        )
-    }
-
-    fn layer(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-        layer: u8,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()> {
-        <() as LayerStickyDispatch<STICKY_LAYER>>::dispatch_layer(keyboard, layer, profile, event, event_time)
-    }
-
-    fn tap_key(
-        keyboard: &mut Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-        key: HidKeyCode,
-        modifiers: ModifierCombination,
-        profile: u8,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) -> impl Future<Output = ()> {
-        <() as TapKeyStickyDispatch<STICKY_TAP_KEY>>::dispatch_tap_key(
-            keyboard, key, modifiers, profile, event, event_time,
-        )
-    }
-}
-
 impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>
     Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
 {
@@ -700,9 +505,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
         profile: u8,
         event: KeyboardEvent,
         event_time: Instant,
-    ) where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    ) {
         if STICKY_TAP_KEY && event.pressed {
             for index in 0..MAX_ACTIVE_STICKY_KEYS {
                 let release = self.sticky_key_state.active[index].is_some_and(|entry| match action {
@@ -718,33 +521,27 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 }
             }
         }
-        match action {
-            Action::Modifier(modifiers) => {
-                <() as StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>>::modifier(
-                    self, modifiers, profile, event, event_time,
-                )
-                .await
+        let effect = match action {
+            Action::Modifier(modifiers) if STICKY_MODIFIER => {
+                let policy = self.keymap.sticky_key_profile(profile, StickyKeyShape::PureMod);
+                self.process_modifier_effect(modifiers, policy, event, event_time)
             }
-            Action::LayerOn(layer) => {
-                <() as StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>>::layer(
-                    self, layer, profile, event, event_time,
-                )
-                .await
+            Action::LayerOn(layer) if STICKY_LAYER => {
+                let policy = self.keymap.sticky_key_profile(profile, StickyKeyShape::Layer);
+                self.process_layer_effect(layer, policy, event, event_time)
             }
-            Action::KeyWithModifier(key, modifiers) => {
-                <() as StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>>::tap_key(
-                    self, key, modifiers, profile, event, event_time,
-                )
-                .await
+            Action::KeyWithModifier(key, modifiers) if STICKY_TAP_KEY => {
+                let policy = self.keymap.sticky_key_profile(profile, StickyKeyShape::TapKey);
+                self.process_tap_key_effect(key, modifiers, policy, event, event_time)
             }
-            _ => warn!("Unsupported Sticky Key action: {:?}", action),
-        }
+            _ => {
+                warn!("Unsupported Sticky Key action: {:?}", action);
+                StickyEffect::None
+            }
+        };
+        self.apply_sticky_effect(effect).await;
     }
-}
 
-impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>
-    Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
-{
     #[inline(never)]
     fn process_modifier_effect(
         &mut self,
@@ -1214,12 +1011,6 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
 mod tests {
     use super::*;
 
-    fn assert_dispatch_set<const MODIFIER: bool, const LAYER: bool, const TAP_KEY: bool>()
-    where
-        (): StickyKeyDispatch<MODIFIER, LAYER, TAP_KEY>,
-    {
-    }
-
     #[test]
     fn maximum_repeat_limit_stops_at_u16_boundary() {
         let mut repeat_policy = policy(StickyKeyReleaseMode::OTHER_KEY_RELEASE);
@@ -1239,18 +1030,6 @@ mod tests {
         repeat_policy.max_repeat = 0;
         assert!(entry.begin_repeat(direct(0), repeat_policy, Instant::now()));
         assert_eq!(entry.repeat_count, u16::MAX);
-    }
-
-    #[test]
-    fn every_sticky_shape_set_has_static_dispatch() {
-        assert_dispatch_set::<false, false, false>();
-        assert_dispatch_set::<false, false, true>();
-        assert_dispatch_set::<false, true, false>();
-        assert_dispatch_set::<false, true, true>();
-        assert_dispatch_set::<true, false, false>();
-        assert_dispatch_set::<true, false, true>();
-        assert_dispatch_set::<true, true, false>();
-        assert_dispatch_set::<true, true, true>();
     }
 
     fn direct(col: u8) -> KeyboardEventSource {

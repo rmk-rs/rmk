@@ -29,7 +29,7 @@ use crate::keyboard::combo::Combo;
 use crate::keyboard::fork::ActiveFork;
 use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
 use crate::keyboard::mouse::{MouseAction, MouseState};
-use crate::keyboard::sticky_key::{StickyKeyDispatch, StickyKeyState};
+use crate::keyboard::sticky_key::StickyKeyState;
 use crate::keymap::KeyMap;
 use crate::sleep::report_activity;
 use crate::{MAX_COMBOS, MAX_FORKS, boot};
@@ -155,8 +155,6 @@ impl CapsWordState {
 
 impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool> Runnable
     for Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
-where
-    (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
 {
     /// Main keyboard processing task, it receives input devices result, processes keys.
     /// The report is sent using `send_report`.
@@ -167,11 +165,8 @@ where
     }
 }
 
-#[allow(private_bounds)]
 impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>
     Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
-where
-    (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
 {
     async fn run_keyboard(&mut self) -> ! {
         loop {
@@ -357,10 +352,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
 
     /// Handle every deadline that is due. Each step checks its own deadline, so
     /// calling this too early does nothing.
-    async fn fire_expired(&mut self)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    async fn fire_expired(&mut self) {
         match self.next_buffered_key() {
             // `next_deadline` hides Sticky deadlines while a key is buffered, so at
             // most one of these two can be due.
@@ -376,10 +368,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     /// Resolve `key` if its timeout has passed: dispatch the combo it waits on, or
     /// hand it to the morse timeout. Only one key per call, so `run()` can handle a
     /// queued event before the next timeout.
-    async fn fire_buffered_key_timeout(&mut self, key: HeldKey)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    async fn fire_buffered_key_timeout(&mut self, key: HeldKey) {
         if key.timeout_time > Instant::now() {
             return;
         }
@@ -414,11 +403,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     }
 
     /// Process an input source's press or release.
-    #[allow(private_bounds)]
-    pub async fn process_inner(&mut self, event: KeyboardEvent)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    pub async fn process_inner(&mut self, event: KeyboardEvent) {
         // A User-key hold gesture needs 5s without any key event, so cancel it here.
         #[cfg(feature = "_ble")]
         {
@@ -457,10 +442,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         }
     }
 
-    async fn process_key_action(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    async fn process_key_action(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) {
         // First, make the decision for current key and held keys
         let (decision_for_current_key, decisions) = self.make_decisions_for_keys(key_action, event);
 
@@ -546,10 +528,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         &mut self,
         mut decision_for_current_key: KeyBehaviorDecision,
         decisions: Vec<(KeyboardEventSource, HeldKeyDecision), 16>,
-    ) -> (bool, KeyBehaviorDecision)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    ) -> (bool, KeyBehaviorDecision) {
         let mut keyboard_state_updated = false;
         // Fire buffered keys
         for (source, decision) in decisions {
@@ -899,9 +878,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         original_key_action: &KeyAction,
         event: KeyboardEvent,
         event_time: Instant,
-    ) where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    ) {
         // Start forks
         let (key_action, dropped_modifiers) = self.try_start_forks(original_key_action, event);
 
@@ -939,9 +916,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         profile: u8,
         event: KeyboardEvent,
         event_time: Instant,
-    ) where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    ) {
         publish_event_async(ActionEvent::new_sticky(action, event)).await;
         self.process_action_sticky_key(action, profile, event, event_time).await;
         self.sticky_key_state.finish_buffered_claim();
@@ -1100,10 +1075,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     /// - `key_action`: The action of the key that triggered this function
     /// - `event`: The keyboard event. When pressing (interrupting), trigger any delayed combo.
     ///   When releasing, only trigger combos that contain the key_action.
-    async fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    async fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
         let delayed = self.keymap.with_combos(|combos| {
             combos
                 .iter()
@@ -1124,10 +1096,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     /// - drop the chord keys from the held buffer
     /// - reset the combos it shadows
     /// - dispatch its output
-    async fn fire_combo(&mut self, idx: usize, at: Instant)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    async fn fire_combo(&mut self, idx: usize, at: Instant) {
         let Some((output, chord)) = self
             .keymap
             .with_combos_mut(|combos| combos[idx].as_mut().map(|c| (c.trigger(), c.config.actions.clone())))
@@ -1159,10 +1128,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
 
     /// Handle combos before the key is processed, returns `true` if the key
     /// should still be processed as a normal key.
-    async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
         let current_layer = self.keymap.get_activated_layer();
 
         // First, when releasing a key, check whether there's untriggered combo, if so, triggerer it first
@@ -1292,10 +1258,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     }
 
     // Dispatch combo keys buffered in the held buffer when the combo isn't being triggered.
-    async fn dispatch_combos(&mut self, key_action: &KeyAction, event: KeyboardEvent)
-    where
-        (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
-    {
+    async fn dispatch_combos(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
         self.trigger_delayed_combo(key_action, event).await;
 
         // Dispatch every waiting key, earliest press first. Dispatching one key can
@@ -2205,6 +2168,40 @@ mod test {
                     "battery update still waiting after tap-hold input"
                 );
             }
+        });
+    }
+
+    #[test]
+    fn every_sticky_shape_set_handles_only_its_own_shapes() {
+        async fn check<const MODIFIER: bool, const LAYER: bool, const TAP_KEY: bool>() {
+            for (action, enabled) in [
+                (Action::Modifier(ModifierCombination::LSHIFT), MODIFIER),
+                (Action::LayerOn(1), LAYER),
+                (
+                    Action::KeyWithModifier(HidKeyCode::Tab, ModifierCombination::LALT),
+                    TAP_KEY,
+                ),
+            ] {
+                let keymap = create_test_keyboard().keymap;
+                let mut keyboard = Keyboard::<MODIFIER, LAYER, TAP_KEY>::new_with_sticky_shapes(keymap);
+                for pressed in [true, false] {
+                    keyboard
+                        .process_action_sticky_key(action, u8::MAX, KeyboardEvent::key(0, 0, pressed), Instant::now())
+                        .await;
+                }
+                assert_eq!(keyboard.sticky_key_state.deadline().is_some(), enabled, "{action:?}");
+            }
+        }
+
+        block_on(async {
+            check::<false, false, false>().await;
+            check::<false, false, true>().await;
+            check::<false, true, false>().await;
+            check::<false, true, true>().await;
+            check::<true, false, false>().await;
+            check::<true, false, true>().await;
+            check::<true, true, false>().await;
+            check::<true, true, true>().await;
         });
     }
 
