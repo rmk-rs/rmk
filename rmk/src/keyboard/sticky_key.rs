@@ -176,11 +176,7 @@ impl StickyEntry {
         }
     }
 
-    fn press_state(
-        policy: StickyKeyPolicy,
-        chord_started_at: Instant,
-        now: Instant,
-    ) -> (StickyPhase, OptionalInstant) {
+    fn press_state(policy: StickyKeyPolicy, chord_started_at: Instant, now: Instant) -> (StickyPhase, OptionalInstant) {
         let Some(hold_duration) = policy.release_after_hold.duration() else {
             return (
                 StickyPhase::PressDeadlineInactive,
@@ -969,9 +965,9 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                     layer_events = layer_events.with_layer_exit(true);
                 }
             }
-            let Ok(new_index) = self
-                .sticky_key_state
-                .insert(StickyEntry::new(Action::LayerOn(layer), source, policy, event_time))
+            let Ok(new_index) =
+                self.sticky_key_state
+                    .insert(StickyEntry::new(Action::LayerOn(layer), source, policy, event_time))
             else {
                 warn!("No capacity for Sticky layer action");
                 return StickyEffect::None;
@@ -1490,10 +1486,7 @@ mod tests {
 
         assert_eq!(latch.on_physical_release(None, released_at), PhysicalRelease::Latched);
         assert_eq!(latch.phase, StickyPhase::Latched);
-        assert_eq!(
-            latch.timing_marker.instant(),
-            Some(released_at + hold_policy.timeout)
-        );
+        assert_eq!(latch.timing_marker.instant(), Some(released_at + hold_policy.timeout));
     }
 
     #[test]
