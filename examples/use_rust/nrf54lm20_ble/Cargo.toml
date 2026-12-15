@@ -13,6 +13,9 @@ name = "rmk-nrf54lm20"
 test = false
 bench = false
 
+[features]
+dongle = ["rmk/dongle", "nrf-sdc/central"]
+
 [dependencies]
 rmk = { path = "../../../rmk", default-features = false, features = [
     "rynk",
