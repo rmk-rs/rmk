@@ -309,19 +309,21 @@ pub(crate) async fn process_vial<'a>(
                         let hold_after_tap = from_via_keycode(LittleEndian::read_u16(&report.output_data[10..12]));
                         let timeout_ms = LittleEndian::read_u16(&report.output_data[12..14]);
 
+                        if [tap, hold, double_tap, hold_after_tap]
+                            .iter()
+                            .any(|action| matches!(action, KeyAction::Sticky(..)))
+                        {
+                            warn!("Sticky Key is not supported in Vial tap-dance slots; preserving existing binding");
+                            report.input_data[0] = 0xFF;
+                            return;
+                        }
+
                         let _ = ctx
                             .update_morse(morse_idx, |morse: &mut Morse| {
-                                for (pattern, action) in [
-                                    (TAP, tap),
-                                    (DOUBLE_TAP, double_tap),
-                                    (HOLD, hold),
-                                    (HOLD_AFTER_TAP, hold_after_tap),
-                                ] {
-                                    if matches!(action, KeyAction::Sticky(..)) {
-                                        warn!("Sticky Key ignored in Vial tap-dance slot");
-                                    }
-                                    let _ = morse.put(pattern, action.to_action());
-                                }
+                                let _ = morse.put(TAP, tap.to_action());
+                                let _ = morse.put(DOUBLE_TAP, double_tap.to_action());
+                                let _ = morse.put(HOLD, hold.to_action());
+                                let _ = morse.put(HOLD_AFTER_TAP, hold_after_tap.to_action());
                                 morse.profile.set_hold_timeout_ms(timeout_ms);
                                 morse.profile.set_gap_timeout_ms(timeout_ms);
                             })

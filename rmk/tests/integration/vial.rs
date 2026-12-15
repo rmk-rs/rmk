@@ -194,6 +194,69 @@ fn morse_write_changes_the_tap() {
     });
 }
 
+/// Previously, writing an OSM/OSL keycode into a Vial tap-dance slot warned
+/// and then called `morse.put(pattern, Action::No)`, silently deleting the
+/// existing binding and reporting status 0.
+#[test]
+fn morse_write_rejects_sticky_without_erasing_existing_binding() {
+    use rmk::types::modifier::ModifierCombination;
+
+    fn morse_set_packet(actions: [KeyAction; 4], timeout_ms: u16) -> [u8; REPORT] {
+        let mut request = dynamic(VialDynamic::DynamicVialMorseSet, 0);
+        for (idx, action) in actions.into_iter().enumerate() {
+            let start = 4 + idx * 2;
+            request[start..start + 2].copy_from_slice(&to_via_keycode(action).to_le_bytes());
+        }
+        request[12..14].copy_from_slice(&timeout_ms.to_le_bytes());
+        request
+    }
+
+    fn morse_get_reply(actions: [KeyAction; 4], timeout_ms: u16) -> [u8; REPORT] {
+        let mut reply = dynamic(VialDynamic::DynamicVialMorseGet, 0);
+        reply[0] = 0;
+        for (idx, action) in actions.into_iter().enumerate() {
+            let start = 1 + idx * 2;
+            reply[start..start + 2].copy_from_slice(&to_via_keycode(action).to_le_bytes());
+        }
+        reply[9..11].copy_from_slice(&timeout_ms.to_le_bytes());
+        reply
+    }
+
+    test_block_on(async {
+        let mut keyboard = SimKeyboard::builder([[[rmk::td!(0)]]]).build().await;
+        let initial = [k!(A), k!(B), k!(C), k!(D)];
+        let osm = KeyAction::Sticky(Action::Modifier(ModifierCombination::LSHIFT), u8::MAX);
+        let osl = KeyAction::Sticky(Action::LayerOn(1), u8::MAX);
+
+        keyboard.echo_with_status(morse_set_packet(initial, 80));
+        keyboard.host_exchange(
+            dynamic(VialDynamic::DynamicVialMorseGet, 0),
+            morse_get_reply(initial, 80),
+        );
+
+        for rejected in [
+            morse_set_packet([osm, k!(E), k!(C), k!(D)], 120),
+            morse_set_packet([k!(A), osl, k!(C), k!(D)], 120),
+        ] {
+            let mut reply = rejected;
+            reply[0] = 0xFF;
+            keyboard.host_exchange(rejected, reply);
+        }
+
+        keyboard.host_exchange(
+            dynamic(VialDynamic::DynamicVialMorseGet, 0),
+            morse_get_reply(initial, 80),
+        );
+        keyboard
+            .delay(150)
+            .tap(0, 0, 20)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}
+
 /// Macro 0 is `tap A`, a pause Vial cannot spell, then `tap B`; macro 1 types `hi`.
 const MACROS: &[&[MacroOp]] = &[
     &[
