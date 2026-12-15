@@ -354,7 +354,9 @@ macro_rules! osm {
 ///
 /// Sticky Keys support `Action::Modifier`, `Action::LayerOn`, and
 /// `Action::KeyWithModifier`. Prefer [`crate::sk_mod!`] and [`crate::sk_layer!`] where they
-/// fit. Unsupported actions are ignored with a warning.
+/// fit. Unsupported actions are ignored with a warning. An `Action::KeyWithModifier`
+/// must hold a keyboard key, not a consumer, system-control or mouse key;
+/// `keyboard.toml` checks this at build time, the macro does not.
 ///
 /// The one-argument form selects the default profile with `u8::MAX`. The
 /// two-argument form takes a zero-based index into

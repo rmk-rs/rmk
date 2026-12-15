@@ -38,7 +38,7 @@ Sticky Keys retain modifiers and layers, and support repeated modified HID keybo
 - `SK(MO(1))` for a layer
 - `SK(Tab, [LAlt])` for one HID keyboard key with a bracketed modifier list
 
-The tap-key form does not accept consumer, system-control, mouse, or nested actions. `SK(MO(n))` is the only Sticky layer form.
+The tap-key form does not accept consumer, system-control, mouse, or nested actions; using one is a build error. `SK(MO(n))` is the only Sticky layer form.
 
 ```toml
 [behavior.sticky_key]

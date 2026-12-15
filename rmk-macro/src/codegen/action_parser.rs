@@ -402,13 +402,17 @@ fn parse_sticky_action(
             let end = action
                 .find(']')
                 .unwrap_or_else(|| panic!("\n❌ keyboard.toml: SK has unclosed '['"));
-            let key_ident = get_key_with_alias(
-                action[..start]
-                    .trim()
-                    .trim_end_matches(',')
-                    .trim()
-                    .to_string(),
-            );
+            let key_name = action[..start].trim().trim_end_matches(',').trim();
+            let key_ident = get_key_with_alias(key_name.to_string());
+            if !rmk_types::keycode::HidKeyCode::VARIANTS
+                .iter()
+                .zip(rmk_types::keycode::HidKeyCode::all())
+                .any(|(name, key)| key_ident == *name && key.is_keyboard_key())
+            {
+                panic!(
+                    "\n\u{274c} keyboard.toml: SK({key_name}, [...]) is not valid: it needs a keyboard key, not a consumer, system-control or mouse key"
+                );
+            }
             let after = action[end + 1..].trim_start_matches(',').trim();
             if !after.is_empty() {
                 panic!(
@@ -1215,5 +1219,82 @@ mod tests {
     #[should_panic(expected = "empty segment")]
     fn parse_modifiers_rejects_doubled_separator() {
         let _ = parse_modifiers("LShift || LCtrl");
+    }
+
+    /// The panic message of `expand(key)`, or `None` when it expands.
+    fn expand_panic(key: &str) -> Option<String> {
+        let key = key.to_string();
+        std::panic::catch_unwind(move || expand(&key))
+            .err()
+            .map(|error| {
+                error
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| error.downcast_ref::<&str>().copied())
+                    .unwrap()
+                    .to_string()
+            })
+    }
+
+    #[test]
+    fn sk_tap_key_rejects_exactly_the_non_keyboard_keys() {
+        for key in rmk_types::keycode::HidKeyCode::all() {
+            let name = format!("{key:?}");
+            for mods in ["[LAlt]", "[]"] {
+                let rejected = expand_panic(&format!("SK({name}, {mods})"));
+                assert_eq!(
+                    rejected.is_some(),
+                    !key.is_keyboard_key(),
+                    "SK({name}, {mods})"
+                );
+            }
+        }
+        for key in ["AudioVolUp", "SystemSleep", "MouseLeft"] {
+            let message = expand_panic(&format!("SK({key}, [LAlt])")).unwrap();
+            assert!(
+                message.contains(&format!(
+                    "SK({key}, [...]) is not valid: it needs a keyboard key, not a consumer, system-control or mouse key"
+                )),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn sk_tap_key_rejects_aliases_of_non_keyboard_keys() {
+        for key in ["VolU", "volu", "AUDIO_VOL_UP", "Ms_Left", "PWR"] {
+            let message = expand_panic(&format!("SK({key}, [LAlt])")).unwrap();
+            assert!(
+                message.contains(&format!("SK({key}, [...]) is not valid")),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn sk_tap_key_accepts_keyboard_keys() {
+        let profiles = Some(HashMap::from([(
+            "custom".to_string(),
+            StickyKeyProfile::default(),
+        )]));
+        for action in [
+            "SK(Tab, [LAlt])",
+            "SK(Tab, [LCtrl | LShift])",
+            "SK(Tab, [])",
+            "SK(Tab, [LAlt], @custom)",
+            "SK(ent, [LAlt])",
+            "SK(Bspc, [])",
+        ] {
+            let tokens = squash(&parse_key(action.to_string(), &None, &profiles).to_string());
+            assert!(
+                tokens.contains("Action::KeyWithModifier"),
+                "{action}: {tokens}"
+            );
+        }
+    }
+
+    #[test]
+    fn wm_still_accepts_non_keyboard_keys() {
+        assert!(squash(&expand("WM(AudioVolUp, LAlt)")).contains("HidKeyCode::AudioVolUp"));
     }
 }
