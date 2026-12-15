@@ -319,3 +319,17 @@ name = "unilateral_same_hand_key_held_past_timeout_holds"
 behavior.morse = { unilateral_tap = true }
 steps = [{ press = [1, 1] }, { press = [1, 0] }, { delay = 300 }, { release = [1, 0] }, { release = [1, 1] }]
 expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
+
+# R@(1,5)'s release, queued behind LT(1, D)@(1,8), isn't a press, so W+E 60 ms later
+# still has 150 ms of prior idle time and fires the combo.
+[[test]]
+name = "queued_release_does_not_count_for_combo_prior_idle_time"
+behavior.morse = { hold_on_other_press = false }
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 8] }, { press = [1, 5] }, { delay = 100 }, { release = [1, 5] },
+  { delay = 60 }, { press = [1, 3] }, { press = [1, 4] }, { release = [1, 8] },
+  { release = [1, 4] }, { release = [1, 3] },
+]
+expect = [["D"], [], ["R"], [], ["Tab"], []]
