@@ -12,14 +12,46 @@ use rmk_types::keycode::{HidKeyCode, KeyCode};
 use rmk_types::modifier::ModifierCombination;
 use rmk_types::sticky_key::StickyKeyReleaseMode;
 
-#[cfg(test)]
 use crate::config::StickyKeyHoldDuration;
 use crate::event::{KeyboardEvent, KeyboardEventSource};
 use crate::keyboard::{Keyboard, LastKeyboardModifierReport};
 use crate::keymap::{StickyKeyPolicy, StickyKeyShape};
 
-fn deadline_from(start: Instant, duration: Duration) -> Option<Instant> {
-    (duration != Duration::MAX).then(|| start + duration)
+/// Compact representation of an optional [`Instant`] using `u64::MAX` as the
+/// absent sentinel so `StickyEntry` avoids a 16-byte `Option<Instant>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OptionalInstant(u64);
+
+const _: [(); core::mem::size_of::<Instant>()] = [(); core::mem::size_of::<OptionalInstant>()];
+
+impl OptionalInstant {
+    const NONE: Self = Self(u64::MAX);
+
+    const fn from_option(instant: Option<Instant>) -> Self {
+        match instant {
+            Some(instant) if instant.as_ticks() != u64::MAX => Self(instant.as_ticks()),
+            _ => Self::NONE,
+        }
+    }
+
+    const fn from_instant(instant: Instant) -> Self {
+        Self::from_option(Some(instant))
+    }
+
+    const fn instant(self) -> Option<Instant> {
+        if self.0 == u64::MAX {
+            None
+        } else {
+            Some(Instant::from_ticks(self.0))
+        }
+    }
+}
+
+fn deadline_from(start: Instant, duration: Duration) -> OptionalInstant {
+    if duration == Duration::MAX {
+        return OptionalInstant::NONE;
+    }
+    OptionalInstant::from_option(start.checked_add(duration))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,12 +77,14 @@ struct StickyEntry {
     /// from this value instead of parallel modifier/layer/tap-key slots.
     action: Action,
     source: KeyboardEventSource,
-    policy: StickyKeyPolicy,
+    timeout: Duration,
+    release_after_hold: StickyKeyHoldDuration,
+    release_mode: StickyKeyReleaseMode,
     phase: StickyPhase,
     repeat_count: u16,
     /// Active deadline in `Pressed`/`Latched`, or the chord start while a
     /// physical producer is down and no wakeup is needed.
-    timing_marker: Option<Instant>,
+    timing_marker: OptionalInstant,
     buffered_claim: bool,
 }
 
@@ -67,7 +101,9 @@ impl StickyEntry {
         Self {
             action,
             source,
-            policy,
+            timeout: policy.timeout,
+            release_after_hold: policy.release_after_hold,
+            release_mode: policy.release_mode,
             phase,
             repeat_count: 1,
             timing_marker,
@@ -134,27 +170,46 @@ impl StickyEntry {
 
     fn deadline(&self) -> Option<Instant> {
         if matches!(self.phase, StickyPhase::Pressed | StickyPhase::Latched) {
-            self.timing_marker
+            self.timing_marker.instant()
         } else {
             None
         }
     }
 
-    fn press_state(policy: StickyKeyPolicy, chord_started_at: Instant, now: Instant) -> (StickyPhase, Option<Instant>) {
+    fn press_state(
+        policy: StickyKeyPolicy,
+        chord_started_at: Instant,
+        now: Instant,
+    ) -> (StickyPhase, OptionalInstant) {
         let Some(hold_duration) = policy.release_after_hold.duration() else {
-            return (StickyPhase::PressDeadlineInactive, Some(chord_started_at));
+            return (
+                StickyPhase::PressDeadlineInactive,
+                OptionalInstant::from_instant(chord_started_at),
+            );
         };
 
-        match deadline_from(chord_started_at, hold_duration) {
-            Some(deadline) if deadline > now => (StickyPhase::Pressed, Some(deadline)),
-            Some(_) => (StickyPhase::HoldQualified, Some(chord_started_at)),
-            None => (StickyPhase::PressDeadlineInactive, Some(chord_started_at)),
+        match deadline_from(chord_started_at, hold_duration).instant() {
+            Some(deadline) if deadline > now => (StickyPhase::Pressed, OptionalInstant::from_instant(deadline)),
+            Some(_) => (
+                StickyPhase::HoldQualified,
+                OptionalInstant::from_instant(chord_started_at),
+            ),
+            None => (
+                StickyPhase::PressDeadlineInactive,
+                OptionalInstant::from_instant(chord_started_at),
+            ),
         }
+    }
+
+    fn set_policy(&mut self, policy: StickyKeyPolicy) {
+        self.timeout = policy.timeout;
+        self.release_after_hold = policy.release_after_hold;
+        self.release_mode = policy.release_mode;
     }
 
     fn begin_press(&mut self, source: KeyboardEventSource, policy: StickyKeyPolicy, pressed_at: Instant) {
         self.source = source;
-        self.policy = policy;
+        self.set_policy(policy);
         (self.phase, self.timing_marker) = Self::press_state(policy, pressed_at, pressed_at);
         self.buffered_claim = false;
     }
@@ -166,15 +221,16 @@ impl StickyEntry {
         let chord_started_at = match self.phase {
             StickyPhase::Pressed => self
                 .timing_marker
-                .zip(self.policy.release_after_hold.duration())
+                .instant()
+                .zip(self.release_after_hold.duration())
                 .map(|(deadline, hold_duration)| deadline - hold_duration),
-            StickyPhase::PressDeadlineInactive | StickyPhase::HoldQualified => self.timing_marker,
+            StickyPhase::PressDeadlineInactive | StickyPhase::HoldQualified => self.timing_marker.instant(),
             StickyPhase::Latched | StickyPhase::AwaitingKeyRelease | StickyPhase::Held => None,
         }
         .unwrap_or(pressed_at);
 
         self.source = source;
-        self.policy = policy;
+        self.set_policy(policy);
         (self.phase, self.timing_marker) = Self::press_state(policy, chord_started_at, pressed_at);
         self.buffered_claim = false;
     }
@@ -194,24 +250,24 @@ impl StickyEntry {
         }
         match self.phase {
             StickyPhase::Pressed => {
-                if self.policy.release_after_hold.duration().is_some()
-                    && self.timing_marker.is_some_and(|deadline| deadline <= now)
+                if self.release_after_hold.duration().is_some()
+                    && self.timing_marker.instant().is_some_and(|deadline| deadline <= now)
                 {
                     self.phase = StickyPhase::HoldQualified;
-                    self.timing_marker = None;
+                    self.timing_marker = OptionalInstant::NONE;
                     return PhysicalRelease::Released;
                 }
                 self.phase = StickyPhase::Latched;
-                self.timing_marker = deadline_from(now, self.policy.timeout);
+                self.timing_marker = deadline_from(now, self.timeout);
                 PhysicalRelease::Latched
             }
             StickyPhase::PressDeadlineInactive => {
                 self.phase = StickyPhase::Latched;
-                self.timing_marker = deadline_from(now, self.policy.timeout);
+                self.timing_marker = deadline_from(now, self.timeout);
                 PhysicalRelease::Latched
             }
             StickyPhase::Held | StickyPhase::HoldQualified => {
-                self.timing_marker = None;
+                self.timing_marker = OptionalInstant::NONE;
                 PhysicalRelease::Released
             }
             StickyPhase::Latched | StickyPhase::AwaitingKeyRelease => PhysicalRelease::Ignored,
@@ -224,7 +280,7 @@ impl StickyEntry {
             StickyPhase::Pressed | StickyPhase::PressDeadlineInactive | StickyPhase::HoldQualified
         ) {
             self.phase = StickyPhase::Held;
-            self.timing_marker = None;
+            self.timing_marker = OptionalInstant::NONE;
         }
     }
 
@@ -234,20 +290,20 @@ impl StickyEntry {
         } else {
             StickyKeyReleaseMode::OTHER_KEY_RELEASE
         };
-        self.policy.release_mode.intersects(trigger)
+        self.release_mode.intersects(trigger)
     }
 
     fn claim_buffered_press(&mut self, source: KeyboardEventSource) {
         if self.phase == StickyPhase::Latched && self.source != source && self.trigger_for_key(true) {
             self.buffered_claim = true;
-            self.timing_marker = None;
+            self.timing_marker = OptionalInstant::NONE;
         }
     }
 
     fn finish_buffered_claim(&mut self) {
         if self.buffered_claim {
             self.buffered_claim = false;
-            self.timing_marker = deadline_from(Instant::now(), self.policy.timeout);
+            self.timing_marker = deadline_from(Instant::now(), self.timeout);
         }
     }
 
@@ -264,11 +320,11 @@ impl StickyEntry {
             return DeadlineDisposition::Pending;
         };
         if self.phase == StickyPhase::Pressed {
-            self.timing_marker = self
-                .policy
-                .release_after_hold
-                .duration()
-                .map(|hold_duration| deadline - hold_duration);
+            self.timing_marker = OptionalInstant::from_option(
+                self.release_after_hold
+                    .duration()
+                    .map(|hold_duration| deadline - hold_duration),
+            );
             self.phase = StickyPhase::HoldQualified;
             DeadlineDisposition::Deferred
         } else {
@@ -702,12 +758,12 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     ) where
         (): StickyKeyDispatch<STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>,
     {
-        if event.pressed {
+        if STICKY_TAP_KEY && event.pressed {
             for index in 0..MAX_ACTIVE_STICKY_KEYS {
                 let release = self.sticky_key_state.active[index].is_some_and(|entry| match action {
                     Action::Modifier(_) if STICKY_MODIFIER => entry.is_tap_key(),
                     Action::LayerOn(_) if STICKY_LAYER => entry.is_tap_key(),
-                    Action::KeyWithModifier(..) if STICKY_TAP_KEY => {
+                    Action::KeyWithModifier(..) => {
                         !entry.is_tap_key() || entry.source != event.source || entry.action != action
                     }
                     _ => false,
@@ -770,16 +826,14 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             }
 
             if let Some(index) = modifier_index {
-                let insertion = self.sticky_key_state.active[index]
-                    .as_mut()
-                    .expect("modifier index must contain an entry")
-                    .add_modifier_producer(&mut self.sticky_key_state.modifier_effect, modifiers, producer_source);
-                if insertion == ModifierProducerInsert::Full {
-                    return StickyEffect::None;
-                }
                 let entry = self.sticky_key_state.active[index]
                     .as_mut()
                     .expect("modifier index must contain an entry");
+                let insertion =
+                    entry.add_modifier_producer(&mut self.sticky_key_state.modifier_effect, modifiers, producer_source);
+                if insertion == ModifierProducerInsert::Full {
+                    return StickyEffect::None;
+                }
                 entry.begin_modifier_press(producer_source, policy, event_time);
             } else if self
                 .sticky_key_state
@@ -954,19 +1008,13 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
         let action = Action::KeyWithModifier(key, modifiers);
 
         if event.pressed {
-            let tap_key_index = self.sticky_key_state.tap_key_index();
-            if tap_key_index.is_some_and(|index| {
-                self.sticky_key_state.active[index].is_some_and(|entry| entry.is_double_tap(source, policy))
-            }) {
-                return self.release_sticky_entry_effect(tap_key_index.expect("tap key checked above"));
-            }
-
-            let mut deactivate = false;
             if let Some(index) = self.sticky_key_state.tap_key_index() {
                 let entry = self.sticky_key_state.active[index]
                     .as_mut()
                     .expect("tap key index must contain an entry");
-                deactivate = !entry.begin_repeat(source, policy, event_time);
+                if entry.is_double_tap(source, policy) || !entry.begin_repeat(source, policy, event_time) {
+                    return self.release_sticky_entry_effect(index);
+                }
             } else if self
                 .sticky_key_state
                 .insert(StickyEntry::new(action, source, policy, event_time))
@@ -975,16 +1023,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 warn!("No capacity for Sticky tap-key action");
                 return StickyEffect::None;
             }
-
-            if deactivate {
-                return self.release_sticky_entry_effect(
-                    self.sticky_key_state
-                        .tap_key_index()
-                        .expect("tap key must exist before repeat deactivation"),
-                );
-            } else {
-                return StickyEffect::Key(key, event);
-            }
+            return StickyEffect::Key(key, event);
         } else if let Some(index) = self.sticky_key_state.tap_key_index() {
             let release_physical_key = self.sticky_key_state.active[index].is_some_and(|entry| {
                 entry.source == source
@@ -1008,6 +1047,9 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
         action: Action,
         event: KeyboardEvent,
     ) -> StickyKeyPostAction {
+        if !STICKY_TAP_KEY {
+            return StickyKeyPostAction::None;
+        }
         let Some(index) = self.sticky_key_state.tap_key_index() else {
             return StickyKeyPostAction::None;
         };
@@ -1026,7 +1068,8 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     }
 
     pub(crate) async fn finish_sticky_key_after_action(&mut self, post_action: StickyKeyPostAction) {
-        if post_action == StickyKeyPostAction::Release
+        if STICKY_TAP_KEY
+            && post_action == StickyKeyPostAction::Release
             && let Some(index) = self.sticky_key_state.tap_key_index()
         {
             self.release_sticky_entry(index).await;
@@ -1036,6 +1079,9 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     /// Apply a foreign key event uniformly to all active entries.
     fn update_sticky_key(&mut self, event: KeyboardEvent) -> StickyKeyUpdate {
         let mut update = StickyKeyUpdate::default();
+        if !(STICKY_MODIFIER || STICKY_LAYER) {
+            return update;
+        }
         let mut layer_exited = false;
 
         for index in 0..MAX_ACTIVE_STICKY_KEYS {
@@ -1059,10 +1105,10 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 {
                     let entry = self.sticky_key_state.take(index).expect("active entry checked above");
                     match entry.action {
-                        Action::Modifier(_) => {
+                        Action::Modifier(_) if STICKY_MODIFIER => {
                             update.modifier_consumed = true;
                         }
-                        Action::LayerOn(layer) => {
+                        Action::LayerOn(layer) if STICKY_LAYER => {
                             layer_exited |= self.keymap.deactivate_layer_if_active(layer);
                         }
                         _ => unreachable!("tap-key and unsupported entries are not foreign-key candidates"),
@@ -1072,15 +1118,16 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 // consumes it, so the timeout must not end it while the key is down.
                 StickyPhase::Latched if event.pressed && entry.trigger_for_key(false) => {
                     entry.phase = StickyPhase::AwaitingKeyRelease;
-                    entry.timing_marker = None;
+                    entry.timing_marker = OptionalInstant::NONE;
                 }
                 _ => {}
             }
         }
-        if layer_exited
+        if STICKY_MODIFIER
+            && layer_exited
             && let Some(index) = self.sticky_key_state.modifier_index()
             && self.sticky_key_state.active[index]
-                .is_some_and(|entry| entry.policy.release_mode.intersects(StickyKeyReleaseMode::LAYER_EXIT))
+                .is_some_and(|entry| entry.release_mode.intersects(StickyKeyReleaseMode::LAYER_EXIT))
         {
             self.sticky_key_state.take(index);
             update.modifier_released_by_layer_exit = true;
@@ -1092,6 +1139,9 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     /// The result tells the caller whether a balancing keyboard report is
     /// needed; modifier/layer/tap-key details remain inside this module.
     pub(crate) fn finish_sticky_key_for_key(&mut self, event: KeyboardEvent, is_basic_keyboard_key: bool) -> bool {
+        if !(STICKY_MODIFIER || STICKY_LAYER) {
+            return false;
+        }
         let modifier_was_host_visible = self.last_modifier_report.sticky_contributed.into_bits() != 0;
         let modifier_releases_on_press = self.sticky_key_state.modifier_releases_on_press();
         let update = self.update_sticky_key(event);
@@ -1108,7 +1158,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     ) -> StickyEffect {
         for index in 0..MAX_ACTIVE_STICKY_KEYS {
             if index != exclude_index
-                && self.sticky_key_state.active[index].is_some_and(|entry| entry.policy.release_mode.intersects(event))
+                && self.sticky_key_state.active[index].is_some_and(|entry| entry.release_mode.intersects(event))
             {
                 return self.release_sticky_entry_effect(index);
             }
@@ -1117,14 +1167,20 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     }
 
     pub(crate) async fn release_sticky_key_on_layer_event(&mut self, event: StickyKeyReleaseMode) {
+        if !(STICKY_MODIFIER || STICKY_LAYER || STICKY_TAP_KEY) {
+            return;
+        }
         for index in 0..MAX_ACTIVE_STICKY_KEYS {
-            if self.sticky_key_state.active[index].is_some_and(|entry| entry.policy.release_mode.intersects(event)) {
+            if self.sticky_key_state.active[index].is_some_and(|entry| entry.release_mode.intersects(event)) {
                 self.release_sticky_entry(index).await;
             }
         }
     }
 
     pub(crate) async fn release_sticky_key_if_active_on_timeout(&mut self) {
+        if !(STICKY_MODIFIER || STICKY_LAYER || STICKY_TAP_KEY) {
+            return;
+        }
         let now = Instant::now();
         for index in 0..MAX_ACTIVE_STICKY_KEYS {
             let release = self.sticky_key_state.active[index]
@@ -1147,7 +1203,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             return StickyEffect::None;
         };
         match entry.action {
-            Action::Modifier(modifiers) => {
+            Action::Modifier(modifiers) if STICKY_MODIFIER => {
                 let current_non_sticky = self
                     .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent)
                     .non_sticky;
@@ -1158,14 +1214,14 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                     StickyEffect::None
                 }
             }
-            Action::LayerOn(layer) => {
+            Action::LayerOn(layer) if STICKY_LAYER => {
                 if self.keymap.deactivate_layer_if_active(layer) {
                     self.release_other_sticky_on_layer_event_effect(index, StickyKeyReleaseMode::LAYER_EXIT)
                 } else {
                     StickyEffect::None
                 }
             }
-            Action::KeyWithModifier(key, _) => {
+            Action::KeyWithModifier(key, _) if STICKY_TAP_KEY => {
                 if matches!(entry.phase, StickyPhase::Pressed | StickyPhase::PressDeadlineInactive) {
                     StickyEffect::Key(
                         key,
@@ -1373,13 +1429,13 @@ mod tests {
 
         assert_eq!(latch.phase, StickyPhase::PressDeadlineInactive);
         assert_eq!(latch.deadline(), None);
-        assert_eq!(latch.timing_marker, Some(pressed_at));
+        assert_eq!(latch.timing_marker.instant(), Some(pressed_at));
         assert_eq!(
             latch.on_physical_release(None, pressed_at + Duration::from_secs(2)),
             PhysicalRelease::Latched
         );
         assert_eq!(latch.phase, StickyPhase::Latched);
-        assert!(latch.timing_marker.is_some());
+        assert!(latch.timing_marker.instant().is_some());
     }
 
     #[test]
@@ -1387,12 +1443,12 @@ mod tests {
         let mut hold_policy = policy(StickyKeyReleaseMode::OTHER_KEY_RELEASE);
         hold_policy.release_after_hold = StickyKeyHoldDuration::from_duration(Duration::from_millis(300));
         let mut latch = modifier_entry(ModifierCombination::LCTRL, direct(0), hold_policy, Instant::now());
-        let deadline = latch.timing_marker.unwrap();
+        let deadline = latch.timing_marker.instant().unwrap();
 
         assert_eq!(latch.deadline_disposition(deadline), DeadlineDisposition::Deferred);
         assert_eq!(latch.phase, StickyPhase::HoldQualified);
         assert_eq!(latch.on_physical_release(None, deadline), PhysicalRelease::Released);
-        assert_eq!(latch.timing_marker, None);
+        assert_eq!(latch.timing_marker.instant(), None);
     }
 
     #[test]
@@ -1400,7 +1456,7 @@ mod tests {
         let mut hold_policy = policy(StickyKeyReleaseMode::OTHER_KEY_RELEASE);
         hold_policy.release_after_hold = StickyKeyHoldDuration::from_duration(Duration::from_millis(300));
         let mut short_press = modifier_entry(ModifierCombination::LCTRL, direct(0), hold_policy, Instant::now());
-        let threshold = short_press.timing_marker.unwrap();
+        let threshold = short_press.timing_marker.instant().unwrap();
         let just_before_threshold = threshold - Duration::from_millis(1);
 
         assert_eq!(
@@ -1409,18 +1465,18 @@ mod tests {
         );
         assert_eq!(short_press.phase, StickyPhase::Latched);
         assert_eq!(
-            short_press.timing_marker,
+            short_press.timing_marker.instant(),
             Some(just_before_threshold + hold_policy.timeout)
         );
 
         let mut threshold_press = modifier_entry(ModifierCombination::LCTRL, direct(0), hold_policy, Instant::now());
-        let threshold = threshold_press.timing_marker.unwrap();
+        let threshold = threshold_press.timing_marker.instant().unwrap();
 
         assert_eq!(
             threshold_press.on_physical_release(None, threshold),
             PhysicalRelease::Released
         );
-        assert_eq!(threshold_press.timing_marker, None);
+        assert_eq!(threshold_press.timing_marker.instant(), None);
     }
 
     #[test]
@@ -1434,7 +1490,10 @@ mod tests {
 
         assert_eq!(latch.on_physical_release(None, released_at), PhysicalRelease::Latched);
         assert_eq!(latch.phase, StickyPhase::Latched);
-        assert_eq!(latch.timing_marker, Some(released_at + hold_policy.timeout));
+        assert_eq!(
+            latch.timing_marker.instant(),
+            Some(released_at + hold_policy.timeout)
+        );
     }
 
     #[test]
@@ -1618,11 +1677,11 @@ mod tests {
 
         latch.claim_buffered_press(direct(1));
         assert!(latch.buffered_claim);
-        assert_eq!(latch.timing_marker, None);
+        assert_eq!(latch.timing_marker.instant(), None);
 
         latch.finish_buffered_claim();
         assert!(!latch.buffered_claim);
-        assert!(latch.timing_marker.is_some());
+        assert!(latch.timing_marker.instant().is_some());
     }
 
     #[test]
@@ -1883,5 +1942,42 @@ mod tests {
             } if old_effective == ModifierCombination::LCTRL | ModifierCombination::LSHIFT
                 && new_effective == ModifierCombination::LCTRL
         ));
+    }
+
+    #[test]
+    fn sticky_entry_runtime_storage_is_compact() {
+        use core::mem::size_of;
+
+        type OptionBasedEntry = (
+            Action,
+            KeyboardEventSource,
+            StickyKeyPolicy,
+            StickyPhase,
+            u16,
+            Option<Instant>,
+            bool,
+        );
+
+        assert_eq!(size_of::<OptionalInstant>(), size_of::<Instant>());
+        assert_eq!(size_of::<Option<StickyEntry>>(), size_of::<StickyEntry>());
+        assert!(size_of::<StickyEntry>() < size_of::<OptionBasedEntry>());
+    }
+
+    #[test]
+    fn deadline_from_saturates_to_none_on_tick_overflow() {
+        let start = Instant::from_ticks(10);
+        assert_eq!(deadline_from(start, Duration::MAX), OptionalInstant::NONE);
+        assert_eq!(
+            deadline_from(start, Duration::from_ticks(u64::MAX - 5)),
+            OptionalInstant::NONE
+        );
+        assert_eq!(
+            deadline_from(start, Duration::from_ticks(u64::MAX - 10)),
+            OptionalInstant::NONE
+        );
+        assert_eq!(
+            deadline_from(start, Duration::from_ticks(5)).instant(),
+            Some(Instant::from_ticks(15))
+        );
     }
 }

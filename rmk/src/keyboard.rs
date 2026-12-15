@@ -1329,6 +1329,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         publish_event_async(ActionEvent::new(action, event)).await;
 
         let release_sticky_after_action = self.prepare_sticky_key_for_action(action, event).await;
+        let mut layer_release = StickyKeyReleaseMode::new();
 
         match action {
             Action::No => {}
@@ -1354,8 +1355,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
                 // Turn off a layer temporarily when the key is pressed
                 // Reactivate the layer after the key is released
                 if event.pressed && self.keymap.deactivate_layer(layer_num) {
-                    self.release_sticky_key_on_layer_event(StickyKeyReleaseMode::LAYER_EXIT)
-                        .await;
+                    layer_release = StickyKeyReleaseMode::LAYER_EXIT;
                 }
             }
             Action::LayerToggle(layer_num) => {
@@ -1363,12 +1363,11 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
                 if !event.pressed
                     && let Some(active) = self.keymap.toggle_layer(layer_num)
                 {
-                    self.release_sticky_key_on_layer_event(if active {
+                    layer_release = if active {
                         StickyKeyReleaseMode::LAYER_ENTER
                     } else {
                         StickyKeyReleaseMode::LAYER_EXIT
-                    })
-                    .await;
+                    };
                 }
             }
             Action::LayerToggleOnly(layer_num) => {
@@ -1379,33 +1378,25 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
                     let (_, _, num_layer) = self.keymap.get_keymap_config();
                     for i in 0..num_layer as u8 {
                         if i != default_layer && self.keymap.deactivate_layer(i) {
-                            self.release_sticky_key_on_layer_event(StickyKeyReleaseMode::LAYER_EXIT)
-                                .await;
+                            layer_release = layer_release.with_layer_exit(true);
                         }
                     }
                     // Activate the target layer
                     if self.keymap.activate_layer(layer_num) {
-                        self.release_sticky_key_on_layer_event(StickyKeyReleaseMode::LAYER_ENTER)
-                            .await;
+                        layer_release = layer_release.with_layer_enter(true);
                     }
                 }
             }
             Action::DefaultLayer(layer_num) => {
                 // Set the default layer
                 if self.keymap.set_default_layer(layer_num) {
-                    self.release_sticky_key_on_layer_event(
-                        StickyKeyReleaseMode::new().with_layer_exit(true).with_layer_enter(true),
-                    )
-                    .await;
+                    layer_release = StickyKeyReleaseMode::new().with_layer_exit(true).with_layer_enter(true);
                 }
             }
             Action::PersistentDefaultLayer(layer_num) => {
                 // Set the default layer and persist it so it survives a reboot
                 if self.keymap.set_default_layer(layer_num) {
-                    self.release_sticky_key_on_layer_event(
-                        StickyKeyReleaseMode::new().with_layer_exit(true).with_layer_enter(true),
-                    )
-                    .await;
+                    layer_release = StickyKeyReleaseMode::new().with_layer_exit(true).with_layer_enter(true);
                 }
                 // Persist only if the layer was valid (set_default_layer rejects out-of-range)
                 #[cfg(feature = "storage")]
@@ -1456,6 +1447,9 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
             _ => warn!("Action variant not supported: {:?}", action),
         }
 
+        if layer_release.into_bits() != 0 {
+            self.release_sticky_key_on_layer_event(layer_release).await;
+        }
         self.finish_sticky_key_after_action(release_sticky_after_action).await;
         self.sticky_key_state.finish_buffered_claim();
     }
@@ -1487,7 +1481,11 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     /// - registered modifiers
     /// - Sticky Key modifiers
     pub fn resolve_explicit_modifiers(&self, pressed: bool) -> ModifierCombination {
-        self.held_modifiers() | self.sticky_key_state.modifiers(pressed)
+        if STICKY_MODIFIER || STICKY_TAP_KEY {
+            self.held_modifiers() | self.sticky_key_state.modifiers(pressed)
+        } else {
+            self.held_modifiers()
+        }
     }
 
     /// Calculates the combined effect of all modifiers:
@@ -1512,7 +1510,11 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         fork_suppress &= !self.fork_keep_mask;
 
         // Execute the remaining suppressions
-        let sticky_contributed = self.sticky_key_state.modifiers(pressed) & !fork_suppress;
+        let sticky_contributed = if STICKY_MODIFIER || STICKY_TAP_KEY {
+            self.sticky_key_state.modifiers(pressed) & !fork_suppress
+        } else {
+            ModifierCombination::new()
+        };
         let mut non_sticky = self.held_modifiers() & !fork_suppress;
 
         // Apply the modifiers from registered [`Action::KeyWithModifiers`],
@@ -1690,15 +1692,14 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     /// Process layer switch action.
     async fn process_action_layer_switch(&mut self, layer_num: u8, event: KeyboardEvent) {
         // Change layer state only when the key's state is changed
-        if event.pressed {
-            if self.keymap.activate_layer(layer_num) {
-                self.release_sticky_key_on_layer_event(StickyKeyReleaseMode::LAYER_ENTER)
-                    .await;
-            }
-        } else if self.keymap.deactivate_layer(layer_num) {
-            self.release_sticky_key_on_layer_event(StickyKeyReleaseMode::LAYER_EXIT)
-                .await;
-        }
+        let mode = if event.pressed && self.keymap.activate_layer(layer_num) {
+            StickyKeyReleaseMode::LAYER_ENTER
+        } else if !event.pressed && self.keymap.deactivate_layer(layer_num) {
+            StickyKeyReleaseMode::LAYER_EXIT
+        } else {
+            return;
+        };
+        self.release_sticky_key_on_layer_event(mode).await;
     }
 
     /// Process consumer control action. Consumer control keys are keys in hid consumer page, such as media keys.
