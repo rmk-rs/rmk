@@ -157,6 +157,25 @@ steps = [
 ]
 expect = [["W"], [], ["E"], []]
 
+# MACRO(0)@(0,6) is still typing when MT(B, LShift)@(1,1) and W@(1,3) are pressed.
+# Once MT taps B, W goes next; the rest of the text keeps its own pace.
+[[test]]
+name = "playing_macro_does_not_jump_ahead_of_queued_key"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "cdefg" }] }] }
+steps = [
+  { tap = { pos = [0, 6], duration = 5 } },
+  { press = [1, 1] },
+  { press = [1, 3] },
+  { release = [1, 1] },
+  { release = [1, 3] },
+  { delay = 300 },
+]
+expect = [
+  ["C"], [], ["D"], [], ["E"], [], ["F"], [],
+  ["B"], [],
+  ["W"], ["G", "W"], ["W"], ["W"], [],
+]
+
 # The keyboard keeps working while a macro waits: a key typed during the delay
 # lands between the macro's two halves, after the tap's 10ms hold.
 [[test]]

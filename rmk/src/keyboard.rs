@@ -378,11 +378,11 @@ impl<'a> Keyboard<'a> {
     /// Dispatch queued input in press order. The undecided morse key holds back every later
     /// input except its own and the releases that can't change how it is read.
     async fn process_queued(&mut self) {
-        let mut stepped = false;
+        let mut playing = true;
         loop {
             // A macro started by the previous step plays before the input queued after it, as it
-            // would have live
-            while stepped
+            // would have live. One already playing keeps its own pace.
+            while !playing
                 && self
                     .held_buffer
                     .keys
@@ -390,7 +390,7 @@ impl<'a> Keyboard<'a> {
                     .any(|k| matches!(k.state, KeyState::Queued(_)))
                 && self.fire_macro().await
             {}
-            stepped = true;
+            playing = self.keymap.macros(|m| m.is_playing());
             // A combo release left on a full buffer goes on once there is room. Its release time
             // is the newest input, so queueing it late keeps the press order.
             if let Some((source, at)) = self.paused_combo_release
