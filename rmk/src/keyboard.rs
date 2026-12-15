@@ -881,6 +881,8 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     ) {
         // Start forks
         let (key_action, dropped_modifiers) = self.try_start_forks(original_key_action, event);
+        // A fork's replacement may be a host-written one-shot; run it as Sticky.
+        let key_action = key_action.canonical();
 
         // Send the modifier release in its own report. macOS may apply the key first if both share a report.
         if dropped_modifiers {
@@ -1289,6 +1291,13 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     }
 
     async fn process_key_action_normal(&mut self, action: Action, event: KeyboardEvent) {
+        // One-shot actions run as the default-profile Sticky Key.
+        if let Some(target) = action.one_shot_target() {
+            self.process_key_action_sticky(target, u8::MAX, event, Instant::now())
+                .await;
+            return;
+        }
+
         publish_event_async(ActionEvent::new(action, event)).await;
 
         let release_sticky_after_action = self.prepare_sticky_key_for_action(action, event).await;
@@ -1398,6 +1407,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
                 self.process_action_layer_switch(layer_num, event).await;
                 self.send_keyboard_report_with_resolved_modifiers(event.pressed).await
             }
+            Action::OneShotKey(_k) => warn!("One-shot key is not supported: {:?}", action),
             Action::Light(_light_action) => warn!("Light control is not supported"),
             Action::KeyboardControl(c) => self.process_action_keyboard_control(c, event).await,
             Action::Special(special_key) => self.process_action_special(special_key, event).await,
@@ -2225,6 +2235,86 @@ mod test {
             embassy_time::MockDriver::get().advance(Duration::from_millis(150));
             keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
 
+            assert!(!keyboard.keymap.is_layer_active(1));
+        };
+        block_on(main);
+    }
+
+    #[test]
+    fn host_written_one_shot_layer_observes_hold_threshold_like_sticky() {
+        let main = async {
+            let mut config = BehaviorConfig::default();
+            config.sticky_key.default_profile.timeout = Duration::from_secs(1);
+            config.sticky_key.default_profile.release_after_hold =
+                crate::config::StickyKeyHoldDuration::from_duration(Duration::from_millis(100));
+            let mut keyboard = create_test_keyboard_with_config(config);
+            keyboard.keymap.set_action_at(
+                KeyboardEventSource::Key(KeyPos { row: 0, col: 0 }),
+                0,
+                KeyAction::Single(Action::OneShotLayer(1)),
+            );
+
+            keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+            assert!(keyboard.keymap.is_layer_active(1));
+
+            embassy_time::MockDriver::get().advance(Duration::from_millis(150));
+            keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+
+            assert!(!keyboard.keymap.is_layer_active(1));
+        };
+        block_on(main);
+    }
+
+    #[test]
+    fn buffered_one_shot_layer_uses_the_original_press_time() {
+        let main = async {
+            let mut config = BehaviorConfig::default();
+            config.sticky_key.default_profile.release_after_hold =
+                crate::config::StickyKeyHoldDuration::from_duration(Duration::from_millis(100));
+            let mut keyboard = create_test_keyboard_with_config(config);
+            let action = KeyAction::Single(Action::OneShotLayer(1));
+
+            // The key was pressed 150 ms before it is processed, as when it waited in the buffer.
+            let press_time = Instant::now();
+            embassy_time::MockDriver::get().advance(Duration::from_millis(150));
+            keyboard
+                .process_key_action(&action, KeyboardEvent::combo(3, true), press_time)
+                .await;
+            assert!(keyboard.keymap.is_layer_active(1));
+
+            keyboard
+                .process_key_action(&action, KeyboardEvent::combo(3, false), Instant::now())
+                .await;
+            assert!(!keyboard.keymap.is_layer_active(1));
+        };
+        block_on(main);
+    }
+
+    #[test]
+    fn buffered_physical_one_shot_layer_uses_the_original_press_time() {
+        let main = async {
+            let mut config = BehaviorConfig::default();
+            config.sticky_key.default_profile.release_after_hold =
+                crate::config::StickyKeyHoldDuration::from_duration(Duration::from_millis(100));
+            let mut keyboard = create_test_keyboard_with_config(config);
+            let action = KeyAction::Single(Action::OneShotLayer(1));
+            keyboard
+                .keymap
+                .set_action_at(KeyboardEventSource::Key(KeyPos { row: 0, col: 0 }), 0, action);
+
+            // Buffered behind an unresolved key for 150 ms, then fired.
+            keyboard.held_buffer.push(HeldKey::new(
+                KeyboardEvent::key(0, 0, true),
+                action,
+                KeyState::Pressed(MorsePattern::default()),
+                Instant::now(),
+                Instant::now(),
+            ));
+            embassy_time::MockDriver::get().advance(Duration::from_millis(150));
+            keyboard.fire_held_non_morse_keys().await;
+            assert!(keyboard.keymap.is_layer_active(1));
+
+            keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
             assert!(!keyboard.keymap.is_layer_active(1));
         };
         block_on(main);

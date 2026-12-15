@@ -169,6 +169,88 @@ steps = [
   ] } } },
 ]
 
+# A one-shot written into a morse slot runs as the default-profile Sticky Key:
+# the tap latches LShift for the next key only.
+[[test]]
+name = "morse_one_shot_slot_acts_as_osm"
+steps = [
+  { rynk = { cmd = "SetMorse", payload = { index = 0, config = { profile = { unilateral_tap = false, mode = "Normal", hold_timeout_ms = 80, gap_timeout_ms = 80 }, actions = [
+    [2, { OneShotModifier = { left_shift = true } }],
+    [3, { Key = { Hid = "B" } }],
+  ] } } } },
+  { delay = 150 },
+  { tap = { pos = [0, 2], duration = 20 } },
+  { delay = 150 },
+  { tap = { pos = [0, 0], duration = 20 } },
+  { tap = { pos = [0, 0], duration = 20 } },
+]
+expect = [["LShift", "A"], [], ["A"], []]
+
+[[test]]
+name = "morse_one_shot_slot_reads_back_as_written"
+steps = [
+  { rynk = { cmd = "SetMorse", payload = { index = 0, config = { profile = { unilateral_tap = false, mode = "Normal", hold_timeout_ms = 80, gap_timeout_ms = 80 }, actions = [
+    [2, { OneShotModifier = { left_shift = true } }],
+    [3, { OneShotLayer = 1 }],
+  ] } } } },
+  { rynk = { cmd = "GetMorse", payload = 0, reply = { profile = { unilateral_tap = false, mode = "Normal", hold_timeout_ms = 80, gap_timeout_ms = 80 }, actions = [
+    [2, { OneShotModifier = { left_shift = true } }],
+    [3, { OneShotLayer = 1 }],
+  ] } } },
+]
+
+# A combo or fork trigger matches a key written in the other spelling of the
+# same one-shot: `Single(OneShotModifier)` and the default-profile `Sticky`.
+[[test]]
+name = "combo_trigger_one_shot_matches_a_sticky_key"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ Modifier = { left_shift = true } }, 255] } } } },
+  { rynk = { cmd = "SetCombo", payload = { index = 0, config = { actions = [
+    { Single = { OneShotModifier = { left_shift = true } } },
+    { Single = { Key = { Hid = "B" } } },
+  ], output = { Single = { Key = { Hid = "C" } } } } } } },
+  { press = [0, 0] },
+  { delay = 10 },
+  { press = [0, 1] },
+  { release = [0, 0] },
+  { release = [0, 1] },
+]
+expect = [["C"], []]
+
+[[test]]
+name = "combo_trigger_sticky_matches_a_one_shot_key"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Single = { OneShotModifier = { left_shift = true } } } } } },
+  { rynk = { cmd = "SetCombo", payload = { index = 0, config = { actions = [
+    { Sticky = [{ Modifier = { left_shift = true } }, 255] },
+    { Single = { Key = { Hid = "B" } } },
+  ], output = { Single = { Key = { Hid = "C" } } } } } } },
+  { press = [0, 0] },
+  { delay = 10 },
+  { press = [0, 1] },
+  { release = [0, 0] },
+  { release = [0, 1] },
+]
+expect = [["C"], []]
+
+[[test]]
+name = "fork_trigger_one_shot_matches_a_sticky_key"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ Modifier = { left_shift = true } }, 255] } } } },
+  { rynk = { cmd = "SetFork", payload = { index = 0, config = { trigger = { Single = { OneShotModifier = { left_shift = true } } }, negative_output = { Single = { Key = { Hid = "Z" } } }, positive_output = { Single = { Key = { Hid = "Y" } } }, match_any = { modifiers = { right_shift = true }, leds = {}, mouse = {} }, match_none = { modifiers = {}, leds = {}, mouse = {} }, kept_modifiers = {}, bindable = true, layers = 0xFFFFFFFF } } } },
+  { tap = { pos = [0, 0], duration = 10 } },
+]
+expect = [["Z"], []]
+
+[[test]]
+name = "fork_trigger_sticky_matches_a_one_shot_key"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Single = { OneShotModifier = { left_shift = true } } } } } },
+  { rynk = { cmd = "SetFork", payload = { index = 0, config = { trigger = { Sticky = [{ Modifier = { left_shift = true } }, 255] }, negative_output = { Single = { Key = { Hid = "Z" } } }, positive_output = { Single = { Key = { Hid = "Y" } } }, match_any = { modifiers = { right_shift = true }, leds = {}, mouse = {} }, match_none = { modifiers = {}, leds = {}, mouse = {} }, kept_modifiers = {}, bindable = true, layers = 0xFFFFFFFF } } } },
+  { tap = { pos = [0, 0], duration = 10 } },
+]
+expect = [["Z"], []]
+
 # A fork rewrites the trigger's output when the match state holds; with no
 # modifier down, the negative branch is what reaches the host.
 [[test]]

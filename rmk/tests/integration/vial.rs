@@ -194,66 +194,212 @@ fn morse_write_changes_the_tap() {
     });
 }
 
-/// Previously, writing an OSM/OSL keycode into a Vial tap-dance slot warned
-/// and then called `morse.put(pattern, Action::No)`, silently deleting the
-/// existing binding and reporting status 0.
+/// Vial's `OSM(LShift)` and `OSL(1)`.
+const OSM_LSHIFT: u16 = 0x52A2;
+const OSL1: u16 = 0x5281;
+const LSHIFT: u8 = 0x02;
+
+/// Tap-dance slots in Vial's order.
+const TAP: usize = 0;
+const HOLD: usize = 1;
+const DOUBLE_TAP: usize = 2;
+const HOLD_AFTER_TAP: usize = 3;
+
+fn morse_set_packet(keycodes: [u16; 4], timeout_ms: u16) -> [u8; REPORT] {
+    let mut request = dynamic(VialDynamic::DynamicVialMorseSet, 0);
+    for (idx, keycode) in keycodes.into_iter().enumerate() {
+        let start = 4 + idx * 2;
+        request[start..start + 2].copy_from_slice(&keycode.to_le_bytes());
+    }
+    request[12..14].copy_from_slice(&timeout_ms.to_le_bytes());
+    request
+}
+
+fn morse_get_reply(keycodes: [u16; 4], timeout_ms: u16) -> [u8; REPORT] {
+    let mut reply = dynamic(VialDynamic::DynamicVialMorseGet, 0);
+    reply[0] = 0;
+    for (idx, keycode) in keycodes.into_iter().enumerate() {
+        let start = 1 + idx * 2;
+        reply[start..start + 2].copy_from_slice(&keycode.to_le_bytes());
+    }
+    reply[9..11].copy_from_slice(&timeout_ms.to_le_bytes());
+    reply
+}
+
+/// OSM and OSL written into any tap-dance slot read back as the same keycodes.
 #[test]
-fn morse_write_rejects_sticky_without_erasing_existing_binding() {
-    use rmk::types::modifier::ModifierCombination;
-
-    fn morse_set_packet(actions: [KeyAction; 4], timeout_ms: u16) -> [u8; REPORT] {
-        let mut request = dynamic(VialDynamic::DynamicVialMorseSet, 0);
-        for (idx, action) in actions.into_iter().enumerate() {
-            let start = 4 + idx * 2;
-            request[start..start + 2].copy_from_slice(&to_via_keycode(action).to_le_bytes());
-        }
-        request[12..14].copy_from_slice(&timeout_ms.to_le_bytes());
-        request
-    }
-
-    fn morse_get_reply(actions: [KeyAction; 4], timeout_ms: u16) -> [u8; REPORT] {
-        let mut reply = dynamic(VialDynamic::DynamicVialMorseGet, 0);
-        reply[0] = 0;
-        for (idx, action) in actions.into_iter().enumerate() {
-            let start = 1 + idx * 2;
-            reply[start..start + 2].copy_from_slice(&to_via_keycode(action).to_le_bytes());
-        }
-        reply[9..11].copy_from_slice(&timeout_ms.to_le_bytes());
-        reply
-    }
-
+fn morse_one_shot_round_trips_in_every_slot() {
     test_block_on(async {
         let mut keyboard = SimKeyboard::builder([[[rmk::td!(0)]]]).build().await;
-        let initial = [k!(A), k!(B), k!(C), k!(D)];
-        let osm = KeyAction::Sticky(Action::Modifier(ModifierCombination::LSHIFT), u8::MAX);
-        let osl = KeyAction::Sticky(Action::LayerOn(1), u8::MAX);
-
-        keyboard.echo_with_status(morse_set_packet(initial, 80));
-        keyboard.host_exchange(
-            dynamic(VialDynamic::DynamicVialMorseGet, 0),
-            morse_get_reply(initial, 80),
-        );
-
-        for rejected in [
-            morse_set_packet([osm, k!(E), k!(C), k!(D)], 120),
-            morse_set_packet([k!(A), osl, k!(C), k!(D)], 120),
+        for keycodes in [
+            [OSM_LSHIFT; 4],
+            [OSL1; 4],
+            [OSM_LSHIFT, OSL1, OSM_LSHIFT, OSL1],
+            [OSL1, OSM_LSHIFT, OSL1, OSM_LSHIFT],
         ] {
-            let mut reply = rejected;
-            reply[0] = 0xFF;
-            keyboard.host_exchange(rejected, reply);
+            keyboard.echo_with_status(morse_set_packet(keycodes, 80));
+            keyboard.host_exchange(
+                dynamic(VialDynamic::DynamicVialMorseGet, 0),
+                morse_get_reply(keycodes, 80),
+            );
         }
+        keyboard.run().await;
+    });
+}
 
-        keyboard.host_exchange(
-            dynamic(VialDynamic::DynamicVialMorseGet, 0),
-            morse_get_reply(initial, 80),
-        );
+/// `TD(0)` at (0,0) and A at (0,1) on layer 0; B at (0,1) on layer 1. Vial
+/// puts `one_shot` into tap-dance `slot` and `Z` into the other three.
+async fn one_shot_td_keyboard(slot: usize, one_shot: u16, flash: Option<crate::simulator::Flash>) -> SimKeyboard {
+    let builder = SimKeyboard::builder([[[rmk::td!(0), k!(A)]], [[rmk::a!(Transparent), k!(B)]]]);
+    let mut keyboard = match flash {
+        #[cfg(feature = "storage")]
+        Some(flash) => builder.build_with_flash(flash).await,
+        _ => builder.build().await,
+    };
+    let mut keycodes = [to_via_keycode(k!(Z)); 4];
+    keycodes[slot] = one_shot;
+    keyboard.echo_with_status(morse_set_packet(keycodes, 80));
+    keyboard
+}
+
+/// Perform the tap-dance gesture for `slot` on the key at (0,0), then wait for it to resolve.
+fn td_gesture(keyboard: &mut SimKeyboard, slot: usize) -> &mut SimKeyboard {
+    match slot {
+        TAP => keyboard.tap(0, 0, 20),
+        HOLD => keyboard.press(0, 0),
+        DOUBLE_TAP => keyboard.tap(0, 0, 20).tap(0, 0, 20),
+        _ => keyboard.tap(0, 0, 20).press(0, 0),
+    }
+    .delay(150)
+}
+
+/// The one-shot a slot performs outlives the key's release: the next key gets the
+/// effect and consumes it, so the key after that is plain.
+async fn latch_survives_release(slot: usize, one_shot: u16) {
+    let mut keyboard = one_shot_td_keyboard(slot, one_shot, None).await;
+    td_gesture(&mut keyboard, slot);
+    if slot == HOLD || slot == HOLD_AFTER_TAP {
+        keyboard.release(0, 0).delay(50);
+    }
+    keyboard.tap(0, 1, 20);
+    if one_shot == OSM_LSHIFT {
+        keyboard.expect_keys_with_mods(LSHIFT, [HidKeyCode::A]);
+    } else {
+        keyboard.expect_keys([HidKeyCode::B]);
+    }
+    keyboard
+        .expect_keys([])
+        .tap(0, 1, 20)
+        .expect_keys([HidKeyCode::A])
+        .expect_keys([])
+        .run()
+        .await;
+}
+
+/// A key pressed while the hold slot's key is down gets the effect, which ends
+/// with the release: no latch is left behind.
+async fn effect_ends_with_the_release(slot: usize, one_shot: u16) {
+    let mut keyboard = one_shot_td_keyboard(slot, one_shot, None).await;
+    td_gesture(&mut keyboard, slot).tap(0, 1, 20);
+    if one_shot == OSM_LSHIFT {
         keyboard
-            .delay(150)
-            .tap(0, 0, 20)
-            .expect_keys([HidKeyCode::A])
-            .expect_keys([])
-            .run()
-            .await;
+            .expect_keys_with_mods(LSHIFT, [HidKeyCode::A])
+            .expect_keys_with_mods(LSHIFT, [])
+            .release(0, 0)
+            .expect_keys([]);
+    } else {
+        keyboard.expect_keys([HidKeyCode::B]).expect_keys([]).release(0, 0);
+    }
+    keyboard
+        .delay(50)
+        .tap(0, 1, 20)
+        .expect_keys([HidKeyCode::A])
+        .expect_keys([])
+        .run()
+        .await;
+}
+
+macro_rules! one_shot_slot_tests {
+    ($($name:ident: $slot:expr,)*) => {
+        mod one_shot_slot {
+            use super::*;
+            $(
+                mod $name {
+                    use super::*;
+
+                    #[test]
+                    fn osm_latches_past_the_release() {
+                        test_block_on(latch_survives_release($slot, OSM_LSHIFT));
+                    }
+
+                    #[test]
+                    fn osl_latches_past_the_release() {
+                        test_block_on(latch_survives_release($slot, OSL1));
+                    }
+                }
+            )*
+        }
+    };
+}
+
+one_shot_slot_tests! {
+    tap: TAP,
+    hold: HOLD,
+    double_tap: DOUBLE_TAP,
+    hold_after_tap: HOLD_AFTER_TAP,
+}
+
+#[test]
+fn hold_slot_osm_ends_with_the_release_when_another_key_is_pressed() {
+    test_block_on(effect_ends_with_the_release(HOLD, OSM_LSHIFT));
+}
+
+#[test]
+fn hold_slot_osl_ends_with_the_release_when_another_key_is_pressed() {
+    test_block_on(effect_ends_with_the_release(HOLD, OSL1));
+}
+
+#[test]
+fn hold_after_tap_slot_osm_ends_with_the_release_when_another_key_is_pressed() {
+    test_block_on(effect_ends_with_the_release(HOLD_AFTER_TAP, OSM_LSHIFT));
+}
+
+#[test]
+fn hold_after_tap_slot_osl_ends_with_the_release_when_another_key_is_pressed() {
+    test_block_on(effect_ends_with_the_release(HOLD_AFTER_TAP, OSL1));
+}
+
+/// A one-shot written into a tap-dance slot survives a restart.
+#[cfg(feature = "storage")]
+#[test]
+fn morse_one_shot_survives_restart() {
+    test_block_on(async {
+        for (slot, one_shot) in [(TAP, OSM_LSHIFT), (HOLD, OSL1)] {
+            let flash = crate::simulator::Flash::new();
+            {
+                let mut keyboard = one_shot_td_keyboard(slot, one_shot, Some(flash.clone())).await;
+                keyboard.run().await;
+            }
+            let mut keyboard = SimKeyboard::builder([[[rmk::td!(0), k!(A)]], [[rmk::a!(Transparent), k!(B)]]])
+                .build_with_flash(flash)
+                .await;
+            let mut keycodes = [to_via_keycode(k!(Z)); 4];
+            keycodes[slot] = one_shot;
+            keyboard.host_exchange(
+                dynamic(VialDynamic::DynamicVialMorseGet, 0),
+                morse_get_reply(keycodes, 80),
+            );
+            td_gesture(&mut keyboard, slot);
+            if slot == HOLD {
+                keyboard.release(0, 0).delay(50);
+            }
+            if one_shot == OSM_LSHIFT {
+                keyboard.tap(0, 1, 20).expect_keys_with_mods(LSHIFT, [HidKeyCode::A]);
+            } else {
+                keyboard.tap(0, 1, 20).expect_keys([HidKeyCode::B]);
+            }
+            keyboard.expect_keys([]).run().await;
+        }
     });
 }
 
@@ -354,6 +500,117 @@ fn a_macro_past_the_slots_plays_nothing() {
         short.resize(short.len() + MAX_MACROS, 0);
         save_macro_buffer(&mut keyboard, &short);
         keyboard.tap(0, 1, 10).expect_no_report(200).run().await;
+    });
+}
+
+/// Slot 0 saved from Vial with `ops`, behind `MACRO(0)` at (0,0), A at (0,1) and
+/// B at (0,2); layer 1 has C at (0,1).
+async fn one_shot_macro_keyboard(ops: &[u8]) -> SimKeyboard {
+    let mut keyboard = SimKeyboard::builder([
+        [[macros!(0), k!(A), k!(B)]],
+        [[rmk::a!(Transparent), k!(C), rmk::a!(Transparent)]],
+    ])
+    .behavior_config(BehaviorConfig {
+        keyboard_macros: MACROS,
+        ..Default::default()
+    })
+    .build()
+    .await;
+    let mut data = ops.to_vec();
+    data.push(0);
+    data.resize(data.len() + MAX_MACROS, 0);
+    save_macro_buffer(&mut keyboard, &data);
+    keyboard
+}
+
+/// `01 05|06|07 lo hi`: Vial's wide tap, down and up.
+fn wide(op: u8, keycode: u16) -> [u8; 4] {
+    let [lo, hi] = keycode.to_le_bytes();
+    [0x01, op, lo, hi]
+}
+
+/// A tapped OSM in a Vial macro modifies the next key only.
+#[test]
+fn macro_tapped_osm_modifies_the_next_key() {
+    test_block_on(async {
+        let mut keyboard = one_shot_macro_keyboard(&wide(0x05, OSM_LSHIFT)).await;
+        keyboard
+            .tap(0, 0, 10)
+            .delay(100)
+            .tap(0, 1, 20)
+            .expect_keys_with_mods(LSHIFT, [HidKeyCode::A])
+            .expect_keys([])
+            .tap(0, 2, 20)
+            .expect_keys([HidKeyCode::B])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}
+
+/// A tapped OSL in a Vial macro puts the next key on that layer only.
+#[test]
+fn macro_tapped_osl_affects_the_next_key() {
+    test_block_on(async {
+        let mut keyboard = one_shot_macro_keyboard(&wide(0x05, OSL1)).await;
+        keyboard
+            .tap(0, 0, 10)
+            .delay(100)
+            .tap(0, 1, 20)
+            .expect_keys([HidKeyCode::C])
+            .expect_keys([])
+            .tap(0, 1, 20)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}
+
+/// `down OSM, tap A, up OSM`: the held OSM modifies the macro's A, and
+/// releasing it leaves nothing latched for the next key.
+#[test]
+fn macro_held_osm_modifies_only_the_key_inside() {
+    test_block_on(async {
+        let mut ops = wide(0x06, OSM_LSHIFT).to_vec();
+        ops.extend_from_slice(&[0x01, 0x01, 0x04]);
+        ops.extend_from_slice(&wide(0x07, OSM_LSHIFT));
+        let mut keyboard = one_shot_macro_keyboard(&ops).await;
+        keyboard
+            .tap(0, 0, 10)
+            .delay(100)
+            .tap(0, 2, 20)
+            .expect_keys_with_mods(LSHIFT, [HidKeyCode::A])
+            .expect_keys_with_mods(LSHIFT, [])
+            .expect_keys([])
+            .expect_keys([HidKeyCode::B])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}
+
+/// `down OSL, delay 300 ms (`01 04 46 02`), up OSL`: a key pressed during the delay is on the
+/// layer, and the layer ends with the macro's release, so the next key is plain.
+#[test]
+fn macro_held_osl_ends_with_the_macro() {
+    test_block_on(async {
+        let mut ops = wide(0x06, OSL1).to_vec();
+        ops.extend_from_slice(&[0x01, 0x04, 46, 2]);
+        ops.extend_from_slice(&wide(0x07, OSL1));
+        let mut keyboard = one_shot_macro_keyboard(&ops).await;
+        keyboard
+            .tap(0, 0, 10)
+            .delay(50)
+            .tap(0, 1, 20)
+            .expect_keys([HidKeyCode::C])
+            .expect_keys([])
+            .delay(400)
+            .tap(0, 1, 20)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([])
+            .run()
+            .await;
     });
 }
 

@@ -531,7 +531,7 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn get_action_with_layer_cache(&self, event: KeyboardEvent) -> KeyAction {
-        self.inner.borrow_mut().get_action_with_layer_cache(event)
+        self.inner.borrow_mut().get_action_with_layer_cache(event).canonical()
     }
 
     pub(crate) fn get_action_at(&self, source: KeyboardEventSource, layer: usize) -> KeyAction {

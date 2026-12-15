@@ -216,8 +216,8 @@ fn infer_sticky_key_shapes(
         }
     }
 
-    // Morse maps store Action, not KeyAction. Their code generation calls
-    // KeyAction::to_action(), so a Sticky wrapper cannot reach the dispatcher.
+    // Morse and macro slots hold plain Actions, and keyboard.toml rejects Sticky
+    // syntax there, so they add no shapes.
     shapes
 }
 

@@ -3,7 +3,8 @@ use rmk_types::keycode::{HidKeyCode, KeyCode, SpecialKey};
 use rmk_types::modifier::ModifierCombination;
 
 pub(crate) fn to_via_keycode(key_action: KeyAction) -> u16 {
-    match key_action {
+    // One-shot Actions encode through the Sticky arm.
+    match key_action.canonical() {
         KeyAction::No => 0x0000,
         KeyAction::Transparent => 0x0001,
         KeyAction::Single(a) => match a {
@@ -694,6 +695,28 @@ mod test {
             u8::MAX,
         );
         assert_eq!(0x52B1, to_via_keycode(a));
+
+        // The one-shot Actions encode like their Sticky equivalents, and decode as Sticky.
+        for (one_shot, sticky, keycode) in [
+            (
+                KeyAction::Single(Action::OneShotLayer(3)),
+                KeyAction::Sticky(Action::LayerOn(3), u8::MAX),
+                0x5283,
+            ),
+            (
+                KeyAction::Single(Action::OneShotModifier(ModifierCombination::LSHIFT)),
+                KeyAction::Sticky(Action::Modifier(ModifierCombination::LSHIFT), u8::MAX),
+                0x52A2,
+            ),
+        ] {
+            assert_eq!(to_via_keycode(one_shot), keycode);
+            assert_eq!(to_via_keycode(one_shot), to_via_keycode(sticky));
+            assert!(matches!(from_via_keycode(keycode), KeyAction::Sticky(_, u8::MAX)));
+            assert_eq!(from_via_keycode(keycode), one_shot);
+        }
+        // An out-of-range one-shot layer and a one-shot key have no VIA keycode.
+        assert_eq!(to_via_keycode(KeyAction::Single(Action::OneShotLayer(32))), 0);
+        assert_eq!(to_via_keycode(KeyAction::Single(Action::OneShotKey(HidKeyCode::A))), 0);
 
         // VIA has no representation for named Sticky Key profiles.
         let a = KeyAction::Sticky(Action::Modifier(ModifierCombination::LCTRL), 0);

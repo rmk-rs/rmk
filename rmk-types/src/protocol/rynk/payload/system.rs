@@ -20,8 +20,7 @@ pub struct ProtocolVersion {
 impl ProtocolVersion {
     /// Current protocol version for this firmware release.
     /// Before 1.0, a minor version change may reshape messages.
-    /// Version 0.4 introduces `KeyAction::Sticky` and removes the legacy
-    /// one-shot `Action` variants.
+    /// Version 0.4 adds `KeyAction::Sticky`.
     pub const CURRENT: Self = Self { major: 0, minor: 4 };
 }
 

@@ -453,6 +453,12 @@ fn wire_values_locked() {
         ("Action::TriLayerLower", encode(&Action::TriLayerLower)),
         ("Action::TriLayerUpper", encode(&Action::TriLayerUpper)),
         ("Action::TriggerMacro(7)", encode(&Action::TriggerMacro(7))),
+        ("Action::OneShotLayer(8)", encode(&Action::OneShotLayer(8))),
+        (
+            "Action::OneShotModifier(LAlt)",
+            encode(&Action::OneShotModifier(ModifierCombination::LALT))
+        ),
+        ("Action::OneShotKey(Hid(B))", encode(&Action::OneShotKey(HidKeyCode::B))),
         ("Action::Light(RgbTog)", encode(&Action::Light(LightAction::RgbTog))),
         (
             "Action::KeyboardControl(Bootloader)",

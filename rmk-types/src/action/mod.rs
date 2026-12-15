@@ -63,6 +63,12 @@ pub enum Action {
     TriLayerUpper,
     /// Triggers the Macro at the 'index'.
     TriggerMacro(u8),
+    /// Oneshot layer, keep the layer active until the next key is triggered.
+    OneShotLayer(u8),
+    /// Oneshot modifier, keep the modifier active until the next key is triggered.
+    OneShotModifier(ModifierCombination),
+    /// Oneshot key, keep the key active until the next key is triggered.
+    OneShotKey(HidKeyCode),
     /// Actions for controlling lights
     Light(LightAction),
     /// Actions for controlling the keyboard
@@ -80,9 +86,17 @@ pub enum Action {
     /// the bitmap and decides when a stroke is complete.
     #[cfg(feature = "steno")]
     Steno(StenoKey),
-    /// Reserved so later variants keep identical postcard discriminants when
-    /// the `steno` feature is disabled.
-    #[cfg(not(feature = "steno"))]
-    #[doc(hidden)]
-    ReservedSteno,
+}
+
+impl Action {
+    /// The action a one-shot variant holds until the next key: `LayerOn` for
+    /// [`Action::OneShotLayer`], `Modifier` for [`Action::OneShotModifier`].
+    /// `None` for every other action, including [`Action::OneShotKey`].
+    pub const fn one_shot_target(self) -> Option<Action> {
+        match self {
+            Action::OneShotLayer(layer) => Some(Action::LayerOn(layer)),
+            Action::OneShotModifier(modifiers) => Some(Action::Modifier(modifiers)),
+            _ => None,
+        }
+    }
 }
