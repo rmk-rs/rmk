@@ -664,3 +664,15 @@ steps = [
   { release = [1, 8] },
 ]
 expect = [["A"], []]
+
+# OSM(LShift)@(0,0) expires before the delayed E+R combo times out, but E and R were
+# pressed while it was armed, so the combo's A is shifted.
+[[test]]
+name = "delayed_combo_uses_one_shot_armed_at_its_press"
+behavior.one_shot = { timeout = "100ms" }
+steps = [
+  { delay = 1000 },
+  { tap = { pos = [0, 0], duration = 10 } }, { press = [1, 4] }, { press = [1, 5] },
+  { delay = 200 }, { release = [1, 4] }, { release = [1, 5] },
+]
+expect = [["LShift", "A"], []]

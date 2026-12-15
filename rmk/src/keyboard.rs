@@ -869,14 +869,19 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Fire the combo, consuming its captured presses and clearing shadowed combos.
-    fn fire_combo(&mut self, idx: usize, at: Instant) {
+    fn fire_combo(&mut self, idx: usize, mut at: Instant) {
         let Some(output) = self.keymap.with_combo_states(|combos, states| {
             let Combo(chord) = combos.get(idx)?.as_ref()?;
             let state = &mut states[idx];
             state.is_triggered = true;
-            self.held_buffer
-                .keys
-                .retain(|key| key.state != KeyState::WaitingCombo || state.member(key.event.source).is_none());
+            // The output replays at its last key's press
+            self.held_buffer.keys.retain(|key| {
+                let consumed = key.state == KeyState::WaitingCombo && state.member(key.event.source).is_some();
+                if consumed {
+                    at = key.press_time;
+                }
+                !consumed
+            });
 
             debug!("[Combo] {:?} triggered", chord.output);
             for (combo, state) in combos.iter().zip(states) {
