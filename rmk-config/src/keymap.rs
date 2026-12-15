@@ -205,51 +205,68 @@ impl KeyboardTomlConfig {
     fn alias_resolver(keys: &str, aliases: &HashMap<String, String>) -> Result<String, String> {
         let mut current_keys = keys.to_string();
 
-        for _ in 0..MAX_ALIAS_RESOLUTION_DEPTH {
-            let mut next = String::with_capacity(current_keys.len());
-            let mut replaced = false;
-            let mut cursor = 0;
-            while let Some(offset) = current_keys[cursor..].find('@') {
-                let start = cursor + offset;
-                next.push_str(&current_keys[cursor..start]);
+        let mut iterations = 0;
+
+        loop {
+            let mut next_keys = String::with_capacity(current_keys.capacity());
+            let mut made_replacement = false;
+            let mut last_index = 0;
+
+            while let Some(at_index) = current_keys[last_index..].find('@') {
+                let start_index = last_index + at_index;
+
+                next_keys.push_str(&current_keys[last_index..start_index]);
+
                 // The name ends at the grammar's delimiters, so `LM(1, @mods)`
                 // resolves `mods` — not a bogus `mods)`. Scan by `char` so a
                 // non-ASCII name never produces an invalid UTF-8 slice.
-                let alias_start = start + '@'.len_utf8();
+                let alias_start = start_index + '@'.len_utf8();
                 let alias_len = current_keys[alias_start..]
                     .char_indices()
                     .find_map(|(offset, c)| (c.is_whitespace() || matches!(c, '(' | ')' | ',' | '@')).then_some(offset))
                     .unwrap_or(current_keys.len() - alias_start);
-                let end = alias_start + alias_len;
+                let end_index = alias_start + alias_len;
 
-                let name = &current_keys[alias_start..end];
-                if name.is_empty() {
+                let alias_key = &current_keys[alias_start..end_index];
+                if alias_key.is_empty() {
                     // A bare `@` (trailing, or right before a delimiter) is literal.
-                    next.push('@');
-                    cursor = alias_start;
+                    next_keys.push('@');
+                    last_index = alias_start;
                     continue;
                 }
-                if Self::is_sticky_profile_reference(&current_keys, start) {
-                    next.push_str(&current_keys[start..end]);
-                } else if let Some(value) = aliases.get(name) {
-                    next.push_str(value);
-                    replaced = true;
-                } else {
-                    return Err(format!("Undefined alias: {name}"));
+                if Self::is_sticky_profile_reference(&current_keys, start_index) {
+                    next_keys.push_str(&current_keys[start_index..end_index]);
+                    last_index = end_index;
+                    continue;
                 }
-                cursor = end;
+                match aliases.get(alias_key) {
+                    Some(value) => {
+                        next_keys.push_str(value);
+                        made_replacement = true;
+                    }
+                    None => return Err(format!("Undefined alias: {}", alias_key)),
+                }
+                last_index = end_index;
             }
-            next.push_str(&current_keys[cursor..]);
-            if !replaced {
-                return Ok(current_keys);
+
+            next_keys.push_str(&current_keys[last_index..]);
+
+            iterations += 1;
+            if iterations >= MAX_ALIAS_RESOLUTION_DEPTH {
+                return Err(format!(
+                    "Alias resolution exceeded maximum depth ({}), potential infinite loop detected in '{}'",
+                    MAX_ALIAS_RESOLUTION_DEPTH, keys
+                ));
             }
-            current_keys = next;
+
+            if !made_replacement {
+                break;
+            }
+
+            current_keys = next_keys;
         }
 
-        Err(format!(
-            "Alias resolution exceeded maximum depth ({}), potential infinite loop detected in '{}'",
-            MAX_ALIAS_RESOLUTION_DEPTH, keys
-        ))
+        Ok(current_keys)
     }
 
     fn is_sticky_profile_reference(input: &str, at: usize) -> bool {
