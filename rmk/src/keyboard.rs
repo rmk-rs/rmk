@@ -1376,14 +1376,21 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
                     // Disable all layers except the default layer
                     let default_layer = self.keymap.get_default_layer();
                     let (_, _, num_layer) = self.keymap.get_keymap_config();
+                    let mut exited = false;
                     for i in 0..num_layer as u8 {
-                        if i != default_layer && self.keymap.deactivate_layer(i) {
-                            layer_release = layer_release.with_layer_exit(true);
+                        if i != default_layer {
+                            exited |= self.keymap.deactivate_layer(i);
                         }
+                    }
+                    // Release before activating, or a Sticky layer released on exit
+                    // would turn the target layer off again.
+                    if exited {
+                        self.release_sticky_key_on_layer_event(StickyKeyReleaseMode::LAYER_EXIT)
+                            .await;
                     }
                     // Activate the target layer
                     if self.keymap.activate_layer(layer_num) {
-                        layer_release = layer_release.with_layer_enter(true);
+                        layer_release = StickyKeyReleaseMode::LAYER_ENTER;
                     }
                 }
             }
