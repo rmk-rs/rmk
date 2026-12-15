@@ -646,3 +646,21 @@ steps = [
   { release = [1, 4] }, { release = [1, 3] }, { release = [1, 5] }, { release = [1, 8] },
 ]
 expect = [["D"], [], ["R"], ["R", "W"], ["R", "W", "E"], ["R", "W"], ["R"], []]
+
+# E's earlier tap replays on layer 1 once LT holds, so E's release reads layer 1. The
+# delayed E+R combo still fires on that release.
+[[test]]
+name = "delayed_combo_fires_on_release_after_its_key_replays_on_another_layer"
+behavior.combo.timeout = "1000ms"
+behavior.morse.hold_timeout = "500ms"
+steps = [
+  { press = [1, 8] },                         # LT(1, D)
+  { tap = { pos = [1, 4], duration = 10 } },  # E, No on layer 1
+  { press = [1, 4] },
+  { press = [1, 5] },                         # R: E+R waits for E+R+T
+  { delay = 500 },
+  { release = [1, 4] },
+  { release = [1, 5] },
+  { release = [1, 8] },
+]
+expect = [["A"], []]

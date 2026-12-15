@@ -261,15 +261,14 @@ impl<'a> Keyboard<'a> {
     /// The one-shot expiry, unless a key not decided yet may still use the one-shot it was
     /// pressed under.
     fn one_shot_deadline(&self) -> Option<Instant> {
-        if self.held_buffer.keys.iter().any(|k| {
-            matches!(
-                k.state,
-                KeyState::WaitingCombo | KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_)
-            )
-        }) {
-            return None;
-        }
-        [self.osm_deadline, self.osl_deadline].into_iter().flatten().min()
+        let deadline = [self.osm_deadline, self.osl_deadline].into_iter().flatten().min()?;
+        // A combo key pressed after the expiry can't use it
+        let undecided = |k: &HeldKey| match k.state {
+            KeyState::WaitingCombo => k.press_time < deadline,
+            KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_) => true,
+            _ => false,
+        };
+        (!self.held_buffer.keys.iter().any(undecided)).then_some(deadline)
     }
 
     /// Resolve `key`, whose timeout has passed: dispatch the combo it waits on, or drop
@@ -282,7 +281,7 @@ impl<'a> Keyboard<'a> {
                 // combo containing this key may fire.
                 let mut timeout_event = key.event;
                 timeout_event.pressed = false;
-                self.trigger_delayed_combo(&key.action, timeout_event);
+                self.trigger_delayed_combo(timeout_event);
 
                 if let Some(waiting) = self
                     .held_buffer
@@ -541,6 +540,7 @@ impl<'a> Keyboard<'a> {
         let mut interrupted = false;
         let mut own_release = None;
         let mut decided = None;
+        let mut decided_at = key.press_time;
         for (i, k) in keys.iter().enumerate().skip(h + 1) {
             if k.press_time >= key.timeout_time && !matches!(key.state, KeyState::Holding(_)) {
                 break;
@@ -556,7 +556,7 @@ impl<'a> Keyboard<'a> {
                 // quick re-press ends a released pattern before the releases queued ahead of it.
                 // Otherwise its own input goes first.
                 if pressed && interrupted {
-                    own_release = Some(k.press_time);
+                    own_release = Some((k.press_time, k.order));
                     decided = Some(pattern.followed_by_tap());
                 } else if !pressed
                     && pattern.is_all_taps()
@@ -586,11 +586,12 @@ impl<'a> Keyboard<'a> {
                 }
             }
             if decided.is_some() {
+                decided_at = k.press_time;
                 break;
             }
         }
         let at = if decided.is_some() {
-            key.press_time
+            decided_at
         } else if keys.is_full() || !matches!(key.state, KeyState::Holding(_)) && Instant::now() >= key.timeout_time {
             // A full buffer can't wait, so it decides as the timeout would
             key.timeout_time.min(Instant::now())
@@ -632,18 +633,18 @@ impl<'a> Keyboard<'a> {
         // A key decided at its own release after another key ended the pattern taps now, at the
         // press that completed it. A one-shot tap is held until that release, like a one-shot key.
         let released_at = if released {
-            Some(key.press_time)
+            Some((key.press_time, key.order))
         } else {
             own_release.filter(|_| !matches!(action, Action::OneShotLayer(_) | Action::OneShotModifier(_)))
         };
         let quick = Self::quick_tap_window(self.keymap, &key.action).filter(|_| pattern.is_all_taps());
-        if let Some(released_at) = released_at {
+        if let Some((released_at, order)) = released_at {
             // An all-tap pattern stays open for a quick tap until its window ends
             match quick {
                 Some(window) if released_at + window > at => {
                     let k = &mut self.held_buffer.keys[h];
                     k.state = KeyState::EarlyFired(pattern);
-                    k.press_time = released_at;
+                    (k.press_time, k.order) = (released_at, order);
                     k.timeout_time = released_at + window;
                 }
                 _ => {
@@ -655,7 +656,7 @@ impl<'a> Keyboard<'a> {
                 OneShotState::Single(_) if !released => core::mem::take(&mut self.osl_state),
                 _ => OneShotState::None,
             };
-            self.process_key_action_tap(action, event).await;
+            self.process_key_action_tap(action, event, at).await;
             if matches!(self.osl_state, OneShotState::None) {
                 self.osl_state = osl;
             }
@@ -705,7 +706,7 @@ impl<'a> Keyboard<'a> {
                     debug!("Process Single key action: {:?}, {:?}", action, event);
                     self.process_key_action_normal(action, event).await;
                 }
-                KeyAction::Tap(action) => self.process_key_action_tap(action, event).await,
+                KeyAction::Tap(action) => self.process_key_action_tap(action, event, event_time).await,
                 _ => unreachable!(),
             }
         } else {
@@ -868,15 +869,14 @@ impl<'a> Keyboard<'a> {
     /// If the full combo("asdf") is triggered, the delayed combo will be cleared without triggering it.
     ///
     /// Parameters:
-    /// - `key_action`: The action of the key that triggered this function
     /// - `event`: The keyboard event. When pressing (interrupting), trigger any delayed combo.
-    ///   When releasing, only trigger combos that contain the key_action.
-    fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
+    ///   When releasing, only trigger combos that hold this key.
+    fn trigger_delayed_combo(&mut self, event: KeyboardEvent) {
         let delayed = self.keymap.with_combo_states(|combos, states| {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
                     let Combo(c) = combos[i].as_ref()?;
-                    let relevant = event.pressed || c.contains(key_action) && states[i].member(event.source).is_some();
+                    let relevant = event.pressed || states[i].member(event.source).is_some();
                     (states[i].is_pending(c) && relevant).then_some((c.size(), i))
                 })
                 .max_by_key(|&(size, _)| size)
@@ -924,7 +924,7 @@ impl<'a> Keyboard<'a> {
 
         // Fire any delayed combo that owns this release before releasing its member.
         if !event.pressed {
-            self.trigger_delayed_combo(key_action, event);
+            self.trigger_delayed_combo(event);
         }
 
         // Combo idle cooldown: skip combo recording if within idle window
@@ -1017,7 +1017,7 @@ impl<'a> Keyboard<'a> {
                     })
                 });
             if !duplicate {
-                self.dispatch_combos(key_action, event);
+                self.dispatch_combos(event);
             }
             true
         }
@@ -1050,9 +1050,9 @@ impl<'a> Keyboard<'a> {
     }
 
     // Dispatch combo keys buffered in the held buffer when the combo isn't being triggered.
-    fn dispatch_combos(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
+    fn dispatch_combos(&mut self, event: KeyboardEvent) {
         if event.pressed {
-            self.trigger_delayed_combo(key_action, event);
+            self.trigger_delayed_combo(event);
         }
 
         for key in &mut self.held_buffer.keys {
@@ -1194,13 +1194,13 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Tap action, send a key when the key is pressed, then release the key.
-    async fn process_key_action_tap(&mut self, action: Action, mut event: KeyboardEvent) {
+    async fn process_key_action_tap(&mut self, action: Action, mut event: KeyboardEvent, released_at: Instant) {
         debug!("TAP action: {:?}, {:?}", action, event);
 
         if event.pressed {
             self.process_key_action_normal(action, event).await;
-            // The release happens now, so a one-shot it arms times out from now
-            self.input_time = Instant::now();
+            // A one-shot it arms times out from when the tap was decided
+            self.input_time = released_at;
             event.pressed = false;
             self.process_key_action_normal(action, event).await;
         }
@@ -1506,7 +1506,7 @@ impl<'a> Keyboard<'a> {
             ..press
         };
         match op {
-            MacroOp::Tap(action) => self.process_key_action_tap(action, press).await,
+            MacroOp::Tap(action) => self.process_key_action_tap(action, press, Instant::now()).await,
             MacroOp::Press(action) => self.process_key_action_normal(action, press).await,
             MacroOp::Release(action) => self.process_key_action_normal(action, release).await,
             // Two reports whose modifiers are the character's own shift and nothing

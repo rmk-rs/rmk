@@ -838,3 +838,18 @@ fn test_fork_with_held_mouse_button() {
 
     block_on(main);
 }
+
+// Scenarios space steps apart, so they can't put these on one tick. TH(S, LGui)'s
+// release goes after D's press, so the quick-tap window it opens outlives that press.
+#[test]
+fn same_tick_rollover_keeps_the_quick_tap_window() {
+    block_on(async {
+        let mut behavior = BehaviorConfig::default();
+        behavior.morse.default_profile = MorseProfile::const_default().with_quick_tap_timeout_ms(Some(200));
+        let mut keyboard = create_test_keyboard_with_config(behavior);
+        for (col, pressed) in [(2, true), (3, true), (2, false), (3, false), (2, true)] {
+            keyboard.process_inner(KeyboardEvent::key(2, col, pressed)).await;
+        }
+        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::S);
+    });
+}

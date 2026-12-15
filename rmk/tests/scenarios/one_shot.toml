@@ -166,6 +166,26 @@ steps = [
 ]
 expect = [["C"], []]
 
+# Same with a combo key pressed after the deadline still waiting for its partner.
+[[test]]
+name = "osm_expires_before_key_queued_ahead_of_waiting_combo"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse.hold_timeout = "500ms"
+behavior.combo = { timeout = "100ms", combos = [{ actions = ["W", "E"], output = "Tab" }] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift)
+  { delay = 40 },
+  { press = [1, 8] },                         # LT(1, D), holds at 560ms
+  { delay = 350 },
+  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1
+  { delay = 110 },
+  { press = [1, 3] },                         # W waits for E
+  { delay = 200 },
+  { release = [1, 3] },
+  { release = [1, 8] },
+]
+expect = [["C"], []]
+
 # Same for an OSL: the key pressed after the deadline reads layer 0.
 [[test]]
 name = "osl_expires_before_key_queued_behind_tap_hold"
@@ -211,6 +231,49 @@ steps = [
   { release = [0, 2] },
 ]
 expect = [["D"], [], ["A"], []]
+
+# Same for a dance's OSM tap.
+[[test]]
+name = "dance_osm_tapped_behind_tap_hold_expires_from_its_release"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse = { hold_timeout = "500ms", morses = [{ tap = "OSM(LShift)", hold = "LCtrl" }] }
+steps = [
+  { press = [1, 8] },                         # LT(1, D)
+  { tap = { pos = [1, 2], duration = 10 } },  # TD(0) taps OSM(LShift)
+  { delay = 270 },
+  { press = [0, 2] },                         # A
+  { release = [1, 8] },                       # LT taps D
+  { release = [0, 2] },
+]
+expect = [["D"], [], ["A"], []]
+
+# A dance decided at its gap timeout behind a tap-hold arms OSL(1) from that timeout.
+[[test]]
+name = "dance_osl_decided_behind_tap_hold_expires_from_its_gap_timeout"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse = { hold_timeout = "700ms", morses = [{ tap = "OSL(1)", double_tap = "X" }] }
+steps = [
+  { press = [1, 8] },                         # LT(1, D)
+  { tap = { pos = [1, 2], duration = 10 } },  # TD(0), decided at 280ms
+  { delay = 470 },
+  { press = [0, 2] },                         # A, C on layer 1
+  { delay = 100 },
+  { release = [1, 8] },                       # LT taps D
+  { release = [0, 2] },
+]
+expect = [["D"], [], ["A"], []]
+
+# A dance ended by the next press arms OSL(1) from that press, so C still gets it.
+[[test]]
+name = "dance_osl_ended_by_the_next_press_applies_to_it"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse.morses = [{ tap = "OSL(1)", double_tap = "X" }]
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } },
+  { delay = 200 },
+  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1
+]
+expect = [["C"], []]
 
 # A morse key's one-shot tap times out from when the tap goes out, so a dance decided
 # at its 250ms gap timeout still arms OSL(1) for C.
