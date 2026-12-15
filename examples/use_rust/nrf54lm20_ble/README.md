@@ -40,15 +40,6 @@ When the DK is attached to a USB host, RMK will prefer USB mode by default until
 saved connection mode. If you want to test BLE first, power it without enumerating USB or toggle to
 BLE mode from RMK once the board is running.
 
-## Optional dongle profile
-
-Run `cargo run --release --features dongle` to add a profile for an RMK USB receiver.
-The DK remains a keyboard. Select the Dongle profile and put the receiver into pairing mode.
-
-The dongle build appears as `RMK LM20 Dongle`. It uses a separate Bluetooth address and
-the next six flash pages so you can switch builds without reusing cached GATT handles or
-overwriting the default build's settings. Pair each build once when testing host Bluetooth.
-
 ## Checking USB enumeration
 
 Use J4 for power and debugging and connect J3 to the USB host. After a reset, check that

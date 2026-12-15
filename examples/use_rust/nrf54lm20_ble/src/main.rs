@@ -58,14 +58,8 @@ async fn mpsl_task(mpsl: &'static MultiprotocolServiceLayer<'static>) -> ! {
     mpsl.run().await
 }
 
+const FLASH_START_ADDR: usize = 0x120000;
 const FLASH_SECTORS: u8 = 6;
-// The two builds store different bond formats.
-const FLASH_START_ADDR: usize = 0x120000
-    + if cfg!(feature = "dongle") {
-        FLASH_SECTORS as usize * embassy_nrf::nvmc::PAGE_SIZE
-    } else {
-        0
-    };
 const RYNK_UNLOCK_KEYS: &[(u8, u8)] = &[(0, 0), (0, 1)];
 
 const SDC_TX_BUFFERS: u8 = 4;
@@ -77,16 +71,13 @@ fn build_sdc<'d, const N: usize>(
     mpsl: &'d MultiprotocolServiceLayer,
     mem: &'d mut sdc::Mem<N>,
 ) -> Result<nrf_sdc::SoftdeviceController<'d>, nrf_sdc::Error> {
-    let builder = sdc::Builder::new()?;
-    // The dongle is the central. This keyboard needs the HCI commands but no central links.
-    #[cfg(feature = "dongle")]
-    let builder = builder.central_count(0)?;
-    builder
+    sdc::Builder::new()?
         .support_adv()
         .support_peripheral()
         .support_dle_peripheral()
         .support_phy_update_peripheral()
         .support_le_2m_phy()
+        .central_count(0)?
         .peripheral_count(rmk::ble::NUM_HOST_LINKS as u8)?
         .buffer_cfg(
             SDC_PACKET_SIZE as u16,
@@ -101,9 +92,6 @@ fn ble_addr() -> [u8; 6] {
     let ficr = pac::FICR;
     let high = u64::from(ficr.deviceaddr(1).read());
     let addr = high << 32 | u64::from(ficr.deviceaddr(0).read());
-    // Use a distinct static address so hosts cache the two GATT layouts separately.
-    #[cfg(feature = "dongle")]
-    let addr = addr ^ (1 << 40);
     let addr = addr | 0x0000_c000_0000_0000;
     unwrap!(addr.to_le_bytes()[..6].try_into())
 }
@@ -213,11 +201,7 @@ async fn main(spawner: Spawner) {
         vid: 0x4c4b,
         pid: 0x4643,
         manufacturer: "Haobo",
-        product_name: if cfg!(feature = "dongle") {
-            "RMK LM20 Dongle"
-        } else {
-            "RMK nRF54LM20A"
-        },
+        product_name: "RMK nRF54LM20A",
         ..DeviceConfig::default()
     };
     let storage_config = StorageConfig {
