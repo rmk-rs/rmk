@@ -86,6 +86,8 @@ Release triggers work as follows:
 - `layer_enter` and `layer_exit` release only when a layer changes state. Activating an active layer or deactivating an inactive layer does not count.
 - `double_tap` cancels the latch when the same Sticky source is pressed again. Pressing a different Sticky key does not trigger it.
 
+A modifier action such as `MOD(LCtrl)` or the hold side of `MT` consumes a latched Sticky layer but not a latched Sticky modifier.
+
 Combo and Morse decisions can delay resolution of the consuming key. Sticky timeouts do not expire while a key waits on such a decision, so the delayed key still receives the latched effect.
 
 ### Composition

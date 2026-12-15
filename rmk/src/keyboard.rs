@@ -1391,6 +1391,9 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
                 }
                 //report the modifier press/release in its own hid report
                 self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
+                if self.finish_sticky_layer_for_modifier_action(event) {
+                    self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
+                }
             }
             Action::TriggerMacro(idx) => {
                 if !self.keymap.macros(|m| m.queue(idx, event.pressed)) {

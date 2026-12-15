@@ -1,0 +1,127 @@
+# A modifier action (`MOD(..)`, the hold side of `MT`) consumes a latched Sticky
+# layer like a plain key does, but leaves a latched Sticky modifier alone.
+#
+# Layer 0: OSL(1) MOD(LCtrl) MT(B, LAlt) A LShift OSM(LShift) SK(LShift, @exit) SK(LShift, @exit_visible)
+# Layer 1: the same row with B at col 3 instead of A.
+
+[layout]
+rows = 1
+cols = 8
+map = "(0,0) (0,1) (0,2) (0,3) (0,4) (0,5) (0,6) (0,7)"
+
+[keymap]
+layers = 2
+
+[[keymap.layer]]
+keys = "OSL(1) MOD(LCtrl) MT(B, LAlt) A LShift OSM(LShift) SK(LShift, @exit) SK(LShift, @exit_visible)"
+
+[[keymap.layer]]
+keys = "Trns Trns Trns B Trns Trns Trns Trns"
+
+[behavior.sticky_key.profiles.exit]
+release_mode = "layer_exit"
+
+[behavior.sticky_key.profiles.exit_visible]
+activate_on_keypress = true
+release_mode = "layer_exit"
+
+[[test]]
+name = "mod_tap_consumes_latched_layer"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LCtrl"], [], ["A"], []]
+
+[[test]]
+name = "plain_modifier_key_consumes_latched_layer"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 4], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], []]
+
+[[test]]
+name = "mt_hold_consumes_latched_layer"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 300 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt"], [], ["A"], []]
+
+[[test]]
+name = "key_tapped_while_mod_held_uses_latched_layer"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { press = [0, 1] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 1] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LCtrl"], ["LCtrl", "B"], ["LCtrl"], [], ["A"], []]
+
+[[test]]
+name = "held_layer_with_mod_tap_does_not_latch"
+steps = [
+  { press = [0, 0] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { release = [0, 0] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LCtrl"], [], ["A"], []]
+
+[[test]]
+name = "other_key_press_mode_consumes_layer_on_mod_press"
+behavior.sticky_key.release_mode = "other_key_press"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { press = [0, 1] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 1] },
+]
+expect = [["LCtrl"], ["LCtrl", "A"], ["LCtrl"], []]
+
+[[test]]
+name = "mod_tap_leaves_latched_modifier_armed"
+steps = [
+  { tap = { pos = [0, 5], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift", "LCtrl"], [], ["LShift", "A"], []]
+
+[[test]]
+name = "mod_tap_releases_layer_exit_modifier_with_layer"
+steps = [
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift", "LCtrl"], [], ["A"], []]
+
+[[test]]
+name = "mod_tap_releases_visible_layer_exit_modifier_with_layer"
+steps = [
+  { tap = { pos = [0, 7], duration = 10 } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], ["LShift", "LCtrl"], [], ["A"], []]
+
+# The layer exits on the MOD press, after the report that still carried LShift,
+# so a balancing report drops it.
+[[test]]
+name = "mod_press_sends_balancing_report_for_layer_exit_modifier"
+behavior.sticky_key.release_mode = "other_key_press"
+steps = [
+  { tap = { pos = [0, 7], duration = 10 } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], ["LShift", "LCtrl"], ["LCtrl"], [], ["A"], []]

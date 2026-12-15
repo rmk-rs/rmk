@@ -818,8 +818,10 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
         }
     }
 
-    /// Apply a foreign key event uniformly to all active entries.
-    fn update_sticky_key(&mut self, event: KeyboardEvent) -> StickyKeyUpdate {
+    /// Apply a foreign key event uniformly to all active entries. Without
+    /// `modifier_entries`, the event does not consume Sticky modifiers, but a
+    /// `layer_exit` modifier is still released when a consumed layer exits.
+    fn update_sticky_key(&mut self, event: KeyboardEvent, modifier_entries: bool) -> StickyKeyUpdate {
         let mut update = StickyKeyUpdate::default();
         if !(STICKY_MODIFIER || STICKY_LAYER) {
             return update;
@@ -830,7 +832,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             let Some(entry) = self.sticky_key_state.active[index].as_mut() else {
                 continue;
             };
-            if entry.is_tap_key() {
+            if entry.is_tap_key() || (entry.is_modifier() && !modifier_entries) {
                 continue;
             }
             match entry.phase {
@@ -886,11 +888,22 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
         }
         let modifier_was_host_visible = self.last_modifier_report.sticky_contributed.into_bits() != 0;
         let modifier_releases_on_press = self.sticky_key_state.modifier_releases_on_press();
-        let update = self.update_sticky_key(event);
+        let update = self.update_sticky_key(event, true);
 
         (is_basic_keyboard_key && event.pressed && modifier_releases_on_press && update.modifier_consumed)
             || (!is_basic_keyboard_key && update.modifier_consumed && modifier_was_host_visible)
             || (update.modifier_released_by_layer_exit && modifier_was_host_visible)
+    }
+
+    /// Finish Sticky Key handling after a modifier action has sent its report.
+    /// Acts like a plain key on a Sticky Layer, but leaves Sticky Modifiers
+    /// alone. Returns whether a balancing keyboard report is needed.
+    pub(crate) fn finish_sticky_layer_for_modifier_action(&mut self, event: KeyboardEvent) -> bool {
+        if !STICKY_LAYER {
+            return false;
+        }
+        let modifier_was_host_visible = self.last_modifier_report.sticky_contributed.into_bits() != 0;
+        self.update_sticky_key(event, false).modifier_released_by_layer_exit && modifier_was_host_visible
     }
 
     fn release_other_sticky_on_layer_event_effect(
