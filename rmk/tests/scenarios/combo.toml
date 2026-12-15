@@ -647,6 +647,17 @@ steps = [
 ]
 expect = [["D"], [], ["R"], ["R", "W"], ["R", "W", "E"], ["R", "W"], ["R"], []]
 
+# Same with WM(B, LGui)@(0,5): a shifted symbol counts as a typed key too.
+[[test]]
+name = "queued_key_with_modifier_counts_for_prior_idle_time"
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 8] }, { press = [0, 5] }, { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 4] }, { release = [1, 3] }, { release = [0, 5] }, { release = [1, 8] },
+]
+expect = [["D"], [], ["LGui", "B"], ["B", "W"], ["B", "W", "E"], ["B", "W"], ["B"], []]
+
 # E's earlier tap replays on layer 1 once LT holds, so E's release reads layer 1. The
 # delayed E+R combo still fires on that release.
 [[test]]

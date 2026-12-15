@@ -925,7 +925,10 @@ impl<'a> Keyboard<'a> {
                     .filter(|k| {
                         matches!(k.state, KeyState::Queued)
                             && k.event.pressed
-                            && matches!(k.action, KeyAction::Single(Action::Key(KeyCode::Hid(c))) if c.is_simple_key())
+                            && matches!(
+                                k.action.to_action(),
+                                Action::Key(KeyCode::Hid(c)) | Action::KeyWithModifier(c, _) if c.is_simple_key()
+                            )
                     })
                     .fold(self.last_press_time, |t, k| t.max(k.press_time));
                 self.input_time.saturating_duration_since(last_press) < idle_time
