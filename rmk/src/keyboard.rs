@@ -2074,7 +2074,7 @@ mod test {
     use crate::config::{BehaviorConfig, ForksConfig, PositionalConfig};
     use crate::event::{KeyPos, KeyboardEvent, KeyboardEventSource, TouchPos};
     use crate::test_support::test_block_on as block_on;
-    use crate::{a, k, layer, mo, osl, osm, th, thp};
+    use crate::{a, k, layer, mo, osl, th, thp};
 
     #[rustfmt::skip]
     pub const fn get_keymap() -> [[[KeyAction; 14]; 5]; 2] {
@@ -2452,6 +2452,7 @@ mod test {
         use rmk_types::keycode::ConsumerKey;
 
         use crate::channel::USB_REPORT_CHANNEL;
+        use crate::osm;
 
         block_on(async {
             let mut keyboard = create_test_keyboard();
