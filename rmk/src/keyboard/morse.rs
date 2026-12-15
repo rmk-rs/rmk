@@ -28,7 +28,6 @@ impl<'a> Keyboard<'a> {
                     KeyState::Pressed(MorsePattern::default()),
                     event_time,
                     timeout_time,
-                    self.last_press_time,
                     self.input_order,
                 ));
                 return;
@@ -128,14 +127,17 @@ impl<'a> Keyboard<'a> {
                 k.press_time = event_time;
                 k.timeout_time = event_time + gap;
             }
-            // The tap fired at the press, so its window starts now.
-            KeyState::HeldTap(action) => {
+            // A held tap's window for a quick tap or a hold-after-tap starts at its release.
+            KeyState::HeldTap(action)
+                if Self::quick_tap_window(self.keymap, key_action).is_some()
+                    || Self::action_from_pattern(self.keymap, key_action, TAP.followed_by_hold()) != Action::No =>
+            {
                 k.state = KeyState::EarlyFired(TAP);
                 k.press_time = event_time;
                 k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
                 self.process_key_action_normal(action, event).await;
             }
-            KeyState::ProcessedButReleaseNotReportedYet(action) => {
+            KeyState::HeldTap(action) | KeyState::ProcessedButReleaseNotReportedYet(action) => {
                 self.held_buffer.remove_source(event.source);
                 self.process_key_action_normal(action, event).await;
             }

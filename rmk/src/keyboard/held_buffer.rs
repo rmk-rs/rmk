@@ -110,8 +110,8 @@ pub enum KeyState {
     /// or a hold-after-tap.
     EarlyFired(MorsePattern),
 
-    /// A flow tap or quick tap went out at the press and is held while the key is down. On
-    /// release the action is released and the key becomes `EarlyFired`.
+    /// A tap went out while the key is down and is held until its release. If a quick tap or
+    /// a hold-after-tap can follow, the key then becomes `EarlyFired`.
     HeldTap(Action),
 
     /// The corresponding action is already executed (so the Pressed HID report is sent),
@@ -130,9 +130,8 @@ pub struct HeldKey {
     pub state: KeyState,
     /// The press time for the key
     pub press_time: Instant,
-    /// Queued: the latest simple press preceding this input. Released: its own last press,
-    /// which its pending tap counts from.
-    pub(crate) prior_press: Instant,
+    /// Released: its own last press, which its pending tap counts from
+    pub(super) prior_press: Instant,
     pub(super) order: u8,
     /// The timeout time for the key
     pub timeout_time: Instant,
@@ -145,7 +144,6 @@ impl HeldKey {
         state: KeyState,
         press_time: Instant,
         timeout_time: Instant,
-        prior_press: Instant,
         order: u8,
     ) -> Self {
         Self {
@@ -154,7 +152,7 @@ impl HeldKey {
             state,
             press_time,
             timeout_time,
-            prior_press,
+            prior_press: press_time,
             order,
         }
     }

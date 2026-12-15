@@ -362,15 +362,8 @@ impl<'a> Keyboard<'a> {
     }
 
     fn queue(&mut self, event: KeyboardEvent, at: Instant, action: KeyAction) {
-        self.held_buffer.push(HeldKey::new(
-            event,
-            action,
-            KeyState::Queued,
-            at,
-            at,
-            self.last_press_time,
-            self.input_order,
-        ));
+        self.held_buffer
+            .push(HeldKey::new(event, action, KeyState::Queued, at, at, self.input_order));
     }
 
     /// Dispatch queued input in press order. The undecided morse key holds back every later
@@ -459,7 +452,6 @@ impl<'a> Keyboard<'a> {
             let HeldKey {
                 event,
                 mut action,
-                prior_press,
                 order,
                 ..
             } = keys[index];
@@ -503,7 +495,7 @@ impl<'a> Keyboard<'a> {
                             .is_some_and(|window| at.saturating_duration_since(k.press_time) < window)
                 })
                 && at
-                    .checked_duration_since(prior_press)
+                    .checked_duration_since(self.last_press_time)
                     .is_some_and(|idle| idle < self.keymap.morse_prior_idle_time())
             {
                 // In a typing streak a morse key taps at once and starts over, holding the tap
@@ -511,15 +503,8 @@ impl<'a> Keyboard<'a> {
                 // tap or a hold-after-tap.
                 self.held_buffer.remove_source(event.source);
                 let tap = Self::action_from_pattern(self.keymap, &action, TAP);
-                let state = if Self::quick_tap_window(self.keymap, &action).is_some()
-                    || Self::action_from_pattern(self.keymap, &action, TAP.followed_by_hold()) != Action::No
-                {
-                    KeyState::HeldTap(tap)
-                } else {
-                    KeyState::ProcessedButReleaseNotReportedYet(tap)
-                };
                 self.held_buffer
-                    .push(HeldKey::new(event, action, state, at, at, prior_press, order));
+                    .push(HeldKey::new(event, action, KeyState::HeldTap(tap), at, at, order));
                 self.process_key_action_normal(tap, event).await;
                 continue;
             }
@@ -637,10 +622,9 @@ impl<'a> Keyboard<'a> {
         } else {
             own_release.filter(|_| !matches!(action, Action::OneShotLayer(_) | Action::OneShotModifier(_)))
         };
-        let quick = Self::quick_tap_window(self.keymap, &key.action).filter(|_| pattern.is_all_taps());
         if let Some((released_at, order)) = released_at {
             // An all-tap pattern stays open for a quick tap until its window ends
-            match quick {
+            match Self::quick_tap_window(self.keymap, &key.action).filter(|_| pattern.is_all_taps()) {
                 Some(window) if released_at + window > at => {
                     let k = &mut self.held_buffer.keys[h];
                     k.state = KeyState::EarlyFired(pattern);
@@ -663,10 +647,7 @@ impl<'a> Keyboard<'a> {
         } else {
             // Decided while the key is down, so its tap or hold is released with the key. Like a
             // flow tap, a tap can then continue into a quick tap or a hold-after-tap.
-            self.held_buffer.keys[h].state = if pattern.is_all_taps()
-                && (quick.is_some()
-                    || Self::action_from_pattern(self.keymap, &key.action, TAP.followed_by_hold()) != Action::No)
-            {
+            self.held_buffer.keys[h].state = if pattern.is_all_taps() {
                 KeyState::HeldTap(action)
             } else {
                 KeyState::ProcessedButReleaseNotReportedYet(action)
@@ -970,7 +951,6 @@ impl<'a> Keyboard<'a> {
                 KeyState::WaitingCombo,
                 event_time,
                 event_time + self.keymap.combo_timeout(),
-                self.last_press_time,
                 self.input_order,
             ));
 
@@ -1388,11 +1368,6 @@ impl<'a> Keyboard<'a> {
             // so its output isn't a key press.
             if key.is_simple_key() && event.source != KeyboardEventSource::Macro {
                 self.last_press_time = self.last_press_time.max(self.input_time);
-                for pending in &mut self.held_buffer.keys {
-                    if (self.input_time, self.input_order) < (pending.press_time, pending.order) {
-                        pending.prior_press = pending.prior_press.max(self.input_time);
-                    }
-                }
             }
 
             // Update last key code
