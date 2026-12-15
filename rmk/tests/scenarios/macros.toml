@@ -212,6 +212,56 @@ steps = [
 ]
 expect = [["LShift", "H"], ["LShift"], ["I"], [], [], ["E"], []]
 
+# While the text tapped by TD(0)@(1,2) holds E@(1,4) back, taps of the unbound (3,1)
+# fill the buffer and W@(1,3) takes the last slot. The full buffer ends the hold, so
+# W's release doesn't go before its press and W doesn't stick.
+[[test]]
+name = "full_buffer_ends_macro_hold_on_queue"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ABCD" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { press = [3, 13] }, { delay = 1 },
+  { press = [1, 3] }, { delay = 1 },
+  { release = [1, 3] }, { delay = 1 },
+  { release = [3, 1] }, { delay = 1 }, { release = [3, 13] },
+  { delay = 300 },
+]
+expect = [
+  ["LShift", "A"], ["LShift"], ["LShift", "B"], ["LShift"],
+  ["E"], [], ["W"], [],
+  ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
+]
+
+# OSM(LShift)@(0,0) is armed when E@(1,4) is pressed, so it doesn't expire while the
+# text tapped by TD(0)@(1,2) holds E back.
+[[test]]
+name = "one_shot_armed_at_press_survives_macro_hold"
+behavior.one_shot = { timeout = "50ms" }
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ABCD" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { delay = 300 },
+]
+expect = [
+  ["LShift", "A"], ["LShift"], ["LShift", "B"], ["LShift"],
+  ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
+  ["LShift", "E"], [],
+]
+
 # The keyboard keeps working while a macro waits: a key typed during the delay
 # lands between the macro's two halves, after the tap's 10ms hold.
 [[test]]

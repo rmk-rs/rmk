@@ -740,6 +740,34 @@ steps = [
 ]
 expect = [["Kp1"], []]
 
+# MO(1)@(3,0) and the combo key A@(0,2), C on layer 1, are pressed while a text
+# tapped by TD(0)@(1,2) holds the queue. A replays behind MO(1), so it is C.
+[[test]]
+name = "combo_key_behind_layer_key_held_by_macro_reads_its_layer"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ABCD" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+behavior.combo = { timeout = "50ms", combos = [
+  { actions = ["A", "T"], output = "X" },
+  { actions = ["C", "T"], output = "Y" },
+] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { press = [3, 0] },
+  { press = [0, 2] },
+  { delay = 300 },
+  { release = [0, 2] },
+  { release = [3, 0] },
+]
+expect = [
+  ["LShift", "A"], ["LShift"], ["LShift", "B"], ["LShift"],
+  ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
+  ["E"], [],
+  ["C"], [],
+]
+
 # E's earlier tap replays on layer 1 once LT holds, so E's release reads layer 1. The
 # delayed E+R combo still fires on that release.
 [[test]]

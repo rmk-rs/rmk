@@ -272,6 +272,7 @@ impl<'a> Keyboard<'a> {
         // A combo key pressed after the expiry can't use it
         let undecided = |k: &HeldKey| match k.state {
             KeyState::WaitingCombo(_) => k.press_time < deadline,
+            KeyState::Queued(_) => self.macro_holds_queue && k.press_time < deadline,
             KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_) => true,
             _ => false,
         };
@@ -391,6 +392,7 @@ impl<'a> Keyboard<'a> {
             let was_playing = playing;
             playing = self.keymap.macros(|m| m.is_playing());
             self.macro_holds_queue = playing
+                && !self.held_buffer.keys.is_full()
                 && (self.macro_holds_queue
                     || !was_playing
                         && self
@@ -992,14 +994,15 @@ impl<'a> Keyboard<'a> {
 
         if max_size_of_updated_combo > 0 {
             // Later input can run past a combo key, so it keeps its press-time layer. Behind an
-            // undecided morse key, even one waiting for its own combo, it reads the layers after
-            // the keys ahead of it replay.
-            let keeps_binding = !self.held_buffer.keys.iter().any(|k| {
-                matches!(
-                    k.state,
-                    KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_)
-                ) || matches!(k.state, KeyState::WaitingCombo(_)) && k.action.is_morse()
-            });
+            // undecided morse key, even one waiting for its own combo, or a macro holding the
+            // queue, it reads the layers after the keys ahead of it replay.
+            let keeps_binding = !self.macro_holds_queue
+                && !self.held_buffer.keys.iter().any(|k| {
+                    matches!(
+                        k.state,
+                        KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_)
+                    ) || matches!(k.state, KeyState::WaitingCombo(_)) && k.action.is_morse()
+                });
             self.held_buffer.push(HeldKey::new(
                 event,
                 *key_action,
@@ -1518,14 +1521,13 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Run the macro op that is due. One op per call, so `run()` handles a queued
-    /// key event before the next op: the macro and the user's keys interleave. Returns
-    /// whether an op ran.
-    async fn fire_macro(&mut self) -> bool {
+    /// key event before the next op: the macro and the user's keys interleave.
+    async fn fire_macro(&mut self) {
         if self.macro_due > Instant::now() {
-            return false;
+            return;
         }
         let Some(op) = self.keymap.macros(|m| m.next_op()) else {
-            return false;
+            return;
         };
         // Every op registers under the macro identity, never the trigger key's.
         let press = KeyboardEvent {
@@ -1566,7 +1568,6 @@ impl<'a> Keyboard<'a> {
             // The halves split at the first one; a later one does nothing.
             MacroOp::PauseForRelease => {}
         }
-        true
     }
 
     /// Send the keyboard report with resolved modifiers to the host.
