@@ -443,6 +443,19 @@ behavior.fork.forks = [{ trigger = "A", match_any = "LCtrl", positive_output = "
 steps = [{ press = [1, 0] }, { press = [1, 7] }, { release = [1, 0] }, { release = [1, 7] }]
 expect = [["B"], [], ["C"], []]
 
+# MT(B, LShift)@(1,1) holds Shift, so the fork on A@(1,0) types C with Shift hidden.
+# A's release waits behind the undecided MT(E, LAlt)@(1,9), so W@(1,3) still comes out
+# without Shift.
+[[test]]
+name = "fork_release_hiding_held_modifier_waits_for_queued_key"
+behavior.fork.forks = [{ trigger = "A", match_any = "LShift", positive_output = "C", negative_output = "A" }]
+steps = [
+  { press = [1, 1] }, { delay = 300 },
+  { press = [1, 0] }, { press = [1, 9] }, { press = [1, 3] },
+  { release = [1, 0] }, { release = [1, 9] }, { release = [1, 3] }, { release = [1, 1] },
+]
+expect = [["LShift"], [], ["C"], ["C", "E"], ["C"], ["C", "W"], ["W"], ["LShift", "W"], ["LShift"], []]
+
 # WM(B, LGui)'s release goes out before MT(B, LShift) taps B, so the host sees two presses.
 [[test]]
 name = "key_with_modifier_release_passes_undecided_tap_hold"

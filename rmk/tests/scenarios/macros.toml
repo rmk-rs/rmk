@@ -287,6 +287,22 @@ expect = [
   ["B"], [], ["Z"], [], ["E"], [],
 ]
 
+# A delay ends the hold: E@(1,4), held back by the macro TD(0)@(1,2) taps, goes during
+# the delay, before the rest of the macro.
+[[test]]
+name = "macro_delay_ends_hold_on_queued_key"
+behavior.macro = { macros = [{ operations = [
+  { operation = "tap", keycode = "W" },
+  { operation = "delay", duration = "100ms" },
+  { operation = "tap", keycode = "X" },
+] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+steps = [
+  { press = [1, 2] }, { press = [1, 4] }, { release = [1, 2] }, { release = [1, 4] },
+  { delay = 300 },
+]
+expect = [["W"], [], ["E"], [], ["X"], []]
+
 # The keyboard keeps working while a macro waits: a key typed during the delay
 # lands between the macro's two halves, after the tap's 10ms hold.
 [[test]]

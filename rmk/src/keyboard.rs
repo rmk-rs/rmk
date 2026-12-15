@@ -442,7 +442,7 @@ impl<'a> Keyboard<'a> {
                     _ => e.action,
                 };
                 head.is_none_or(|h| source == keys[h].event.source)
-                    || !e.event.pressed && repressed
+                    || !e.event.pressed && repressed && !keys.iter().any(|p| p.event.pressed && p.queued_from(source))
                     || !e.event.pressed
                         && !matches!(self.osl_state, OneShotState::Single(_))
                         && !self

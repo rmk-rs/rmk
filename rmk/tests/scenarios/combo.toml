@@ -789,6 +789,29 @@ expect = [
   ["A"], [],
 ]
 
+# V@(2,3)+B@(2,4) outputs TD(0). A@(0,2), pressed while that TD(0) is down, still
+# waits for T when it is released, so its press sorts ahead of the dance waiting in
+# its gap. A's release waits for its own press when the combo re-presses TD(0).
+[[test]]
+name = "combo_key_released_while_combo_dance_waits_does_not_stick"
+behavior.morse = { morses = [{ tap = "Z", double_tap = "C" }] }
+behavior.combo = { timeout = "50ms", combos = [
+  { actions = ["V", "B"], output = "TD(0)" },
+  { actions = ["A", "T"], output = "X" },
+] }
+steps = [
+  { press = [2, 3] }, { press = [2, 4] },
+  { press = [0, 2] },
+  { release = [2, 3] }, { release = [2, 4] },
+  { delay = 60 },
+  { release = [0, 2] },
+  { press = [2, 3] }, { press = [2, 4] },
+  { release = [2, 3] }, { release = [2, 4] },
+  { delay = 400 },
+  { tap = { pos = [1, 3], duration = 10 } },
+]
+expect = [["C"], [], ["A"], [], ["W"], []]
+
 # E's earlier tap replays on layer 1 once LT holds, so E's release reads layer 1. The
 # delayed E+R combo still fires on that release.
 [[test]]

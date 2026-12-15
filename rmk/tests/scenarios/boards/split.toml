@@ -49,7 +49,7 @@ encoders = [["Right", "Left"], ["Down", "Up"]]
 keys = """
 OSM(LShift | LCtrl)  No   C    D   E   F   No  No   No   No   No  B   No  No
 Kp1                  Kp2  Kp5  No  No  No  No  Kp3  Kp4  Kp5  No  No  No  No
-No                   No   No   No  No  No  No  No   No   No   No  No  No  No
+No                   No   No   No  No  No  No  No   No   No   No  No  No  TD(0)
 _                    B    _    No  No  _   MT(B, LShift, p1)  Kp1  No   No   No  No  _   No
 No                   No   No   No  No  No  No  No   No   No   No  No  No  No
 """
