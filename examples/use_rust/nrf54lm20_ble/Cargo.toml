@@ -18,6 +18,7 @@ rmk = { path = "../../../rmk", default-features = false, features = [
     "rynk",
     "async_matrix",
     "nrf54lm20_ble",
+    "dongle",
     "storage",
     "defmt",
     "watchdog",
@@ -44,6 +45,7 @@ nrf-mpsl = { git = "https://github.com/alexmoon/nrf-sdc", rev = "fc5a943384a7a4f
 nrf-sdc = { git = "https://github.com/alexmoon/nrf-sdc", rev = "fc5a943384a7a4f026051bc6f76f0d353484d402", features = [
     "defmt",
     "peripheral",
+    "central",
     "nrf54lm20-app-s",
 ] }
 
