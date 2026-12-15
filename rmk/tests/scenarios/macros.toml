@@ -176,6 +176,42 @@ expect = [
   ["W"], ["G", "W"], ["W"], ["W"], [],
 ]
 
+# TD(0)@(1,2) taps a text macro ahead of E@(1,4). MT(B, LShift)@(1,1), pressed while
+# the text types and held 270 ms, is still a hold.
+[[test]]
+name = "hold_pressed_while_queued_text_macro_types_stays_a_hold"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "abcd" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { press = [1, 1] },
+  { delay = 270 },
+  { release = [1, 1] },
+  { delay = 100 },
+]
+expect = [
+  ["A"], [], ["B"], [], ["C"], [], ["D"], [], [],
+  ["E"], [],
+  ["LShift"], [],
+]
+
+# The whole text goes before E@(1,4), even after a capital.
+[[test]]
+name = "text_macro_tapped_by_morse_key_stays_whole_after_a_capital"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "Hi" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LShift" }] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { delay = 300 },
+]
+expect = [["LShift", "H"], ["LShift"], ["I"], [], [], ["E"], []]
+
 # The keyboard keeps working while a macro waits: a key typed during the delay
 # lands between the macro's two halves, after the tap's 10ms hold.
 [[test]]

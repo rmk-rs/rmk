@@ -77,10 +77,10 @@ impl Keyboard<'_> {
             {
                 continue;
             }
-            self.process_queued().await;
             if event.is_none() {
                 self.fire_expired().await;
             }
+            self.process_queued().await;
         }
     }
 }
@@ -144,6 +144,10 @@ pub struct Keyboard<'a> {
     /// When the next macro op may run.
     macro_due: Instant,
 
+    /// A macro started while replaying queued input holds that input back until it ends or
+    /// waits out a delay.
+    macro_holds_queue: bool,
+
     /// The real state before fork activations is stored here
     fork_states: [Option<ActiveFork>; MAX_FORKS], // chosen replacement key of the currently triggered forks and the related modifier suppression
     fork_keep_mask: ModifierCombination, // aggregate here the explicit modifiers pressed since the last fork activations
@@ -187,6 +191,7 @@ impl<'a> Keyboard<'a> {
             last_input: Instant::now(),
             caps_word: CapsWordState::default(),
             macro_due: Instant::from_ticks(0),
+            macro_holds_queue: false,
             fork_states: [None; MAX_FORKS],
             fork_keep_mask: ModifierCombination::default(),
             held_buffer: HeldBuffer::new(),
@@ -381,16 +386,18 @@ impl<'a> Keyboard<'a> {
         let mut playing = true;
         loop {
             // A macro started by the previous step plays before the input queued after it, as it
-            // would have live. One already playing keeps its own pace.
-            while !playing
-                && self
-                    .held_buffer
-                    .keys
-                    .iter()
-                    .any(|k| matches!(k.state, KeyState::Queued(_)))
-                && self.fire_macro().await
-            {}
+            // would have live. The run loop paces it, so new input keeps its time. One already
+            // playing keeps its own pace.
+            let was_playing = playing;
             playing = self.keymap.macros(|m| m.is_playing());
+            self.macro_holds_queue = playing
+                && (self.macro_holds_queue
+                    || !was_playing
+                        && self
+                            .held_buffer
+                            .keys
+                            .iter()
+                            .any(|k| matches!(k.state, KeyState::Queued(_))));
             // A combo release left on a full buffer goes on once there is room. Its release time
             // is the newest input, so queueing it late keeps the press order.
             if let Some((source, at)) = self.paused_combo_release
@@ -456,7 +463,7 @@ impl<'a> Keyboard<'a> {
             };
             let next = keys
                 .iter()
-                .position(|k| matches!(k.state, KeyState::Queued(_)) && passes(k));
+                .position(|k| matches!(k.state, KeyState::Queued(_)) && passes(k) && !self.macro_holds_queue);
             let at = next.map_or_else(Instant::now, |i| keys[i].press_time);
             if let Some(key) = self.next_buffered_key().filter(|k| k.timeout_time <= at) {
                 self.input_time = key.timeout_time;
@@ -1552,7 +1559,10 @@ impl<'a> Keyboard<'a> {
                     self.macro_due = Instant::now() + Duration::from_millis(10);
                 }
             }
-            MacroOp::Delay(ms) => self.macro_due = Instant::now() + Duration::from_millis(ms as u64),
+            MacroOp::Delay(ms) => {
+                self.macro_due = Instant::now() + Duration::from_millis(ms as u64);
+                self.macro_holds_queue = false;
+            }
             // The halves split at the first one; a later one does nothing.
             MacroOp::PauseForRelease => {}
         }
