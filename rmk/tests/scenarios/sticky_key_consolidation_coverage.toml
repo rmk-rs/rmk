@@ -83,3 +83,26 @@ steps = [
   { tap = { pos = [0, 5], duration = 10 } },
 ]
 expect = [["C"], []]
+
+[[test]]
+name = "layer_timeout_releases_visible_layer_exit_modifier"
+behavior.sticky_key.profiles.very_long = { activate_on_keypress = true, timeout = "4s", release_mode = "layer_exit" }
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { delay = 150 },
+  { tap = { pos = [0, 5], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], []]
+
+[[test]]
+name = "consumed_layer_releases_held_layer_exit_modifier"
+behavior.sticky_key.profiles.very_long = { activate_on_keypress = true, timeout = "4s", release_mode = "layer_exit" }
+steps = [
+  { tap = { pos = [0, 3], duration = 10 } },
+  { press = [0, 1] },
+  { tap = { pos = [0, 5], duration = 10 } },
+  { release = [0, 1] },
+  { tap = { pos = [0, 5], duration = 10 } },
+]
+expect = [["LShift"], ["LShift", "B"], ["B"], [], ["A"], []]
