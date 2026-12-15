@@ -134,7 +134,6 @@ impl From<RynkHostError> for wasm_bindgen::JsValue {
 /// per slot, so they stay at one slot instead of paying RAM for four.
 pub const MAX_IN_FLIGHT: usize = if cfg!(feature = "alloc") { 4 } else { 1 };
 
-#[derive(Clone)]
 struct Outgoing {
     #[cfg(feature = "alloc")]
     cmd: Cmd,
@@ -302,20 +301,22 @@ impl Client {
         Ok(())
     }
 
-    async fn next_write(&self) -> FrameBytes {
-        let request = self.message.receive().await;
-        #[cfg(feature = "alloc")]
+    #[cfg(feature = "alloc")]
+    async fn next_write(&self, pending: &mut Option<Outgoing>) -> FrameBytes {
+        let request = match pending.take() {
+            Some(request) => request,
+            None => self.message.receive().await,
+        };
         if matches!(request.cmd, Cmd::GetMacro | Cmd::GetFork | Cmd::GetEncoderAction) {
             // A window of slot reads fits in one HID report, with a separate SEQ for each reply.
             let mut batch = request.frame;
-            while let Ok(next) = self.message.try_peek() {
+            while let Ok(next) = self.message.try_receive() {
                 if next.cmd != request.cmd
                     || batch.len() + next.frame.len() > rmk_types::protocol::rynk::RYNK_HID_REPORT_SIZE
                 {
+                    *pending = Some(next);
                     break;
                 }
-                // Only the driver consumes this channel.
-                let _ = self.message.try_receive();
                 batch.extend_from_slice(&next.frame);
             }
             return batch;
@@ -338,6 +339,9 @@ const RX_BUFFER_SIZE: usize = 128 * 1024;
 pub struct Driver<R: Read, W: Write> {
     reader: R,
     writer: W,
+    // Keep the first unbatched request across cancellation of the WASM pump.
+    #[cfg(feature = "alloc")]
+    pending: Option<Outgoing>,
     #[cfg(feature = "alloc")]
     buf: Vec<u8>,
     #[cfg(not(feature = "alloc"))]
@@ -350,6 +354,8 @@ impl<R: Read, W: Write> Driver<R, W> {
         Self {
             reader,
             writer,
+            #[cfg(feature = "alloc")]
+            pending: None,
             #[cfg(feature = "alloc")]
             buf: vec![0; RX_BUFFER_SIZE],
             #[cfg(not(feature = "alloc"))]
@@ -368,6 +374,8 @@ impl<R: Read, W: Write> Driver<R, W> {
         let Self {
             reader,
             writer,
+            #[cfg(feature = "alloc")]
+            pending,
             buf,
             df,
         } = self;
@@ -437,7 +445,10 @@ impl<R: Read, W: Write> Driver<R, W> {
                 return RynkHostError::Io(e.kind());
             }
             loop {
-                let frame = client.next_write().await;
+                #[cfg(feature = "alloc")]
+                let frame = client.next_write(pending).await;
+                #[cfg(not(feature = "alloc"))]
+                let frame = client.message.receive().await.frame;
                 if let Err(e) = writer.write_all(&frame).await {
                     break RynkHostError::Io(e.kind());
                 }

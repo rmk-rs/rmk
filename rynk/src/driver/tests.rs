@@ -151,20 +151,47 @@ fn independent_requests_stay_parked_while_the_writer_is_waiting() {
     }
 }
 
+#[cfg(feature = "alloc")]
 #[tokio::test]
 async fn slot_reads_share_a_transfer_without_absorbing_writes() {
-    let (client, _) = raw_session(vec![]);
+    let (client, mut driver) = raw_session(vec![]);
     client.send_frame(Cmd::GetMacro, 1, &0u8).await.unwrap();
     client.send_frame(Cmd::GetMacro, 2, &1u8).await.unwrap();
     client.send_frame(Cmd::SetDefaultLayer, 3, &1u8).await.unwrap();
     client.send_frame(Cmd::GetMacro, 4, &2u8).await.unwrap();
 
     assert_eq!(
-        client.next_write().await,
+        client.next_write(&mut driver.pending).await,
         [frame(Cmd::GetMacro, 1, &0u8), frame(Cmd::GetMacro, 2, &1u8)].concat()
     );
-    assert_eq!(client.next_write().await, frame(Cmd::SetDefaultLayer, 3, &1u8));
-    assert_eq!(client.next_write().await, frame(Cmd::GetMacro, 4, &2u8));
+    assert_eq!(
+        client.next_write(&mut driver.pending).await,
+        frame(Cmd::SetDefaultLayer, 3, &1u8)
+    );
+    assert_eq!(
+        client.next_write(&mut driver.pending).await,
+        frame(Cmd::GetMacro, 4, &2u8)
+    );
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn slot_reads_preserve_the_first_frame_beyond_the_report_limit() {
+    let (client, mut driver) = raw_session(vec![]);
+    let payload = [1u8; 11];
+    for seq in 1..=3 {
+        client.send_frame(Cmd::GetMacro, seq, &payload).await.unwrap();
+    }
+    let first = client.next_write(&mut driver.pending).await;
+    assert_eq!(first.len(), rmk_types::protocol::rynk::RYNK_HID_REPORT_SIZE);
+    assert_eq!(
+        first,
+        [frame(Cmd::GetMacro, 1, &payload), frame(Cmd::GetMacro, 2, &payload)].concat()
+    );
+    assert_eq!(
+        client.next_write(&mut driver.pending).await,
+        frame(Cmd::GetMacro, 3, &payload)
+    );
 }
 
 /// Run `fut` with the driver pumping, expecting the link to outlive it.
