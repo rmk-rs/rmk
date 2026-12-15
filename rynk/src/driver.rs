@@ -132,10 +132,14 @@ impl From<RynkHostError> for wasm_bindgen::JsValue {
 /// How many requests can be in flight at once. Callers beyond this wait on
 /// the free-list until a slot opens. No-alloc builds hold a full frame buffer
 /// per slot, so they stay at one slot instead of paying RAM for four.
-#[cfg(feature = "alloc")]
-pub(crate) const MAX_IN_FLIGHT: usize = 4;
-#[cfg(not(feature = "alloc"))]
-pub(crate) const MAX_IN_FLIGHT: usize = 1;
+pub const MAX_IN_FLIGHT: usize = if cfg!(feature = "alloc") { 4 } else { 1 };
+
+#[derive(Clone)]
+struct Outgoing {
+    #[cfg(feature = "alloc")]
+    cmd: Cmd,
+    frame: FrameBytes,
+}
 
 /// One in-flight request: the SEQ it waits for (0 means the slot is free;
 /// real SEQs cycle `1..=255`) and the signal its reply arrives on.
@@ -167,8 +171,8 @@ impl Drop for SlotGuard<'_> {
 /// concurrently; replies are matched back by SEQ, so they may complete in
 /// any order. Moving the actual bytes is [`Driver::run`]'s job.
 pub struct Client {
-    /// Client → Driver: request frames waiting to be written.
-    message: Channel<CS, FrameBytes, 1>,
+    /// A slot per request avoids competing for the channel's single sender waker.
+    message: Channel<CS, Outgoing, MAX_IN_FLIGHT>,
     /// In-flight requests; the driver delivers each reply here by SEQ.
     slots: [Slot; MAX_IN_FLIGHT],
     /// Free slot indices. Receiving an index claims that slot, so callers
@@ -288,8 +292,35 @@ impl Client {
         };
         let frame_len = encode_frame(&mut buf, RynkHeader { cmd, seq }, req).map_err(|_| RynkHostError::Encode(cmd))?;
         buf.truncate(frame_len);
-        self.message.send(buf).await;
+        self.message
+            .send(Outgoing {
+                #[cfg(feature = "alloc")]
+                cmd,
+                frame: buf,
+            })
+            .await;
         Ok(())
+    }
+
+    async fn next_write(&self) -> FrameBytes {
+        let request = self.message.receive().await;
+        #[cfg(feature = "alloc")]
+        if matches!(request.cmd, Cmd::GetMacro | Cmd::GetFork | Cmd::GetEncoderAction) {
+            // A window of slot reads fits in one HID report, with a separate SEQ for each reply.
+            let mut batch = request.frame;
+            while let Ok(next) = self.message.try_peek() {
+                if next.cmd != request.cmd
+                    || batch.len() + next.frame.len() > rmk_types::protocol::rynk::RYNK_HID_REPORT_SIZE
+                {
+                    break;
+                }
+                // Only the driver consumes this channel.
+                let _ = self.message.try_receive();
+                batch.extend_from_slice(&next.frame);
+            }
+            return batch;
+        }
+        request.frame
     }
 }
 
@@ -406,7 +437,7 @@ impl<R: Read, W: Write> Driver<R, W> {
                 return RynkHostError::Io(e.kind());
             }
             loop {
-                let frame = client.message.receive().await;
+                let frame = client.next_write().await;
                 if let Err(e) = writer.write_all(&frame).await {
                     break RynkHostError::Io(e.kind());
                 }

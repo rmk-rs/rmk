@@ -109,10 +109,10 @@ impl Write for MockWrite {
         if self.fail_send {
             return Err(ErrorKind::Other);
         }
-        // Skip the driver's leading lone-0x00 sync write; every other write
-        // carries exactly one frame.
+        // The sync delimiter isn't a request. A transfer can carry several frames.
         if !matches!(buf, [0]) {
-            self.writes.send_modify(|c| *c += 1);
+            self.writes
+                .send_modify(|c| *c += buf.iter().filter(|&&b| b == 0).count());
         }
         Ok(buf.len())
     }
@@ -129,6 +129,42 @@ fn raw_session(steps: Vec<Step>) -> (Client, Driver<MockRead, MockWrite>) {
     client.capabilities.max_payload_size = 4096;
     let (reader, writer) = mock_halves(steps, false);
     (client, Driver::new(reader, writer))
+}
+
+#[test]
+fn independent_requests_stay_parked_while_the_writer_is_waiting() {
+    use std::sync::Arc;
+    use std::task::{Context, Wake, Waker};
+
+    struct Waiting;
+    impl Wake for Waiting {
+        fn wake(self: Arc<Self>) {
+            panic!("a sibling request woke this task without any I/O");
+        }
+    }
+
+    let (client, _driver) = raw_session(vec![Step::Hang]);
+    let mut requests = std::array::from_fn::<_, MAX_IN_FLIGHT, _>(|_| Box::pin(client.get_version()));
+    for request in &mut requests {
+        let waker = Waker::from(Arc::new(Waiting));
+        assert!(request.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+    }
+}
+
+#[tokio::test]
+async fn slot_reads_share_a_transfer_without_absorbing_writes() {
+    let (client, _) = raw_session(vec![]);
+    client.send_frame(Cmd::GetMacro, 1, &0u8).await.unwrap();
+    client.send_frame(Cmd::GetMacro, 2, &1u8).await.unwrap();
+    client.send_frame(Cmd::SetDefaultLayer, 3, &1u8).await.unwrap();
+    client.send_frame(Cmd::GetMacro, 4, &2u8).await.unwrap();
+
+    assert_eq!(
+        client.next_write().await,
+        [frame(Cmd::GetMacro, 1, &0u8), frame(Cmd::GetMacro, 2, &1u8)].concat()
+    );
+    assert_eq!(client.next_write().await, frame(Cmd::SetDefaultLayer, 3, &1u8));
+    assert_eq!(client.next_write().await, frame(Cmd::GetMacro, 4, &2u8));
 }
 
 /// Run `fut` with the driver pumping, expecting the link to outlive it.
