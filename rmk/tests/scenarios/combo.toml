@@ -723,6 +723,23 @@ steps = [
 ]
 expect = [["A"], []]
 
+# A combo key pressed while LT(1, D)@(1,8) still waits for its own combo replays
+# behind it, so it reads LT's hold layer: A@(1,0) is Kp1 on layer 1.
+[[test]]
+name = "combo_key_behind_waiting_layer_tap_reads_its_hold_layer"
+behavior.combo = { timeout = "50ms", combos = [
+  { actions = ["LT(1, D)", "W"], output = "X" },
+  { actions = ["A", "E"], output = "Y" },
+] }
+steps = [
+  { press = [1, 8] },
+  { press = [1, 0] },
+  { delay = 300 },
+  { release = [1, 0] },
+  { release = [1, 8] },
+]
+expect = [["Kp1"], []]
+
 # E's earlier tap replays on layer 1 once LT holds, so E's release reads layer 1. The
 # delayed E+R combo still fires on that release.
 [[test]]

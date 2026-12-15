@@ -378,7 +378,19 @@ impl<'a> Keyboard<'a> {
     /// Dispatch queued input in press order. The undecided morse key holds back every later
     /// input except its own and the releases that can't change how it is read.
     async fn process_queued(&mut self) {
+        let mut stepped = false;
         loop {
+            // A macro started by the previous step plays before the input queued after it, as it
+            // would have live
+            while stepped
+                && self
+                    .held_buffer
+                    .keys
+                    .iter()
+                    .any(|k| matches!(k.state, KeyState::Queued(_)))
+                && self.fire_macro().await
+            {}
+            stepped = true;
             // A combo release left on a full buffer goes on once there is room. Its release time
             // is the newest input, so queueing it late keeps the press order.
             if let Some((source, at)) = self.paused_combo_release
@@ -520,14 +532,6 @@ impl<'a> Keyboard<'a> {
                 continue;
             }
             self.process_key_action_inner(&action, event, at).await;
-            // A macro plays before the input queued after it, as it would have live
-            while self
-                .held_buffer
-                .keys
-                .iter()
-                .any(|k| matches!(k.state, KeyState::Queued(_)))
-                && self.fire_macro().await
-            {}
         }
     }
 
@@ -981,12 +985,13 @@ impl<'a> Keyboard<'a> {
 
         if max_size_of_updated_combo > 0 {
             // Later input can run past a combo key, so it keeps its press-time layer. Behind an
-            // undecided morse key, it reads the layers after the keys ahead of it replay.
+            // undecided morse key, even one waiting for its own combo, it reads the layers after
+            // the keys ahead of it replay.
             let keeps_binding = !self.held_buffer.keys.iter().any(|k| {
                 matches!(
                     k.state,
                     KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_)
-                )
+                ) || matches!(k.state, KeyState::WaitingCombo(_)) && k.action.is_morse()
             });
             self.held_buffer.push(HeldKey::new(
                 event,

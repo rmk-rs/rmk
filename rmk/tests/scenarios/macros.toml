@@ -142,6 +142,21 @@ steps = [
 ]
 expect = [["B"], [], ["LCtrl"], ["LCtrl", "W"], ["LCtrl"], []]
 
+# A macro tapped by TD(0)@(1,2) at its release plays before E@(1,4), which was
+# pressed under it.
+[[test]]
+name = "macro_tapped_by_morse_key_plays_before_queued_key"
+behavior.macro = { macros = [{ operations = [{ operation = "tap", keycode = "W" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LShift" }] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { delay = 100 },
+]
+expect = [["W"], [], ["E"], []]
+
 # The keyboard keeps working while a macro waits: a key typed during the delay
 # lands between the macro's two halves, after the tap's 10ms hold.
 [[test]]
