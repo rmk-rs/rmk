@@ -378,7 +378,7 @@ fn parse_sticky_action(
             )
         }
         Some("layer") => {
-            let layer = action.parse::<u8>().unwrap();
+            let layer = parse_numeric_arg(&action, "layer");
             (
                 quote! { ::rmk::types::action::Action::LayerOn(#layer) },
                 StickyKeyShapes {
@@ -463,13 +463,10 @@ fn parse_sticky_action(
 /// tap/hold slots of `MT`/`TH`/`LT`. Composite forms (`MT`/`TH`/`LT`/`TT`/`TD`)
 /// and `Transparent` are *not* handled here — they only exist at the top level
 /// and are dispatched by [`parse_key`].
-fn parse_action_with_profiles(
-    key: &str,
-    sticky_profiles: &Option<HashMap<String, StickyKeyProfile>>,
-) -> TokenStream2 {
+pub(crate) fn parse_action(key: &str) -> TokenStream2 {
     let lower = key.to_lowercase();
 
-    if parse_sticky_action(key, sticky_profiles).is_some() {
+    if lower.starts_with("osm(") || lower.starts_with("osl(") || lower.starts_with("sk(") {
         panic!(
             "\n❌ keyboard.toml: Sticky Keys are key actions and cannot be nested inside MT/TH/LT"
         );
@@ -592,10 +589,6 @@ fn parse_action_with_profiles(
     }
 }
 
-pub(crate) fn parse_action(key: &str) -> TokenStream2 {
-    parse_action_with_profiles(key, &None)
-}
-
 /// Parse the key string at a single position into a [`KeyAction`] token stream.
 ///
 /// Composite tap/hold/morse forms (`MT`/`TH`/`LT`/`TT`/`TD`) and the
@@ -655,7 +648,7 @@ pub(crate) fn parse_key_with_shapes(
         if keys.len() < 2 || keys.len() > 3 {
             panic!("\n\u{274c} keyboard.toml: MT(key, modifier) invalid");
         }
-        let tap = parse_action_with_profiles(&keys[0], sticky_profiles);
+        let tap = parse_action(&keys[0]);
         let modifiers = parse_modifiers(&keys[1]);
         let profile = morse_profile(keys.get(2), profiles);
         quote! {
@@ -666,8 +659,8 @@ pub(crate) fn parse_key_with_shapes(
         if keys.len() < 2 || keys.len() > 3 {
             panic!("\n\u{274c} keyboard.toml: TH(key_tap, key_hold) invalid");
         }
-        let tap = parse_action_with_profiles(&keys[0], sticky_profiles);
-        let hold = parse_action_with_profiles(&keys[1], sticky_profiles);
+        let tap = parse_action(&keys[0]);
+        let hold = parse_action(&keys[1]);
         let profile = morse_profile(keys.get(2), profiles);
         quote! { ::rmk::types::action::KeyAction::TapHold(#tap, #hold, #profile) }
     } else if lower.starts_with("lt(") {
@@ -676,7 +669,7 @@ pub(crate) fn parse_key_with_shapes(
             panic!("\n\u{274c} keyboard.toml: LT(layer, key) invalid");
         }
         let layer = parse_numeric_arg(&keys[0], "layer");
-        let tap = parse_action_with_profiles(&keys[1], sticky_profiles);
+        let tap = parse_action(&keys[1]);
         let profile = morse_profile(keys.get(2), profiles);
         quote! {
             ::rmk::types::action::KeyAction::TapHold(#tap, ::rmk::types::action::Action::LayerOn(#layer), #profile)
@@ -688,7 +681,7 @@ pub(crate) fn parse_key_with_shapes(
         let index = parse_numeric_arg(strip_call(&key), "morse");
         quote! { ::rmk::types::action::KeyAction::Morse(#index) }
     } else {
-        let action = parse_action_with_profiles(&key, sticky_profiles);
+        let action = parse_action(&key);
         quote! { ::rmk::types::action::KeyAction::Single(#action) }
     };
     ParsedKeyAction {
@@ -1204,6 +1197,18 @@ mod tests {
     #[should_panic(expected = "empty segment")]
     fn parse_modifiers_rejects_trailing_separator() {
         let _ = parse_modifiers("LShift |");
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot be nested inside MT/TH/LT")]
+    fn nested_sticky_with_profile_reports_nesting_error() {
+        let _ = expand("MT(OSM(LShift, @missing), LCtrl)");
+    }
+
+    #[test]
+    #[should_panic(expected = "layer index must be a number, got 'two'")]
+    fn invalid_osl_layer_index_is_reported_in_context() {
+        let _ = expand("OSL(two)");
     }
 
     #[test]

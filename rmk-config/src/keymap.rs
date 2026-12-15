@@ -271,10 +271,10 @@ impl KeyboardTomlConfig {
                     while name_start > 0 && bytes[name_start - 1].is_ascii_alphabetic() {
                         name_start -= 1;
                     }
-                    return matches!(
-                        input[name_start..index].to_ascii_lowercase().as_str(),
-                        "sk" | "osm" | "osl"
-                    );
+                    let callee = &input[name_start..index];
+                    return callee.eq_ignore_ascii_case("sk")
+                        || callee.eq_ignore_ascii_case("osm")
+                        || callee.eq_ignore_ascii_case("osl");
                 }
                 _ => {}
             }
