@@ -51,8 +51,7 @@ impl<'a> HostLock<'a> {
         self.unlocking.set(true);
         self.last_poll.set(now);
         if !self.is_unlocked() && !self.unlock_keys.is_empty() {
-            self.keymap
-                .set_unlock_challenge(Some((self.unlock_keys, now + self.window)));
+            self.keymap.set_unlock_challenge(self.unlock_keys, now + self.window);
         }
     }
 
@@ -60,7 +59,7 @@ impl<'a> HostLock<'a> {
         if self.unlocking.get() {
             self.unlocked.set(true);
             self.unlocking.set(false);
-            self.keymap.set_unlock_challenge(None);
+            self.keymap.set_unlock_challenge(self.unlock_keys, Instant::MIN);
         }
     }
 
@@ -80,7 +79,7 @@ impl<'a> HostLock<'a> {
 
     pub fn lock(&self) {
         if self.unlocking.replace(false) {
-            self.keymap.set_unlock_challenge(None);
+            self.keymap.set_unlock_challenge(self.unlock_keys, Instant::MIN);
         }
         self.unlocked.set(false);
     }
@@ -188,6 +187,24 @@ mod tests {
 
         MockDriver::get().advance(Duration::from_millis(501));
         assert!(!lock.is_unlocking(), "expired after the window with no refresh");
+    }
+
+    #[cfg(feature = "vial")]
+    #[test]
+    fn unlock_tracks_the_last_key_in_a_full_vial_challenge() {
+        let mut behavior = BehaviorConfig::default();
+        let positional = PositionalConfig::default();
+        let mut data: KeymapData<1, 15, 1, 0> = KeymapData::new([[[KeyAction::No; 15]]]);
+        let keymap = block_on(KeyMap::new(&mut data, &mut behavior, &positional));
+        let keys: [_; 15] = core::array::from_fn(|i| (0, i as u8));
+        let lock = HostLock::new(&keys, &keymap, false, WINDOW);
+
+        lock.unlocking();
+        assert!(keymap.update_matrix_state(&KeyboardEvent::key(0, 14, true)));
+        lock.lock();
+        assert!(!keymap.update_matrix_state(&KeyboardEvent::key(0, 6, false)));
+        assert!(keymap.update_matrix_state(&KeyboardEvent::key(0, 14, false)));
+        assert!(!keymap.update_matrix_state(&KeyboardEvent::key(0, 14, true)));
     }
 
     #[test]

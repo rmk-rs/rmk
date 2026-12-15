@@ -8,7 +8,7 @@ mod storage;
 use core::cell::RefCell;
 
 use embassy_time::Duration;
-#[cfg(feature = "host_lock")]
+#[cfg(all(feature = "host", feature = "host_lock"))]
 use embassy_time::Instant;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
@@ -35,8 +35,6 @@ use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEve
 pub struct MatrixState {
     // 30 bytes is the limit by Vial and 240 keys is enough for most keyboards
     state: [u8; 30],
-    // Releases follow their presses even if the unlock window has since closed.
-    captured: [u8; 30],
     row: usize,
     col: usize,
     row_len: usize,
@@ -49,7 +47,6 @@ impl MatrixState {
         assert!(row * row_len <= 30, "Matrix too large for MatrixState");
         Self {
             state: [0; 30],
-            captured: [0; 30],
             row,
             col,
             row_len,
@@ -57,32 +54,18 @@ impl MatrixState {
     }
 
     pub fn update(&mut self, event: &KeyboardEvent) {
-        self.update_and_capture(event, false);
-    }
-
-    fn update_and_capture(&mut self, event: &KeyboardEvent, capture: bool) -> bool {
         use rmk_types::key_position::KeyPos;
         if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
             if row as usize >= self.row || col as usize >= self.col {
                 warn!("Matrix read out of bounds");
-                return false;
+                return;
             }
+            let pressed = event.pressed;
             let index = row as usize * self.row_len * 8 + col as usize;
             let byte_index = index / 8;
-            let mask = 1 << (index % 8);
-            if event.pressed {
-                if capture && self.state[byte_index] & mask == 0 {
-                    self.captured[byte_index] |= mask;
-                }
-                self.state[byte_index] |= mask;
-                return self.captured[byte_index] & mask != 0;
-            }
-            let captured = self.captured[byte_index] & mask != 0;
-            self.state[byte_index] &= !mask;
-            self.captured[byte_index] &= !mask;
-            return captured;
+            let bit_index = index % 8;
+            self.state[byte_index] = self.state[byte_index] & !(1 << bit_index) | ((pressed as u8) << bit_index);
         }
-        false
     }
 
     /// Copy the bitmap out in natural row-major order (bit 0 = col 0,
@@ -266,8 +249,11 @@ struct KeyMapInner<'a> {
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
     auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
-    #[cfg(feature = "host_lock")]
-    unlock_challenge: Option<(&'a [(u8, u8)], Instant)>,
+    #[cfg(all(feature = "host", feature = "host_lock"))]
+    unlock_challenge: (&'a [(u8, u8)], Instant),
+    // Vial's 32-byte status report fits up to 15 unlock keys, one bit each here.
+    #[cfg(all(feature = "host", feature = "host_lock"))]
+    unlock_pressed: u16,
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,
 }
@@ -581,8 +567,10 @@ impl<'a> KeyMap<'a> {
                 auto_mouse_deactivate_except,
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
-                #[cfg(feature = "host_lock")]
-                unlock_challenge: None,
+                #[cfg(all(feature = "host", feature = "host_lock"))]
+                unlock_challenge: (&[], Instant::MIN),
+                #[cfg(all(feature = "host", feature = "host_lock"))]
+                unlock_pressed: 0,
             }),
         }
     }
@@ -1051,21 +1039,37 @@ impl<'a> KeyMap<'a> {
     }
 
     #[cfg(all(feature = "host", feature = "host_lock"))]
-    pub(crate) fn set_unlock_challenge(&self, challenge: Option<(&'a [(u8, u8)], Instant)>) {
-        self.inner.borrow_mut().unlock_challenge = challenge;
+    pub(crate) fn set_unlock_challenge(&self, keys: &'a [(u8, u8)], until: Instant) {
+        self.inner.borrow_mut().unlock_challenge = (keys, until);
     }
 
     /// Returns true when the unlock challenge owns this event.
     #[cfg(feature = "host_lock")]
     pub(crate) fn update_matrix_state(&self, event: &KeyboardEvent) -> bool {
         let mut inner = self.inner.borrow_mut();
-        let capture = match (event.source, inner.unlock_challenge) {
-            (KeyboardEventSource::Key(pos), Some((keys, until))) if event.pressed => {
-                keys.contains(&(pos.row, pos.col)) && Instant::now() <= until
+        #[cfg(not(feature = "host"))]
+        let consume = false;
+        #[cfg(feature = "host")]
+        let (keys, until) = inner.unlock_challenge;
+        #[cfg(feature = "host")]
+        let consume = if let KeyboardEventSource::Key(pos) = event.source
+            && let Some(index) = keys.iter().position(|&key| key == (pos.row, pos.col))
+        {
+            let bit = 1 << index;
+            if event.pressed && Instant::now() < until && !inner.matrix_state.read(pos.row, pos.col) {
+                inner.unlock_pressed |= bit;
             }
-            _ => false,
+            // A release still belongs to the chord after unlock or timeout.
+            let consumed = inner.unlock_pressed & bit != 0;
+            if !event.pressed {
+                inner.unlock_pressed &= !bit;
+            }
+            consumed
+        } else {
+            false
         };
-        inner.matrix_state.update_and_capture(event, capture)
+        inner.matrix_state.update(event);
+        consume
     }
 
     #[cfg(feature = "host_lock")]

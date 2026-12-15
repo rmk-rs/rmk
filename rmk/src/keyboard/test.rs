@@ -107,6 +107,7 @@ fn unlock_only_captures_fresh_challenge_presses_until_timeout() {
     block_on(async {
         keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
         lock.unlocking();
+        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
         keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
         keyboard.process_inner(KeyboardEvent::key(0, 1, true)).await;
         keyboard.process_inner(KeyboardEvent::key(0, 2, true)).await;
@@ -114,7 +115,7 @@ fn unlock_only_captures_fresh_challenge_presses_until_timeout() {
         assert_eq!(keyboard.registered.len(), 1);
         assert!(keyboard.held_keycodes().contains(&HidKeyCode::Kc2));
         embassy_time::MockDriver::get().advance(Duration::from_millis(501));
-        keyboard.process_inner(KeyboardEvent::key(0, 1, false)).await;
+        assert!(keyboard.keymap.update_matrix_state(&KeyboardEvent::key(0, 1, false)));
         keyboard.process_inner(KeyboardEvent::key(0, 1, true)).await;
         assert!(keyboard.held_keycodes().contains(&HidKeyCode::Kc1));
     });
