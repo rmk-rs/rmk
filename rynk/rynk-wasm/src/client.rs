@@ -11,7 +11,7 @@
 use core::pin::pin;
 
 use embassy_futures::select::{Either, select};
-use futures_util::lock::Mutex;
+use futures_intrusive::sync::LocalMutex;
 use rynk::rmk_types::action::{EncoderAction, KeyAction};
 use rynk::rmk_types::battery::BatteryStatus;
 use rynk::rmk_types::combo::Combo;
@@ -44,7 +44,7 @@ use crate::transport::{JsByteLink, WasmReader, WasmWriter};
 pub struct RynkClient {
     client: Client,
     // A single-waker lock lets JS promises wake one another forever, starving I/O.
-    driver: Mutex<Driver<WasmReader, WasmWriter>>,
+    driver: LocalMutex<Driver<WasmReader, WasmWriter>>,
 }
 
 /// Handshake over an already-open JS link and return a client. The link is the
@@ -55,7 +55,7 @@ pub async fn connect(link: JsByteLink) -> Result<RynkClient, JsValue> {
     let (client, driver) = link.connect().await?;
     Ok(RynkClient {
         client,
-        driver: Mutex::new(driver),
+        driver: LocalMutex::new(driver, true),
     })
 }
 
@@ -249,8 +249,9 @@ mod tests {
 
         let client = connect(JsValue::from(HandshakeLink).unchecked_into()).await.unwrap();
         let mut topic = pin!(client.next_topic());
-        assert!(futures_util::poll!(topic.as_mut()).is_pending());
-        let mut requests: Vec<_> = (0..client.max_in_flight())
+        assert!(embassy_futures::poll_once(topic.as_mut()).is_pending());
+        // Two extra callers compete for the first free slot.
+        let mut requests: Vec<_> = (0..client.max_in_flight() + 2)
             .map(|_| (Box::pin(client.get_version()), Arc::<Waiter>::default()))
             .collect();
         for (request, waiter) in &mut requests {

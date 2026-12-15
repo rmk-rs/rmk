@@ -6,6 +6,7 @@ use rmk_types::action::KeyAction;
 use rmk_types::battery::BatteryStatus;
 use rmk_types::ble::BleStatus;
 use rmk_types::connection::{ConnectionStatus, ConnectionType, UsbState};
+use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::protocol::rynk::{
     GetComboBulkResponse, GetKeymapBulkResponse, GetMorseBulkResponse, PeripheralStatus, ProtocolVersion,
     SetComboBulkRequest, SetKeymapBulkRequest, SetMorseBulkRequest,
@@ -131,67 +132,85 @@ fn raw_session(steps: Vec<Step>) -> (Client, Driver<MockRead, MockWrite>) {
     (client, Driver::new(reader, writer))
 }
 
-#[test]
-fn independent_requests_stay_parked_while_the_writer_is_waiting() {
-    use std::sync::Arc;
-    use std::task::{Context, Wake, Waker};
-
-    struct Waiting;
-    impl Wake for Waiting {
-        fn wake(self: Arc<Self>) {
-            panic!("a sibling request woke this task without any I/O");
-        }
-    }
-
-    let (client, _driver) = raw_session(vec![Step::Hang]);
-    let mut requests = std::array::from_fn::<_, MAX_IN_FLIGHT, _>(|_| Box::pin(client.get_version()));
-    for request in &mut requests {
-        let waker = Waker::from(Arc::new(Waiting));
-        assert!(request.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
-    }
-}
-
 #[cfg(feature = "alloc")]
 #[tokio::test]
-async fn slot_reads_share_a_transfer_without_absorbing_writes() {
-    let (client, mut driver) = raw_session(vec![]);
-    client.send_frame(Cmd::GetMacro, 1, &0u8).await.unwrap();
-    client.send_frame(Cmd::GetMacro, 2, &1u8).await.unwrap();
-    client.send_frame(Cmd::SetDefaultLayer, 3, &1u8).await.unwrap();
-    client.send_frame(Cmd::GetMacro, 4, &2u8).await.unwrap();
-
-    assert_eq!(
-        client.next_write(&mut driver.pending).await,
-        [frame(Cmd::GetMacro, 1, &0u8), frame(Cmd::GetMacro, 2, &1u8)].concat()
-    );
-    assert_eq!(
-        client.next_write(&mut driver.pending).await,
-        frame(Cmd::SetDefaultLayer, 3, &1u8)
-    );
-    assert_eq!(
-        client.next_write(&mut driver.pending).await,
-        frame(Cmd::GetMacro, 4, &2u8)
-    );
-}
-
-#[cfg(feature = "alloc")]
-#[tokio::test]
-async fn slot_reads_preserve_the_first_frame_beyond_the_report_limit() {
-    let (client, mut driver) = raw_session(vec![]);
+async fn slot_reads_stop_at_the_report_limit_and_preserve_write_order() {
+    let (client, _) = raw_session(vec![]);
+    let mut pending = None;
+    // Two 16-byte frames fill a report exactly.
     let payload = [1u8; 11];
-    for seq in 1..=3 {
-        client.send_frame(Cmd::GetMacro, seq, &payload).await.unwrap();
+    for _ in 1..=3 {
+        client.send_frame(Cmd::GetMacro, None, &payload).await.unwrap();
     }
-    let first = client.next_write(&mut driver.pending).await;
+    client.send_frame(Cmd::SetDefaultLayer, None, &1u8).await.unwrap();
+
+    let first = client.next_write(&mut pending).await;
     assert_eq!(first.len(), rmk_types::protocol::rynk::RYNK_HID_REPORT_SIZE);
     assert_eq!(
         first,
         [frame(Cmd::GetMacro, 1, &payload), frame(Cmd::GetMacro, 2, &payload)].concat()
     );
+
+    client.send_frame(Cmd::GetMacro, None, &0u8).await.unwrap();
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 3, &payload));
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        frame(Cmd::SetDefaultLayer, 4, &1u8)
+    );
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 5, &0u8));
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn cancelled_writes_are_skipped_in_the_queue_and_after_lookahead() {
+    use embassy_futures::poll_once;
+
+    let (client, mut driver) = raw_session(vec![]);
+    let mut first = Box::pin(client.get_macro(0));
+    let mut write = Box::pin(client.set_default_layer(1));
+    assert!(poll_once(first.as_mut()).is_pending());
+    assert!(poll_once(write.as_mut()).is_pending());
     assert_eq!(
         client.next_write(&mut driver.pending).await,
-        frame(Cmd::GetMacro, 3, &payload)
+        frame(Cmd::GetMacro, 1, &0u8)
     );
+    drop(write);
+    assert!(poll_once(client.set_default_layer(2)).is_pending());
+    client.reboot().await.unwrap();
+    assert_eq!(client.next_write(&mut driver.pending).await, frame(Cmd::Reboot, 4, &()));
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn macro_reads_leave_room_for_a_full_reply() {
+    let (mut client, mut driver) = raw_session(vec![]);
+    client.capabilities.max_payload_size = 517;
+    client.capabilities.macro_space_size = 512;
+    for i in 0..4u8 {
+        client.send_frame(Cmd::GetMacro, None, &i).await.unwrap();
+    }
+    for i in 0..4u8 {
+        assert_eq!(
+            client.next_write(&mut driver.pending).await,
+            frame(Cmd::GetMacro, i + 1, &i)
+        );
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn macro_read_recovers_when_pipelined_frames_squeeze_its_reply() {
+    let (client, mut driver) = raw_session(vec![
+        Step::AwaitWrites(2),
+        Step::Chunk(frame(Cmd::GetMacro, 1, &Err::<(), _>(RynkError::Busy))),
+        Step::Chunk(reply(Cmd::GetMacro, 2, vec![MacroOp::Char(b'b')])),
+        Step::AwaitWrites(3),
+        Step::Chunk(reply(Cmd::GetMacro, 3, vec![MacroOp::Char(b'a'); 252])),
+        Step::Hang,
+    ]);
+    let (a, b) = drive(&mut driver, &client, join(client.read_macro(0), client.read_macro(1))).await;
+    assert_eq!(a.unwrap(), vec![MacroOp::Char(b'a'); 252]);
+    assert_eq!(b.unwrap(), vec![MacroOp::Char(b'b')]);
 }
 
 /// Run `fut` with the driver pumping, expecting the link to outlive it.

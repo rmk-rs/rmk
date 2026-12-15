@@ -20,7 +20,7 @@ rynk = { path = "..", version = "0.3", features = ["wasm"] }
 console_error_panic_hook = "0.1"
 console_log = "1"
 embassy-futures = "0.1"
-futures-util.workspace = true
+futures-intrusive.workspace = true
 js-sys = "0.3"
 log = "0.4"
 tsify = { version = "0.5.8", default-features = false, features = ["js"] }

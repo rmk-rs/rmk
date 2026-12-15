@@ -23,18 +23,16 @@ use rmk_types::morse::Morse;
 use rmk_types::protocol::rynk::{
     BehaviorConfig, Cmd, DeviceCapabilities, DeviceInfo, GetComboBulkRequest, GetComboBulkResponse, GetEncoderRequest,
     GetKeymapBulkRequest, GetKeymapBulkResponse, GetMorseBulkRequest, GetMorseBulkResponse, KeyPosition, LockStatus,
-    MatrixState, PeripheralStatus, ProtocolVersion, SetComboBulkRequest, SetComboRequest, SetEncoderRequest,
+    MatrixState, PeripheralStatus, ProtocolVersion, RynkError, SetComboBulkRequest, SetComboRequest, SetEncoderRequest,
     SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest, SetMorseBulkRequest, SetMorseRequest,
     StorageResetMode, command,
 };
 #[cfg(feature = "alloc")]
-use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, RynkError, max_wire_size};
+use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, max_wire_size};
 #[cfg(feature = "alloc")]
 use serde::Serialize;
 
-#[cfg(feature = "alloc")]
-use crate::driver::MAX_IN_FLIGHT;
-use crate::driver::{Client, RynkHostError};
+use crate::driver::{Client, MAX_IN_FLIGHT, RynkHostError};
 #[cfg(feature = "alloc")]
 use crate::layout::LayoutInfo;
 
@@ -296,7 +294,14 @@ impl Client {
     /// Read macro `index` whole: its ops in order, empty for an unset slot. An
     /// index at or past [`DeviceCapabilities::max_macros`] fails with `RynkError::Invalid`.
     pub async fn get_macro(&self, index: u8) -> Result<Macro, RynkHostError> {
-        self.request::<command::GetMacro>(&index).await
+        // Other requests can temporarily leave too little space for a whole macro.
+        let mut retries = MAX_IN_FLIGHT - 1;
+        loop {
+            match self.request::<command::GetMacro>(&index).await {
+                Err(RynkHostError::Rejected(RynkError::Busy)) if retries > 0 => retries -= 1,
+                result => return result,
+            }
+        }
     }
 
     /// Replace macro `index` with `ops`. A macro past
