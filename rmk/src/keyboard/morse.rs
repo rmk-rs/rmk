@@ -36,6 +36,8 @@ impl<'a> Keyboard<'a> {
             let (KeyState::Released(pattern) | KeyState::EarlyFired(pattern)) = k.state else {
                 return;
             };
+            // Same tap and hold, but this layer's binding may name another profile
+            k.action = *key_action;
             // `k.press_time` is the last release here. A pending pattern was sent by `decide_morse`
             // before its quick re-press, so only an early-fired tap quick-taps.
             if matches!(k.state, KeyState::EarlyFired(_))

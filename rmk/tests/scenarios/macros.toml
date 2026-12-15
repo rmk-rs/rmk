@@ -121,6 +121,27 @@ steps = [
 ]
 expect = [["A"], [], ["W"], []]
 
+# Same when both replay behind an undecided MT(B, LShift)@(1,1): the macro still
+# goes first, so W gets its Ctrl.
+[[test]]
+name = "macro_queued_behind_tap_hold_plays_before_later_keys"
+behavior.macro = { macros = [
+  { operations = [
+    { operation = "down", keycode = "LCtrl" },
+    { operation = "pause_for_release" },
+    { operation = "up", keycode = "LCtrl" },
+  ] },
+] }
+steps = [
+  { press = [1, 1] },
+  { press = [0, 6] },
+  { tap = { pos = [1, 3], duration = 10 } },
+  { release = [0, 6] },
+  { release = [1, 1] }, # MT taps B
+  { delay = 100 },
+]
+expect = [["B"], [], ["LCtrl"], ["LCtrl", "W"], ["LCtrl"], []]
+
 # The keyboard keeps working while a macro waits: a key typed during the delay
 # lands between the macro's two halves, after the tap's 10ms hold.
 [[test]]

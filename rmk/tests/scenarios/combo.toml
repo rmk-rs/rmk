@@ -658,6 +658,71 @@ steps = [
 ]
 expect = [["D"], [], ["LGui", "B"], ["B", "W"], ["B", "W", "E"], ["B", "W"], ["B"], []]
 
+# Same with MT(C, LGui)@(1,7): its queued release shows it taps.
+[[test]]
+name = "queued_tapped_mod_tap_counts_for_prior_idle_time"
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 8] }, { tap = { pos = [1, 7], duration = 10 } }, { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 4] }, { release = [1, 3] }, { release = [1, 8] },
+]
+expect = [["D"], [], ["C"], [], ["W"], ["W", "E"], ["W"], []]
+
+# Still held, it is a modifier rather than typing, so Gui+Tab fires.
+[[test]]
+name = "queued_held_mod_tap_does_not_count_for_prior_idle_time"
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 8] }, { press = [1, 7] }, { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 8] }, # LT taps D
+  { delay = 300 },      # MT(C, LGui) holds
+  { release = [1, 4] }, { release = [1, 3] }, { release = [1, 7] },
+]
+expect = [["D"], [], ["LGui"], ["LGui", "Tab"], ["LGui"], []]
+
+# A combo key keeps the layer it was pressed on while later input runs past it.
+# A@(0,2) is C on layer 1; V+B holds MO(1). Here layer 1 ends before C's combo
+# times out.
+[[test]]
+name = "combo_key_keeps_layer_after_layer_combo_releases"
+behavior.combo = {
+  timeout = "100ms",
+  combos = [
+    { actions = ["V", "B"], output = "MO(1)" },
+    { actions = ["A", "T"], output = "X" },
+    { actions = ["C", "T"], output = "X" },
+  ]
+}
+steps = [
+  { press = [2, 3] }, { press = [2, 4] },
+  { press = [0, 2] },
+  { release = [2, 3] }, { release = [2, 4] },
+  { delay = 150 },
+  { release = [0, 2] },
+]
+expect = [["C"], []]
+
+# Here layer 1 starts before A's combo times out.
+[[test]]
+name = "combo_key_keeps_layer_before_layer_combo_presses"
+behavior.combo = {
+  timeout = "100ms",
+  combos = [
+    { actions = ["V", "B"], output = "MO(1)" },
+    { actions = ["A", "T"], output = "X" },
+    { actions = ["C", "T"], output = "X" },
+  ]
+}
+steps = [
+  { press = [0, 2] },
+  { press = [2, 3] }, { press = [2, 4] },
+  { delay = 150 },
+  { release = [0, 2] }, { release = [2, 3] }, { release = [2, 4] },
+]
+expect = [["A"], []]
+
 # E's earlier tap replays on layer 1 once LT holds, so E's release reads layer 1. The
 # delayed E+R combo still fires on that release.
 [[test]]

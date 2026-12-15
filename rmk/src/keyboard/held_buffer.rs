@@ -31,7 +31,7 @@ impl HeldBuffer {
     /// Input that is queued or waiting for a combo isn't held yet.
     fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
         self.keys.iter().position(|key| {
-            key.event.source == source && !matches!(key.state, KeyState::Queued | KeyState::WaitingCombo)
+            key.event.source == source && !matches!(key.state, KeyState::Queued(_) | KeyState::WaitingCombo(_))
         })
     }
 
@@ -88,11 +88,13 @@ impl HeldBuffer {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
-    /// Input that happened at `press_time` and waits to be processed in time order
-    Queued,
+    /// Input that happened at `press_time` and waits to be processed in time order. A press
+    /// marked `true` replays with the binding read at its press instead of reading the layers again.
+    Queued(bool),
 
-    /// The current key is a component of a combo, and it's waiting for other combo components
-    WaitingCombo,
+    /// The current key is a component of a combo, and it's waiting for other combo components.
+    /// Its flag carries over to `Queued`.
+    WaitingCombo(bool),
 
     /// After a press event is received.
     /// The data represents the previously completed morse pattern
@@ -158,6 +160,6 @@ impl HeldKey {
     }
 
     pub(super) fn queued_from(&self, source: KeyboardEventSource) -> bool {
-        matches!(self.state, KeyState::Queued) && self.event.source == source
+        matches!(self.state, KeyState::Queued(_)) && self.event.source == source
     }
 }

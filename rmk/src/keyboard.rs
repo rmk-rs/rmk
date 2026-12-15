@@ -219,11 +219,13 @@ impl<'a> Keyboard<'a> {
     pub fn next_buffered_key(&self) -> Option<HeldKey> {
         let keys = &self.held_buffer.keys;
         self.held_buffer.next_timeout(|k| match k.state {
-            KeyState::WaitingCombo | KeyState::Pressed(_) | KeyState::Released(_) => true,
-            // A re-press queued inside its window decides it instead
-            KeyState::EarlyFired(_) => !keys
-                .iter()
-                .any(|q| q.queued_from(k.event.source) && q.press_time < k.timeout_time),
+            KeyState::WaitingCombo(_) | KeyState::Pressed(_) | KeyState::Released(_) => true,
+            // A re-press inside its window, queued or waiting for a combo, decides it instead
+            KeyState::EarlyFired(_) => !keys.iter().any(|q| {
+                q.event.source == k.event.source
+                    && matches!(q.state, KeyState::Queued(_) | KeyState::WaitingCombo(_))
+                    && q.press_time < k.timeout_time
+            }),
             _ => false,
         })
     }
@@ -264,7 +266,7 @@ impl<'a> Keyboard<'a> {
         let deadline = [self.osm_deadline, self.osl_deadline].into_iter().flatten().min()?;
         // A combo key pressed after the expiry can't use it
         let undecided = |k: &HeldKey| match k.state {
-            KeyState::WaitingCombo => k.press_time < deadline,
+            KeyState::WaitingCombo(_) => k.press_time < deadline,
             KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_) => true,
             _ => false,
         };
@@ -275,7 +277,7 @@ impl<'a> Keyboard<'a> {
     /// its early-fired tap.
     async fn fire_buffered_key_timeout(&mut self, key: HeldKey) {
         match key.state {
-            KeyState::WaitingCombo => {
+            KeyState::WaitingCombo(_) => {
                 debug!("[Combo] Timeout, dispatch combo");
                 // A timeout is not an interrupting key press: only a delayed
                 // combo containing this key may fire.
@@ -287,9 +289,10 @@ impl<'a> Keyboard<'a> {
                     .held_buffer
                     .keys
                     .iter_mut()
-                    .find(|k| k.event.source == key.event.source && matches!(k.state, KeyState::WaitingCombo))
+                    .find(|k| k.event.source == key.event.source && matches!(k.state, KeyState::WaitingCombo(_)))
+                    && let KeyState::WaitingCombo(keeps_binding) = waiting.state
                 {
-                    waiting.state = KeyState::Queued;
+                    waiting.state = KeyState::Queued(keeps_binding);
                     self.keymap.with_combo_states(|combos, states| {
                         for i in 0..MAX_COMBOS {
                             if let Some(Combo(combo)) = &combos[i]
@@ -362,8 +365,14 @@ impl<'a> Keyboard<'a> {
     }
 
     fn queue(&mut self, event: KeyboardEvent, at: Instant, action: KeyAction) {
-        self.held_buffer
-            .push(HeldKey::new(event, action, KeyState::Queued, at, at, self.input_order));
+        self.held_buffer.push(HeldKey::new(
+            event,
+            action,
+            KeyState::Queued(false),
+            at,
+            at,
+            self.input_order,
+        ));
     }
 
     /// Dispatch queued input in press order. The undecided morse key holds back every later
@@ -435,7 +444,7 @@ impl<'a> Keyboard<'a> {
             };
             let next = keys
                 .iter()
-                .position(|k| matches!(k.state, KeyState::Queued) && passes(k));
+                .position(|k| matches!(k.state, KeyState::Queued(_)) && passes(k));
             let at = next.map_or_else(Instant::now, |i| keys[i].press_time);
             if let Some(key) = self.next_buffered_key().filter(|k| k.timeout_time <= at) {
                 self.input_time = key.timeout_time;
@@ -458,7 +467,9 @@ impl<'a> Keyboard<'a> {
             self.input_time = at;
             self.input_order = order;
             if event.pressed && event.source.is_physical() {
-                action = self.keymap.get_action_with_layer_cache(event);
+                if keys[index].state == KeyState::Queued(false) {
+                    action = self.keymap.get_action_with_layer_cache(event);
+                }
                 // A different binding ends the previous dance before this press takes its layer.
                 if let Some(i) = keys.iter().position(|k| {
                     k.event.source == event.source && matches!(k.state, KeyState::Released(_) | KeyState::EarlyFired(_))
@@ -509,6 +520,14 @@ impl<'a> Keyboard<'a> {
                 continue;
             }
             self.process_key_action_inner(&action, event, at).await;
+            // A macro plays before the input queued after it, as it would have live
+            while self
+                .held_buffer
+                .keys
+                .iter()
+                .any(|k| matches!(k.state, KeyState::Queued(_)))
+                && self.fire_macro().await
+            {}
         }
     }
 
@@ -531,7 +550,7 @@ impl<'a> Keyboard<'a> {
                 break;
             }
             let source = k.event.source;
-            if !matches!(k.state, KeyState::Queued)
+            if !matches!(k.state, KeyState::Queued(_))
                 || !source.is_physical() && !matches!(source, KeyboardEventSource::Combo(_))
             {
                 continue;
@@ -876,7 +895,8 @@ impl<'a> Keyboard<'a> {
             state.is_triggered = true;
             // The output replays at its last key's press
             self.held_buffer.keys.retain(|key| {
-                let consumed = key.state == KeyState::WaitingCombo && state.member(key.event.source).is_some();
+                let consumed =
+                    matches!(key.state, KeyState::WaitingCombo(_)) && state.member(key.event.source).is_some();
                 if consumed {
                     at = key.press_time;
                 }
@@ -917,16 +937,23 @@ impl<'a> Keyboard<'a> {
         // Equivalent to ZMK's require-prior-idle-ms. Key still dispatches normally.
         let skip_combo = !event.pressed
             || self.keymap.combo_prior_idle_time().is_some_and(|idle_time| {
-                // A simple key still queued behind a tap-hold was typed too.
-                let last_press = self
-                    .held_buffer
-                    .keys
+                // A simple key still queued behind a tap-hold was typed too, and so was a queued
+                // morse key whose release is queued, as it taps.
+                let keys = &self.held_buffer.keys;
+                let last_press = keys
                     .iter()
                     .filter(|k| {
-                        matches!(k.state, KeyState::Queued)
+                        let action = if k.action.is_morse()
+                            && keys.iter().any(|r| !r.event.pressed && r.queued_from(k.event.source))
+                        {
+                            Self::action_from_pattern(self.keymap, &k.action, TAP)
+                        } else {
+                            k.action.to_action()
+                        };
+                        matches!(k.state, KeyState::Queued(_))
                             && k.event.pressed
                             && matches!(
-                                k.action.to_action(),
+                                action,
                                 Action::Key(KeyCode::Hid(c)) | Action::KeyWithModifier(c, _) if c.is_simple_key()
                             )
                     })
@@ -953,10 +980,18 @@ impl<'a> Keyboard<'a> {
         };
 
         if max_size_of_updated_combo > 0 {
+            // Later input can run past a combo key, so it keeps its press-time layer. Behind an
+            // undecided morse key, it reads the layers after the keys ahead of it replay.
+            let keeps_binding = !self.held_buffer.keys.iter().any(|k| {
+                matches!(
+                    k.state,
+                    KeyState::Pressed(_) | KeyState::Holding(_) | KeyState::Released(_)
+                )
+            });
             self.held_buffer.push(HeldKey::new(
                 event,
                 *key_action,
-                KeyState::WaitingCombo,
+                KeyState::WaitingCombo(keeps_binding),
                 event_time,
                 event_time + self.keymap.combo_timeout(),
                 self.input_order,
@@ -994,7 +1029,7 @@ impl<'a> Keyboard<'a> {
                     .held_buffer
                     .keys
                     .iter()
-                    .any(|key| key.event.source == event.source && key.state == KeyState::WaitingCombo);
+                    .any(|key| key.event.source == event.source && matches!(key.state, KeyState::WaitingCombo(_)));
             // A second source for the same action can pass through while the first waits.
             let duplicate = !releases_buffered_key
                 && self.keymap.with_combo_states(|combos, states| {
@@ -1044,8 +1079,8 @@ impl<'a> Keyboard<'a> {
         }
 
         for key in &mut self.held_buffer.keys {
-            if matches!(key.state, KeyState::WaitingCombo) {
-                key.state = KeyState::Queued;
+            if let KeyState::WaitingCombo(keeps_binding) = key.state {
+                key.state = KeyState::Queued(keeps_binding);
             }
         }
 
@@ -1471,13 +1506,14 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Run the macro op that is due. One op per call, so `run()` handles a queued
-    /// key event before the next op: the macro and the user's keys interleave.
-    async fn fire_macro(&mut self) {
+    /// key event before the next op: the macro and the user's keys interleave. Returns
+    /// whether an op ran.
+    async fn fire_macro(&mut self) -> bool {
         if self.macro_due > Instant::now() {
-            return;
+            return false;
         }
         let Some(op) = self.keymap.macros(|m| m.next_op()) else {
-            return;
+            return false;
         };
         // Every op registers under the macro identity, never the trigger key's.
         let press = KeyboardEvent {
@@ -1515,6 +1551,7 @@ impl<'a> Keyboard<'a> {
             // The halves split at the first one; a later one does nothing.
             MacroOp::PauseForRelease => {}
         }
+        true
     }
 
     /// Send the keyboard report with resolved modifiers to the host.
