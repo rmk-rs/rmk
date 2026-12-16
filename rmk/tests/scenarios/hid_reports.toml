@@ -237,7 +237,7 @@ steps = [
 expect = [{ consumer = ["AudioVolUp"] }, { consumer = [] }, ["LCtrl"], []]
 
 # A mouse key pressed and released while MT decides still sends its press
-# first. Its release going first would leave the pointer moving left.
+# first. Its release going first would leave the pointer moving right.
 [[test]]
 name = "mouse_tap_inside_undecided_mod_tap_presses_before_release"
 steps = [

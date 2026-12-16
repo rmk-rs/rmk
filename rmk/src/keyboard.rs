@@ -431,9 +431,9 @@ impl<'a> Keyboard<'a> {
                     && keys[h + 1..].iter().any(|k| k.queued_from(keys[h].event.source))
             });
             let held = self.resolve_explicit_modifiers(true);
-            // A plain key's release only updates the report. An armed or queued one-shot layer ends
-            // at the next release, and a fork's release brings back the held modifiers it hides, so
-            // those releases stay in order.
+            // A plain key's release only updates the report. A one-shot layer armed or tapped
+            // before it ends at that release, and a fork's release brings back the held modifiers
+            // it hides, so those releases stay in order.
             let passes = |e: &HeldKey| {
                 let source = e.event.source;
                 // A morse key decided while down releases the action it resolved to
@@ -447,8 +447,8 @@ impl<'a> Keyboard<'a> {
                         && !matches!(self.osl_state, OneShotState::Single(_))
                         && !keys.iter().any(|p| {
                             matches!(p.state, KeyState::Queued(_))
-                                && matches!(p.action, KeyAction::Single(Action::OneShotLayer(_)))
                                 && (p.press_time, p.order) < (e.press_time, e.order)
+                                && self.taps_osl(p.action)
                         })
                         && !self
                             .fork_states
@@ -693,6 +693,20 @@ impl<'a> Keyboard<'a> {
             self.process_key_action_normal(action, event).await;
         }
         true
+    }
+
+    /// Whether a key bound to `action` can tap a one-shot layer, itself or through a fork.
+    fn taps_osl(&self, action: KeyAction) -> bool {
+        let osl = |a: &KeyAction| {
+            matches!(a, KeyAction::Single(Action::OneShotLayer(_)))
+                || matches!(Self::action_from_pattern(self.keymap, a, TAP), Action::OneShotLayer(_))
+        };
+        osl(&action)
+            || self.keymap.with_forks(|forks| {
+                forks
+                    .iter()
+                    .any(|f| f.trigger == action && (osl(&f.positive_output) || osl(&f.negative_output)))
+            })
     }
 
     /// Whether `key` taps when a key at `source` interrupts it: unilateral tap is on and both are on the same hand.
