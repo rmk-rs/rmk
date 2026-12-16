@@ -872,6 +872,30 @@ fn tt_hold_is_momentary() {
     });
 }
 
+/// `PDF(1)` is saved even when `DF(1)` already made layer 1 the default.
+#[cfg(feature = "storage")]
+#[test]
+fn pdf_persists_a_layer_df_already_selected() {
+    test_block_on(async {
+        let keymap = [
+            [[rmk::df!(1), rmk::a!(No), k!(A)]],
+            [[rmk::a!(No), rmk::pdf!(1), k!(B)]],
+        ];
+        let flash = crate::simulator::Flash::new();
+        {
+            let mut keyboard = SimKeyboard::builder(keymap).build_with_flash(flash.clone()).await;
+            keyboard.tap(0, 0, 10).tap(0, 1, 10).run().await;
+        }
+        let mut keyboard = SimKeyboard::builder(keymap).build_with_flash(flash).await;
+        keyboard
+            .tap(0, 2, 10)
+            .expect_keys([HidKeyCode::B])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}
+
 /// `TT(1)` written over Vial is still `TT(1)` after a restart.
 #[cfg(feature = "storage")]
 #[test]
