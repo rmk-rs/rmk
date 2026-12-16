@@ -308,13 +308,38 @@ impl Client {
         while cancelled(&first) {
             first = self.message.receive().await;
         }
+        let can_share = |cmd: Cmd| {
+            matches!(
+                cmd,
+                Cmd::GetFork
+                    | Cmd::GetEncoderAction
+                    | Cmd::GetKeymapBulk
+                    | Cmd::GetComboBulk
+                    | Cmd::GetMorseBulk
+                    | Cmd::GetLayout
+                    | Cmd::GetDeviceInfo
+                    | Cmd::GetBehaviorConfig
+                    | Cmd::GetDefaultLayer
+                    | Cmd::GetLockStatus
+                    | Cmd::GetBatteryStatus
+                    | Cmd::GetCurrentLayer
+                    | Cmd::GetLedIndicator
+                    | Cmd::GetMatrixState
+                    | Cmd::GetSleepState
+                    | Cmd::GetWpm
+                    | Cmd::GetConnectionStatus
+                    | Cmd::GetPeripheralStatus
+            )
+        };
         let caps = &self.capabilities;
-        // Trailing requests share the firmware buffer with the macro reply.
         let limit = match first.cmd {
+            // Trailing requests share the firmware buffer with the macro reply.
             Cmd::GetMacro => {
                 RYNK_HID_REPORT_SIZE.min(caps.max_payload_size.saturating_sub(caps.macro_space_size) as usize)
             }
-            Cmd::GetFork | Cmd::GetEncoderAction => RYNK_HID_REPORT_SIZE,
+            cmd if can_share(cmd) => {
+                RYNK_HID_REPORT_SIZE.min(max_wire_size(RYNK_HEADER_SIZE + caps.max_payload_size as usize))
+            }
             _ => return first.frame,
         };
         while first.frame.len() < limit
@@ -323,7 +348,12 @@ impl Client {
             if cancelled(&next) {
                 continue;
             }
-            if next.cmd != first.cmd || first.frame.len() + next.frame.len() > limit {
+            let compatible = if first.cmd == Cmd::GetMacro {
+                next.cmd == Cmd::GetMacro
+            } else {
+                can_share(next.cmd)
+            };
+            if !compatible || first.frame.len() + next.frame.len() > limit {
                 *pending = Some(next);
                 break;
             }

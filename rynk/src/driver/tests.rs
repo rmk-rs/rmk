@@ -208,6 +208,145 @@ async fn macro_read_recovers_when_pipelined_frames_squeeze_its_reply() {
     assert_eq!(b.unwrap(), vec![MacroOp::Char(b'b')]);
 }
 
+#[cfg(feature = "alloc")]
+async fn enqueue<T: Serialize>(client: &Client, cmd: Cmd, seq: u8, request: &T) {
+    client
+        .message
+        .send(Outgoing {
+            cmd,
+            waiter: None,
+            frame: frame(cmd, seq, request),
+        })
+        .await;
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn page_reads_keep_their_sequences_in_one_transfer() {
+    async fn check<T: Serialize>(cmd: Cmd, request: impl Fn(u8) -> T) {
+        let (client, _) = raw_session(vec![]);
+        let mut pending = None;
+        let mut expected = Vec::new();
+        for seq in 1..=MAX_IN_FLIGHT as u8 {
+            let page = request(seq - 1);
+            enqueue(&client, cmd, seq, &page).await;
+            expected.extend(frame(cmd, seq, &page));
+        }
+        assert_eq!(client.next_write(&mut pending).await, expected);
+    }
+
+    check(Cmd::GetKeymapBulk, |col| [0u8, 0, col]).await;
+    check(Cmd::GetComboBulk, |slot| slot).await;
+    check(Cmd::GetMorseBulk, |slot| slot).await;
+    check(Cmd::GetLayout, |page| u32::from(page) * 512).await;
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn batching_stays_within_the_device_receive_budget() {
+    let (mut client, _) = raw_session(vec![]);
+    let mut pending = None;
+    client.capabilities.max_payload_size = 8;
+    for seq in 1..=2 {
+        enqueue(&client, Cmd::GetKeymapBulk, seq, &[0u8, 0, seq]).await;
+    }
+    for seq in 1..=2 {
+        assert_eq!(
+            client.next_write(&mut pending).await,
+            frame(Cmd::GetKeymapBulk, seq, &[0u8, 0, seq])
+        );
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn an_intervening_write_is_not_reordered_or_batched() {
+    let (client, _) = raw_session(vec![]);
+    let mut pending = None;
+    enqueue(&client, Cmd::GetKeymapBulk, 1, &[0u8, 0, 0]).await;
+    enqueue(&client, Cmd::SetDefaultLayer, 2, &1u8).await;
+    enqueue(&client, Cmd::SetDefaultLayer, 3, &0u8).await;
+    enqueue(&client, Cmd::GetKeymapBulk, 4, &[0u8, 0, 1]).await;
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        frame(Cmd::GetKeymapBulk, 1, &[0u8, 0, 0])
+    );
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        frame(Cmd::SetDefaultLayer, 2, &1u8)
+    );
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        frame(Cmd::SetDefaultLayer, 3, &0u8)
+    );
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        frame(Cmd::GetKeymapBulk, 4, &[0u8, 0, 1])
+    );
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn status_reads_share_a_transfer_in_request_order() {
+    let (client, _) = raw_session(vec![]);
+    let mut pending = None;
+    let mut expected = Vec::new();
+    for (seq, cmd) in [
+        (1, Cmd::GetLockStatus),
+        (2, Cmd::GetBatteryStatus),
+        (3, Cmd::GetCurrentLayer),
+        (4, Cmd::GetLedIndicator),
+    ] {
+        enqueue(&client, cmd, seq, &()).await;
+        expected.extend(frame(cmd, seq, &()));
+    }
+    assert_eq!(client.next_write(&mut pending).await, expected);
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test(start_paused = true)]
+async fn layout_keeps_the_first_chunk_and_only_requests_the_tail() {
+    use rmk_types::protocol::rynk::LayoutChunk;
+
+    let info = crate::layout::LayoutInfo::empty();
+    let blob = miniz_oxide::deflate::compress_to_vec(&postcard::to_allocvec(&info).unwrap(), 6);
+    let (head, tail) = blob.split_at(blob.len() - 1);
+    let chunk = |page: &[u8]| LayoutChunk {
+        total_len: blob.len() as u32,
+        bytes: heapless::Vec::from_slice(page).unwrap(),
+    };
+    let (client, mut driver) = raw_session(vec![
+        Step::AwaitWrites(1),
+        Step::Chunk(reply(Cmd::GetLayout, 1, chunk(head))),
+        Step::AwaitWrites(2),
+        Step::Chunk(reply(Cmd::GetLayout, 2, chunk(tail))),
+        Step::AwaitWrites(3),
+        Step::Chunk(reply(Cmd::GetWpm, 3, 50u16)),
+        Step::Hang,
+    ]);
+    let read = drive(&mut driver, &client, async {
+        assert_eq!(client.get_layout().await.unwrap(), info);
+        assert_eq!(client.get_wpm().await.unwrap(), 50);
+    });
+    timeout(Duration::from_secs(1), read).await.unwrap();
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn macro_reads_stay_separate_from_other_batches() {
+    let (client, _) = raw_session(vec![]);
+    let mut pending = None;
+    enqueue(&client, Cmd::GetWpm, 1, &()).await;
+    enqueue(&client, Cmd::GetMacro, 2, &0u8).await;
+    enqueue(&client, Cmd::GetBatteryStatus, 3, &()).await;
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetWpm, 1, &()));
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 2, &0u8));
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        frame(Cmd::GetBatteryStatus, 3, &())
+    );
+}
+
 /// Run `fut` with the driver pumping, expecting the link to outlive it.
 async fn drive<F: Future>(driver: &mut Driver<MockRead, MockWrite>, client: &Client, fut: F) -> F::Output {
     match select(driver.run(client), fut).await {

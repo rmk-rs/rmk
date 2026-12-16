@@ -206,18 +206,18 @@ impl Client {
                 "advertised layout blob length {total_len} exceeds maximum {MAX_LAYOUT_BLOB_LEN}"
             )));
         }
-        // The first page fixes the page size, which is all [`Self::read_all`] needs to
-        // read the rest on lanes — one round trip per `MAX_IN_FLIGHT` pages instead of
-        // one each. It re-reads page 0, which rides an existing lane and costs nothing.
         let page = first.bytes.len();
-        let mut blob: Vec<u8> = if page == 0 || total_len <= page {
-            first.bytes.to_vec()
-        } else {
-            self.read_all(total_len, page, async |c, offset| {
-                Ok(c.request::<command::GetLayout>(&(offset as u32)).await?.bytes.to_vec())
-            })
-            .await?
-        };
+        if page == 0 || total_len <= page {
+            return LayoutInfo::from_compressed_blob(&first.bytes[..page.min(total_len)])
+                .map_err(RynkHostError::Layout);
+        }
+        // Layout chunks have a fixed stride. Keep the bytes we already fetched at offset zero.
+        let mut blob = Vec::with_capacity(total_len);
+        blob.extend_from_slice(&first.bytes);
+        self.read_pages(total_len, page, &mut blob, async |c, offset| {
+            Ok(c.request::<command::GetLayout>(&(offset as u32)).await?.bytes.to_vec())
+        })
+        .await?;
         blob.truncate(total_len);
         LayoutInfo::from_compressed_blob(&blob).map_err(RynkHostError::Layout)
     }
@@ -503,11 +503,23 @@ impl Client {
     ) -> Result<Vec<Item>, RynkHostError> {
         let frame = RYNK_HEADER_SIZE + self.capabilities.max_payload_size as usize;
         let spacing = (advertised * frame.saturating_sub(MAX_IN_FLIGHT * PARKED_REQUEST_BYTES) / frame).max(1);
-        let next = AtomicUsize::new(0);
+        let mut out = Vec::with_capacity(total);
+        self.read_pages(total, spacing, &mut out, fetch).await?;
+        Ok(out)
+    }
+
+    async fn read_pages<Item>(
+        &self,
+        total: usize,
+        spacing: usize,
+        out: &mut Vec<Item>,
+        fetch: impl AsyncFn(&Self, u16) -> Result<Vec<Item>, RynkHostError>,
+    ) -> Result<(), RynkHostError> {
+        let next = AtomicUsize::new(out.len());
         let lanes = join_array(core::array::from_fn::<_, MAX_IN_FLIGHT, _>(|_| async {
             let mut pages = Vec::new();
             loop {
-                let start = next.fetch_add(1, Ordering::Relaxed).saturating_mul(spacing);
+                let start = next.fetch_add(spacing, Ordering::Relaxed);
                 if start >= total {
                     break Ok::<_, RynkHostError>(pages);
                 }
@@ -541,7 +553,6 @@ impl Client {
             pages.extend(lane?);
         }
         pages.sort_unstable_by_key(|(start, _)| *start);
-        let mut out = Vec::with_capacity(total);
         for (start, page) in pages {
             if start > out.len() {
                 break; // an earlier window hit an empty page — the device has no more items
@@ -549,7 +560,7 @@ impl Client {
             let skip = out.len() - start;
             out.extend(page.into_iter().skip(skip));
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Write a whole resource as non-overlapping pages, up to [`MAX_IN_FLIGHT`] in flight.
