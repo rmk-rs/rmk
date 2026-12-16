@@ -28,7 +28,7 @@ impl HeldBuffer {
         }
     }
 
-    /// Input that is queued or waiting for a combo isn't held yet.
+    /// Index of the active (non-pending) entry for `source`.
     fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
         self.keys
             .iter()
@@ -74,13 +74,13 @@ impl HeldBuffer {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
-    /// Queued input waiting to be processed in `(time, order)` order.
+    /// Queued input waiting to be processed in chronological order.
     /// When `reread_layer` is true, a physical press re-reads the active layer on dequeue;
-    /// otherwise it keeps the press-time `action`.
+    /// otherwise it keeps the press-time [`HeldKey::action`].
     Queued { pressed: bool, reread_layer: bool },
 
     /// Candidate combo press waiting for partner keys or combo timeout.
-    /// `reread_layer` carries over to `Queued` if the combo does not fire.
+    /// `reread_layer` carries over to [`Self::Queued`] if the combo does not fire.
     WaitingCombo { reread_layer: bool },
 
     /// Morse key held down before hold timeout; the pattern excludes the current press.
@@ -91,16 +91,18 @@ pub enum KeyState {
     Holding(MorsePattern),
 
     /// Morse key released while a longer pattern can still follow.
-    /// Its last press time lives in `Keyboard::released_prior_press`.
+    /// The pattern includes the released stroke.
     Released(MorsePattern),
 
-    /// Tap already sent; kept only for a quick-tap window (`quick_tap_timeout_ms`).
+    /// Tap already sent; kept open for a quick tap during the quick-tap timeout.
     QuickTap(MorsePattern),
 
-    /// Tap already sent; kept for quick-tap or hold-after-tap (`gap_timeout_ms.max(quick_tap_timeout_ms)`).
+    /// Tap already sent; kept open for a quick tap or hold-after-tap until both the gap and
+    /// quick-tap timeouts elapse.
     EarlyFired(MorsePattern),
 
-    /// Resolved action is pressed and held until release. If `is_tap`, release may open `EarlyFired(TAP)`.
+    /// Resolved `action` is pressed and held until release.
+    /// When `is_tap` is true, releasing may transition into [`Self::EarlyFired`].
     Held { action: Action, is_tap: bool },
     // The Idle state is represented by removal from the HeldBuffer.
 }
@@ -122,12 +124,15 @@ impl KeyState {
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct HeldKey {
+    /// Input source that produced this entry.
     pub source: KeyboardEventSource,
+    /// Key action bound to `source` (may be re-read on dequeue for [`KeyState::Queued`]).
     pub action: KeyAction,
     /// Current state of the buffered entry.
     pub state: KeyState,
     /// Event time for queued/combo entries, or last transition time for morse entries.
     pub time: Instant,
+    /// Tie-breaker preserving arrival order within the same `time` tick.
     pub(super) order: u8,
 }
 
@@ -142,6 +147,7 @@ impl HeldKey {
         }
     }
 
+    /// Sort key ordering entries by `time`, then `order` within the same tick.
     pub(super) fn seq(&self) -> (Instant, u8) {
         (self.time, self.order)
     }

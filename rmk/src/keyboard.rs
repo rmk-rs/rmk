@@ -236,8 +236,8 @@ impl<'a> Keyboard<'a> {
         Some(k.time + dur)
     }
 
-    /// Index and deadline of the buffered key that times out first: a combo key waiting for its
-    /// partners, or a morse key waiting out its hold, its gap, or its post-tap window.
+    /// Index into `self.held_buffer.keys` and deadline of the entry that times out first: a combo
+    /// key waiting for its partners, or a morse key waiting out its hold, gap, or post-tap window.
     pub(crate) fn next_buffered_key(&self) -> Option<(usize, Instant)> {
         let keys = &self.held_buffer.keys;
         keys.iter()
@@ -299,8 +299,8 @@ impl<'a> Keyboard<'a> {
         (!self.held_buffer.keys.iter().any(undecided)).then_some(deadline)
     }
 
-    /// Resolve the buffered key at `index`, whose timeout has passed: dispatch the combo it waits
-    /// on, or drop its post-tap window.
+    /// Resolve `self.held_buffer.keys[index]`, whose timeout has passed: dispatch the combo it
+    /// waits on, or drop its post-tap window.
     fn fire_buffered_key_timeout(&mut self, index: usize) {
         let k = self.held_buffer.keys[index];
         match k.state {
@@ -579,9 +579,9 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Decide the undecided morse key at `h` from the input queued after it, or from its
-    /// timeout (or `self.input_time` when `force` is true). Returns false while it waits; its own
-    /// next input then goes first.
+    /// Decide the undecided morse key at `self.held_buffer.keys[h]` from the input queued after
+    /// it, or from its timeout (or `self.input_time` when `force` is true). Returns false while it
+    /// waits; its own next input then goes first.
     async fn decide_morse(&mut self, h: usize, force: bool) -> bool {
         let key = self.held_buffer.keys[h];
         let (KeyState::Pressed(pattern) | KeyState::Holding(pattern) | KeyState::Released(pattern)) = key.state else {
@@ -785,7 +785,7 @@ impl<'a> Keyboard<'a> {
     /// Replaces the incoming key_action if a fork is configured for that key.
     /// The replacement decision is made at key_press time, and the decision
     /// is kept until the key is released.
-    /// A preview leaves the fork inactive until the previous dance has finished.
+    /// When `activate` is false, evaluates the replacement without activating the fork.
     fn resolve_fork(&mut self, key_action: &KeyAction, event: KeyboardEvent, activate: bool) -> (KeyAction, bool) {
         if self.keymap.forks_is_empty() {
             return (*key_action, false);
@@ -1044,7 +1044,7 @@ impl<'a> Keyboard<'a> {
 
         if max_size_of_updated_combo > 0 {
             // A combo key does not block later disjoint combos from changing layers, so keep its
-            // press-time `action` unless an earlier macro or morse key may still change layers.
+            // press-time action unless an earlier macro or morse key may still change layers.
             let reread_layer = self.macro_holds_queue
                 || self.held_buffer.keys.iter().any(|k| {
                     k.state.is_undecided() || matches!(k.state, KeyState::WaitingCombo { .. }) && k.action.is_morse()

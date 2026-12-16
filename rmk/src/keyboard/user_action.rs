@@ -12,6 +12,7 @@ use crate::event::{ClearPeerEvent, publish_event};
 pub(super) enum UserHold {
     #[default]
     None,
+    /// Armed hold gesture with its trigger deadline and user key id.
     Pending(Instant, u8),
 }
 
