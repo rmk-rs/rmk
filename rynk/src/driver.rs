@@ -142,6 +142,7 @@ pub const MAX_IN_FLIGHT: usize = if cfg!(feature = "alloc") { 4 } else { 1 };
 #[cfg(feature = "alloc")]
 struct Outgoing {
     cmd: Cmd,
+    allow_short_page: bool,
     // An index alone can refer to a new request after cancellation.
     waiter: Option<(u8, u8)>,
     frame: FrameBytes,
@@ -234,13 +235,21 @@ impl Client {
     /// Dropping the call frees its slot. The writer skips cancelled requests
     /// in the pipeline, but a write already in progress can still take effect.
     pub(crate) async fn request<E: Endpoint>(&self, req: &E::Request) -> Result<E::Response, RynkHostError> {
+        self.request_inner::<E>(req, false).await
+    }
+
+    pub(crate) async fn request_inner<E: Endpoint>(
+        &self,
+        req: &E::Request,
+        allow_short_page: bool,
+    ) -> Result<E::Response, RynkHostError> {
         let cmd = E::CMD;
         let idx = self.free.receive().await;
         #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
         let idx = idx.expect("the free list never closes");
         let _guard = SlotGuard { client: self, idx };
         let slot = &self.slots[idx];
-        self.send::<E>(Some(idx), req).await?;
+        self.send::<E>(Some(idx), req, allow_short_page).await?;
         let bytes = slot.resp.wait().await;
         // The Deframer never yields a frame shorter than the header, so this
         // slice cannot panic.
@@ -261,7 +270,12 @@ impl Client {
     }
 
     /// Only commands expecting a reply have a slot.
-    pub(crate) async fn send<E: Endpoint>(&self, idx: Option<usize>, req: &E::Request) -> Result<(), RynkHostError> {
+    pub(crate) async fn send<E: Endpoint>(
+        &self,
+        idx: Option<usize>,
+        req: &E::Request,
+        _allow_short_page: bool,
+    ) -> Result<(), RynkHostError> {
         let cmd = E::CMD;
         let limit = max_wire_size(RYNK_HEADER_SIZE + self.capabilities.max_payload_size as usize);
         #[cfg(feature = "alloc")]
@@ -286,6 +300,7 @@ impl Client {
         #[cfg(feature = "alloc")]
         let frame = Outgoing {
             cmd,
+            allow_short_page: _allow_short_page,
             waiter: idx.map(|i| (i as u8, seq)),
             frame,
         };
@@ -309,14 +324,15 @@ impl Client {
             first = self.message.receive().await;
         }
         // GetLayout cannot shrink its reply to make room for trailing requests.
-        let can_share = |cmd: Cmd| {
+        let can_share = |request: &Outgoing| {
+            // Only whole-table reads can fill gaps left by replies shortened by a queued request.
+            if matches!(request.cmd, Cmd::GetKeymapBulk | Cmd::GetComboBulk | Cmd::GetMorseBulk) {
+                return request.allow_short_page;
+            }
             matches!(
-                cmd,
+                request.cmd,
                 Cmd::GetFork
                     | Cmd::GetEncoderAction
-                    | Cmd::GetKeymapBulk
-                    | Cmd::GetComboBulk
-                    | Cmd::GetMorseBulk
                     | Cmd::GetDeviceInfo
                     | Cmd::GetBehaviorConfig
                     | Cmd::GetDefaultLayer
@@ -337,7 +353,7 @@ impl Client {
             Cmd::GetMacro => {
                 RYNK_HID_REPORT_SIZE.min(caps.max_payload_size.saturating_sub(caps.macro_space_size) as usize)
             }
-            cmd if can_share(cmd) => {
+            _ if can_share(&first) => {
                 RYNK_HID_REPORT_SIZE.min(max_wire_size(RYNK_HEADER_SIZE + caps.max_payload_size as usize))
             }
             _ => return first.frame,
@@ -351,7 +367,7 @@ impl Client {
             let compatible = if first.cmd == Cmd::GetMacro {
                 next.cmd == Cmd::GetMacro
             } else {
-                can_share(next.cmd)
+                can_share(&next)
             };
             if !compatible || first.frame.len() + next.frame.len() > limit {
                 *pending = Some(next);

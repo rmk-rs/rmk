@@ -81,13 +81,13 @@ impl Client {
     /// Reboot the device. The firmware resets before it can reply, so `Ok(())` only
     /// means the request was queued — keep the driver running long enough to write it.
     pub async fn reboot(&self) -> Result<(), RynkHostError> {
-        self.send::<command::Reboot>(None, &()).await
+        self.send::<command::Reboot>(None, &(), false).await
     }
 
     /// Jump to the bootloader (DFU mode). No reply, exactly like
     /// [`reboot`](Self::reboot).
     pub async fn bootloader_jump(&self) -> Result<(), RynkHostError> {
-        self.send::<command::BootloaderJump>(None, &()).await
+        self.send::<command::BootloaderJump>(None, &(), false).await
     }
 
     /// Reset persistent storage. Requires [`DeviceCapabilities::storage_enabled`]:
@@ -418,28 +418,47 @@ impl Client {
         let caps = self.capabilities;
         let (rows, cols) = (caps.num_rows as u16, caps.num_cols as u16);
         let total = caps.num_layers as usize * rows as usize * cols as usize;
-        self.read_all(total, caps.max_bulk_keys.into(), async |c, start| {
-            let (layer, row, col) = keymap_pos(start, rows, cols);
-            c.get_keymap_bulk(layer, row, col).await.map(|r| r.actions)
-        })
+        self.read_all::<command::GetKeymapBulk, _>(
+            total,
+            caps.max_bulk_keys.into(),
+            |start| {
+                let (layer, start_row, start_col) = keymap_pos(start, rows, cols);
+                GetKeymapBulkRequest {
+                    layer,
+                    start_row,
+                    start_col,
+                }
+            },
+            |page| page.actions,
+        )
         .await
     }
 
     /// Read every combo slot with concurrent paged reads. A short page ends the read early.
     pub async fn read_all_combos(&self) -> Result<Vec<Combo>, RynkHostError> {
         let total = self.capabilities.max_combos as usize;
-        self.read_all(total, self.capabilities.max_bulk_items.into(), async |c, start| {
-            c.get_combo_bulk(start as u8).await.map(|r| r.configs)
-        })
+        self.read_all::<command::GetComboBulk, _>(
+            total,
+            self.capabilities.max_bulk_items.into(),
+            |start| GetComboBulkRequest {
+                start_index: start as u8,
+            },
+            |page| page.configs,
+        )
         .await
     }
 
     /// Read every morse slot with concurrent paged reads. A short page ends the read early.
     pub async fn read_all_morses(&self) -> Result<Vec<Morse>, RynkHostError> {
         let total = self.capabilities.max_morses as usize;
-        self.read_all(total, self.capabilities.max_bulk_items.into(), async |c, start| {
-            c.get_morse_bulk(start as u8).await.map(|r| r.configs)
-        })
+        self.read_all::<command::GetMorseBulk, _>(
+            total,
+            self.capabilities.max_bulk_items.into(),
+            |start| GetMorseBulkRequest {
+                start_index: start as u8,
+            },
+            |page| page.configs,
+        )
         .await
     }
 
@@ -495,16 +514,24 @@ impl Client {
     ///
     /// Each lane claims a `spacing`-size "window" and the windows together cover all the data.
     /// The parked size is considered when calculating the window. See [`PARKED_REQUEST_BYTES`].
-    async fn read_all<Item>(
+    async fn read_all<E: command::Endpoint, Item>(
         &self,
         total: usize,
         advertised: usize,
-        fetch: impl AsyncFn(&Self, u16) -> Result<Vec<Item>, RynkHostError>,
+        request: impl Fn(u16) -> E::Request,
+        items: impl Fn(E::Response) -> Vec<Item>,
     ) -> Result<Vec<Item>, RynkHostError> {
+        if total == 0 {
+            return Ok(Vec::new());
+        }
+        self.require_bulk_transfer(E::CMD)?;
         let frame = RYNK_HEADER_SIZE + self.capabilities.max_payload_size as usize;
         let spacing = (advertised * frame.saturating_sub(MAX_IN_FLIGHT * PARKED_REQUEST_BYTES) / frame).max(1);
         let mut out = Vec::with_capacity(total);
-        self.read_pages(total, spacing, &mut out, fetch).await?;
+        self.read_pages(total, spacing, &mut out, async |client, start| {
+            client.request_inner::<E>(&request(start), true).await.map(&items)
+        })
+        .await?;
         Ok(out)
     }
 

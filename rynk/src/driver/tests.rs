@@ -144,6 +144,7 @@ async fn slot_reads_stop_at_the_report_limit_and_preserve_write_order() {
         let frame = vec![byte; 16];
         let message = Outgoing {
             cmd,
+            allow_short_page: false,
             waiter: None,
             frame,
         };
@@ -214,6 +215,7 @@ async fn enqueue<T: Serialize>(client: &Client, cmd: Cmd, seq: u8, request: &T) 
         .message
         .send(Outgoing {
             cmd,
+            allow_short_page: cmd == Cmd::GetKeymapBulk,
             waiter: None,
             frame: frame(cmd, seq, request),
         })
@@ -222,22 +224,61 @@ async fn enqueue<T: Serialize>(client: &Client, cmd: Cmd, seq: u8, request: &T) 
 
 #[cfg(feature = "alloc")]
 #[tokio::test]
-async fn page_reads_keep_their_sequences_in_one_transfer() {
-    async fn check<T: Serialize>(cmd: Cmd, request: impl Fn(u8) -> T) {
-        let (client, _) = raw_session(vec![]);
-        let mut pending = None;
-        let mut expected = Vec::new();
-        for seq in 1..=MAX_IN_FLIGHT as u8 {
-            let page = request(seq - 1);
-            enqueue(&client, cmd, seq, &page).await;
-            expected.extend(frame(cmd, seq, &page));
-        }
+async fn whole_table_reads_share_a_transfer_and_keep_their_sequences() {
+    let (mut client, _) = raw_session(vec![]);
+    client.capabilities = DeviceCapabilities {
+        max_bulk_items: 7,
+        max_morses: 8,
+        ..ten_key_caps()
+    };
+    let mut reads = core::pin::pin!(join(client.read_all_combos(), client.read_all_morses()));
+    assert!(embassy_futures::poll_once(reads.as_mut()).is_pending());
+
+    let mut pending = None;
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        [
+            frame(Cmd::GetComboBulk, 1, &0u8),
+            frame(Cmd::GetComboBulk, 2, &6u8),
+            frame(Cmd::GetMorseBulk, 3, &0u8),
+            frame(Cmd::GetMorseBulk, 4, &6u8),
+        ]
+        .concat()
+    );
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn single_page_reads_keep_the_advertised_stride() {
+    use embassy_futures::join::join4;
+
+    let (mut client, _) = raw_session(vec![]);
+    client.capabilities = DeviceCapabilities {
+        bulk_transfer_supported: true,
+        max_payload_size: 482,
+        max_bulk_keys: 47,
+        max_bulk_items: 7,
+        num_cols: 12,
+        ..caps()
+    };
+    // The next keymap page starts at index 47. A shortened first reply would skip key 46.
+    let mut reads = core::pin::pin!(join4(
+        client.get_keymap_bulk(0, 0, 0),
+        client.get_keymap_bulk(0, 3, 11),
+        client.get_combo_bulk(0),
+        client.get_morse_bulk(0),
+    ));
+    assert!(embassy_futures::poll_once(reads.as_mut()).is_pending());
+
+    let mut pending = None;
+    for expected in [
+        frame(Cmd::GetKeymapBulk, 1, &[0u8, 0, 0]),
+        frame(Cmd::GetKeymapBulk, 2, &[0u8, 3, 11]),
+        frame(Cmd::GetComboBulk, 3, &0u8),
+        frame(Cmd::GetMorseBulk, 4, &0u8),
+    ] {
         assert_eq!(client.next_write(&mut pending).await, expected);
     }
-
-    check(Cmd::GetKeymapBulk, |col| [0u8, 0, col]).await;
-    check(Cmd::GetComboBulk, |slot| slot).await;
-    check(Cmd::GetMorseBulk, |slot| slot).await;
 }
 
 #[cfg(feature = "alloc")]
