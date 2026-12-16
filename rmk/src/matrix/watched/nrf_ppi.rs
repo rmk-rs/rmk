@@ -27,7 +27,7 @@ use embassy_time::Timer;
 use futures::future::Either;
 
 use super::{KeyStates, WatchedKey, WatchedMatrixDriver, WatcherFull};
-use crate::MATRIX_SCAN_INTERVAL_US;
+use crate::{DEBOUNCE_THRESHOLD, MATRIX_SCAN_INTERVAL_US};
 
 pub struct PpiMatrixDriver<const ROW: usize, const COL: usize> {
     rows: [PpiInputPin; ROW],
@@ -58,8 +58,13 @@ impl<const ROW: usize, const COL: usize> PpiMatrixDriver<ROW, COL> {
                 "the PPI matrix needs a matrix_scan_interval_us of at least 123 (4 RTC ticks)"
             );
             core::assert!(
-                Clock::FIRST_ABSENCE < 1 << 24,
+                Clock::MISSED_EDGE < 1 << 24,
                 "the PPI matrix's cycle must fit RTC2's 24-bit compares"
+            );
+            // With no debounce, a debouncing key's watch would end as soon as it armed the hardware.
+            core::assert!(
+                DEBOUNCE_THRESHOLD >= 1,
+                "the PPI matrix needs a debounce time of at least 1 ms"
             );
         }
         let pulse = GpioteChannel(gpiote_channels.0.number());
@@ -183,15 +188,15 @@ impl<const ROW: usize, const COL: usize> WatchedMatrixDriver<ROW, COL> for PpiMa
 }
 
 /// RTC2, the pressed key's counter: CC0 starts the pulse, and CC1 wakes the CPU when a pulse gets no edge. A CPU
-/// access to a running RTC can fire a COMPARE event twice (nRF52840 anomaly 179), so only a [`Stopped`] clock is
-/// written, and the interrupt only masks itself in the NVIC.
+/// access to a running RTC can fire a COMPARE event twice (nRF52840 anomaly 179), so the compares and the interrupt
+/// are set once in [`Clock::new`], a watch only starts a [`Stopped`] clock, and the interrupt only masks itself in
+/// the NVIC.
 struct Clock(Rtc<'static>);
 
 impl Clock {
     /// The scan interval in ticks of 30.5 µs, rounded down.
     const INTERVAL_TICKS: u32 = (MATRIX_SCAN_INTERVAL_US as u64 * 32_768 / 1_000_000) as u32;
-    /// The CPU writes the compares at a count of 0, and a compare written as the count or the count + 1 may not
-    /// fire.
+    /// The compares are written at a count of 0, and a compare written as the count or the count + 1 may not fire.
     const MIN_CYCLE_TICKS: u32 = 4;
     /// The interval, raised to the minimum: every nRF52840 `async_matrix` build compiles the driver, so a shorter
     /// interval is only rejected in [`PpiMatrixDriver::new`].
@@ -203,15 +208,19 @@ impl Clock {
     /// A CLEAR from PPI lands one tick late, so the cycle of a present key lasts `CYCLE_TICKS`.
     const PULSE_START: u32 = Self::CYCLE_TICKS - 1;
     /// A present key's CLEAR always lands before it.
-    const FIRST_ABSENCE: u32 = Self::PULSE_START + 2;
+    const MISSED_EDGE: u32 = Self::PULSE_START + 2;
     /// STOP, CLEAR and START take effect up to ~46 µs late: 62 µs at 64 MHz.
     const TASK_DELAY_CYCLES: u32 = 62 * 64;
 
     fn new(rtc: Peri<'static, peripherals::RTC2>) -> Self {
         // Prescaler 0 always fits; `let else` avoids pulling in `core::fmt`.
         let Ok(mut rtc) = Rtc::new(rtc, 0) else { unreachable!() };
+        // `PpiMatrixDriver::new` checks that they fit.
+        let _ = rtc.set_compare(CompareChannel::_0, Self::PULSE_START);
+        let _ = rtc.set_compare(CompareChannel::_1, Self::MISSED_EDGE);
+        // PPI takes CC0's event; CC1 only wakes the CPU, which its interrupt enable alone does.
         rtc.enable_event(rtc::Interrupt::Compare0);
-        rtc.enable_event(rtc::Interrupt::Compare1);
+        rtc.enable_interrupt(rtc::Interrupt::Compare1, false);
         Self(rtc)
     }
 
@@ -231,11 +240,9 @@ impl<'a> Stopped<'a> {
     /// the CPU's scan.
     fn start(self) -> Running<'a> {
         let rtc = self.0;
-        // `PpiMatrixDriver::new` checks that they fit.
-        let _ = rtc.set_compare(CompareChannel::_0, Clock::PULSE_START);
-        let _ = rtc.set_compare(CompareChannel::_1, Clock::FIRST_ABSENCE);
         rtc.reset_event(rtc::Interrupt::Compare1);
-        rtc.enable_interrupt(rtc::Interrupt::Compare1, false);
+        // Read it back, so the cleared event has reached RTC2 before the NVIC drops the pending interrupt.
+        let _ = rtc.is_event_triggered(rtc::Interrupt::Compare1);
         WOKE.store(false, Ordering::Relaxed);
         typelevel::RTC2::unpend();
         unsafe { typelevel::RTC2::enable() };
@@ -244,7 +251,7 @@ impl<'a> Stopped<'a> {
     }
 }
 
-/// RTC2 counting. Dropping it stops and clears RTC2, so the next watch writes it at a count of 0.
+/// RTC2 counting. Dropping it stops and clears RTC2, so the next watch starts it at a count of 0.
 #[must_use]
 struct Running<'a>(&'a mut Rtc<'static>);
 
@@ -253,7 +260,6 @@ impl Drop for Running<'_> {
         typelevel::RTC2::disable();
         self.0.disable();
         self.0.clear();
-        self.0.disable_interrupt(rtc::Interrupt::Compare1, false);
     }
 }
 

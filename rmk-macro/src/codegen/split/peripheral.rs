@@ -431,7 +431,6 @@ fn expand_split_peripheral(
         }
         MatrixType::Ppi => {
             matrix_config.extend(expand_ppi_matrix_pins(
-                chip,
                 peripheral_config
                     .matrix
                     .row_pins

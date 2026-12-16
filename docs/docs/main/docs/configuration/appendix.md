@@ -34,7 +34,7 @@ row2col = false
 
 # nRF52840 only: a normal col2row matrix whose held key is sampled in hardware with PPI. It takes row_pins and
 # col_pins like "normal", needs the `async_matrix` feature and a matrix_scan_interval_us of at least 123, and takes
-# no `debouncer`
+# no custom `debouncer`
 matrix_type = "ppi"
 
 # Direct Pin Matrix is a Matrix of buttons connected directly to pins. It conflicts with the above.

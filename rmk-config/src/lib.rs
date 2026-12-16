@@ -652,7 +652,7 @@ pub enum MatrixType {
     Normal,
     #[serde(rename = "direct_pin")]
     DirectPin,
-    /// A normal matrix whose held key the nRF52840 debounces in hardware with PPI, so the CPU sleeps while it is
+    /// A normal matrix whose held key the nRF52840 samples in hardware with PPI, so the CPU sleeps while it is
     /// held. col2row only, with the `async_matrix` feature.
     #[serde(rename = "ppi")]
     Ppi,

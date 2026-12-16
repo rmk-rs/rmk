@@ -1,6 +1,6 @@
 use crate::{
-    DebouncerType, InputDeviceConfig, KeyboardTomlConfig, LayoutTomlConfig, MatrixConfig, MatrixType, PpiConfig,
-    SplitConfig, SplitConnection,
+    DebouncerType, InputDeviceConfig, KeyboardTomlConfig, LayoutTomlConfig, MatrixConfig, MatrixType, SplitConfig,
+    SplitConnection,
 };
 
 #[derive(Clone, Debug)]
@@ -105,8 +105,52 @@ impl KeyboardTomlConfig {
     }
 }
 
-/// Check that a PPI matrix config selects two distinct free channels of each kind.
-fn validate_ppi(ppi: &PpiConfig, ctx: &str) -> Result<(), String> {
+/// Settings a PPI matrix needs from the rest of keyboard.toml.
+struct PpiLimits<'a> {
+    chip: &'a str,
+    matrix_scan_interval_us: u32,
+    debounce_time: u16,
+}
+
+/// Check what `matrix_type = "ppi"` needs: the nRF52840, a col2row matrix with the default debouncer, a scan
+/// interval of at least 4 RTC ticks, a debounce of at least 1 ms, and two distinct free channels of each kind.
+fn validate_ppi(matrix: &MatrixConfig, limits: &PpiLimits, ctx: &str) -> Result<(), String> {
+    if !matches!(matrix.matrix_type, MatrixType::Ppi) {
+        return match matrix.ppi {
+            Some(_) => Err(format!(
+                "keyboard.toml: {ctx} sets `ppi`, which is only valid with `matrix_type = \"ppi\"`"
+            )),
+            None => Ok(()),
+        };
+    }
+    if limits.chip != "nrf52840" {
+        return Err(format!(
+            "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which supports only the nRF52840, not {}",
+            limits.chip
+        ));
+    }
+    if matrix.row2col {
+        return Err(format!(
+            "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which supports only col2row matrices"
+        ));
+    }
+    if matrix.debouncer != DebouncerType::Default {
+        return Err(format!(
+            "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which does not support custom `debouncer` settings"
+        ));
+    }
+    if limits.matrix_scan_interval_us < 123 {
+        return Err(format!(
+            "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which needs [rmk] matrix_scan_interval_us of at least 123, got {}",
+            limits.matrix_scan_interval_us
+        ));
+    }
+    if limits.debounce_time < 1 {
+        return Err(format!(
+            "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which needs [rmk] debounce_time of at least 1 ms"
+        ));
+    }
+    let Some(ppi) = &matrix.ppi else { return Ok(()) };
     for (name, ids, max) in [
         ("ppi_channels", &ppi.ppi_channels, 16),
         ("gpiote_channels", &ppi.gpiote_channels, 7),
@@ -133,28 +177,8 @@ fn validate_ppi(ppi: &PpiConfig, ctx: &str) -> Result<(), String> {
 /// Check a matrix's pin counts against its declared `rows`/`cols`. `row2col` only flips
 /// scan direction (In/Out pins), never the pin-list lengths, so there is no swap here.
 fn validate_matrix_dims(matrix: &MatrixConfig, rows: usize, cols: usize, ctx: &str) -> Result<(), String> {
-    if !matches!(matrix.matrix_type, MatrixType::Ppi) && matrix.ppi.is_some() {
-        return Err(format!(
-            "keyboard.toml: {ctx} sets `ppi`, which is only valid with `matrix_type = \"ppi\"`"
-        ));
-    }
     match matrix.matrix_type {
         MatrixType::Normal | MatrixType::Ppi => {
-            if matches!(matrix.matrix_type, MatrixType::Ppi) {
-                if matrix.row2col {
-                    return Err(format!(
-                        "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which supports only col2row matrices"
-                    ));
-                }
-                if matrix.debouncer != DebouncerType::Default {
-                    return Err(format!(
-                        "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which does not support custom `debouncer` settings"
-                    ));
-                }
-                if let Some(ppi) = &matrix.ppi {
-                    validate_ppi(ppi, ctx)?;
-                }
-            }
             let row_pins = matrix.row_pins.as_ref().map_or(0, |v| v.len());
             let col_pins = matrix.col_pins.as_ref().map_or(0, |v| v.len());
             if row_pins != rows {
@@ -279,12 +303,21 @@ impl KeyboardTomlConfig {
         let matrix = self.matrix.clone();
         let split = self.split.clone();
         let input_device = self.input_device.clone();
+        let chip = self.get_chip_model()?.chip;
+        let ppi_limits = PpiLimits {
+            chip: &chip,
+            matrix_scan_interval_us: self.rmk.matrix_scan_interval_us,
+            debounce_time: self.rmk.debounce_time,
+        };
         match (matrix, split) {
             (None, Some(s)) => {
                 validate_split_config(&s, self.layout.as_ref())?;
+                validate_ppi(&s.central.matrix, &ppi_limits, "[split.central]")?;
                 validate_matrix_dims(&s.central.matrix, s.central.rows, s.central.cols, "[split.central]")?;
                 for (i, peri) in s.peripheral.iter().enumerate() {
-                    validate_matrix_dims(&peri.matrix, peri.rows, peri.cols, &format!("[[split.peripheral]] #{i}"))?;
+                    let ctx = format!("[[split.peripheral]] #{i}");
+                    validate_ppi(&peri.matrix, &ppi_limits, &ctx)?;
+                    validate_matrix_dims(&peri.matrix, peri.rows, peri.cols, &ctx)?;
                 }
                 Ok(BoardConfig::Split(s))
             },
@@ -301,6 +334,7 @@ impl KeyboardTomlConfig {
                         }
                     },
                 }
+                validate_ppi(&m, &ppi_limits, "[matrix]")?;
                 if let Some(layout) = &self.layout {
                     validate_matrix_dims(&m, layout.rows as usize, layout.cols as usize, "[matrix]")?;
                 }
@@ -315,7 +349,7 @@ impl KeyboardTomlConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_matrix_dims, validate_split_config};
+    use super::{validate_matrix_dims, validate_ppi, validate_split_config};
     use crate::{
         DebouncerType, LayoutTomlConfig, MatrixConfig, MatrixType, PpiConfig, SerialConfig, SplitBoardConfig,
         SplitConfig, SplitConnection,
@@ -364,38 +398,73 @@ mod tests {
         assert!(validate_matrix_dims(&m, 2, 3, "[matrix]").is_err());
     }
 
-    #[test]
-    fn ppi_matrix_takes_only_col2row_and_the_default_debouncer() {
-        let ppi = MatrixConfig {
+    const LIMITS: super::PpiLimits = super::PpiLimits {
+        chip: "nrf52840",
+        matrix_scan_interval_us: 1000,
+        debounce_time: 20,
+    };
+
+    fn ppi(ppi: Option<PpiConfig>) -> MatrixConfig {
+        MatrixConfig {
             matrix_type: MatrixType::Ppi,
+            ppi,
             ..normal(&["r0"], &["c0"])
-        };
-        assert!(validate_matrix_dims(&ppi, 1, 1, "[matrix]").is_ok());
-        let row2col = MatrixConfig {
-            row2col: true,
-            ..ppi.clone()
-        };
-        assert!(validate_matrix_dims(&row2col, 1, 1, "[matrix]").is_err());
-        let fast = MatrixConfig {
-            debouncer: DebouncerType::Fast,
-            ..ppi
-        };
-        assert!(validate_matrix_dims(&fast, 1, 1, "[matrix]").is_err());
+        }
+    }
+
+    #[test]
+    fn ppi_matrix_needs_the_nrf52840_col2row_the_default_debouncer_and_its_timing_limits() {
+        assert!(validate_ppi(&ppi(None), &LIMITS, "[matrix]").is_ok());
+        let rejected = [
+            (
+                ppi(None),
+                super::PpiLimits {
+                    chip: "nrf52833",
+                    ..LIMITS
+                },
+            ),
+            (
+                ppi(None),
+                super::PpiLimits {
+                    matrix_scan_interval_us: 122,
+                    ..LIMITS
+                },
+            ),
+            (
+                ppi(None),
+                super::PpiLimits {
+                    debounce_time: 0,
+                    ..LIMITS
+                },
+            ),
+            (
+                MatrixConfig {
+                    row2col: true,
+                    ..ppi(None)
+                },
+                LIMITS,
+            ),
+            (
+                MatrixConfig {
+                    debouncer: DebouncerType::Fast,
+                    ..ppi(None)
+                },
+                LIMITS,
+            ),
+        ];
+        for (matrix, limits) in rejected {
+            assert!(validate_ppi(&matrix, &limits, "[matrix]").is_err());
+        }
     }
 
     #[test]
     fn ppi_matrix_takes_two_different_free_channels_of_each_kind() {
-        let with = |ppi: PpiConfig| MatrixConfig {
-            matrix_type: MatrixType::Ppi,
-            ppi: Some(ppi),
-            ..normal(&["r0"], &["c0"])
-        };
         let chosen = PpiConfig {
             ppi_channels: vec![5, 9],
             gpiote_channels: vec![3, 6],
         };
-        assert!(validate_matrix_dims(&with(chosen.clone()), 1, 1, "[matrix]").is_ok());
-        assert!(validate_matrix_dims(&with(PpiConfig::default()), 1, 1, "[matrix]").is_ok());
+        assert!(validate_ppi(&ppi(Some(chosen.clone())), &LIMITS, "[matrix]").is_ok());
+        assert!(validate_ppi(&ppi(Some(PpiConfig::default())), &LIMITS, "[matrix]").is_ok());
         let rejected = [
             // The BLE stack owns PPI channel 17, and there is no GPIOTE channel 8.
             PpiConfig {
@@ -419,17 +488,17 @@ mod tests {
                 ..chosen.clone()
             },
         ];
-        for ppi in rejected {
+        for config in rejected {
             assert!(
-                validate_matrix_dims(&with(ppi.clone()), 1, 1, "[matrix]").is_err(),
-                "{ppi:?}"
+                validate_ppi(&ppi(Some(config.clone())), &LIMITS, "[matrix]").is_err(),
+                "{config:?}"
             );
         }
         let normal_with_ppi = MatrixConfig {
             ppi: Some(chosen),
             ..normal(&["r0"], &["c0"])
         };
-        assert!(validate_matrix_dims(&normal_with_ppi, 1, 1, "[matrix]").is_err());
+        assert!(validate_ppi(&normal_with_ppi, &LIMITS, "[matrix]").is_err());
     }
 
     #[test]

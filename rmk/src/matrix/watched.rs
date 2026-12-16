@@ -6,20 +6,12 @@
 use embassy_time::{Duration, Instant, Timer};
 use rmk_types::key_position::KeyPos;
 
-use crate::DEBOUNCE_THRESHOLD;
 use crate::core_traits::Runnable;
 use crate::event::{KeyboardEvent, publish_event_async};
+use crate::{DEBOUNCE_THRESHOLD, MATRIX_SCAN_INTERVAL_US};
 
 #[cfg(feature = "nrf52840")]
 pub mod nrf_ppi;
-
-/// Debounce time in milliseconds, clamped to `u8::MAX` so non-watched `async_matrix` builds still compile;
-/// [`WatchedMatrix::new`] rejects values above 255 ms.
-const DEBOUNCE_MS: u8 = if DEBOUNCE_THRESHOLD > u8::MAX as u16 {
-    u8::MAX
-} else {
-    DEBOUNCE_THRESHOLD as u8
-};
 
 /// Per-key debounce state, indexed by `[col][row]`. `None` is a released key that reads released; any other key
 /// needs watching.
@@ -42,14 +34,34 @@ impl<const ROW: usize, const COL: usize> KeyStates<ROW, COL> {
         })
     }
 
-    /// Debounce one key from a fresh scan reading (matching `DefaultDebouncer`). Returns the new pressed state if
-    /// the key changed.
+    /// Debounce one key from a fresh scan reading (matching `DefaultDebouncer`): a debounce that ran out commits
+    /// only if the reading still differs from the reported state. Returns the new pressed state if the key changed.
     fn update(&mut self, col: usize, row: usize, active: bool) -> Option<bool> {
-        WatchedKey::update(&mut self.0[col][row], active)
+        let key = &mut self.0[col][row];
+        let pressed = matches!(key, Some(WatchedKey::Held | WatchedKey::Releasing(_)));
+        if active == pressed {
+            *key = pressed.then_some(WatchedKey::Held);
+            return None;
+        }
+        match *key {
+            Some(WatchedKey::Pressing(0) | WatchedKey::Releasing(0)) => {
+                *key = active.then_some(WatchedKey::Held);
+                Some(active)
+            }
+            Some(WatchedKey::Pressing(_) | WatchedKey::Releasing(_)) => None,
+            _ => {
+                *key = Some(if pressed {
+                    WatchedKey::Releasing(DEBOUNCE_THRESHOLD)
+                } else {
+                    WatchedKey::Pressing(DEBOUNCE_THRESHOLD)
+                });
+                None
+            }
+        }
     }
 
     /// Count every active debounce down by `ms`, stopping at zero.
-    fn count_down(&mut self, ms: u8) {
+    fn count_down(&mut self, ms: u16) {
         for key in self.0.as_flattened_mut() {
             if let Some(WatchedKey::Pressing(left) | WatchedKey::Releasing(left)) = key {
                 *left = left.saturating_sub(ms);
@@ -63,45 +75,15 @@ impl<const ROW: usize, const COL: usize> KeyStates<ROW, COL> {
 pub enum WatchedKey {
     Held,
     /// Reported released, reads pressed.
-    Pressing(u8),
+    Pressing(u16),
     /// Reported pressed, reads released.
-    Releasing(u8),
+    Releasing(u16),
 }
 
 impl WatchedKey {
-    /// Reported pressed.
-    pub fn pressed(self) -> bool {
-        matches!(self, Self::Held | Self::Releasing(_))
-    }
-
     /// Read pressed at the last scan.
     pub fn active(self) -> bool {
         matches!(self, Self::Held | Self::Pressing(_))
-    }
-
-    /// Advance debounce on a new reading: a completed debounce commits only if the reading still differs from the
-    /// reported state.
-    fn update(key: &mut Option<Self>, active: bool) -> Option<bool> {
-        let pressed = key.is_some_and(Self::pressed);
-        if active == pressed {
-            *key = pressed.then_some(Self::Held);
-            return None;
-        }
-        match *key {
-            Some(Self::Pressing(0) | Self::Releasing(0)) => {
-                *key = active.then_some(Self::Held);
-                Some(active)
-            }
-            Some(Self::Pressing(_) | Self::Releasing(_)) => None,
-            _ => {
-                *key = Some(if pressed {
-                    Self::Releasing(DEBOUNCE_MS)
-                } else {
-                    Self::Pressing(DEBOUNCE_MS)
-                });
-                None
-            }
-        }
     }
 }
 
@@ -141,12 +123,6 @@ impl<
 > WatchedMatrix<D, ROW, COL, ROW_OFFSET, COL_OFFSET>
 {
     pub fn new(driver: D) -> Self {
-        const {
-            core::assert!(
-                DEBOUNCE_THRESHOLD <= u8::MAX as u16,
-                "the debounce time must be at most 255 ms"
-            );
-        }
         Self {
             driver,
             keys: KeyStates::RELEASED,
@@ -177,12 +153,12 @@ impl<
             }
             if self.driver.watch(&self.keys).await.is_err() {
                 // Poll the keys the hardware can't watch.
-                Timer::after_millis(1).await;
+                Timer::after_micros(MATRIX_SCAN_INTERVAL_US.into()).await;
             }
             // Count whole milliseconds and carry the rest, so wakes less than 1 ms apart still add up.
             let ms = counted_at.elapsed().as_millis();
             counted_at += Duration::from_millis(ms);
-            self.keys.count_down(ms.min(u8::MAX.into()) as u8);
+            self.keys.count_down(ms.min(u16::MAX.into()) as u16);
         }
     }
 }
@@ -203,14 +179,14 @@ mod tests {
         assert_eq!(update(&mut keys, true), None);
         assert_eq!(
             keys.needing_watch().next(),
-            Some((POS, WatchedKey::Pressing(DEBOUNCE_MS)))
+            Some((POS, WatchedKey::Pressing(DEBOUNCE_THRESHOLD)))
         );
-        keys.count_down(DEBOUNCE_MS);
+        keys.count_down(DEBOUNCE_THRESHOLD);
         // A glitch whose reading went back by the end of the debounce isn't a press.
         assert_eq!(update(&mut keys, false), None);
         assert_eq!(keys.needing_watch().next(), None);
         update(&mut keys, true);
-        keys.count_down(DEBOUNCE_MS - 1);
+        keys.count_down(DEBOUNCE_THRESHOLD - 1);
         assert_eq!(update(&mut keys, true), None);
         keys.count_down(1);
         assert_eq!(update(&mut keys, true), Some(true));
@@ -221,18 +197,18 @@ mod tests {
     fn reading_the_reported_state_again_ends_the_debounce() {
         let mut keys = KeyStates::<2, 2>::RELEASED;
         update(&mut keys, true);
-        keys.count_down(DEBOUNCE_MS);
+        keys.count_down(DEBOUNCE_THRESHOLD);
         update(&mut keys, true);
         assert_eq!(keys.needing_watch().next(), Some((POS, WatchedKey::Held)));
         update(&mut keys, false);
         assert_eq!(
             keys.needing_watch().next(),
-            Some((POS, WatchedKey::Releasing(DEBOUNCE_MS)))
+            Some((POS, WatchedKey::Releasing(DEBOUNCE_THRESHOLD)))
         );
         assert_eq!(update(&mut keys, true), None);
         assert_eq!(keys.needing_watch().next(), Some((POS, WatchedKey::Held)));
         update(&mut keys, false);
-        keys.count_down(DEBOUNCE_MS);
+        keys.count_down(DEBOUNCE_THRESHOLD);
         assert_eq!(update(&mut keys, false), Some(false));
         assert_eq!(keys.needing_watch().next(), None);
     }

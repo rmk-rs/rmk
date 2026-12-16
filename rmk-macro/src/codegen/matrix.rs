@@ -31,7 +31,6 @@ pub(crate) fn expand_matrix_config(
             }
             MatrixType::Ppi => {
                 matrix_config.extend(expand_ppi_matrix_pins(
-                    &hardware.chip,
                     matrix.row_pins.clone().unwrap(),
                     matrix.col_pins.clone().unwrap(),
                     async_matrix,
@@ -66,7 +65,6 @@ pub(crate) fn expand_matrix_config(
                     async_matrix,
                 )),
                 MatrixType::Ppi => matrix_config.extend(expand_ppi_matrix_pins(
-                    &hardware.chip,
                     split_config.central.matrix.row_pins.clone().unwrap(),
                     split_config.central.matrix.col_pins.clone().unwrap(),
                     async_matrix,
@@ -241,14 +239,14 @@ pub(crate) fn expand_matrix_input_output_pins(
 /// Initialize the pins of a PPI matrix as `row_pins` and `col_pins`. Its pin wrappers record the pin numbers that
 /// GPIOTE needs.
 pub(crate) fn expand_ppi_matrix_pins(
-    chip: &ChipModel,
     row_pins: Vec<String>,
     col_pins: Vec<String>,
     async_matrix: bool,
 ) -> proc_macro2::TokenStream {
+    // keyboard.toml validation checks the chip; Cargo features are only known here.
     assert!(
-        chip.chip == "nrf52840" && async_matrix,
-        "matrix_type = \"ppi\" supports only the nRF52840, with the `async_matrix` feature"
+        async_matrix,
+        "matrix_type = \"ppi\" needs the `async_matrix` feature"
     );
     let rows = row_pins.iter().map(|pin| format_ident!("{pin}"));
     let cols = col_pins.iter().map(|pin| format_ident!("{pin}"));
@@ -268,14 +266,7 @@ pub(crate) fn expand_ppi_matrix_new(
     col_offset: usize,
     ppi: Option<&PpiConfig>,
 ) -> proc_macro2::TokenStream {
-    let default;
-    let ppi = match ppi {
-        Some(ppi) => ppi,
-        None => {
-            default = PpiConfig::default();
-            &default
-        }
-    };
+    let ppi = ppi.cloned().unwrap_or_default();
     let ppi_channels = ppi
         .ppi_channels
         .iter()

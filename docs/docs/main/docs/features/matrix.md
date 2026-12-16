@@ -29,9 +29,9 @@ Scan work and executor scheduling add to the period. Nonzero delays round
 up to the time driver's resolution; 125 µs requires a sufficiently fine
 timebase. Smaller gaps trade higher activity for more frequent sampling.
 
-### Hardware-Debounced Matrix (nRF52840)
+### PPI Matrix (nRF52840)
 
-On the nRF52840, `matrix_type = "ppi"` uses PPI to sample a single held key in hardware, so the CPU sleeps instead of waking every scan interval. The CPU wakes only when a key may have changed or a debounce ends, and reports the same as the normal matrix. When two or more keys are held or debouncing at once, it falls back to polling every 1 ms. It supports col2row matrices and requires the `async_matrix` feature:
+On the nRF52840, `matrix_type = "ppi"` uses PPI to sample a single held key in hardware, so the CPU sleeps instead of waking every scan interval. The CPU wakes only when a key may have changed or a debounce ends, and reports the same as the normal matrix. When two or more keys are held or debouncing at once, it falls back to polling every scan interval. It supports col2row matrices and requires the `async_matrix` feature:
 
 ```toml
 [matrix]
@@ -44,7 +44,7 @@ col_pins = ["P0_04", "P0_05"]
 matrix_scan_interval_us = 1000
 ```
 
-It always uses default-style debouncing (custom `debouncer` values are rejected) and requires a `debounce_time` of at most 255 ms. By default it uses RTC2, PPI channels 0 and 1, and GPIOTE channels 0 and 1, none of which are used elsewhere in RMK.
+It always uses default-style debouncing (custom `debouncer` values are rejected) and requires a `debounce_time` of at least 1 ms. By default it uses RTC2, PPI channels 0 and 1, and GPIOTE channels 0 and 1, none of which are used elsewhere in RMK.
 
 #### Advanced: Choosing PPI and GPIOTE Channels
 

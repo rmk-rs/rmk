@@ -430,7 +430,7 @@ pub(crate) fn bind_interrupt_default(
     }
 }
 
-/// Bind the per-pin handlers needed by the active matrix and input devices.
+/// Bind the per-pin handlers needed by the active matrix and input devices, and RTC2 for a PPI matrix.
 pub(crate) fn expand_gpio_interrupts(
     chip: &ChipModel,
     matrix: &MatrixConfig,
