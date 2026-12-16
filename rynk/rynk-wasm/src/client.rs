@@ -8,11 +8,8 @@
 //! With no resident task to pump the driver, the in-flight calls elect one:
 //! see `RynkClient::drive` for the mechanism.
 
-use core::pin::pin;
-
 use embassy_futures::select::{Either, select};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::mutex::Mutex;
+use futures_intrusive::sync::LocalMutex;
 use rynk::rmk_types::action::{EncoderAction, KeyAction};
 use rynk::rmk_types::battery::BatteryStatus;
 use rynk::rmk_types::combo::Combo;
@@ -44,7 +41,8 @@ use crate::transport::{JsByteLink, WasmReader, WasmWriter};
 #[wasm_bindgen]
 pub struct RynkClient {
     client: Client,
-    driver: Mutex<CriticalSectionRawMutex, Driver<WasmReader, WasmWriter>>,
+    // A single-waker lock lets JS promises wake one another forever, starving I/O.
+    driver: LocalMutex<Driver<WasmReader, WasmWriter>>,
 }
 
 /// Handshake over an already-open JS link and return a client. The link is the
@@ -55,7 +53,7 @@ pub async fn connect(link: JsByteLink) -> Result<RynkClient, JsValue> {
     let (client, driver) = link.connect().await?;
     Ok(RynkClient {
         client,
-        driver: Mutex::new(driver),
+        driver: LocalMutex::new(driver, true),
     })
 }
 
@@ -67,25 +65,25 @@ pub fn decide_active_connection(status: Ts<ConnectionStatus>) -> Result<Option<T
 }
 
 impl RynkClient {
-    /// Run one client future full-duplex: race it against locking the driver.
-    /// The lock winner pumps both directions for every parked call, and
-    /// releasing the lock when its own future resolves hands the pump to a
-    /// parked call. A dead link surfaces from the pump arm and reproduces for
-    /// every later call — the closed transport keeps reporting EOF.
+    /// One caller pumps the link for everyone. Its lock passes to the next
+    /// waiter as soon as the call completes or the link fails.
     async fn drive<T>(&self, fut: impl Future<Output = Result<T, RynkHostError>>) -> Result<T, JsValue> {
-        let mut fut = pin!(fut);
-        match select(self.driver.lock(), &mut fut).await {
-            Either::Second(r) => r.map_err(Into::into),
-            Either::First(mut driver) => match select(driver.run(&self.client), &mut fut).await {
-                Either::First(err) => Err(err.into()),
-                Either::Second(r) => r.map_err(Into::into),
-            },
+        let pump = async { self.driver.lock().await.run(&self.client).await };
+        match select(pump, fut).await {
+            Either::First(err) => Err(err.into()),
+            Either::Second(result) => result.map_err(Into::into),
         }
     }
 }
 
 #[wasm_bindgen]
 impl RynkClient {
+    /// Independent requests JS can issue alongside a parked topic read.
+    #[wasm_bindgen(getter)]
+    pub fn max_in_flight(&self) -> usize {
+        rynk::MAX_IN_FLIGHT
+    }
+
     /// Pull the next recognized topic push (server→host). Parks until one
     /// arrives; rejects when the link dies. Unrecognized topics are skipped.
     /// JS drives this in a loop, like the native `next_topic()` pull, and it
@@ -192,4 +190,61 @@ endpoints! {
     switch_ble_profile(slot: u8) -> (),
     clear_ble_profile(slot: u8) -> (),
     disconnect_ble_profile(slot: u8) -> (),
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Context, Wake, Waker};
+
+    use js_sys::{Promise, Uint8Array};
+    use rynk::rmk_types::protocol::rynk::{Cmd, RynkError, RynkHeader, encode_frame};
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    use super::*;
+
+    #[wasm_bindgen]
+    struct HandshakeLink;
+
+    #[wasm_bindgen]
+    impl HandshakeLink {
+        pub fn send(&self, _bytes: Uint8Array) -> Promise {
+            Promise::resolve(&JsValue::UNDEFINED)
+        }
+
+        pub fn recv(&self) -> Promise {
+            let mut buf = [0; 256];
+            let header = |cmd, seq| RynkHeader { cmd, seq };
+            let version = Ok::<_, RynkError>(ProtocolVersion::CURRENT);
+            let caps = Ok::<_, RynkError>(DeviceCapabilities::default());
+            let n = encode_frame(&mut buf, header(Cmd::GetVersion, 1), &version).unwrap();
+            let m = encode_frame(&mut buf[n..], header(Cmd::GetCapabilities, 2), &caps).unwrap();
+            Promise::resolve(&JsValue::from(Uint8Array::from(&buf[..n + m])))
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn requests_wait_for_io_without_waking_each_other_behind_a_topic_reader() {
+        #[derive(Default)]
+        struct Waiter(AtomicBool);
+        impl Wake for Waiter {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let client = connect(JsValue::from(HandshakeLink).unchecked_into()).await.unwrap();
+        let mut topic = core::pin::pin!(client.next_topic());
+        assert!(embassy_futures::poll_once(topic.as_mut()).is_pending());
+        // Two extra callers compete for the first free slot.
+        let mut requests: Vec<_> = (0..client.max_in_flight() + 2)
+            .map(|_| (Box::pin(client.get_version()), Arc::<Waiter>::default()))
+            .collect();
+        for (request, waiter) in &mut requests {
+            let waker = Waker::from(waiter.clone());
+            assert!(request.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+        }
+        assert!(requests.iter().all(|(_, w)| !w.0.load(Ordering::Relaxed)));
+    }
 }

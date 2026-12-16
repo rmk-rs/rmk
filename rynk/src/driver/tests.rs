@@ -6,10 +6,13 @@ use rmk_types::action::KeyAction;
 use rmk_types::battery::BatteryStatus;
 use rmk_types::ble::BleStatus;
 use rmk_types::connection::{ConnectionStatus, ConnectionType, UsbState};
+#[cfg(feature = "alloc")]
+use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::protocol::rynk::{
     GetComboBulkResponse, GetKeymapBulkResponse, GetMorseBulkResponse, PeripheralStatus, ProtocolVersion,
     SetComboBulkRequest, SetKeymapBulkRequest, SetMorseBulkRequest,
 };
+use serde::Serialize;
 use tokio::time::timeout;
 
 use super::*;
@@ -109,10 +112,10 @@ impl Write for MockWrite {
         if self.fail_send {
             return Err(ErrorKind::Other);
         }
-        // Skip the driver's leading lone-0x00 sync write; every other write
-        // carries exactly one frame.
+        // The sync delimiter isn't a request. A transfer can carry several frames.
         if !matches!(buf, [0]) {
-            self.writes.send_modify(|c| *c += 1);
+            self.writes
+                .send_modify(|c| *c += buf.iter().filter(|&&b| b == 0).count());
         }
         Ok(buf.len())
     }
@@ -129,6 +132,80 @@ fn raw_session(steps: Vec<Step>) -> (Client, Driver<MockRead, MockWrite>) {
     client.capabilities.max_payload_size = 4096;
     let (reader, writer) = mock_halves(steps, false);
     (client, Driver::new(reader, writer))
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn slot_reads_stop_at_the_report_limit_and_preserve_write_order() {
+    let (client, _) = raw_session(vec![]);
+    let mut pending = None;
+    // Two 16-byte frames fill a report exactly.
+    let enqueue = |cmd, byte| {
+        let frame = vec![byte; 16];
+        let message = Outgoing {
+            cmd,
+            waiter: None,
+            frame,
+        };
+        client.message.send(message)
+    };
+    for i in 0..3 {
+        enqueue(Cmd::GetMacro, i).await;
+    }
+    enqueue(Cmd::SetDefaultLayer, 3).await;
+    assert_eq!(client.next_write(&mut pending).await, [[0; 16], [1; 16]].concat());
+    assert!(pending.is_none());
+    enqueue(Cmd::GetMacro, 4).await;
+    for i in 2..5 {
+        assert_eq!(client.next_write(&mut pending).await, [i; 16]);
+    }
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn cancelled_writes_are_skipped_in_the_queue_and_after_lookahead() {
+    use embassy_futures::poll_once;
+
+    let (client, _) = raw_session(vec![]);
+    let mut pending = None;
+    let mut first = core::pin::pin!(client.get_macro(0));
+    let mut write = Box::pin(client.set_default_layer(1));
+    assert!(poll_once(first.as_mut()).is_pending());
+    assert!(poll_once(write.as_mut()).is_pending());
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 1, &0u8));
+    drop(write);
+    assert!(poll_once(client.set_default_layer(2)).is_pending());
+    client.reboot().await.unwrap();
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::Reboot, 4, &()));
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn macro_reads_leave_room_for_a_full_reply() {
+    let (mut client, _) = raw_session(vec![]);
+    client.capabilities.max_payload_size = 517;
+    client.capabilities.macro_space_size = 512;
+    let mut reads = core::pin::pin!(join(client.get_macro(0), client.get_macro(1)));
+    assert!(embassy_futures::poll_once(reads.as_mut()).is_pending());
+    let mut pending = None;
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 1, &0u8));
+    assert!(pending.is_none());
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn macro_read_recovers_when_pipelined_frames_squeeze_its_reply() {
+    let (client, mut driver) = raw_session(vec![
+        Step::AwaitWrites(2),
+        Step::Chunk(frame(Cmd::GetMacro, 1, &Err::<(), _>(RynkError::Busy))),
+        Step::Chunk(reply(Cmd::GetMacro, 2, vec![MacroOp::Char(b'b')])),
+        Step::AwaitWrites(3),
+        Step::Chunk(reply(Cmd::GetMacro, 3, vec![MacroOp::Char(b'a'); 252])),
+        Step::Hang,
+    ]);
+    let (a, b) = drive(&mut driver, &client, join(client.read_macro(0), client.read_macro(1))).await;
+    assert_eq!(a.unwrap(), vec![MacroOp::Char(b'a'); 252]);
+    assert_eq!(b.unwrap(), vec![MacroOp::Char(b'b')]);
 }
 
 /// Run `fut` with the driver pumping, expecting the link to outlive it.
