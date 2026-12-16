@@ -81,13 +81,13 @@ impl Client {
     /// Reboot the device. The firmware resets before it can reply, so `Ok(())` only
     /// means the request was queued — keep the driver running long enough to write it.
     pub async fn reboot(&self) -> Result<(), RynkHostError> {
-        self.send::<command::Reboot>(None, &(), false).await
+        self.send::<command::Reboot>(None, &()).await
     }
 
     /// Jump to the bootloader (DFU mode). No reply, exactly like
     /// [`reboot`](Self::reboot).
     pub async fn bootloader_jump(&self) -> Result<(), RynkHostError> {
-        self.send::<command::BootloaderJump>(None, &(), false).await
+        self.send::<command::BootloaderJump>(None, &()).await
     }
 
     /// Reset persistent storage. Requires [`DeviceCapabilities::storage_enabled`]:

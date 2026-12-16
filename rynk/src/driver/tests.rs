@@ -144,7 +144,6 @@ async fn slot_reads_stop_at_the_report_limit_and_preserve_write_order() {
         let frame = vec![byte; 16];
         let message = Outgoing {
             cmd,
-            allow_short_page: false,
             waiter: None,
             frame,
         };
@@ -215,7 +214,6 @@ async fn enqueue<T: Serialize>(client: &Client, cmd: Cmd, seq: u8, request: &T) 
         .message
         .send(Outgoing {
             cmd,
-            allow_short_page: cmd == Cmd::GetKeymapBulk,
             waiter: None,
             frame: frame(cmd, seq, request),
         })
@@ -293,14 +291,42 @@ async fn layout_read_stays_separate_from_concurrent_keymap_pages() {
 
     let mut pending = None;
     assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetLayout, 1, &0u32));
+    // GATT may deliver the next write in the same read as the layout request.
     assert_eq!(
         client.next_write(&mut pending).await,
-        [
-            frame(Cmd::GetKeymapBulk, 2, &[0u8, 0, 0]),
-            frame(Cmd::GetKeymapBulk, 3, &[0u8, 0, 3]),
-            frame(Cmd::GetKeymapBulk, 4, &[0u8, 0, 6]),
-        ]
-        .concat()
+        frame(Cmd::GetKeymapBulk, 2, &[0u8, 0, 0])
+    );
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn status_reads_wait_to_batch_until_a_single_page_is_released() {
+    use embassy_futures::poll_once;
+
+    let (mut client, _) = raw_session(vec![]);
+    client.capabilities = ten_key_caps();
+    let mut pending = None;
+    let mut page = Box::pin(client.get_keymap_bulk(0, 0, 0));
+    assert!(poll_once(page.as_mut()).is_pending());
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        frame(Cmd::GetKeymapBulk, 1, &[0u8, 0, 0])
+    );
+
+    let mut status = core::pin::pin!(embassy_futures::join::join3(
+        client.get_battery_status(),
+        client.get_current_layer(),
+        client.get_led_indicator(),
+    ));
+    assert!(poll_once(status.as_mut()).is_pending());
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        frame(Cmd::GetBatteryStatus, 2, &())
+    );
+    drop(page);
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        [frame(Cmd::GetCurrentLayer, 3, &()), frame(Cmd::GetLedIndicator, 4, &())].concat()
     );
 }
 
