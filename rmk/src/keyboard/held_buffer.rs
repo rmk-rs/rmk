@@ -2,9 +2,9 @@ use embassy_time::Instant;
 use rmk_types::action::{Action, KeyAction};
 use rmk_types::morse::MorsePattern;
 
-use crate::event::{KeyboardEvent, KeyboardEventSource};
+use crate::event::KeyboardEventSource;
 
-/// The buffer of held keys.
+/// The buffer of queued events and active morse keys.
 #[derive(Debug, Default, Clone)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct HeldBuffer {
@@ -22,17 +22,17 @@ impl HeldBuffer {
 
     /// Push a new held key into the buffer
     pub fn push(&mut self, key: HeldKey) {
-        // The event names the key; a whole `HeldKey` would link its formatter just for this error.
+        // The source names the key; a whole `HeldKey` would link its formatter just for this error.
         if let Err(e) = self.keys.push(key) {
-            error!("Held buffer overflowed, cannot save: {:?}", e.event);
+            error!("Held buffer overflowed, cannot save: {:?}", e.source);
         }
     }
 
     /// Input that is queued or waiting for a combo isn't held yet.
     fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
-        self.keys.iter().position(|key| {
-            key.event.source == source && !matches!(key.state, KeyState::Queued(_) | KeyState::WaitingCombo(_))
-        })
+        self.keys
+            .iter()
+            .position(|key| key.source == source && !key.state.is_pending())
     }
 
     pub fn find_source(&self, source: KeyboardEventSource) -> Option<&HeldKey> {
@@ -47,32 +47,18 @@ impl HeldBuffer {
         self.source_index(source).map(|i| self.keys.remove(i))
     }
 
-    /// Get the key with the earliest timeout among those matching `predicate`.
-    pub fn next_timeout<P>(&self, mut predicate: P) -> Option<HeldKey>
-    where
-        P: FnMut(&HeldKey) -> bool,
-    {
-        self.keys
-            .iter()
-            .filter(|k| predicate(k))
-            .min_by_key(|k| k.timeout_time)
-            .copied()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
 
-    /// Sort keys by press time, keeping the order of keys pressed at the same instant.
+    /// Sort keys by event time, keeping the order of entries at the same instant.
     ///
     /// `sort_unstable_by_key` runs this same insertion sort on slices this short, but
     /// still links a full quicksort for every call site.
     pub fn sort_by_press_time(&mut self) {
         for i in 1..self.keys.len() {
             let mut j = i;
-            while j > 0
-                && (self.keys[j - 1].press_time, self.keys[j - 1].order) > (self.keys[j].press_time, self.keys[j].order)
-            {
+            while j > 0 && self.keys[j - 1].seq() > self.keys[j].seq() {
                 self.keys.swap(j - 1, j);
                 j -= 1;
             }
@@ -84,82 +70,88 @@ impl HeldBuffer {
     }
 }
 
-/// The state of a held key.
+/// The state of an entry in [`HeldBuffer`].
+///
+/// Kept free of `Instant` fields (4 bytes, align 2) so [`HeldKey`] stays 24 bytes;
+/// deadlines are derived from `HeldKey::time` in `Keyboard::key_deadline`.
+/// `QuickTap` and `EarlyFired` stay separate variants because adding a `bool` next to
+/// `MorsePattern` would widen this enum to 6 bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
-    /// Input that happened at `press_time` and waits to be processed in time order. A press
-    /// marked `true` replays with the binding read at its press instead of reading the layers again.
-    Queued(bool),
+    /// Queued input waiting to be processed in `(time, order)` order.
+    /// When `reread_layer` is true, a physical press re-reads the active layer on dequeue;
+    /// otherwise it keeps the press-time `action`.
+    Queued { pressed: bool, reread_layer: bool },
 
-    /// The current key is a component of a combo, and it's waiting for other combo components.
-    /// Its flag carries over to `Queued`.
-    WaitingCombo(bool),
+    /// Candidate combo press waiting for partner keys or combo timeout.
+    /// `reread_layer` carries over to `Queued` if the combo does not fire.
+    WaitingCombo { reread_layer: bool },
 
-    /// After a press event is received.
-    /// The data represents the previously completed morse pattern
+    /// Morse key held down before hold timeout; the pattern excludes the current press.
     Pressed(MorsePattern),
 
-    /// After a press event is received and the hold timeout is reached, while a longer
-    /// pattern can still follow. The data includes the current hold.
+    /// Morse key held past hold timeout while a longer pattern can still follow.
+    /// The pattern includes the current hold.
     Holding(MorsePattern),
 
-    /// After a release event is received for a key still kept in the HeldBuffer - so morse pattern may continue
-    /// The data represents the already completed morse pattern
+    /// Morse key released while a longer pattern can still follow.
+    /// Its last press time lives in `Keyboard::released_prior_press`.
     Released(MorsePattern),
 
-    /// After a tap has been sent, while a re-press can still continue it into a quick tap
-    /// or a hold-after-tap.
+    /// Tap already sent; kept only for a quick-tap window (`quick_tap_timeout_ms`).
+    QuickTap(MorsePattern),
+
+    /// Tap already sent; kept for quick-tap or hold-after-tap (`gap_timeout_ms.max(quick_tap_timeout_ms)`).
     EarlyFired(MorsePattern),
 
-    /// A tap went out while the key is down and is held until its release. If a quick tap or
-    /// a hold-after-tap can follow, the key then becomes `EarlyFired`.
-    HeldTap(Action),
+    /// Resolved action is pressed and held until release. If `is_tap`, release may open `EarlyFired(TAP)`.
+    Held { action: Action, is_tap: bool },
+    // The Idle state is represented by removal from the HeldBuffer.
+}
 
-    /// The corresponding action is already executed (so the Pressed HID report is sent),
-    /// but the release HID report is not sent yet (will be sent only when the corresponding
-    /// key is really released).
-    ProcessedButReleaseNotReportedYet(Action),
-    // The Idle state is represented by the removal from the HeldBuffer
+impl KeyState {
+    pub(super) fn is_pending(self) -> bool {
+        matches!(self, Self::Queued { .. } | Self::WaitingCombo { .. })
+    }
+
+    pub(super) fn is_undecided(self) -> bool {
+        matches!(self, Self::Pressed(_) | Self::Holding(_) | Self::Released(_))
+    }
+
+    pub(super) fn is_after_tap(self) -> bool {
+        matches!(self, Self::QuickTap(_) | Self::EarlyFired(_))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct HeldKey {
-    pub event: KeyboardEvent,
+    pub source: KeyboardEventSource,
     pub action: KeyAction,
-    /// Current state of the held key
+    /// Current state of the buffered entry.
     pub state: KeyState,
-    /// The press time for the key
-    pub press_time: Instant,
-    /// Released: its own last press, which its pending tap counts from
-    pub(super) prior_press: Instant,
+    /// Event time for queued/combo entries, or last transition time for morse entries.
+    pub time: Instant,
     pub(super) order: u8,
-    /// The timeout time for the key
-    pub timeout_time: Instant,
 }
 
 impl HeldKey {
-    pub fn new(
-        event: KeyboardEvent,
-        action: KeyAction,
-        state: KeyState,
-        press_time: Instant,
-        timeout_time: Instant,
-        order: u8,
-    ) -> Self {
+    pub fn new(source: KeyboardEventSource, action: KeyAction, state: KeyState, time: Instant, order: u8) -> Self {
         Self {
-            event,
+            source,
             action,
             state,
-            press_time,
-            timeout_time,
-            prior_press: press_time,
+            time,
             order,
         }
     }
 
+    pub(super) fn seq(&self) -> (Instant, u8) {
+        (self.time, self.order)
+    }
+
     pub(super) fn queued_from(&self, source: KeyboardEventSource) -> bool {
-        matches!(self.state, KeyState::Queued(_)) && self.event.source == source
+        matches!(self.state, KeyState::Queued { .. }) && self.source == source
     }
 }

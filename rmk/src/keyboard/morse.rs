@@ -1,4 +1,4 @@
-use embassy_time::{Duration, Instant};
+use embassy_time::Duration;
 use rmk_types::action::{Action, KeyAction};
 use rmk_types::morse::{HOLD, MorseMode, MorsePattern, MorseProfile, TAP};
 
@@ -10,52 +10,50 @@ use crate::keymap::KeyMap;
 // 'morse' is an alias for the superset of tap dance and tap hold keys, since their handling have many similarities
 impl<'a> Keyboard<'a> {
     /// A morse key's own press or release. Its decision from other keys and timeouts is in `decide_morse`.
-    pub(crate) async fn process_key_action_morse(
-        &mut self,
-        key_action: &KeyAction,
-        event: KeyboardEvent,
-        event_time: Instant,
-    ) {
+    pub(crate) async fn process_key_action_morse(&mut self, key_action: &KeyAction, event: KeyboardEvent, order: u8) {
         debug!("Processing morse keys: {:?}", event);
-        let gap = Self::morse_timeout(self.keymap, key_action, false);
+        let event_time = self.input_time;
         let quick = Self::quick_tap_window(self.keymap, key_action);
         if event.pressed {
-            let timeout_time = event_time + Self::morse_timeout(self.keymap, key_action, true);
             let Some(k) = self.held_buffer.find_source_mut(event.source) else {
                 self.held_buffer.push(HeldKey::new(
-                    event,
+                    event.source,
                     *key_action,
                     KeyState::Pressed(MorsePattern::default()),
                     event_time,
-                    timeout_time,
-                    self.input_order,
+                    order,
                 ));
                 return;
             };
-            k.order = self.input_order;
-            let (KeyState::Released(pattern) | KeyState::EarlyFired(pattern)) = k.state else {
-                return;
+            k.order = order;
+            let (pattern, is_after_tap) = match k.state {
+                KeyState::Released(pattern) => (pattern, false),
+                KeyState::QuickTap(pattern) | KeyState::EarlyFired(pattern) => (pattern, true),
+                _ => return,
             };
             // Same tap and hold, but this layer's binding may name another profile
             k.action = *key_action;
-            // `k.press_time` is the last release here. A pending pattern was sent by `decide_morse`
-            // before its quick re-press, so only an early-fired tap quick-taps.
-            if matches!(k.state, KeyState::EarlyFired(_))
+            // `k.time` is the last release here. A pending pattern was sent by `decide_morse`
+            // before its quick re-press, so only a post-tap entry quick-taps.
+            if is_after_tap
                 && pattern.is_all_taps()
-                && quick.is_some_and(|window| event_time.saturating_duration_since(k.press_time) < window)
+                && quick.is_some_and(|window| event_time.saturating_duration_since(k.time) < window)
             {
                 let tap_action = Self::action_from_pattern(self.keymap, key_action, TAP);
                 if tap_action != Action::No {
                     debug!("Quick-tap fire: {:?}", tap_action);
-                    k.state = KeyState::HeldTap(tap_action);
+                    k.state = KeyState::Held {
+                        action: tap_action,
+                        is_tap: true,
+                    };
                     self.process_key_action_normal(tap_action, event).await;
                     return;
                 }
             }
-            // Once quick-tap is ruled out, an early-fired tap only continues into hold-after-tap.
+            // Once quick-tap is ruled out, a post-tap entry only continues into hold-after-tap.
             // It starts over if a double tap could follow, because its tap has gone out.
             k.state = KeyState::Pressed(
-                if matches!(k.state, KeyState::EarlyFired(_))
+                if is_after_tap
                     && (Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_hold()) == Action::No
                         || Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_tap()) != Action::No)
                 {
@@ -64,26 +62,22 @@ impl<'a> Keyboard<'a> {
                     pattern
                 },
             );
-            k.press_time = event_time;
-            k.timeout_time = timeout_time;
+            k.time = event_time;
             return;
         }
 
         let Some(k) = self
             .held_buffer
             .find_source_mut(event.source)
-            .filter(|k| !matches!(k.state, KeyState::EarlyFired(_)))
+            .filter(|k| !k.state.is_after_tap())
         else {
             // Its tap went out while it was down. A one-shot layer armed before ends here.
             self.update_osl(event);
             return;
         };
-        let pressed_at = (k.press_time, k.order);
-        // A pending tap counts from this press, though `press_time` moves to the release
-        k.prior_press = k.press_time;
-        k.order = self.input_order;
-        let mut press_event = event;
-        press_event.pressed = true;
+        let pressed_at = k.time;
+        k.order = order;
+        let press_event = KeyboardEvent { pressed: true, ..event };
         match k.state {
             KeyState::Pressed(pattern) => {
                 // A hold or an interrupted press is decided in `decide_morse`, so this press is a
@@ -100,17 +94,12 @@ impl<'a> Keyboard<'a> {
                 let final_action = Self::try_predict_final_action(self.keymap, &k.action, pattern);
                 let early_action = Self::check_early_fire(self.keymap, &k.action, pattern);
                 // A tap goes out at the press that completed its pattern.
-                (self.input_time, self.input_order) = pressed_at;
-                k.press_time = event_time;
-                k.timeout_time = event_time + gap;
+                self.input_time = pressed_at;
+                k.time = event_time;
                 if let Some(action) = final_action {
                     // A tap stays available for a quick tap.
-                    if let Some(window) = quick
-                        && pattern.is_all_taps()
-                        && action != Action::No
-                    {
-                        k.state = KeyState::EarlyFired(pattern);
-                        k.timeout_time = event_time + window;
+                    if quick.is_some() && pattern.is_all_taps() && action != Action::No {
+                        k.state = KeyState::QuickTap(pattern);
                     } else {
                         self.held_buffer.remove_source(event.source);
                     }
@@ -118,29 +107,28 @@ impl<'a> Keyboard<'a> {
                 } else if let Some(action) = early_action {
                     // The hold continuation has the same action, so the tap fires now.
                     k.state = KeyState::EarlyFired(pattern);
-                    k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
                     self.process_key_action_tap(action, press_event, event_time).await;
                 } else {
                     k.state = KeyState::Released(pattern);
+                    self.released_prior_press = pressed_at;
                 }
             }
             KeyState::Holding(pattern) => {
                 k.state = KeyState::Released(pattern);
-                k.press_time = event_time;
-                k.timeout_time = event_time + gap;
+                k.time = event_time;
+                self.released_prior_press = pressed_at;
             }
-            // A held tap's window for a quick tap or a hold-after-tap starts at its release.
-            KeyState::HeldTap(action)
-                if Self::quick_tap_window(self.keymap, key_action).is_some()
-                    || Self::action_from_pattern(self.keymap, key_action, TAP.followed_by_hold()) != Action::No =>
-            {
-                k.state = KeyState::EarlyFired(TAP);
-                k.press_time = event_time;
-                k.timeout_time = event_time + gap.max(quick.unwrap_or_default());
-                self.process_key_action_normal(action, event).await;
-            }
-            KeyState::HeldTap(action) | KeyState::ProcessedButReleaseNotReportedYet(action) => {
-                self.held_buffer.remove_source(event.source);
+            KeyState::Held { action, is_tap } => {
+                // A held tap's window for a quick tap or a hold-after-tap starts at its release.
+                if is_tap
+                    && (quick.is_some()
+                        || Self::action_from_pattern(self.keymap, key_action, TAP.followed_by_hold()) != Action::No)
+                {
+                    k.state = KeyState::EarlyFired(TAP);
+                    k.time = event_time;
+                } else {
+                    self.held_buffer.remove_source(event.source);
+                }
                 self.process_key_action_normal(action, event).await;
             }
             _ => {}

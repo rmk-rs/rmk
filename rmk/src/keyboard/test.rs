@@ -135,8 +135,8 @@ fn tap_hold_alone_notifies_pending_battery_updates() {
 }
 
 async fn force_timeout_first_hold(keyboard: &mut Keyboard<'static>) {
-    let key = keyboard.next_buffered_key().unwrap();
-    embassy_time::Timer::at(key.timeout_time).await;
+    let (_, deadline) = keyboard.next_buffered_key().unwrap();
+    embassy_time::Timer::at(deadline).await;
     keyboard.process_queued().await;
 }
 
