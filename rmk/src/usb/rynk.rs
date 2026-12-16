@@ -16,8 +16,10 @@ const RYNK_USB_MAX_PACKET_SIZE: usize = 64;
 /// device node by it.
 const DEVICE_INTERFACE_GUID: &str = "{CE60F742-A8DB-43C4-8B97-7C41B43CD4AA}";
 
-pub(crate) struct HostUsbReader<D: Driver<'static>> {
-    ep: D::EndpointOut,
+pub(crate) type HostUsbReader<D> = BulkReader<<D as Driver<'static>>::EndpointOut>;
+
+pub(crate) struct BulkReader<E> {
+    ep: E,
     buf: [u8; RYNK_USB_MAX_PACKET_SIZE],
     pos: usize,
     len: usize,
@@ -54,7 +56,7 @@ pub(crate) fn build_host_usb<D: Driver<'static>>(
     let ep_out = alt.endpoint_bulk_out(None, options);
     let ep_in = alt.endpoint_bulk_in(None, options);
     (
-        HostUsbReader {
+        BulkReader {
             ep: ep_out,
             buf: [0; RYNK_USB_MAX_PACKET_SIZE],
             pos: 0,
@@ -79,11 +81,11 @@ pub(crate) async fn run_host_usb<D: Driver<'static>, S: HostSession>(
     }
 }
 
-impl<D: Driver<'static>> ErrorType for HostUsbReader<D> {
+impl<E> ErrorType for BulkReader<E> {
     type Error = ErrorKind;
 }
 
-impl<D: Driver<'static>> Read for HostUsbReader<D> {
+impl<E: EndpointOut> Read for BulkReader<E> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
         if buf.is_empty() {
             return Ok(0);
@@ -102,11 +104,12 @@ impl<D: Driver<'static>> Read for HostUsbReader<D> {
             let packet = if direct {
                 &mut buf[..packet_size]
             } else {
-                self.pos = 0;
                 &mut self.buf[..packet_size]
             };
             let len = self.ep.read_transfer(packet).await.map_err(|_| ErrorKind::Other)?;
             if !direct {
+                // A topic can cancel the read. Keep the old packet consumed until the next one arrives.
+                self.pos = 0;
                 self.len = len;
             } else if len != 0 {
                 return Ok(len);
@@ -133,5 +136,68 @@ impl<D: Driver<'static>> Write for HostUsbWriter<D> {
     async fn flush(&mut self) -> Result<(), Self::Error> {
         // `write` hands packets straight to the endpoint; nothing is buffered.
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::task::Poll;
+
+    use embassy_futures::poll_once;
+    use embassy_usb::driver::{EndpointError, EndpointInfo, EndpointInterval, EndpointType};
+
+    use super::*;
+
+    struct TestEndpoint {
+        packet: Option<u8>,
+    }
+
+    impl Endpoint for TestEndpoint {
+        fn info(&self) -> EndpointInfo {
+            EndpointInfo::new(1.into(), EndpointType::Bulk, 64, EndpointInterval::NONE)
+        }
+
+        async fn wait_enabled(&mut self) {}
+
+        fn is_enabled(&self) -> bool {
+            true
+        }
+
+        async fn set_stalled(&mut self, _: bool) {}
+
+        fn is_stalled(&self) -> bool {
+            false
+        }
+    }
+
+    impl EndpointOut for TestEndpoint {
+        async fn read_transfer(&mut self, buf: &mut [u8]) -> Result<usize, EndpointError> {
+            let Some(byte) = self.packet.take() else {
+                return core::future::pending().await;
+            };
+            buf[0] = byte;
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn cancelling_a_buffered_read_does_not_replay_the_previous_packet() {
+        let mut reader = BulkReader {
+            ep: TestEndpoint { packet: Some(1) },
+            buf: [0; RYNK_USB_MAX_PACKET_SIZE],
+            pos: 0,
+            len: 0,
+        };
+        // A buffer smaller than one USB packet forces the buffered read path.
+        let mut buf = [0; 1];
+        assert_eq!(poll_once(reader.read(&mut buf)), Poll::Ready(Ok(1)));
+        assert_eq!(buf, [1]);
+
+        // A topic wins the select and drops the pending read.
+        assert!(poll_once(reader.read(&mut buf)).is_pending());
+
+        reader.ep.packet = Some(2);
+        assert_eq!(poll_once(reader.read(&mut buf)), Poll::Ready(Ok(1)));
+        assert_eq!(buf, [2]);
     }
 }

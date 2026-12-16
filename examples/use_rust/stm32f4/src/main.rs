@@ -12,10 +12,9 @@ use embassy_executor::Spawner;
 use embassy_stm32::flash::Flash;
 use embassy_stm32::gpio::{Input, Output};
 use embassy_stm32::peripherals::USB_OTG_FS;
-use embassy_stm32::rcc::{self, mux};
 use embassy_stm32::time::Hertz;
 use embassy_stm32::usb::{Driver, InterruptHandler};
-use embassy_stm32::{Config, bind_interrupts};
+use embassy_stm32::{Config, bind_interrupts, rcc};
 use keymap::{COL, ROW};
 use panic_probe as _;
 use rmk::config::{BehaviorConfig, PositionalConfig, RmkConfig, StorageConfig, VialConfig};
@@ -60,7 +59,6 @@ async fn main(_spawner: Spawner) {
     config.rcc.ahb_pre = rcc::AHBPrescaler::Div1;
     config.rcc.apb1_pre = rcc::APBPrescaler::Div4;
     config.rcc.apb2_pre = rcc::APBPrescaler::Div2;
-    config.rcc.mux.clk48sel = mux::Clk48sel::Pll1Q;
     // Initialize peripherals
     let p = embassy_stm32::init(config);
 
