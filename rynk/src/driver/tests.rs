@@ -238,7 +238,29 @@ async fn page_reads_keep_their_sequences_in_one_transfer() {
     check(Cmd::GetKeymapBulk, |col| [0u8, 0, col]).await;
     check(Cmd::GetComboBulk, |slot| slot).await;
     check(Cmd::GetMorseBulk, |slot| slot).await;
-    check(Cmd::GetLayout, |page| u32::from(page) * 512).await;
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn layout_read_stays_separate_from_concurrent_keymap_pages() {
+    let (mut client, _) = raw_session(vec![]);
+    client.capabilities = ten_key_caps();
+    // In a 272-byte buffer, three queued keymap requests leave only 248 bytes for a 254-byte layout reply.
+    client.capabilities.max_payload_size = 266;
+    let mut reads = core::pin::pin!(join(client.get_layout(), client.read_all_keymap()));
+    assert!(embassy_futures::poll_once(reads.as_mut()).is_pending());
+
+    let mut pending = None;
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetLayout, 1, &0u32));
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        [
+            frame(Cmd::GetKeymapBulk, 2, &[0u8, 0, 0]),
+            frame(Cmd::GetKeymapBulk, 3, &[0u8, 0, 3]),
+            frame(Cmd::GetKeymapBulk, 4, &[0u8, 0, 6]),
+        ]
+        .concat()
+    );
 }
 
 #[cfg(feature = "alloc")]

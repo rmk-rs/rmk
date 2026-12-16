@@ -308,6 +308,7 @@ impl Client {
         while cancelled(&first) {
             first = self.message.receive().await;
         }
+        // GetLayout cannot shrink its reply to make room for trailing requests.
         let can_share = |cmd: Cmd| {
             matches!(
                 cmd,
@@ -316,7 +317,6 @@ impl Client {
                     | Cmd::GetKeymapBulk
                     | Cmd::GetComboBulk
                     | Cmd::GetMorseBulk
-                    | Cmd::GetLayout
                     | Cmd::GetDeviceInfo
                     | Cmd::GetBehaviorConfig
                     | Cmd::GetDefaultLayer
