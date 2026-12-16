@@ -146,6 +146,7 @@ async fn slot_reads_stop_at_the_report_limit_and_preserve_write_order() {
 
     let first = client.next_write(&mut pending).await;
     assert_eq!(first.len(), rmk_types::protocol::rynk::RYNK_HID_REPORT_SIZE);
+    assert!(pending.is_none(), "a full report must leave the next request queued");
     assert_eq!(
         first,
         [frame(Cmd::GetMacro, 1, &payload), frame(Cmd::GetMacro, 2, &payload)].concat()

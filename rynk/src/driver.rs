@@ -330,18 +330,19 @@ impl Client {
                 break msg;
             }
         };
+        let caps = &self.capabilities;
         let limit = match first.cmd {
             // The firmware parks trailing requests in the reply buffer. The first
             // frame also covers the result tag and the macro's length prefix.
-            Cmd::GetMacro => RYNK_HID_REPORT_SIZE.min(
-                self.capabilities
-                    .max_payload_size
-                    .saturating_sub(self.capabilities.macro_space_size) as usize,
-            ),
+            Cmd::GetMacro => {
+                RYNK_HID_REPORT_SIZE.min(caps.max_payload_size.saturating_sub(caps.macro_space_size) as usize)
+            }
             Cmd::GetFork | Cmd::GetEncoderAction => RYNK_HID_REPORT_SIZE,
             _ => return first.frame,
         };
-        while let Ok(next) = self.message.try_receive() {
+        while first.frame.len() < limit
+            && let Ok(next) = self.message.try_receive()
+        {
             if cancelled(&next) {
                 continue;
             }
