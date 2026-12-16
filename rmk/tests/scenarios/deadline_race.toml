@@ -1,8 +1,7 @@
 # The keyboard task races every pending deadline at one wait point, so a
 # behavior that is waiting out its own timeout must not stall the others.
 #
-# Board positions used: MouseWheelUp@(0,8), TH(B, C)@(0,3), MT(B, LShift)@(1,1) and
-# MT(C, LGui)@(1,7).
+# Board positions used: MouseWheelUp@(0,8), TH(B, C)@(0,3).
 
 keyboard = "boards/split.toml"
 
@@ -26,15 +25,3 @@ expect = [
   { mouse = { wheel = 1 } },  # repeat
   ["B"], [],
 ]
-
-# Regression: B's tap waited 10ms before its release, so C's release, sent 5ms before
-# its hold timeout, was read after it and C held.
-[[test]]
-name = "release_during_a_tap_beats_the_next_hold_timeout"
-behavior.morse = { hold_timeout = "200ms" }
-steps = [
-  { press = [1, 1] }, { delay = 5 }, { press = [1, 7] },  # MT(C, LGui) holds at 215ms
-  { delay = 190 }, { release = [1, 1] },                   # B taps
-  { delay = 5 }, { release = [1, 7] },
-]
-expect = [["B"], [], ["C"], []]

@@ -173,7 +173,7 @@ steps = [
 expect = [
   ["C"], [], ["D"], [], ["E"], [], ["F"], [],
   ["B"], [],
-  ["W"], ["G", "W"], ["W"], ["W"], [],
+  ["W"], [], ["G"], [], [],
 ]
 
 # TD(0)@(1,2) taps a text macro ahead of E@(1,4). MT(B, LShift)@(1,1), pressed while

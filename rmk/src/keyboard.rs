@@ -1285,6 +1285,10 @@ impl<'a> Keyboard<'a> {
 
         if event.pressed {
             self.process_key_action_normal(action, event).await;
+
+            // Wait 10ms, then send release
+            Timer::after_millis(10).await;
+
             // A one-shot it arms times out from when the tap was decided
             self.input_time = released_at;
             event.pressed = false;
@@ -1587,6 +1591,7 @@ impl<'a> Keyboard<'a> {
             ..press
         };
         match op {
+            // Held for the same 10ms as a tap-hold's tap.
             MacroOp::Tap(action) => self.process_key_action_tap(action, press, Instant::now()).await,
             MacroOp::Press(action) => self.process_key_action_normal(action, press).await,
             MacroOp::Release(action) => self.process_key_action_normal(action, release).await,
