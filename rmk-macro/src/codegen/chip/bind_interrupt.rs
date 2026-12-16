@@ -444,7 +444,7 @@ pub(crate) fn expand_gpio_interrupts(
     let mut pins = BTreeSet::new();
     if async_matrix {
         match matrix.matrix_type {
-            MatrixType::Normal => {
+            MatrixType::Normal | MatrixType::Ppi => {
                 let inputs = if matrix.row2col {
                     &matrix.col_pins
                 } else {
@@ -539,6 +539,13 @@ pub(crate) fn expand_gpio_interrupts(
             ChipSeries::Esp32 => unreachable!(),
         };
         interrupts.entry(interrupt).or_default().push(handler);
+    }
+    // The PPI matrix wakes the CPU through RTC2.
+    if matches!(matrix.matrix_type, MatrixType::Ppi) {
+        interrupts
+            .entry(format_ident!("RTC2"))
+            .or_default()
+            .push(quote! { ::rmk::matrix::watched::nrf_ppi::PpiInterruptHandler });
     }
     interrupts
         .into_iter()

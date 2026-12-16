@@ -652,6 +652,10 @@ pub enum MatrixType {
     Normal,
     #[serde(rename = "direct_pin")]
     DirectPin,
+    /// A normal matrix whose held key the nRF52840 debounces in hardware with PPI, so the CPU sleeps while it is
+    /// held. col2row only, with the `async_matrix` feature.
+    #[serde(rename = "ppi")]
+    Ppi,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
@@ -673,6 +677,8 @@ pub struct MatrixConfig {
     pub row2col: bool,
     pub debouncer: DebouncerType,
     pub bootmagic: Option<(u8, u8)>,
+    /// The peripherals of `matrix_type = "ppi"`, for firmware whose own code uses the default ones.
+    pub ppi: Option<PpiConfig>,
 }
 
 impl Default for MatrixConfig {
@@ -686,6 +692,26 @@ impl Default for MatrixConfig {
             row2col: false,
             debouncer: DebouncerType::default(),
             bootmagic: None,
+            ppi: None,
+        }
+    }
+}
+
+/// The channels `matrix_type = "ppi"` takes besides RTC2, by number.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PpiConfig {
+    /// Two PPI channels, of 0–16: the BLE stack owns the others.
+    pub ppi_channels: Vec<u8>,
+    /// Two GPIOTE channels, of 0–7: one drives the held key's output pin, one senses its input pin.
+    pub gpiote_channels: Vec<u8>,
+}
+
+impl Default for PpiConfig {
+    fn default() -> Self {
+        Self {
+            ppi_channels: vec![0, 1],
+            gpiote_channels: vec![0, 1],
         }
     }
 }

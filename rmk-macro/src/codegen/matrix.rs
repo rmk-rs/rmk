@@ -1,9 +1,9 @@
 //! Initialize matrix initialization boilerplate of RMK
 //!
-use quote::quote;
+use quote::{format_ident, quote};
 use rmk_config::resolved::Hardware;
 use rmk_config::resolved::hardware::{
-    BoardConfig, ChipModel, ChipSeries, MatrixConfig, MatrixType, UniBodyConfig,
+    BoardConfig, ChipModel, ChipSeries, MatrixConfig, MatrixType, PpiConfig, UniBodyConfig,
 };
 
 use super::chip::gpio::{
@@ -26,6 +26,14 @@ pub(crate) fn expand_matrix_config(
                     matrix.row_pins.clone().unwrap(),
                     matrix.col_pins.clone().unwrap(),
                     matrix.row2col,
+                    async_matrix,
+                ));
+            }
+            MatrixType::Ppi => {
+                matrix_config.extend(expand_ppi_matrix_pins(
+                    &hardware.chip,
+                    matrix.row_pins.clone().unwrap(),
+                    matrix.col_pins.clone().unwrap(),
                     async_matrix,
                 ));
             }
@@ -55,6 +63,12 @@ pub(crate) fn expand_matrix_config(
                     split_config.central.matrix.row_pins.clone().unwrap(),
                     split_config.central.matrix.col_pins.clone().unwrap(),
                     split_config.central.matrix.row2col,
+                    async_matrix,
+                )),
+                MatrixType::Ppi => matrix_config.extend(expand_ppi_matrix_pins(
+                    &hardware.chip,
+                    split_config.central.matrix.row_pins.clone().unwrap(),
+                    split_config.central.matrix.col_pins.clone().unwrap(),
                     async_matrix,
                 )),
                 MatrixType::DirectPin => matrix_config.extend(expand_matrix_direct_pins(
@@ -115,7 +129,7 @@ pub(crate) fn expand_bootmagic_check(matrix: &MatrixConfig) -> proc_macro2::Toke
     let row = bm.0 as usize;
     let col = bm.1 as usize;
     match matrix.matrix_type {
-        MatrixType::Normal => {
+        MatrixType::Normal | MatrixType::Ppi => {
             let num_rows = matrix.row_pins.as_deref().map_or(0, <[_]>::len);
             let num_cols = matrix.col_pins.as_deref().map_or(0, <[_]>::len);
             if row >= num_rows || col >= num_cols {
@@ -221,5 +235,65 @@ pub(crate) fn expand_matrix_input_output_pins(
             #pin_initialization
             (input_pins, output_pins)
         };
+    }
+}
+
+/// Initialize the pins of a PPI matrix as `row_pins` and `col_pins`. Its pin wrappers record the pin numbers that
+/// GPIOTE needs.
+pub(crate) fn expand_ppi_matrix_pins(
+    chip: &ChipModel,
+    row_pins: Vec<String>,
+    col_pins: Vec<String>,
+    async_matrix: bool,
+) -> proc_macro2::TokenStream {
+    assert!(
+        chip.chip == "nrf52840" && async_matrix,
+        "matrix_type = \"ppi\" supports only the nRF52840, with the `async_matrix` feature"
+    );
+    let rows = row_pins.iter().map(|pin| format_ident!("{pin}"));
+    let cols = col_pins.iter().map(|pin| format_ident!("{pin}"));
+    quote! {
+        let (mut row_pins, mut col_pins) = (
+            [#(::rmk::matrix::watched::nrf_ppi::PpiInputPin::new(p.#rows, Irqs)),*],
+            [#(::rmk::matrix::watched::nrf_ppi::PpiOutputPin::new(p.#cols)),*],
+        );
+    }
+}
+
+/// Construct a PPI matrix from `row_pins` and `col_pins`, on RTC2 and the channels `ppi` lists (or defaults).
+pub(crate) fn expand_ppi_matrix_new(
+    rows: proc_macro2::TokenStream,
+    cols: proc_macro2::TokenStream,
+    row_offset: usize,
+    col_offset: usize,
+    ppi: Option<&PpiConfig>,
+) -> proc_macro2::TokenStream {
+    let default;
+    let ppi = match ppi {
+        Some(ppi) => ppi,
+        None => {
+            default = PpiConfig::default();
+            &default
+        }
+    };
+    let ppi_channels = ppi
+        .ppi_channels
+        .iter()
+        .map(|id| format_ident!("PPI_CH{id}"));
+    let gpiote_channels = ppi
+        .gpiote_channels
+        .iter()
+        .map(|id| format_ident!("GPIOTE_CH{id}"));
+    quote! {
+        let mut matrix = ::rmk::matrix::watched::WatchedMatrix::<_, #rows, #cols, #row_offset, #col_offset>::new(
+            ::rmk::matrix::watched::nrf_ppi::PpiMatrixDriver::new(
+                row_pins,
+                col_pins,
+                p.RTC2,
+                (#(p.#ppi_channels),*),
+                (#(p.#gpiote_channels),*),
+                Irqs,
+            ),
+        );
     }
 }
