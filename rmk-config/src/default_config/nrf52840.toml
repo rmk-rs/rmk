@@ -14,9 +14,8 @@ num_sectors = 32
 [dfu]
 
 [chip.nrf52840]
-# DCDC regulator 0 enabled (default: true)
+# This preset disables both DC/DC regulators.
 dcdc_reg0 = false
-# DCDC regulator 1 enabled (default: true)
 dcdc_reg1 = false
 # DCDC regulator 0 voltage: "3V3" or "1V8" (default: "3V3")
 dcdc_reg0_voltage = "3V3"

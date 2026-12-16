@@ -7,7 +7,6 @@ use futures::future::pending;
 use rmk_macro::{input_device, processor};
 use rmk_types::keycode::HidKeyCode;
 
-use crate::channel::send_hid_report;
 use crate::event::{
     Axis, AxisEvent, AxisValType, KeyboardEvent, PointingEvent, PointingProcessorEvent, PointingSetCpiEvent,
     SleepStateEvent, publish_event_async,
@@ -15,6 +14,7 @@ use crate::event::{
 use crate::hid::{MouseReport, Report};
 use crate::keymap::KeyMap;
 use crate::sleep::report_activity;
+use crate::state::send_hid_report;
 
 pub const ALL_POINTING_DEVICES: u8 = 255;
 
@@ -270,159 +270,7 @@ impl<S: PointingDriver> PointingDevice<S> {
     }
 }
 
-/// Pointing mode determines how raw XY motion is interpreted
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum PointingMode {
-    /// Default cursor mode - XY maps to mouse XY movement
-    Cursor(CursorConfig),
-    /// Scroll mode - XY maps to wheel (vertical) and pan (horizontal)
-    Scroll(ScrollConfig),
-    /// Sniper mode - XY maps to cursor but at reduced sensitivity
-    Sniper(SniperConfig),
-    /// Caret mode, XY maps to vertical and horizontal caret movement
-    Caret(CaretConfig),
-}
-
-impl Default for PointingMode {
-    fn default() -> Self {
-        Self::Cursor(CursorConfig::default())
-    }
-}
-
-/// Configuration for cursor mode
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct CursorConfig {
-    /// Multiplier for X axis. Higher = more output per unit of motion. 0 disables X.
-    pub multiplier_x: u8,
-    /// Multiplier for Y axis. Higher = more output per unit of motion. 0 disables Y.
-    pub multiplier_y: u8,
-    /// Divisor for X axis, so the cursor can be slower than the sensor, e.g. 2/3 with
-    /// `multiplier_x: 2, divisor_x: 3`. Fractions carry over to the next motion. 0
-    /// disables X.
-    pub divisor_x: u8,
-    /// Divisor for Y axis. 0 disables Y.
-    pub divisor_y: u8,
-    /// Invert X axis movement.
-    pub invert_x: bool,
-    /// Invert Y axis movement.
-    pub invert_y: bool,
-}
-
-impl Default for CursorConfig {
-    fn default() -> Self {
-        Self {
-            multiplier_x: 1,
-            multiplier_y: 1,
-            divisor_x: 1,
-            divisor_y: 1,
-            invert_x: false,
-            invert_y: false,
-        }
-    }
-}
-
-/// Configuration for caret mode
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct CaretConfig {
-    /// Disable X axis in caret mode.
-    pub disable_x: bool,
-    /// Disable y axis in caret mode.
-    pub disable_y: bool,
-    /// Invert X axis.
-    pub invert_x: bool,
-    /// Invert Y axis.
-    pub invert_y: bool,
-    /// Threshold for accumulated motion. Read this as sensitivity in caret mode.
-    /// Higher values mean less sensitivity.
-    pub threshold: i16,
-    /// Keycode to emit for up rotation. Default: Up arrow
-    pub keycode_up: HidKeyCode,
-    /// Keycode to emit for down rotation. Default: Down arrow
-    pub keycode_down: HidKeyCode,
-    /// Keycode to emit for left rotation. Default: Left arrow
-    pub keycode_left: HidKeyCode,
-    /// Keycode to emit for right rotation. Default: Right arrow
-    pub keycode_right: HidKeyCode,
-}
-
-impl Default for CaretConfig {
-    fn default() -> Self {
-        Self {
-            disable_x: false,
-            disable_y: false,
-            invert_x: false,
-            invert_y: false,
-            threshold: 100,
-            keycode_up: HidKeyCode::Up,
-            keycode_down: HidKeyCode::Down,
-            keycode_left: HidKeyCode::Left,
-            keycode_right: HidKeyCode::Right,
-        }
-    }
-}
-/// How one scroll output, the wheel or pan, is made from its input axis.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct ScrollAxis {
-    /// Higher = more output per unit of motion. 0 disables this output.
-    pub multiplier: u8,
-    /// Higher = slower. 0 disables this output.
-    pub divisor: u8,
-    /// Reverse the direction.
-    pub invert: bool,
-}
-
-impl Default for ScrollAxis {
-    fn default() -> Self {
-        Self {
-            multiplier: 1,
-            divisor: 8,
-            invert: false,
-        }
-    }
-}
-
-/// How motion becomes scrolling: the vertical wheel and the horizontal pan.
-///
-/// Used twice: in [`PointingMode::Scroll`], where X/Y cursor motion scrolls, and as
-/// [`PointingProcessorConfig::device_scroll`], for the scrolling a device reports
-/// itself on its H/V axes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct ScrollConfig {
-    /// Made from Y, or V. Motion +Y scrolls up unless inverted.
-    pub wheel: ScrollAxis,
-    /// Made from X, or H.
-    pub pan: ScrollAxis,
-}
-
-/// Configuration for sniper (precision) mode
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct SniperConfig {
-    /// Multiplier for both axes. Higher = more output per unit of motion.
-    pub multiplier: u8,
-    /// Divisor for both axes. Higher = slower, more precise movement.
-    pub divisor: u8,
-    /// Invert X axis movement.
-    pub invert_x: bool,
-    /// Invert Y axis movement.
-    pub invert_y: bool,
-}
-
-impl Default for SniperConfig {
-    fn default() -> Self {
-        Self {
-            multiplier: 1,
-            divisor: 4,
-            invert_x: false,
-            invert_y: false,
-        }
-    }
-}
+pub use crate::event::{CaretConfig, CursorConfig, PointingMode, ScrollAxis, ScrollConfig, SniperConfig};
 
 /// `d * multiplier / divisor`, saturating, with `remainder` carrying the fraction
 /// to the next call. A divisor of 0 disables the axis.

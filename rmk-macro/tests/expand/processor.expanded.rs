@@ -105,7 +105,7 @@ impl ::core::fmt::Debug for ConfigEvent {
 mod basic {
     use super::{KeyEvent, processor};
     pub struct SingleEventProcessor;
-    impl ::rmk::processor::Processor for SingleEventProcessor {
+    impl ::rmk::core_traits::Processor for SingleEventProcessor {
         type Event = KeyEvent;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <KeyEvent as ::rmk::event::SubscribableEvent>::subscriber()
@@ -116,7 +116,7 @@ mod basic {
     }
     impl ::rmk::core_traits::Runnable for SingleEventProcessor {
         async fn run(&mut self) -> ! {
-            use ::rmk::processor::Processor;
+            use ::rmk::core_traits::Processor;
             self.process_loop().await
         }
     }
@@ -276,7 +276,7 @@ mod multi_sub {
             KeyProcessorProcessorEventSubscriber::new()
         }
     }
-    impl ::rmk::processor::Processor for KeyProcessor {
+    impl ::rmk::core_traits::Processor for KeyProcessor {
         type Event = KeyProcessorProcessorEventEnum;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <KeyProcessorProcessorEventEnum as ::rmk::event::SubscribableEvent>::subscriber()
@@ -294,7 +294,7 @@ mod multi_sub {
     }
     impl ::rmk::core_traits::Runnable for KeyProcessor {
         async fn run(&mut self) -> ! {
-            use ::rmk::processor::Processor;
+            use ::rmk::core_traits::Processor;
             self.process_loop().await
         }
     }
@@ -305,7 +305,7 @@ mod polling {
     pub struct PollingProcessor {
         pub counter: u32,
     }
-    impl ::rmk::processor::Processor for PollingProcessor {
+    impl ::rmk::core_traits::Processor for PollingProcessor {
         type Event = ConfigEvent;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <ConfigEvent as ::rmk::event::SubscribableEvent>::subscriber()
@@ -314,7 +314,7 @@ mod polling {
             self.on_config_event(event).await
         }
     }
-    impl ::rmk::processor::PollingProcessor for PollingProcessor {
+    impl ::rmk::core_traits::PollingProcessor for PollingProcessor {
         fn interval(&self) -> ::embassy_time::Duration {
             ::embassy_time::Duration::from_millis(100u64)
         }
@@ -324,7 +324,7 @@ mod polling {
     }
     impl ::rmk::core_traits::Runnable for PollingProcessor {
         async fn run(&mut self) -> ! {
-            use ::rmk::processor::PollingProcessor;
+            use ::rmk::core_traits::PollingProcessor;
             self.polling_loop().await
         }
     }
@@ -484,7 +484,7 @@ mod multi_attr {
             MultiAttrProcessorProcessorEventSubscriber::new()
         }
     }
-    impl ::rmk::processor::Processor for MultiAttrProcessor {
+    impl ::rmk::core_traits::Processor for MultiAttrProcessor {
         type Event = MultiAttrProcessorProcessorEventEnum;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <MultiAttrProcessorProcessorEventEnum as ::rmk::event::SubscribableEvent>::subscriber()
@@ -500,7 +500,7 @@ mod multi_attr {
             }
         }
     }
-    impl ::rmk::processor::PollingProcessor for MultiAttrProcessor {
+    impl ::rmk::core_traits::PollingProcessor for MultiAttrProcessor {
         fn interval(&self) -> ::embassy_time::Duration {
             ::embassy_time::Duration::from_millis(100u64)
         }
@@ -510,7 +510,7 @@ mod multi_attr {
     }
     impl ::rmk::core_traits::Runnable for MultiAttrProcessor {
         async fn run(&mut self) -> ! {
-            ::rmk::processor::DeadlineProcessor::polling_deadline_loop(self).await
+            ::rmk::core_traits::DeadlineProcessor::polling_deadline_loop(self).await
         }
     }
 }
@@ -708,7 +708,7 @@ mod polling_multi {
             MultiPollingProcessorProcessorEventSubscriber::new()
         }
     }
-    impl ::rmk::processor::Processor for MultiPollingProcessor {
+    impl ::rmk::core_traits::Processor for MultiPollingProcessor {
         type Event = MultiPollingProcessorProcessorEventEnum;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <MultiPollingProcessorProcessorEventEnum as ::rmk::event::SubscribableEvent>::subscriber()
@@ -727,7 +727,7 @@ mod polling_multi {
             }
         }
     }
-    impl ::rmk::processor::PollingProcessor for MultiPollingProcessor {
+    impl ::rmk::core_traits::PollingProcessor for MultiPollingProcessor {
         fn interval(&self) -> ::embassy_time::Duration {
             ::embassy_time::Duration::from_millis(50u64)
         }
@@ -737,7 +737,7 @@ mod polling_multi {
     }
     impl ::rmk::core_traits::Runnable for MultiPollingProcessor {
         async fn run(&mut self) -> ! {
-            use ::rmk::processor::PollingProcessor;
+            use ::rmk::core_traits::PollingProcessor;
             self.polling_loop().await
         }
     }
@@ -745,7 +745,7 @@ mod polling_multi {
 mod timer_only {
     use super::processor;
     pub struct Polling;
-    impl ::rmk::processor::Processor for Polling {
+    impl ::rmk::core_traits::Processor for Polling {
         type Event = ::core::convert::Infallible;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             ::core::future::pending::<Self::Event>()
@@ -754,7 +754,7 @@ mod timer_only {
             match event {}
         }
     }
-    impl ::rmk::processor::PollingProcessor for Polling {
+    impl ::rmk::core_traits::PollingProcessor for Polling {
         fn interval(&self) -> ::embassy_time::Duration {
             ::embassy_time::Duration::from_millis(100u64)
         }
@@ -764,12 +764,12 @@ mod timer_only {
     }
     impl ::rmk::core_traits::Runnable for Polling {
         async fn run(&mut self) -> ! {
-            use ::rmk::processor::PollingProcessor;
+            use ::rmk::core_traits::PollingProcessor;
             self.polling_loop().await
         }
     }
     pub struct Deadline;
-    impl ::rmk::processor::Processor for Deadline {
+    impl ::rmk::core_traits::Processor for Deadline {
         type Event = ::core::convert::Infallible;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             ::core::future::pending::<Self::Event>()
@@ -780,11 +780,11 @@ mod timer_only {
     }
     impl ::rmk::core_traits::Runnable for Deadline {
         async fn run(&mut self) -> ! {
-            ::rmk::processor::DeadlineProcessor::deadline_loop(self).await
+            ::rmk::core_traits::DeadlineProcessor::deadline_loop(self).await
         }
     }
     pub struct Custom;
-    impl ::rmk::processor::Processor for Custom {
+    impl ::rmk::core_traits::Processor for Custom {
         type Event = ::core::convert::Infallible;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             ::core::future::pending::<Self::Event>()

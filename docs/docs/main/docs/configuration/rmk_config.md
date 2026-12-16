@@ -6,10 +6,6 @@ The `[rmk]` section defines configuration parameters used inside RMK. These para
 
 ```toml
 [rmk]
-# Mouse key interval (ms) - controls mouse movement speed
-mouse_key_interval = 20
-# Mouse wheel interval (ms) - controls scrolling speed
-mouse_wheel_interval = 80
 # Maximum number of combos keyboard can store
 max_combos = 8
 # Maximum number of keys pressed simultaneously in a combo
@@ -31,7 +27,7 @@ max_macros = 32
 macro_space_size = 256
 # Default debounce time in ms
 debounce_time = 20
-matrix_scan_interval_us = 1000
+matrix_scan_interval_us = 100
 # Report channel size
 report_channel_size = 16
 # Vial channel size
@@ -54,11 +50,6 @@ max_auto_mouse_layers = 2
 
 ## Parameter Details
 
-### Mouse-Related Configuration
-
-- `mouse_key_interval`: Mouse key interval in milliseconds, default value is 20. This parameter controls the mouse movement speed; lower values result in faster movement.
-- `mouse_wheel_interval`: Mouse wheel interval in milliseconds, default value is 80. This parameter controls the scrolling speed; lower values result in faster scrolling.
-
 ### Behavior Configuration
 
 ::: info
@@ -80,7 +71,7 @@ Increasing the number of combos, forks, morses (tap dances), and macros will inc
 ### Matrix Configuration
 
 - `debounce_time`: Default key debounce time in milliseconds, default value is 20.
-- `matrix_scan_interval_us`: Gap after complete normal-matrix active or polling scans, in microseconds. Defaults to 1000 (1 ms); `0` removes the timed gap but still yields. Async GPIO idle wake and other matrix types are unchanged. This is not a fixed scan period or transport polling rate; nonzero waits are limited by the time driver's resolution.
+- `matrix_scan_interval_us`: Gap after complete normal-matrix active or polling scans, in microseconds. Defaults to 100 (0.1 ms); `0` removes the timed gap but still yields. Async GPIO idle wake and other matrix types are unchanged. This is not a fixed scan period or transport polling rate; nonzero waits are limited by the time driver's resolution.
 
 ### Channel Configuration
 

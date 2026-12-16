@@ -240,6 +240,13 @@ forks = [
   { trigger = "Dot", negative_output = "Dot", positive_output = "WM(Semicolon, LShift)", match_any = "LShift|RShift" }
 ]
 
+[behavior.mouse_key]
+# Cursor speeds in HID counts/second, ramp duration, and wheel units/second
+initial_speed = 0
+max_speed = 600
+acceleration_time = "200ms"
+scroll_speed = 10
+
 # Auto mouse layer: activate a layer on pointing-device motion, see the Behavior documentation page.
 # Note the double brackets [[ ]], one entry per pointing device id
 [[behavior.auto_mouse_layer]]
@@ -251,10 +258,10 @@ target_layer = 3
 timeout = "600ms"
 # Minimum absolute X/Y delta counted as motion, defaults to 1
 threshold = 2
-# Deactivate the layer on any non-mouse key press; requires [event.action] subs >= 1
+# Deactivate the layer on any key press outside deactivate_except
 deactivate_on_key = false
-# Keys that don't deactivate the layer when deactivate_on_key is set
-extra_mouse_keys = ["LCtrl", "LShift"]
+# Key group spared from deactivation when deactivate_on_key is set, defaults to ["Mouse"]
+deactivate_except = ["Mouse", "LCtrl", "LShift"]
 # Non-deactivating key presses push the timeout forward
 reset_timeout_on_key = false
 
@@ -388,10 +395,6 @@ adc_divider_total = 2806
 
 # RMK internal configuration
 [rmk]
-# Mouse key interval (ms) - controls mouse movement speed
-mouse_key_interval = 20
-# Mouse wheel interval (ms) - controls scrolling speed
-mouse_wheel_interval = 80
 # Maximum number of combos keyboard can store
 max_combos = 8
 # Maximum number of keys pressed simultaneously in a combo
@@ -415,7 +418,7 @@ max_macros = 32
 macro_space_size = 256
 # Default debounce time in ms
 debounce_time = 20
-matrix_scan_interval_us = 1000
+matrix_scan_interval_us = 100
 # Report channel size
 report_channel_size = 16
 # Vial channel size

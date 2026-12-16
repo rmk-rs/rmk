@@ -2,9 +2,8 @@ use core::num::NonZeroU16;
 
 use embassy_time::Instant;
 
-use super::{DebounceState, DebouncerTrait};
+use super::{DebounceState, DebouncerTrait, KeyState};
 use crate::DEBOUNCE_THRESHOLD;
-use crate::matrix::KeyState;
 
 /// Fast per-key debouncer.
 pub struct FastDebouncer<const ROW: usize, const COL: usize> {
@@ -71,6 +70,7 @@ mod tests {
 
         let mut debouncer = FastDebouncer::<1, 2>::new();
         let released = KeyState::new();
+        let pressed = KeyState { pressed: true };
         assert!(matches!(
             debouncer.detect_change_with_debounce(0, 0, true, &released),
             DebounceState::Debounced
@@ -83,7 +83,6 @@ mod tests {
         ));
 
         MockDriver::get().advance(Duration::from_millis(2));
-        let pressed = KeyState { pressed: true };
         assert!(matches!(
             debouncer.detect_change_with_debounce(0, 0, false, &pressed),
             DebounceState::Ignored

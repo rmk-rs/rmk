@@ -1,10 +1,10 @@
 use embassy_time::Timer;
 use rmk_macro::input_device;
 
-use crate::debounce::{DebounceState, DebouncerTrait};
+use crate::debounce::{DebounceState, DebouncerTrait, KeyState};
 use crate::driver::flex_pin::FlexPin;
 use crate::event::KeyboardEvent;
-use crate::matrix::{KeyState, MatrixTrait};
+use crate::matrix::MatrixTrait;
 
 pub enum ScanLocation {
     Pins(usize, usize),
@@ -24,7 +24,7 @@ pub struct BidirectionalMatrix<
     pins: [Pin; PIN_NUM],
     /// Debouncer
     debouncer: D,
-    /// Key state matrix
+    /// Pressed state for each key
     key_state: [[KeyState; COL]; ROW],
     /// Current scan pos: (row_idx, col_idx)
     scan_pos: (usize, usize),

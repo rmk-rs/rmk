@@ -1,12 +1,11 @@
 //! General rotary encoder
 //!
 //! The rotary encoder implementation is adapted from: <https://github.com/leshow/rotary-encoder-hal/blob/master/src/lib.rs>
-use postcard::experimental::max_size::MaxSize;
 use rmk_macro::input_device;
-use serde::{Deserialize, Serialize};
 
+use crate::driver::gpio::MatrixInputPin;
+pub use crate::event::Direction;
 use crate::event::KeyboardEvent;
-use crate::matrix::MatrixInputPin;
 
 /// Holds current/old state and both [`InputPin`](https://docs.rs/embedded-hal/latest/embedded_hal/digital/trait.InputPin.html)
 #[derive(Clone, Debug)]
@@ -28,18 +27,6 @@ pub struct RotaryEncoder<A: MatrixInputPin, B: MatrixInputPin, P: Phase> {
     /// Contact bounce on mechanical encoders produces spurious quadrature edges;
     /// this suppresses them without altering the Phase/Resolution logic.
     debounce_ms: u16,
-}
-
-/// The encoder direction is either `Clockwise`, `CounterClockwise`, or `None`
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, MaxSize, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum Direction {
-    /// A clockwise turn
-    Clockwise,
-    /// A counterclockwise turn
-    CounterClockwise,
-    /// No change
-    None,
 }
 
 /// Allows customizing which Quadrature Phases should be considered movements

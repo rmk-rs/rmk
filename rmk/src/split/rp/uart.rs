@@ -85,6 +85,7 @@ impl_pio_access!(embassy_rp::peripherals::PIO1, embassy_rp::pac::PIO1);
 // PIO Buffered UART serial driver
 pub struct BufferedUart<'a, PIO: Instance + UartPioAccess> {
     full_duplex: bool,
+    drive_rx_high: bool,
     pin_rx: Pin<'a, PIO>,
     pin_tx: Option<Pin<'a, PIO>>,
     common: Common<'a, PIO>,
@@ -111,7 +112,18 @@ impl<'a, PIO: Instance + UartPioAccess> BufferedUart<'a, PIO> {
         rx_buf: &mut [u8],
         irq: impl Binding<PIO::Interrupt, UartInterruptHandler<PIO>>,
     ) -> Self {
-        Self::new(pio, pin, None::<Peri<'a, T>>, rx_buf, None, false, irq)
+        Self::new_half_duplex_with_rx_drive(pio, pin, rx_buf, true, irq)
+    }
+
+    /// Select whether the receiver actively drives the idle line high.
+    pub fn new_half_duplex_with_rx_drive<T: PioPin>(
+        pio: Peri<'a, PIO>,
+        pin: Peri<'a, T>,
+        rx_buf: &mut [u8],
+        drive_rx_high: bool,
+        irq: impl Binding<PIO::Interrupt, UartInterruptHandler<PIO>>,
+    ) -> Self {
+        Self::new(pio, pin, None::<Peri<'a, T>>, rx_buf, None, drive_rx_high, irq)
     }
 
     /// Create a new full-duplex 'BufferedUart' serial driver instance
@@ -136,7 +148,20 @@ impl<'a, PIO: Instance + UartPioAccess> BufferedUart<'a, PIO> {
         rx_buf: &mut [u8],
         irq: impl Binding<PIO::Interrupt, UartInterruptHandler<PIO>>,
     ) -> Self {
-        Self::new(pio, pin_rx, Some(pin_tx), rx_buf, Some(tx_buf), true, irq)
+        Self::new_full_duplex_with_rx_drive(pio, pin_tx, pin_rx, tx_buf, rx_buf, true, irq)
+    }
+
+    /// Select whether the receiver actively drives the idle line high.
+    pub fn new_full_duplex_with_rx_drive(
+        pio: Peri<'a, PIO>,
+        pin_tx: Peri<'a, impl PioPin>,
+        pin_rx: Peri<'a, impl PioPin>,
+        tx_buf: &mut [u8],
+        rx_buf: &mut [u8],
+        drive_rx_high: bool,
+        irq: impl Binding<PIO::Interrupt, UartInterruptHandler<PIO>>,
+    ) -> Self {
+        Self::new(pio, pin_rx, Some(pin_tx), rx_buf, Some(tx_buf), drive_rx_high, irq)
     }
 
     fn new(
@@ -145,7 +170,7 @@ impl<'a, PIO: Instance + UartPioAccess> BufferedUart<'a, PIO> {
         pin_tx: Option<Peri<'a, impl PioPin>>,
         rx_buf: &mut [u8],
         tx_buf: Option<&mut [u8]>,
-        full_duplex: bool,
+        drive_rx_high: bool,
         _irq: impl Binding<PIO::Interrupt, UartInterruptHandler<PIO>>,
     ) -> Self {
         let Pio {
@@ -165,7 +190,8 @@ impl<'a, PIO: Instance + UartPioAccess> BufferedUart<'a, PIO> {
         }
 
         let mut uart = Self {
-            full_duplex,
+            full_duplex: pio_pin_tx.is_some(),
+            drive_rx_high,
             pin_rx: pio_pin_rx,
             pin_tx: pio_pin_tx,
             common,
@@ -195,15 +221,20 @@ impl<'a, PIO: Instance + UartPioAccess> BufferedUart<'a, PIO> {
     }
 
     fn setup_pins(&mut self) {
-        let pins = [Some(&mut self.pin_rx), self.pin_tx.as_mut()];
+        // Force passive RX output off until its PIO direction is ready for inversion.
+        let rx_oeover = Oeover::from_bits(if self.drive_rx_high { 1 } else { 2 });
+        let pins = [
+            Some((&mut self.pin_rx, rx_oeover)),
+            self.pin_tx.as_mut().map(|pin| (pin, Oeover::from_bits(1))),
+        ];
 
-        for pin in pins.into_iter().flatten() {
+        for (pin, oeover) in pins.into_iter().flatten() {
             embassy_rp::pac::IO_BANK0
                 .gpio(pin.pin() as _)
                 .ctrl()
                 // `from_bits(1)` = the INVERT/Invert variant; compiles against both
                 // registry and git rp-pac (which renamed the variant casing).
-                .modify(|f| f.set_oeover(Oeover::from_bits(1)));
+                .modify(|f| f.set_oeover(oeover));
             pin.set_schmitt(true);
             pin.set_pull(Pull::Up);
             pin.set_slew_rate(SlewRate::Fast);
@@ -279,6 +310,12 @@ impl<'a, PIO: Instance + UartPioAccess> BufferedUart<'a, PIO> {
         self.sm_rx.set_config(&cfg);
 
         self.set_pin_rx();
+        if !self.drive_rx_high {
+            embassy_rp::pac::IO_BANK0
+                .gpio(self.pin_rx.pin() as _)
+                .ctrl()
+                .modify(|f| f.set_oeover(Oeover::from_bits(1)));
+        }
         self.sm_rx.set_enable(true);
     }
 
@@ -314,6 +351,12 @@ impl<'a, PIO: Instance + UartPioAccess> BufferedUart<'a, PIO> {
     }
 
     fn set_pin_rx(&mut self) {
+        if !self.drive_rx_high {
+            // Inverted output enable releases the pin for the pull-up.
+            self.sm_rx.set_pin_dirs(Direction::Out, &[&self.pin_rx]);
+            return;
+        }
+
         // The rp2040 has weak pull up resistors, from 80k to 50k. This does not provide enough
         // current to provide fast rise times at high baud rates with any moderately high
         // capacitance, even as little capacitance as can be found with long traces, a few vias, or

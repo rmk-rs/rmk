@@ -47,14 +47,13 @@ pub(crate) fn expand_encoder_device(
         let phase = match encoder.phase {
             EncoderPhase::E8h7 => quote! { ::rmk::input_device::rotary_encoder::E8H7Phase },
             EncoderPhase::Resolution => {
-                // When phase is "resolution", ensure resolution and reverse are set
                 let resolution = match encoder.resolution.clone().expect(
                     "`resolution` field needs to be set when the encoder's mode is 'resolution'",
                 ) {
                     EncoderResolution::Value(r) => r,
                     EncoderResolution::Derived { detent, pulse } => pulse * 4 / detent,
                 };
-                let reverse = encoder.reverse.unwrap_or(false);
+                let reverse = encoder.reverse;
 
                 quote! {
                     ::rmk::input_device::rotary_encoder::ResolutionPhase::new(#resolution, #reverse)

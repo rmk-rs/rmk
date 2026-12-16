@@ -12,9 +12,11 @@ use embassy_usb::driver::{Driver, EndpointError};
 use embassy_usb::{Builder, Handler, UsbDevice};
 use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
 use rmk_types::connection::{ConnectionType, UsbState};
+use rmk_types::led_indicator::LedIndicator;
 use static_cell::StaticCell;
 use usbd_hid::descriptor::AsInputReport;
 
+use self::led::UsbLedReader;
 use crate::RawMutex;
 use crate::channel::USB_REPORT_CHANNEL;
 use crate::config::DeviceConfig;
@@ -23,15 +25,14 @@ use crate::core_traits::Runnable;
 use crate::hid::StenoReport;
 use crate::hid::{
     CompositeReport, CompositeReportType, HidError, HidWriterTrait, KeyboardReport, MOUSE_REPORT_SIZE, Report,
-    run_led_reader,
 };
-use crate::light::UsbLedReader;
-use crate::state::{current_usb_state, set_usb_state};
+use crate::state::{current_usb_state, run_led_reader, set_host_led_indicator, set_usb_state};
 
 #[cfg(feature = "_dfu")]
 pub(crate) mod dfu;
 #[cfg(feature = "dongle")]
 pub(crate) mod dfu_detach;
+mod led;
 // The Rynk vendor interface serves the keyboard's Rynk session and the dongle's router.
 #[cfg(any(feature = "rynk", all(feature = "dongle", not(feature = "vial"))))]
 pub(crate) mod rynk;
@@ -61,6 +62,20 @@ pub(crate) trait HostSession {
     async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W);
 }
 
+#[cfg(feature = "host")]
+impl HostSession for crate::host::HostService<'_> {
+    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
+        self.run(rx, tx).await
+    }
+}
+
+#[cfg(feature = "dongle")]
+impl HostSession for crate::dongle::DongleRouter {
+    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
+        self.run_session(rx, tx).await
+    }
+}
+
 impl HostSession for () {
     async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, _rx: &mut R, _tx: &mut W) {
         core::future::pending().await
@@ -84,21 +99,24 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
         loop {
             let report = USB_REPORT_CHANNEL.receive().await;
 
-            // EndpointError::Disabled never fires on non-OTG STM32/GD32
-            // peripherals during suspend, so signal wakeup proactively when a
-            // USB report is pending and the bus is suspended.
-            if current_usb_state() == UsbState::Suspended {
-                USB_REMOTE_WAKEUP.signal(());
-                continue;
+            match current_usb_state() {
+                UsbState::Configured => (),
+                UsbState::Suspended => {
+                    // Some controllers don't report a disabled endpoint during suspend.
+                    USB_REMOTE_WAKEUP.signal(());
+                    continue;
+                }
+                // A transport change can queue releases after the endpoints have shut down.
+                UsbState::Enabled | UsbState::Disabled => continue,
             }
 
             if let Err(e) = self.write_report(&report).await {
                 error!("Failed to send report: {:?}", e);
 
-                // Belt-and-braces for OTG peripherals where Disabled is the
-                // correct suspend indicator: signal wakeup, give the host a
-                // moment, then retry the same report once.
-                if let HidError::UsbEndpointError(EndpointError::Disabled) = e {
+                // OTG can report a disabled endpoint before the suspend event is handled.
+                if let HidError::UsbEndpointError(EndpointError::Disabled) = e
+                    && matches!(current_usb_state(), UsbState::Configured | UsbState::Suspended)
+                {
                     USB_REMOTE_WAKEUP.signal(());
                     embassy_time::Timer::after_millis(500).await;
                     if let Err(e) = self.write_report(&report).await {
@@ -227,7 +245,7 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 
     // Control buffer must be large enough for the largest DFU transfer block.
     #[cfg(feature = "_dfu")]
-    const CONTROL_BUF_SIZE: usize = crate::dfu::BLOCK_SIZE_DFU;
+    const CONTROL_BUF_SIZE: usize = crate::event::BLOCK_SIZE_DFU;
     #[cfg(not(feature = "_dfu"))]
     const CONTROL_BUF_SIZE: usize = DEFAULT_CONFIG_DESC_SIZE;
 
@@ -245,6 +263,10 @@ fn new_usb_builder<'d, D: Driver<'d>>(
     static MSOS_DESC: StaticCell<[u8; MSOS_BUF_SIZE]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; CONTROL_BUF_SIZE]> = StaticCell::new();
 
+    #[cfg_attr(
+        not(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31")))),
+        allow(unused_mut)
+    )]
     let mut builder = Builder::new(
         driver,
         usb_config,
@@ -256,9 +278,6 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 
     #[cfg(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31"))))]
     builder.other_speed_config_descriptor(other_speed_buf);
-
-    static device_handler: StaticCell<UsbDeviceHandler> = StaticCell::new();
-    builder.handler(device_handler.init(UsbDeviceHandler::new()));
 
     builder
 }
@@ -363,6 +382,8 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
         #[cfg(feature = "_dfu")]
         let product_name = device_config.product_name;
         let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, descriptor_buf);
+        static DEVICE_HANDLER: StaticCell<UsbDeviceHandler> = StaticCell::new();
+        builder.handler(DEVICE_HANDLER.init(UsbDeviceHandler::new()));
         // Linux's usbhid driver auto-enables power/wakeup when it probes a
         // boot-protocol keyboard, so advertise Boot/Keyboard on the primary
         // HID interface.
@@ -560,6 +581,8 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
     static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
     #[cfg(feature = "_dfu")]
     let product_name = config.product_name;
+    // No `UsbDeviceHandler`: a peripheral's `ConnectionStatus` mirrors the
+    // central's host connection, so this device must not publish its own USB state.
     let mut builder = new_usb_builder(driver, config, DESCRIPTORS.init_with(|| [0; SIZE]));
 
     #[cfg(feature = "usb_log")]
@@ -668,8 +691,12 @@ pub(crate) struct UsbRequestHandler;
 
 impl RequestHandler for UsbRequestHandler {
     fn set_report(&mut self, id: ReportId, data: &[u8]) -> OutResponse {
-        info!("Set report for {:?}: {:?}", id, data);
-        OutResponse::Accepted
+        if let (ReportId::Out(0), [bits]) = (id, data) {
+            set_host_led_indicator(ConnectionType::Usb, LedIndicator::from_bits(*bits));
+            OutResponse::Accepted
+        } else {
+            OutResponse::Rejected
+        }
     }
 
     fn get_protocol(&self) -> HidProtocolMode {
@@ -780,11 +807,28 @@ impl Handler for UsbDeviceHandler {
 // `cargo test` is rejected at startup by `test_support::require_nextest`).
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keyboard_control_led_report_requires_a_single_output_byte() {
+        let mut handler = super::UsbRequestHandler;
+        assert!(matches!(
+            handler.set_report(ReportId::Out(0), &[0b101]),
+            OutResponse::Accepted
+        ));
+        for (id, data) in [
+            (ReportId::Out(0), &[][..]),
+            (ReportId::Out(0), &[0, 1][..]),
+            (ReportId::Out(1), &[0][..]),
+            (ReportId::Feature(0), &[0][..]),
+        ] {
+            assert!(matches!(handler.set_report(id, data), OutResponse::Rejected));
+        }
+    }
+
     use embassy_usb::Handler;
     use embassy_usb::class::hid::device::RequestHandler;
     use rmk_types::connection::UsbState;
 
-    use super::{HidProtocolMode, OutResponse, UsbDeviceHandler, UsbRequestHandler};
+    use super::{HidProtocolMode, OutResponse, ReportId, UsbDeviceHandler, UsbRequestHandler};
     use crate::state::{current_usb_state, set_usb_state};
 
     /// A BIOS or KVM switch selects the boot protocol before it will use the

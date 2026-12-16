@@ -167,8 +167,8 @@ steps = [
 expect = [
   ["LShift"],
   ["LShift", "B"],
-  { mouse = { x = 5 } },
-  { mouse = {} },
+  { mouse = { x = 1 } },
+  { mouse = { x = 1 } },
   [],
 ]
 

@@ -75,30 +75,6 @@ impl MaxSize for SetKeymapBulkRequest {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::protocol::rynk::tests::round_trip;
-
-    #[test]
-    fn round_trip_key_position() {
-        round_trip(&KeyPosition {
-            layer: 0,
-            row: 5,
-            col: 13,
-        });
-    }
-
-    #[test]
-    fn round_trip_set_key_request() {
-        round_trip(&SetKeyRequest {
-            position: KeyPosition {
-                layer: 0,
-                row: 0,
-                col: 0,
-            },
-            action: KeyAction::No,
-        });
-    }
-
     // Firmware-only: exercises heapless keymap bulk capacity.
     #[cfg(not(feature = "host"))]
     mod bulk {

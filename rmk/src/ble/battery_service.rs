@@ -12,8 +12,7 @@ use crate::core_traits::Runnable;
 #[cfg(feature = "split")]
 use crate::event::PeripheralBatteryEvent;
 use crate::event::{BatteryStatusEvent, SubscribableEvent};
-use crate::keyboard::LAST_KEY_TIMESTAMP;
-use crate::sleep::SLEEPING_STATE;
+use crate::state::{LAST_KEY_TIMESTAMP, SLEEPING_STATE};
 
 const PERIPHERAL_BATTERY_SERVICE_UUID: u128 = 0x061686b6_6a06_4d02_8a8f_c514225bbdb3;
 const PERIPHERAL_BATTERY_LEVEL_UUID: u128 = 0xcd3259e5_a755_4bf0_9f36_690cddccdb51;
@@ -113,7 +112,7 @@ impl BatteryServices {
             let mut changes = PeripheralBatteryEvent::subscriber();
             loop {
                 for (battery, &id) in self.levels[1..].iter().zip(ids) {
-                    if let Some(status) = crate::split::driver::current_peripheral_battery_status(id) {
+                    if let Some(status) = crate::state::current_peripheral_battery_status(id) {
                         update(battery, status);
                     }
                 }
@@ -140,7 +139,7 @@ impl BatteryServices {
         while changes.try_next_message_pure().is_some() {}
         for (battery, &id) in self.levels[1..].iter().zip(ids) {
             if let Some(BatteryStatus::Available { level: Some(level), .. }) =
-                crate::split::driver::current_peripheral_battery_status(id)
+                crate::state::current_peripheral_battery_status(id)
                 && let Err(e) = battery.value.to_raw().notify_raw(conn, &[level], false).await
             {
                 error!("Failed to notify initial peripheral {} battery level: {:?}", id, e);
@@ -151,7 +150,7 @@ impl BatteryServices {
             let id = changes.next_message_pure().await.id;
             if let Some(slot) = ids.iter().position(|&peripheral_id| peripheral_id == id)
                 && let Some(BatteryStatus::Available { level: Some(level), .. }) =
-                    crate::split::driver::current_peripheral_battery_status(id)
+                    crate::state::current_peripheral_battery_status(id)
                 && let Err(e) = self.levels[slot + 1]
                     .value
                     .to_raw()

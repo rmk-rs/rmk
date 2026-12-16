@@ -43,8 +43,6 @@ pub struct BuildConstants {
     pub macro_space_size: usize,
     pub debounce_time: u16,
     pub matrix_scan_interval_us: u32,
-    pub mouse_key_interval: u16,
-    pub mouse_wheel_interval: u16,
     pub report_channel_size: usize,
     pub vial_channel_size: usize,
     pub flash_channel_size: usize,
@@ -64,6 +62,8 @@ pub struct BuildConstants {
     pub ble_profile_name_suffix: bool,
     pub split_central_sleep_timeout_seconds: u32,
     pub max_auto_mouse_layers: usize,
+    pub max_key_group_items: usize,
+    pub key_group_pool_size: usize,
     /// Rynk RX/TX buffer size (bytes).
     pub rynk_buffer_size: usize,
     pub dongle_pairing_window_secs: u32,
@@ -144,12 +144,13 @@ impl crate::KeyboardTomlConfig {
         if total_ble_profiles == 0 && active_features.contains(&"_ble") {
             return Err("BLE requires at least one BLE profile; set num_ble_profiles > 0 or enable dongle".to_string());
         }
-        let ble_profile_name_suffix = self.ble.as_ref().is_some_and(|ble| ble.profile_name_suffix);
+        let ble = self.ble.clone().unwrap_or_default();
+        let ble_profile_name_suffix = ble.profile_name_suffix;
         let num_host_links = if active_features.contains(&"_ble") {
             if ble_profile_name_suffix && !active_features.contains(&"_ext_adv") {
                 return Err("keyboard.toml: [ble] profile_name_suffix requires the `ext_adv` feature".to_string());
             }
-            let links = self.ble.as_ref().and_then(|ble| ble.max_connections).unwrap_or(1);
+            let links = ble.max_connections.unwrap_or(1);
             if links == 0 || links > total_ble_profiles {
                 return Err(format!(
                     "keyboard.toml: [ble.max_connections] must be between 1 and the {total_ble_profiles} BLE profiles, got {links}"
@@ -217,6 +218,14 @@ impl crate::KeyboardTomlConfig {
         if active_features.contains(&"dfu_split") {
             event_config.dfu_cmd.subs += num_split_peripherals;
             event_config.dfu_cmd.pubs += 1; // Split-Loop as second publisher (USB-Proxy is first)
+        }
+
+        let max_auto_mouse_layers = rmk
+            .max_auto_mouse_layers
+            .unwrap_or(crate::resolved::behavior::DEFAULT_MAX_AUTO_MOUSE_LAYERS);
+        if max_auto_mouse_layers > 0 {
+            // AutoMouseLayerRunner subscribes to ActionEvent unconditionally when active.
+            event_config.action.subs += 1;
         }
 
         // Build event channels
@@ -304,25 +313,21 @@ impl crate::KeyboardTomlConfig {
                 "behavior.sticky_key.profiles defines {sticky_key_profile_count} profiles, but `[rmk] max_sticky_key_profiles` is {max_sticky_key_profiles}. Raise it in keyboard.toml"
             ));
         }
-        let max_auto_mouse_layers = rmk
-            .max_auto_mouse_layers
-            .unwrap_or(crate::resolved::behavior::DEFAULT_MAX_AUTO_MOUSE_LAYERS);
-        if let Some(entries) = self.behavior.as_ref().and_then(|b| b.auto_mouse_layer.as_ref()) {
-            if entries.len() > max_auto_mouse_layers {
-                return Err(format!(
-                    "number of [[behavior.auto_mouse_layer]] entries ({}) exceeds max_auto_mouse_layers ({})",
-                    entries.len(),
-                    max_auto_mouse_layers
-                ));
-            }
-            let uses_action_event = entries
-                .iter()
-                .any(|e| e.deactivate_on_key == Some(true) || e.reset_timeout_on_key == Some(true));
-            if uses_action_event && events.iter().any(|e| e.name == "action" && e.subs == 0) {
-                return Err(
-                    "[[behavior.auto_mouse_layer]].deactivate_on_key / reset_timeout_on_key require [event.action] subs to be at least 1".to_string(),
-                );
-            }
+        if rmk.max_key_group_items > protocol_limits::MAX_KEY_GROUP_ITEMS {
+            return Err(format!(
+                "max_key_group_items ({}) exceeds protocol ceiling MAX_KEY_GROUP_ITEMS ({})",
+                rmk.max_key_group_items,
+                protocol_limits::MAX_KEY_GROUP_ITEMS
+            ));
+        }
+        if let Some(entries) = self.behavior.as_ref().and_then(|b| b.auto_mouse_layer.as_ref())
+            && entries.len() > max_auto_mouse_layers
+        {
+            return Err(format!(
+                "number of [[behavior.auto_mouse_layer]] entries ({}) exceeds max_auto_mouse_layers ({})",
+                entries.len(),
+                max_auto_mouse_layers
+            ));
         }
 
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound
@@ -347,8 +352,6 @@ impl crate::KeyboardTomlConfig {
             macro_space_size: rmk.macro_space_size,
             debounce_time: rmk.debounce_time,
             matrix_scan_interval_us: rmk.matrix_scan_interval_us,
-            mouse_key_interval: rmk.mouse_key_interval,
-            mouse_wheel_interval: rmk.mouse_wheel_interval,
             report_channel_size: rmk.report_channel_size,
             vial_channel_size: rmk.vial_channel_size,
             flash_channel_size: rmk.flash_channel_size,
@@ -362,10 +365,14 @@ impl crate::KeyboardTomlConfig {
             num_ble_profiles: rmk.num_ble_profiles,
             total_ble_profiles,
             num_host_links,
-            ble_use_2m_phy: self.ble.as_ref().and_then(|ble| ble.use_2m_phy).unwrap_or(true),
+            ble_use_2m_phy: ble.use_2m_phy,
             ble_profile_name_suffix,
             split_central_sleep_timeout_seconds: rmk.split_central_sleep_timeout_seconds,
             max_auto_mouse_layers,
+            max_key_group_items: rmk.max_key_group_items,
+            key_group_pool_size: rmk
+                .key_group_pool_size
+                .unwrap_or(max_auto_mouse_layers * (rmk.max_key_group_items + 1)),
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
             events,
@@ -417,7 +424,6 @@ fn apply_feature_subscriber_bumps(events: &mut [EventChannel], active_features: 
 }
 
 fn resolve_passkey_enabled(ble: &crate::BleConfig) -> Result<Passkey, String> {
-    let enabled = ble.passkey_entry.unwrap_or(false);
     let timeout_secs = ble.passkey_entry_timeout.unwrap_or(DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS);
     if timeout_secs < MIN_PASSKEY_ENTRY_TIMEOUT_SECS {
         return Err(format!(
@@ -425,7 +431,10 @@ fn resolve_passkey_enabled(ble: &crate::BleConfig) -> Result<Passkey, String> {
             MIN_PASSKEY_ENTRY_TIMEOUT_SECS, timeout_secs
         ));
     }
-    Ok(Passkey { enabled, timeout_secs })
+    Ok(Passkey {
+        enabled: ble.passkey_entry,
+        timeout_secs,
+    })
 }
 
 #[cfg(test)]
@@ -720,6 +729,23 @@ mod tests {
         assert_eq!(passkey.timeout_secs, DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS);
     }
 
+    #[test]
+    fn ble_flags_resolve_for_absent_partial_and_explicit_config() {
+        for (section, use_2m_phy, passkey) in [
+            ("", true, None),
+            ("[ble]\nenabled = true", true, Some(false)),
+            (
+                "[ble]\nenabled = true\nuse_2m_phy = false\npasskey_entry = true",
+                false,
+                Some(true),
+            ),
+        ] {
+            let constants = parse(section).build_constants(&["passkey_entry"]).unwrap();
+            assert_eq!(constants.ble_use_2m_phy, use_2m_phy, "{section}");
+            assert_eq!(constants.passkey.map(|p| p.enabled), passkey, "{section}");
+        }
+    }
+
     fn parse(toml: &str) -> crate::KeyboardTomlConfig {
         toml::from_str(toml).expect("Failed to parse keyboard config")
     }
@@ -736,7 +762,7 @@ mod tests {
 
     #[test]
     fn auto_mouse_layer_within_capacity_is_accepted() {
-        let toml = "[rmk]\nmax_auto_mouse_layers = 1\n\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\nextra_mouse_keys = [\"LCtrl\"]\n";
+        let toml = "[rmk]\nmax_auto_mouse_layers = 1\n\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"LCtrl\"]\n";
         assert!(parse(toml).build_constants(&[]).is_ok());
     }
 
@@ -800,19 +826,21 @@ mod tests {
     }
 
     #[test]
-    fn deactivate_on_key_without_action_subs_is_rejected() {
-        let toml = "[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\n";
-        let err = match parse(toml).build_constants(&[]) {
-            Ok(_) => panic!("expected action subs validation failure"),
-            Err(err) => err,
-        };
-        assert!(err.contains("[event.action]"));
-    }
+    fn auto_mouse_layer_reserves_action_subscriber_slot() {
+        let disabled = parse("[rmk]\nmax_auto_mouse_layers = 0\n")
+            .build_constants(&[])
+            .unwrap();
+        assert_eq!(subscriber_count(&disabled, "action"), 0);
 
-    #[test]
-    fn deactivate_on_key_with_action_subs_set_is_accepted() {
-        let toml = "[event.action]\nchannel_size = 16\npubs = 1\nsubs = 1\n\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\n";
-        assert!(parse(toml).build_constants(&[]).is_ok());
+        let enabled = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
+            .build_constants(&[])
+            .unwrap();
+        assert_eq!(subscriber_count(&enabled, "action"), 1);
+
+        let with_dongle = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
+            .build_constants(&["dongle"])
+            .unwrap();
+        assert_eq!(subscriber_count(&with_dongle, "action"), 2);
     }
 
     #[test]

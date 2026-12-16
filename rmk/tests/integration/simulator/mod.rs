@@ -33,7 +33,7 @@ use rmk::channel::USB_REPORT_CHANNEL as REPORT_CHANNEL;
 use rmk::config::RmkConfig;
 #[cfg(feature = "storage")]
 use rmk::config::StorageConfig;
-use rmk::config::{BehaviorConfig, Hand, PositionalConfig};
+use rmk::config::{BehaviorConfig, PositionalConfig};
 use rmk::core_traits::Runnable;
 use rmk::event::{AsyncEventPublisher, AsyncPublishableEvent, KeyboardEvent, KeyboardEventSource};
 use rmk::hid::{KeyboardReport, Report};
@@ -41,6 +41,7 @@ use rmk::input_device::rotary_encoder::Direction;
 use rmk::keyboard::Keyboard;
 use rmk::keymap::{KeyMap, KeymapData};
 use rmk::types::action::{EncoderAction, KeyAction};
+use rmk::types::key_position::Hand;
 use rmk_types::keycode::HidKeyCode;
 
 const TIMEOUT_SECS: u64 = 5;

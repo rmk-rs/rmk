@@ -94,7 +94,7 @@ mod basic {
     pub struct SensorController {
         pub threshold: u16,
     }
-    impl ::rmk::processor::Processor for SensorController {
+    impl ::rmk::core_traits::Processor for SensorController {
         type Event = ConfigEvent;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <ConfigEvent as ::rmk::event::SubscribableEvent>::subscriber()
@@ -119,7 +119,7 @@ mod basic {
                 Input(SensorEvent),
                 Processor(ConfigEvent),
             }
-            let mut proc_sub = <Self as ::rmk::processor::Processor>::subscriber();
+            let mut proc_sub = <Self as ::rmk::core_traits::Processor>::subscriber();
             loop {
                 let select_result = {
                     {
@@ -234,7 +234,7 @@ mod basic {
                         publish_event_async(event).await;
                     }
                     __RmkSelectEventSensorController::Processor(event) => {
-                        <Self as ::rmk::processor::Processor>::process(self, event)
+                        <Self as ::rmk::core_traits::Processor>::process(self, event)
                             .await;
                     }
                 }
@@ -255,7 +255,7 @@ mod reversed {
             self.read_sensor_event().await
         }
     }
-    impl ::rmk::processor::Processor for ReversedSensorController {
+    impl ::rmk::core_traits::Processor for ReversedSensorController {
         type Event = ConfigEvent;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <ConfigEvent as ::rmk::event::SubscribableEvent>::subscriber()
@@ -274,7 +274,7 @@ mod reversed {
                 Input(SensorEvent),
                 Processor(ConfigEvent),
             }
-            let mut proc_sub = <Self as ::rmk::processor::Processor>::subscriber();
+            let mut proc_sub = <Self as ::rmk::core_traits::Processor>::subscriber();
             loop {
                 let select_result = {
                     {
@@ -391,7 +391,7 @@ mod reversed {
                         publish_event_async(event).await;
                     }
                     __RmkSelectEventReversedSensorController::Processor(event) => {
-                        <Self as ::rmk::processor::Processor>::process(self, event)
+                        <Self as ::rmk::core_traits::Processor>::process(self, event)
                             .await;
                     }
                 }
@@ -406,7 +406,7 @@ mod polling {
     pub struct PollingSensorController {
         pub counter: u32,
     }
-    impl ::rmk::processor::Processor for PollingSensorController {
+    impl ::rmk::core_traits::Processor for PollingSensorController {
         type Event = ConfigEvent;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <ConfigEvent as ::rmk::event::SubscribableEvent>::subscriber()
@@ -415,7 +415,7 @@ mod polling {
             self.on_config_event(event).await
         }
     }
-    impl ::rmk::processor::PollingProcessor for PollingSensorController {
+    impl ::rmk::core_traits::PollingProcessor for PollingSensorController {
         fn interval(&self) -> ::embassy_time::Duration {
             ::embassy_time::Duration::from_millis(50u64)
         }
@@ -440,7 +440,7 @@ mod polling {
                 Processor(ConfigEvent),
                 Timer,
             }
-            let mut proc_sub = <Self as ::rmk::processor::Processor>::subscriber();
+            let mut proc_sub = <Self as ::rmk::core_traits::Processor>::subscriber();
             let mut ticker = ::embassy_time::Ticker::every(
                 ::embassy_time::Duration::from_millis(50u64),
             );
@@ -590,11 +590,12 @@ mod polling {
                         publish_event_async(event).await;
                     }
                     __RmkSelectEventPollingSensorController::Processor(event) => {
-                        <Self as ::rmk::processor::Processor>::process(self, event)
+                        <Self as ::rmk::core_traits::Processor>::process(self, event)
                             .await;
                     }
                     __RmkSelectEventPollingSensorController::Timer => {
-                        <Self as ::rmk::processor::PollingProcessor>::update(self).await;
+                        <Self as ::rmk::core_traits::PollingProcessor>::update(self)
+                            .await;
                     }
                 }
                 ::rmk::embassy_futures::yield_now().await;
@@ -762,7 +763,7 @@ mod multi_event {
             MultiEventSensorControllerProcessorEventSubscriber::new()
         }
     }
-    impl ::rmk::processor::Processor for MultiEventSensorController {
+    impl ::rmk::core_traits::Processor for MultiEventSensorController {
         type Event = MultiEventSensorControllerProcessorEventEnum;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <MultiEventSensorControllerProcessorEventEnum as ::rmk::event::SubscribableEvent>::subscriber()
@@ -794,7 +795,7 @@ mod multi_event {
                 Input(SensorEvent),
                 Processor(MultiEventSensorControllerProcessorEventEnum),
             }
-            let mut proc_sub = <Self as ::rmk::processor::Processor>::subscriber();
+            let mut proc_sub = <Self as ::rmk::core_traits::Processor>::subscriber();
             loop {
                 let select_result = {
                     {
@@ -911,7 +912,7 @@ mod multi_event {
                         publish_event_async(event).await;
                     }
                     __RmkSelectEventMultiEventSensorController::Processor(event) => {
-                        <Self as ::rmk::processor::Processor>::process(self, event)
+                        <Self as ::rmk::core_traits::Processor>::process(self, event)
                             .await;
                     }
                 }
@@ -1085,7 +1086,7 @@ mod multi_event_polling {
             MultiEventPollingSensorControllerProcessorEventSubscriber::new()
         }
     }
-    impl ::rmk::processor::Processor for MultiEventPollingSensorController {
+    impl ::rmk::core_traits::Processor for MultiEventPollingSensorController {
         type Event = MultiEventPollingSensorControllerProcessorEventEnum;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             <MultiEventPollingSensorControllerProcessorEventEnum as ::rmk::event::SubscribableEvent>::subscriber()
@@ -1101,7 +1102,7 @@ mod multi_event_polling {
             }
         }
     }
-    impl ::rmk::processor::PollingProcessor for MultiEventPollingSensorController {
+    impl ::rmk::core_traits::PollingProcessor for MultiEventPollingSensorController {
         fn interval(&self) -> ::embassy_time::Duration {
             ::embassy_time::Duration::from_millis(100u64)
         }
@@ -1126,7 +1127,7 @@ mod multi_event_polling {
                 Processor(MultiEventPollingSensorControllerProcessorEventEnum),
                 Timer,
             }
-            let mut proc_sub = <Self as ::rmk::processor::Processor>::subscriber();
+            let mut proc_sub = <Self as ::rmk::core_traits::Processor>::subscriber();
             let mut ticker = ::embassy_time::Ticker::every(
                 ::embassy_time::Duration::from_millis(100u64),
             );
@@ -1280,11 +1281,12 @@ mod multi_event_polling {
                     __RmkSelectEventMultiEventPollingSensorController::Processor(
                         event,
                     ) => {
-                        <Self as ::rmk::processor::Processor>::process(self, event)
+                        <Self as ::rmk::core_traits::Processor>::process(self, event)
                             .await;
                     }
                     __RmkSelectEventMultiEventPollingSensorController::Timer => {
-                        <Self as ::rmk::processor::PollingProcessor>::update(self).await;
+                        <Self as ::rmk::core_traits::PollingProcessor>::update(self)
+                            .await;
                     }
                 }
                 ::rmk::embassy_futures::yield_now().await;
@@ -1295,7 +1297,7 @@ mod multi_event_polling {
 mod polling_without_subscription {
     use super::{SensorEvent, input_device, processor};
     pub struct PollingSensor;
-    impl ::rmk::processor::Processor for PollingSensor {
+    impl ::rmk::core_traits::Processor for PollingSensor {
         type Event = ::core::convert::Infallible;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             ::core::future::pending::<Self::Event>()
@@ -1304,7 +1306,7 @@ mod polling_without_subscription {
             match event {}
         }
     }
-    impl ::rmk::processor::PollingProcessor for PollingSensor {
+    impl ::rmk::core_traits::PollingProcessor for PollingSensor {
         fn interval(&self) -> ::embassy_time::Duration {
             ::embassy_time::Duration::from_millis(100u64)
         }
@@ -1329,7 +1331,7 @@ mod polling_without_subscription {
                 Processor(::core::convert::Infallible),
                 Timer,
             }
-            let mut proc_sub = <Self as ::rmk::processor::Processor>::subscriber();
+            let mut proc_sub = <Self as ::rmk::core_traits::Processor>::subscriber();
             let mut ticker = ::embassy_time::Ticker::every(
                 ::embassy_time::Duration::from_millis(100u64),
             );
@@ -1475,11 +1477,12 @@ mod polling_without_subscription {
                         publish_event_async(event).await;
                     }
                     __RmkSelectEventPollingSensor::Processor(event) => {
-                        <Self as ::rmk::processor::Processor>::process(self, event)
+                        <Self as ::rmk::core_traits::Processor>::process(self, event)
                             .await;
                     }
                     __RmkSelectEventPollingSensor::Timer => {
-                        <Self as ::rmk::processor::PollingProcessor>::update(self).await;
+                        <Self as ::rmk::core_traits::PollingProcessor>::update(self)
+                            .await;
                     }
                 }
                 ::rmk::embassy_futures::yield_now().await;
@@ -1493,7 +1496,7 @@ mod polling_without_subscription {
             self.read_sensor_event().await
         }
     }
-    impl ::rmk::processor::Processor for ReversedPollingSensor {
+    impl ::rmk::core_traits::Processor for ReversedPollingSensor {
         type Event = ::core::convert::Infallible;
         fn subscriber() -> impl ::rmk::event::EventSubscriber<Event = Self::Event> {
             ::core::future::pending::<Self::Event>()
@@ -1502,7 +1505,7 @@ mod polling_without_subscription {
             match event {}
         }
     }
-    impl ::rmk::processor::PollingProcessor for ReversedPollingSensor {
+    impl ::rmk::core_traits::PollingProcessor for ReversedPollingSensor {
         fn interval(&self) -> ::embassy_time::Duration {
             ::embassy_time::Duration::from_millis(100u64)
         }
@@ -1521,7 +1524,7 @@ mod polling_without_subscription {
                 Processor(::core::convert::Infallible),
                 Timer,
             }
-            let mut proc_sub = <Self as ::rmk::processor::Processor>::subscriber();
+            let mut proc_sub = <Self as ::rmk::core_traits::Processor>::subscriber();
             let mut ticker = ::embassy_time::Ticker::every(
                 ::embassy_time::Duration::from_millis(100u64),
             );
@@ -1669,11 +1672,12 @@ mod polling_without_subscription {
                         publish_event_async(event).await;
                     }
                     __RmkSelectEventReversedPollingSensor::Processor(event) => {
-                        <Self as ::rmk::processor::Processor>::process(self, event)
+                        <Self as ::rmk::core_traits::Processor>::process(self, event)
                             .await;
                     }
                     __RmkSelectEventReversedPollingSensor::Timer => {
-                        <Self as ::rmk::processor::PollingProcessor>::update(self).await;
+                        <Self as ::rmk::core_traits::PollingProcessor>::update(self)
+                            .await;
                     }
                 }
                 ::rmk::embassy_futures::yield_now().await;

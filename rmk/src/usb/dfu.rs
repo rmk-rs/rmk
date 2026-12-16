@@ -9,8 +9,8 @@ use embassy_usb::types::{InterfaceNumber, StringIndex};
 use rmk_types::dfu::DfuStatus;
 use static_cell::StaticCell;
 
-use crate::dfu::{BLOCK_SIZE_DFU, DFU_WRITE_FAILED, DfuCmd, MAX_DFU_ALTS};
-use crate::event::{DfuCmdEvent, DfuStatusEvent, publish_event};
+use crate::dfu::DFU_WRITE_FAILED;
+use crate::event::{BLOCK_SIZE_DFU, DfuCmd, DfuCmdEvent, DfuStatusEvent, DfuTarget, MAX_DFU_ALTS, publish_event};
 
 /// Synchronous DFU handler for every alternate setting (alt 0 = central,
 /// alt 1..N = split peripherals).
@@ -22,7 +22,7 @@ use crate::event::{DfuCmdEvent, DfuStatusEvent, publish_event};
 /// lock gate (if enabled) is checked here so every DFU start path shares
 /// one place.
 struct ProxyUsbDfuHandler {
-    target: crate::dfu::DfuTarget,
+    target: DfuTarget,
     /// Running byte offset — each `Write` advances by the block size.
     written: u32,
 }
@@ -218,7 +218,7 @@ pub(crate) fn register_dfu_iface<D: embassy_usb::driver::Driver<'static>>(
             // Alt 0: central
             slots[0] = Some(DfuState::new(
                 ProxyUsbDfuHandler {
-                    target: crate::dfu::DfuTarget::Central,
+                    target: DfuTarget::Central,
                     written: 0,
                 },
                 central_attrs,
@@ -228,7 +228,7 @@ pub(crate) fn register_dfu_iface<D: embassy_usb::driver::Driver<'static>>(
             for id in 0..num_split {
                 slots[id + 1] = Some(DfuState::new(
                     ProxyUsbDfuHandler {
-                        target: crate::dfu::DfuTarget::ForwardPeripheral(id as u8),
+                        target: DfuTarget::ForwardPeripheral(id as u8),
                         written: 0,
                     },
                     DfuAttributes::CAN_DOWNLOAD,

@@ -32,7 +32,7 @@ impl Handle<SwitchBleProfile> for RynkService<'_> {
     async fn handle(&self, profile: u8) -> Result<(), RynkError> {
         Self::check_ble_profile(profile)?;
         crate::channel::BLE_PROFILE_CHANNEL
-            .try_send(crate::ble::profile::BleProfileAction::Switch(profile))
+            .try_send(crate::channel::BleProfileAction::Switch(profile))
             .map_err(|_| RynkError::NotReady)
     }
 }
@@ -44,7 +44,7 @@ impl Handle<ClearBleProfile> for RynkService<'_> {
     async fn handle(&self, profile: u8) -> Result<(), RynkError> {
         Self::check_ble_profile(profile)?;
         crate::channel::BLE_PROFILE_CHANNEL
-            .try_send(crate::ble::profile::BleProfileAction::ClearBond(Some(profile)))
+            .try_send(crate::channel::BleProfileAction::ClearBond(Some(profile)))
             .map_err(|_| RynkError::NotReady)
     }
 }
@@ -56,7 +56,7 @@ impl Handle<DisconnectBleProfile> for RynkService<'_> {
     async fn handle(&self, profile: u8) -> Result<(), RynkError> {
         Self::check_ble_profile(profile)?;
         crate::channel::BLE_PROFILE_CHANNEL
-            .try_send(crate::ble::profile::BleProfileAction::Disconnect(profile))
+            .try_send(crate::channel::BleProfileAction::Disconnect(profile))
             .map_err(|_| RynkError::NotReady)
     }
 }

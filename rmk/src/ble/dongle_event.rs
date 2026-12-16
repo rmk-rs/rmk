@@ -1,37 +1,14 @@
 //! The keyboard's dongle event service.
 
-use postcard::experimental::max_size::MaxSize;
-use rmk_macro::Event;
-use serde::{Deserialize, Serialize};
 use trouble_host::prelude::{DefaultPacketPool, GattConnection};
 
 use crate::ble::ble_server::Server;
 #[cfg(feature = "split")]
 use crate::event::PeripheralBatteryEvent;
-use crate::event::{ActionEvent, BatteryStatusEvent, LayerChangeEvent, ModifierEvent, SleepStateEvent, WpmUpdateEvent};
-
-pub(crate) const DONGLE_EVENT_SERVICE_UUID: u128 = 0x11b64cc4_93a2_470f_8311_c44fdc48c43c;
-pub(crate) const DONGLE_EVENT_CHAR_UUID: u128 = 0xd171ca7c_971b_41a4_b717_dad40b9582e3;
-#[cfg(feature = "custom_message")]
-pub(crate) const CUSTOM_TO_DONGLE_UUID: u128 = 0x5f2a7c16_9b3e_4a51_8d76_2c1e4b8a6f03;
-#[cfg(feature = "custom_message")]
-pub(crate) const CUSTOM_TO_KEYBOARD_UUID: u128 = 0x5f2a7c17_9b3e_4a51_8d76_2c1e4b8a6f03;
-
-pub(crate) const DONGLE_EVENT_MAX: usize = DongleEvent::POSTCARD_MAX_SIZE;
-
-/// Keyboard events which are sent from the keyboard to the dongle.
-#[derive(Event, Serialize, Deserialize, Clone, Copy, MaxSize)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) enum DongleEvent {
-    Action(ActionEvent),
-    Modifier(ModifierEvent),
-    Layer(LayerChangeEvent),
-    Wpm(WpmUpdateEvent),
-    Sleep(SleepStateEvent),
-    Battery(BatteryStatusEvent),
-    #[cfg(feature = "split")]
-    PeripheralBattery(PeripheralBatteryEvent),
-}
+use crate::event::{
+    ActionEvent, BatteryStatusEvent, DONGLE_EVENT_MAX, DongleEvent, LayerChangeEvent, ModifierEvent, SleepStateEvent,
+    WpmUpdateEvent,
+};
 
 /// Stream keyboard events to the dongle until the connection drops.
 pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, DefaultPacketPool>) {
@@ -73,7 +50,7 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
                 e = next_peripheral_battery.fuse() => e,
             };
             if matches!(event, DongleEvent::Action(_) | DongleEvent::Modifier(_))
-                && crate::state::current_profile() != crate::ble::profile::DONGLE_PROFILE
+                && crate::state::current_profile() != crate::channel::DONGLE_PROFILE
             {
                 continue;
             }

@@ -11,11 +11,13 @@ use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
 
+use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::event::KeyboardEventSource;
-use crate::keyboard::combo::Combo;
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
-use crate::storage::{StorageItem, store};
+use crate::storage::schema::StorageItem;
+#[cfg(feature = "storage")]
+use crate::storage::store;
 
 /// Context shared between Vial and Rynk host services.
 pub(crate) struct KeyboardContext<'a> {
@@ -112,25 +114,19 @@ impl<'a> KeyboardContext<'a> {
     }
 
     pub fn with_combos<R>(&self, f: impl FnOnce(&[Option<Combo>]) -> R) -> R {
-        self.keymap.with_combos(f)
+        self.keymap.with_combos(|combos| f(combos))
     }
 
     /// Replace the combo at `idx` with `config` (or remove it if `config` is
     /// empty) and persist. No-op if `idx` is out of range.
     /// `Ok(false)` when `idx` is out of range (no slot written).
     pub async fn set_combo(&self, idx: u8, config: ComboConfig) -> Result<bool, ()> {
-        let valid = self.keymap.with_combos_mut(|combos| {
-            if (idx as usize) >= combos.len() {
-                return false;
-            }
-            combos[idx as usize] = if config.actions.is_empty() && config.output == KeyAction::No {
-                None
-            } else {
-                Some(Combo::new(config.clone()))
-            };
-            true
-        });
-        if !valid {
+        let combo = if config.actions.is_empty() && config.output == KeyAction::No {
+            None
+        } else {
+            Some(Combo::new(config.clone()))
+        };
+        if !self.keymap.set_combo(idx as usize, combo) {
             return Ok(false);
         }
         #[cfg(feature = "storage")]
@@ -165,6 +161,23 @@ impl<'a> KeyboardContext<'a> {
             self.keymap.with_morse_mut(idx as usize, f);
         }
         Ok(())
+    }
+
+    pub fn get_auto_mouse_layer(&self, idx: u8) -> Option<AutoMouseLayer> {
+        self.keymap.get_auto_mouse_layer(idx as usize)
+    }
+
+    /// Replace auto-mouse layer `idx` and persist.
+    /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
+    pub async fn set_auto_mouse_layer(&self, idx: u8, config: AutoMouseLayer) -> Result<bool, ()> {
+        if !self.keymap.set_auto_mouse_layer(idx as usize, &config) {
+            return Ok(false);
+        }
+        #[cfg(feature = "storage")]
+        store(StorageItem::AutoMouseLayer { idx, config }).await?;
+        #[cfg(not(feature = "storage"))]
+        let _ = config;
+        Ok(true)
     }
 
     pub fn combo_timeout(&self) -> Duration {
@@ -266,7 +279,7 @@ impl<'a> KeyboardContext<'a> {
     }
 
     pub fn led_indicator(&self) -> LedIndicator {
-        crate::keyboard::current_led_indicator()
+        crate::state::current_led_indicator()
     }
 
     pub fn connection_status(&self) -> ConnectionStatus {

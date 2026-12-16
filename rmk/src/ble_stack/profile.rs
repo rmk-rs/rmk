@@ -7,21 +7,14 @@ use embassy_futures::select::{Either, select, select_array};
 use embassy_sync::signal::Signal;
 use embassy_sync::watch::Watch;
 use rmk_types::connection::ConnectionType;
+use trouble_host::BondInformation;
 use trouble_host::prelude::*;
-use trouble_host::{BondInformation, LongTermKey};
 
-use super::ble_server::CCCD_TABLE_SIZE;
 use crate::channel::{BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::event::{LedIndicatorEvent, publish_event};
-use crate::keyboard::LOCK_LED_STATES;
-use crate::state::{active_transport, current_profile, select_ble_profile, set_ble_bonded};
-use crate::storage::{StorageItem, StorageKey, StorageValue, read, store};
-
-/// The dongle's dedicated profile, numbered after the host profiles so pairing a
-/// dongle never touches a host bond. Selected only via the `SwitchToDongle` key,
-/// never by profile cycling.
-#[cfg(feature = "dongle")]
-pub(crate) const DONGLE_PROFILE: u8 = crate::NUM_BLE_PROFILES as u8;
+use crate::state::{LOCK_LED_STATES, active_transport, current_profile, select_ble_profile, set_ble_bonded};
+use crate::storage::schema::{CCCD_TABLE_SIZE, ProfileInfo, StorageItem, StorageKey, StorageValue};
+use crate::storage::{read, store};
 
 /// A fixed profile address that preserves the base address's random-address type bits.
 pub(crate) fn profile_address(base: [u8; 6], profile: u8) -> [u8; 6] {
@@ -50,71 +43,6 @@ pub(crate) fn set_stack_bond<C: Controller, P: PacketPool>(stack: &Stack<'_, C, 
             debug!("Add bond info error: {:?}", e);
         }
     }
-}
-
-/// BLE profile info
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct ProfileInfo {
-    pub(crate) profile: u8,
-    pub(crate) removed: bool,
-    pub(crate) info: BondInformation,
-    /// Raw bytes of the trouble-host `ClientAttTable` for this peer.
-    /// Reconstructed via `ClientAttTableView::try_from_raw` when applied to the stack.
-    pub(crate) cccd_table: heapless::Vec<u8, CCCD_TABLE_SIZE>,
-}
-
-/// Returns the maximum number of bytes required to encode T.
-pub const fn varint_max<T: Sized>() -> usize {
-    const BITS_PER_BYTE: usize = 8;
-    const BITS_PER_VARINT_BYTE: usize = 7;
-
-    // How many data bits do we need for this type?
-    let bits = core::mem::size_of::<T>() * BITS_PER_BYTE;
-
-    // We add (BITS_PER_VARINT_BYTE - 1), to ensure any integer divisions
-    // with a remainder will always add exactly one full byte, but
-    // an evenly divided number of bits will be the same
-    let roundup_bits = bits + (BITS_PER_VARINT_BYTE - 1);
-
-    // Apply division, using normal "round down" integer division
-    roundup_bits / BITS_PER_VARINT_BYTE
-}
-
-// Manual MaxSize implementation
-impl postcard::experimental::max_size::MaxSize for ProfileInfo {
-    const POSTCARD_MAX_SIZE: usize = varint_max::<Self>();
-}
-
-impl Default for ProfileInfo {
-    fn default() -> Self {
-        Self {
-            profile: 0,
-            removed: false,
-            info: BondInformation::new(
-                Identity {
-                    addr: Address::default(),
-                    irk: None,
-                },
-                LongTermKey(0),
-                SecurityLevel::NoEncryption,
-                false,
-            ),
-            cccd_table: heapless::Vec::new(),
-        }
-    }
-}
-
-/// A profile command from the keyboard or host.
-#[derive(Debug)]
-pub(crate) enum BleProfileAction {
-    Switch(u8),
-    /// Disconnect a profile. The selected profile then waits for a new host and keeps its bond until one pairs.
-    Disconnect(u8),
-    Previous,
-    Next,
-    /// Clear a profile's bond without selecting it. None means clearing the current profile.
-    ClearBond(Option<u8>),
 }
 
 /// Stored bonds for host or dongle profiles.
@@ -303,7 +231,8 @@ mod tests {
 
         use crate::config::StorageConfig;
         use crate::core_traits::Runnable;
-        use crate::storage::{Storage, StorageItem, async_flash_wrapper, store};
+        use crate::storage::schema::StorageItem;
+        use crate::storage::{Storage, async_flash_wrapper, store};
         use crate::test_support::{InMemoryFlash, clear_flash_channel, reset_connection_status};
 
         clear_flash_channel();

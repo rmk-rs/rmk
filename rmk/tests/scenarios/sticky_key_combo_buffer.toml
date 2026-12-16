@@ -44,11 +44,11 @@ steps = [
 ]
 expect = [["LShift", "A"], ["A"], []]
 
-# Re-pressing one constituent of a held, already-triggered combo is swallowed.
-# It must not claim the Sticky layer because no action will later finish that
-# claim. The layer should therefore keep its finite deadline and expire.
+# Re-pressing one constituent of a held, already-triggered combo is an ordinary
+# press, so it uses the Sticky layer and consumes it. The combo itself outputs
+# `No` and must leave the layer armed.
 [[test]]
-name = "reasserted_combo_press_does_not_suspend_sticky_timeout"
+name = "repressed_combo_member_consumes_sticky_layer"
 behavior.sticky_key = { activate_on_keypress = false, timeout = "50ms", release_mode = "other_key_press" }
 behavior.combo = { timeout = "100ms", combos = [{ actions = ["B", "C"], output = "No" }] }
 steps = [
@@ -62,4 +62,4 @@ steps = [
   { release = [0, 3] },
   { release = [0, 1] },
 ]
-expect = [["D"], []]
+expect = [["B"], ["B", "D"], ["B"], []]

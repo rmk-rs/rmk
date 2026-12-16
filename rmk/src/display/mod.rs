@@ -73,7 +73,7 @@ use rmk_types::modifier::ModifierCombination;
 #[cfg(feature = "ssd1306")]
 pub use ssd1306;
 
-use crate::core_traits::Runnable;
+use crate::core_traits::{Processor, Runnable};
 #[cfg(feature = "_ble")]
 use crate::event::ConnectionStatusChangeEvent;
 #[cfg(feature = "split")]
@@ -86,7 +86,6 @@ use crate::event::{
 use crate::event::{CentralConnectedEvent, PeripheralConnectedEvent};
 #[cfg(feature = "dongle")]
 use crate::event::{DongleState, DongleStateEvent};
-use crate::processor::Processor;
 
 /// Snapshot of keyboard state passed to renderers on every redraw.
 ///

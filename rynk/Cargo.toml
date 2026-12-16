@@ -31,6 +31,7 @@ bluest = "0.6"
 embassy-sync = "0.8"
 embedded-io-adapters = "0.7"
 embedded-io-async = "0.7"
+futures-intrusive = { version = "0.5", default-features = false }
 futures-util = "0.3"
 log = "0.4"
 serde = { version = "1.0", default-features = false, features = ["derive"] }
@@ -52,6 +53,7 @@ wasm = [
     "std",
     "rmk-types/wasm",
     "rmk-config/wasm",
+    "dep:futures-intrusive",
     "dep:wasm-bindgen",
     "dep:js-sys",
 ]
@@ -68,6 +70,7 @@ critical-section = { version = "1.2", features = ["std"], optional = true }
 embassy-futures = "0.1"
 embassy-sync.workspace = true
 embedded-io-async.workspace = true
+futures-intrusive = { workspace = true, optional = true }
 heapless = { version = "0.9", default-features = false, features = ["serde"] }
 js-sys = { version = "0.3", optional = true }
 log.workspace = true

@@ -51,14 +51,6 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
     let mut lines = Vec::new();
 
     // Direct constants
-    lines.push(format!(
-        "pub const MOUSE_KEY_INTERVAL: u16 = {};",
-        bc.mouse_key_interval
-    ));
-    lines.push(format!(
-        "pub const MOUSE_WHEEL_INTERVAL: u16 = {};",
-        bc.mouse_wheel_interval
-    ));
     lines.push(format!("pub const MAX_COMBOS: usize = {};", bc.max_combos));
     lines.push(format!("pub const MAX_COMBO_KEYS: usize = {};", bc.max_combo_keys));
     lines.push(format!("pub const MAX_MACROS: usize = {};", bc.max_macros));
@@ -142,6 +134,10 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
         bc.max_auto_mouse_layers
     ));
     lines.push(format!(
+        "pub const KEY_GROUP_POOL_SIZE: usize = {};",
+        bc.key_group_pool_size
+    ));
+    lines.push(format!(
         "pub const MAX_PATTERNS_PER_KEY: usize = {};",
         bc.max_patterns_per_key
     ));
@@ -186,11 +182,19 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
             "pub const MACRO_SPACE_SIZE: usize = {};",
             protocol_limits::MAX_MACRO_SPACE_SIZE
         ));
+        lines.push(format!(
+            "pub const KEY_GROUP_ITEMS: usize = {};",
+            protocol_limits::MAX_KEY_GROUP_ITEMS
+        ));
     } else {
         // Firmware: per-item constants from keyboard.toml / defaults.
         lines.push(format!("pub const COMBO_SIZE: usize = {};", bc.max_combo_keys));
         lines.push(format!("pub const MORSE_SIZE: usize = {};", bc.max_patterns_per_key));
         lines.push(format!("pub const MACRO_SPACE_SIZE: usize = {};", bc.macro_space_size));
+        lines.push(format!(
+            "pub const KEY_GROUP_ITEMS: usize = {};",
+            bc.max_key_group_items
+        ));
         // Firmware Vec sizes must not exceed protocol ceilings (rynk builds only).
         if env::var("CARGO_FEATURE_RYNK").is_ok() {
             lines.push("const _: () = assert!(COMBO_SIZE <= MAX_COMBO_SIZE, \"firmware COMBO_SIZE exceeds protocol ceiling MAX_COMBO_SIZE\");".to_string());

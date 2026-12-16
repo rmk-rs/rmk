@@ -6,7 +6,7 @@
 //! display, and on split centrals the per-link connection-parameter followers
 //! in `split::ble::central`.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::Ordering;
 
 use embassy_futures::select::{Either, select};
 use embassy_sync::signal::Signal;
@@ -14,11 +14,7 @@ use embassy_time::{Duration, Timer};
 
 use crate::SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS;
 use crate::event::{SleepStateEvent, publish_event};
-
-/// The latched sleep state.
-/// - `true`: the keyboard is idle and sleeping
-/// - `false`: the keyboard is awake
-pub(crate) static SLEEPING_STATE: AtomicBool = AtomicBool::new(false);
+use crate::state::SLEEPING_STATE;
 
 /// Input to [`run_sleep_manager`], same encoding as [`SLEEPING_STATE`]:
 /// - `true`: sleep now, without waiting out the idle timeout

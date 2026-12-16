@@ -1,16 +1,13 @@
 use embassy_time::Duration;
 use heapless::Vec;
+use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::fork::Fork;
+use rmk_types::key_group::KeyGroup;
 use rmk_types::keyboard_macros::MacroOp;
-use rmk_types::keycode::KeyCode;
 use rmk_types::morse::{Morse, MorseMode, MorseProfile};
 pub use rmk_types::sticky_key::StickyKeyReleaseMode;
 
-use crate::keyboard::combo::Combo;
-use crate::{
-    MAX_AUTO_MOUSE_LAYERS, MAX_COMBOS, MAX_FORKS, MAX_MORSE_PROFILES, MAX_MORSES, MAX_STICKY_KEY_PROFILES,
-    MOUSE_KEY_INTERVAL, MOUSE_WHEEL_INTERVAL,
-};
+use crate::{MAX_AUTO_MOUSE_LAYERS, MAX_COMBOS, MAX_FORKS, MAX_MORSE_PROFILES, MAX_MORSES, MAX_STICKY_KEY_PROFILES};
 
 /// Config for configurable action behavior
 #[derive(Debug, Default)]
@@ -43,7 +40,7 @@ pub struct BehaviorConfig {
 /// entries can be configured; for each incoming [`crate::event::PointingEvent`]
 /// the matching entry (or a fallback entry with `device_id == None`) drives the
 /// layer state.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct AutoMouseLayerConfig {
     /// Pointing device id this entry applies to. When `None`, the entry acts as
     /// a fallback for devices not covered by any other entry.
@@ -54,14 +51,16 @@ pub struct AutoMouseLayerConfig {
     pub timeout: Duration,
     /// Minimum absolute X/Y axis delta to be considered as motion (must be `>= 1`)
     pub threshold: u16,
-    /// When `true`, non-mouse key presses deactivate [`Self::target_layer`] immediately (mouse HID keys and [`Self::extra_mouse_keys`] excepted).
-    /// Keys are classified by their resolved action; macro-emitted keycodes, `Again`/`Repeat`,
-    /// and `GraveEscape` cannot be classified and never deactivate the layer.
-    /// Modifier-only actions (e.g. the hold side of `MT`) deactivate unless every contained
-    /// modifier is listed in [`Self::extra_mouse_keys`].
+    /// When `true`, pressing a key outside [`Self::deactivate_except`] deactivates [`Self::target_layer`] immediately.
+    ///
+    /// Layer switches, macros, one-shot modifiers, `Again`/`Repeat`, and `GraveEscape`
+    /// never trigger deactivation.
     pub deactivate_on_key: bool,
-    /// Extra keycodes (e.g. modifiers) that do not trigger deactivation when [`Self::deactivate_on_key`] is set.
-    pub extra_mouse_keys: &'static [KeyCode],
+    /// Key group (built-in groups, actions, or matrix positions) spared from deactivation
+    /// when [`Self::deactivate_on_key`] is set. Defaults to [`KeyGroup::mouse()`].
+    ///
+    /// With the `host` feature, the keymap holds the runtime copy and this stays the compiled-in default.
+    pub deactivate_except: &'static KeyGroup,
     /// When `true`, key presses that do NOT deactivate [`Self::target_layer`] extend the timeout deadline.
     pub reset_timeout_on_key: bool,
 }
@@ -74,7 +73,7 @@ impl Default for AutoMouseLayerConfig {
             timeout: Duration::from_millis(500),
             threshold: 1,
             deactivate_on_key: false,
-            extra_mouse_keys: &[],
+            deactivate_except: KeyGroup::mouse(),
             reset_timeout_on_key: false,
         }
     }
@@ -96,10 +95,10 @@ impl AutoMouseLayerConfig {
         }
     }
 
-    /// Enable [`Self::deactivate_on_key`] with `exceptions` as additional non-deactivating keycodes.
-    pub fn with_deactivate_on_key(mut self, exceptions: &'static [KeyCode]) -> Self {
+    /// Enable [`Self::deactivate_on_key`] with `deactivate_except` spared from deactivation.
+    pub fn with_deactivate_on_key(mut self, deactivate_except: &'static KeyGroup) -> Self {
         self.deactivate_on_key = true;
-        self.extra_mouse_keys = exceptions;
+        self.deactivate_except = deactivate_except;
         self
     }
 
@@ -107,6 +106,47 @@ impl AutoMouseLayerConfig {
     pub fn with_reset_timeout_on_key(mut self) -> Self {
         self.reset_timeout_on_key = true;
         self
+    }
+}
+
+/// Owned auto-mouse layer entry used by host APIs and flash storage.
+#[cfg(feature = "host")]
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, postcard::experimental::max_size::MaxSize,
+)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) struct AutoMouseLayer {
+    pub(crate) device_id: Option<u8>,
+    pub(crate) target_layer: u8,
+    pub(crate) timeout_ms: u32,
+    pub(crate) threshold: u16,
+    pub(crate) deactivate_on_key: bool,
+    pub(crate) deactivate_except: KeyGroup,
+    pub(crate) reset_timeout_on_key: bool,
+}
+
+#[cfg(feature = "host")]
+impl AutoMouseLayer {
+    pub(crate) fn from_config(cfg: &AutoMouseLayerConfig, deactivate_except: KeyGroup) -> Self {
+        Self {
+            device_id: cfg.device_id,
+            target_layer: cfg.target_layer,
+            timeout_ms: cfg.timeout.as_millis() as u32,
+            threshold: cfg.threshold,
+            deactivate_on_key: cfg.deactivate_on_key,
+            deactivate_except,
+            reset_timeout_on_key: cfg.reset_timeout_on_key,
+        }
+    }
+
+    /// Updates scalar settings on `slot`, preserving `slot.deactivate_except` as the compiled-in default.
+    pub(crate) fn update(&self, slot: &mut AutoMouseLayerConfig) {
+        slot.device_id = self.device_id;
+        slot.target_layer = self.target_layer;
+        slot.timeout = Duration::from_millis(self.timeout_ms as u64);
+        slot.threshold = self.threshold;
+        slot.deactivate_on_key = self.deactivate_on_key;
+        slot.reset_timeout_on_key = self.reset_timeout_on_key;
     }
 }
 
@@ -237,6 +277,27 @@ pub struct OneShotModifiersConfig {
     pub quick_release: bool,
 }
 
+/// A combo slot in the board's behavior configuration.
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct Combo(pub(crate) ComboConfig);
+
+impl Combo {
+    pub fn new(config: ComboConfig) -> Self {
+        Self(config)
+    }
+
+    pub fn empty() -> Self {
+        Self(ComboConfig::empty())
+    }
+}
+
+impl Default for Combo {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
 /// Config for combo behavior
 #[derive(Clone, Debug)]
 pub struct CombosConfig {
@@ -272,72 +333,60 @@ impl Default for ForksConfig {
     }
 }
 
-/// Config for mouse key behavior
+/// Cursor speeds are HID counts per second. Scrolling is measured in wheel units per second.
 #[derive(Clone, Copy, Debug)]
 pub struct MouseKeyConfig {
-    // Accelerated mode parameters
-    /// Initial delay between pressing a movement key and first cursor movement (in milliseconds)
-    pub initial_delay_ms: u16,
-    /// Time between subsequent cursor movements in milliseconds
-    pub repeat_interval_ms: u16,
-    /// Step size for each movement
-    pub move_delta: u8,
-    /// Maximum cursor speed at which acceleration stops
-    pub max_speed: u8,
-    /// Number of repeat ticks until maximum cursor speed is reached
-    pub ticks_to_max: u8,
-    /// Initial delay between pressing a wheel key and first wheel movement (in milliseconds)
-    pub wheel_initial_delay_ms: u16,
-    /// Time between subsequent wheel movements in milliseconds
-    pub wheel_repeat_interval_ms: u16,
-    /// Wheel movement step size
-    pub wheel_delta: u8,
-    /// Maximum wheel speed
-    pub wheel_max_speed: u8,
-    /// Number of repeat ticks until maximum wheel speed is reached
-    pub wheel_ticks_to_max: u8,
-    /// Maximum movement distance per report
-    pub move_max: u8,
-    /// Maximum wheel distance per report
-    pub wheel_max: u8,
+    initial_speed: u16,
+    max_speed: u16,
+    acceleration_time_ms: u16,
+    scroll_speed: u16,
 }
 
 impl Default for MouseKeyConfig {
     fn default() -> Self {
-        Self {
-            // Optimized values for comfortable and responsive mouse movement
-            initial_delay_ms: 100,                          // 100ms initial delay
-            repeat_interval_ms: MOUSE_KEY_INTERVAL,         // 20ms between movements
-            move_delta: 5,                                  // 5 pixels per movement (~250 px/sec)
-            max_speed: 3,                                   // Max speed multiplier (250 -> 750 px/sec)
-            ticks_to_max: 50,                               // 50 ticks to max speed (~1s)
-            wheel_initial_delay_ms: 100,                    // 100ms initial wheel delay
-            wheel_repeat_interval_ms: MOUSE_WHEEL_INTERVAL, // 80ms between wheel movements
-            wheel_delta: 1,                                 // 1 wheel unit per movement
-            wheel_max_speed: 2,                             // Wheel max speed multiplier
-            wheel_ticks_to_max: 40,                         // 40 ticks to max wheel speed (~3.2s)
-            move_max: 25,                                   // Maximum movement per report
-            wheel_max: 4,                                   // Maximum wheel movement per report
-        }
+        Self::DEFAULT
     }
 }
 
 impl MouseKeyConfig {
-    /// Get the appropriate delay for cursor movement based on repeat count
-    pub fn get_movement_delay(&self, repeat_count: u8) -> u16 {
-        if repeat_count == 0 {
-            self.initial_delay_ms
-        } else {
-            self.repeat_interval_ms
+    pub const DEFAULT: Self = Self::new(0, 600, 200, 10);
+
+    /// A zero acceleration time selects the maximum speed immediately.
+    ///
+    /// # Panics
+    /// Panics if the maximum or scroll speed is zero, or the initial speed exceeds the maximum.
+    pub const fn new(initial_speed: u16, max_speed: u16, acceleration_time_ms: u16, scroll_speed: u16) -> Self {
+        core::assert!(max_speed > 0, "behavior.mouse_key.max_speed must be positive");
+        core::assert!(
+            initial_speed <= max_speed,
+            "behavior.mouse_key.initial_speed must not exceed max_speed"
+        );
+        core::assert!(scroll_speed > 0, "behavior.mouse_key.scroll_speed must be positive");
+        Self {
+            initial_speed,
+            max_speed,
+            acceleration_time_ms,
+            scroll_speed,
         }
     }
 
-    /// Get the appropriate delay for wheel movement based on repeat count
-    pub fn get_wheel_delay(&self, repeat_count: u8) -> u16 {
-        if repeat_count == 0 {
-            self.wheel_initial_delay_ms
-        } else {
-            self.wheel_repeat_interval_ms
-        }
+    /// Starting cursor speed in HID counts per second.
+    pub const fn initial_speed(&self) -> u16 {
+        self.initial_speed
+    }
+
+    /// Normal cursor speed after acceleration, in HID counts per second.
+    pub const fn max_speed(&self) -> u16 {
+        self.max_speed
+    }
+
+    /// Duration of the normal cursor ramp in milliseconds.
+    pub const fn acceleration_time_ms(&self) -> u16 {
+        self.acceleration_time_ms
+    }
+
+    /// Normal horizontal and vertical scroll speed in wheel units per second.
+    pub const fn scroll_speed(&self) -> u16 {
+        self.scroll_speed
     }
 }

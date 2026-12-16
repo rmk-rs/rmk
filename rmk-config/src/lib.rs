@@ -44,6 +44,8 @@ pub mod protocol_limits {
     pub const MAX_MACRO_SPACE_SIZE: usize = super::MACRO_CHUNK_SIZE * (u8::MAX as usize + 1);
     /// Max key positions in an unlock challenge.
     pub const MAX_UNLOCK_KEYS_SIZE: usize = 4;
+    /// Max custom items per key group — ceiling for `KEY_GROUP_ITEMS`
+    pub const MAX_KEY_GROUP_ITEMS: usize = 32;
 }
 
 pub(crate) fn validate_unlock_keys(
@@ -105,7 +107,8 @@ pub struct KeyboardTomlConfig {
     /// Chip-specific configs (e.g., [chip.nrf52840])
     chip: Option<HashMap<String, ChipConfig>>,
     /// Dependency config
-    dependency: Option<DependencyConfig>,
+    #[serde(default)]
+    dependency: DependencyConfig,
     /// Split config
     split: Option<SplitConfig>,
     /// Input device config
@@ -115,7 +118,8 @@ pub struct KeyboardTomlConfig {
     /// Output Pin config
     output: Option<Vec<OutputConfig>>,
     /// Set host configurations
-    pub(crate) host: Option<HostConfig>,
+    #[serde(default)]
+    pub(crate) host: HostConfig,
     /// RMK config constants
     #[serde(default)]
     pub(crate) rmk: RmkConstantsConfig,
@@ -292,88 +296,65 @@ impl KeyboardTomlConfig {
 const DEFAULT_MAX_STICKY_KEY_PROFILES: usize = 4;
 
 /// Keyboard constants configuration for performance and hardware limits
-#[serde_inline_default]
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct RmkConstantsConfig {
-    /// Mouse key interval (ms) - controls mouse movement speed
-    #[serde_inline_default(20)]
-    pub mouse_key_interval: u16,
-    /// Mouse wheel interval (ms) - controls scrolling speed
-    #[serde_inline_default(80)]
-    pub mouse_wheel_interval: u16,
     /// The size of the largest custom message.
-    #[serde_inline_default(241)]
     pub max_custom_message_size: usize,
     /// Maximum number of combos keyboard can store
-    #[serde_inline_default(8)]
     #[serde(deserialize_with = "check_max_combos")]
     pub max_combos: usize,
     /// Maximum number of keys pressed simultaneously in a combo
-    #[serde_inline_default(4)]
     pub max_combo_keys: usize,
     /// Maximum number of forks for conditional key actions
-    #[serde_inline_default(8)]
     #[serde(deserialize_with = "check_max_forks")]
     pub max_forks: usize,
     /// Maximum number of morses keyboard can store
-    #[serde_inline_default(8)]
     #[serde(deserialize_with = "check_max_morses")]
     pub max_morses: usize,
     /// Capacity of the morse profile table (named profiles in `[behavior.morse.profiles]`)
-    #[serde_inline_default(16)]
     #[serde(deserialize_with = "check_max_morse_profiles")]
     pub max_morse_profiles: usize,
     /// Capacity of the named Sticky Key profile table (maximum 255).
-    #[serde_inline_default(DEFAULT_MAX_STICKY_KEY_PROFILES)]
     #[serde(deserialize_with = "check_max_sticky_key_profiles")]
     pub max_sticky_key_profiles: usize,
     /// Maximum number of patterns a morse key can handle
-    #[serde_inline_default(8)]
     #[serde(deserialize_with = "check_max_patterns_per_key")]
     pub max_patterns_per_key: usize,
     /// Maximum number of macros, default and host-written together
-    #[serde_inline_default(32)]
     #[serde(deserialize_with = "check_max_macros")]
     pub max_macros: usize,
     /// Bytes of the buffer every macro shares, a multiple of 32
-    #[serde_inline_default(256)]
     #[serde(deserialize_with = "check_macro_space_size")]
     pub macro_space_size: usize,
     /// Default debounce time in ms
-    #[serde_inline_default(20)]
     pub debounce_time: u16,
     /// Delay between complete normal-matrix scans in microseconds; zero only yields.
-    #[serde_inline_default(1000)]
     pub matrix_scan_interval_us: u32,
     /// Report channel size
-    #[serde_inline_default(16)]
     pub report_channel_size: usize,
     /// Vial channel size
-    #[serde_inline_default(4)]
     pub vial_channel_size: usize,
     /// Flash channel size
-    #[serde_inline_default(4)]
     pub flash_channel_size: usize,
     /// The number of the split peripherals
-    #[serde_inline_default(0)]
     pub num_split_peripherals: usize,
     /// The number of available BLE profiles
-    #[serde_inline_default(3)]
     pub num_ble_profiles: usize,
     /// Unibody/split central sleep timeout in seconds, independent of transport (0 = disabled).
-    #[serde_inline_default(0)]
     pub split_central_sleep_timeout_seconds: u32,
     /// Maximum number of auto mouse layer entries; auto-derived from `[[behavior.auto_mouse_layer]]` if unset.
-    #[serde(default)]
     pub max_auto_mouse_layers: Option<usize>,
+    /// Maximum custom items in a single key group
+    pub max_key_group_items: usize,
+    /// Shared pool capacity (in entries, 3 bytes each) for custom key group items; defaults to a full group per
+    /// auto mouse layer entry.
+    pub key_group_pool_size: Option<usize>,
     /// Exact RAM of each Rynk RX/TX frame buffer (bytes), payload capacity and bulk counts derive from it.
     /// Default 488 fills exactly two BLE notifications.
-    #[serde_inline_default(488)]
     pub rynk_buffer_size: usize,
     /// Length of one dongle pairing window in seconds: repeated while no
     /// keyboard is bonded, opened once at power-on otherwise (dongle firmware only)
-    #[serde_inline_default(30)]
     pub dongle_pairing_window_secs: u32,
 }
 
@@ -483,12 +464,9 @@ where
     Ok(value)
 }
 
-/// This separate Default impl is needed when `[rmk]` section is not set in keyboard.toml
 impl Default for RmkConstantsConfig {
     fn default() -> Self {
         Self {
-            mouse_key_interval: 20,
-            mouse_wheel_interval: 80,
             max_custom_message_size: 241,
             max_combos: 8,
             max_combo_keys: 4,
@@ -500,7 +478,7 @@ impl Default for RmkConstantsConfig {
             max_macros: 32,
             macro_space_size: 256,
             debounce_time: 20,
-            matrix_scan_interval_us: 1000,
+            matrix_scan_interval_us: 100,
             report_channel_size: 16,
             vial_channel_size: 4,
             flash_channel_size: 4,
@@ -508,6 +486,8 @@ impl Default for RmkConstantsConfig {
             num_ble_profiles: 3,
             split_central_sleep_timeout_seconds: 0,
             max_auto_mouse_layers: None,
+            max_key_group_items: 16,
+            key_group_pool_size: None,
             rynk_buffer_size: 488,
             dongle_pairing_window_secs: 30,
         }
@@ -688,7 +668,8 @@ pub(crate) struct KeyboardInfo {
     /// Chip model
     pub chip: Option<String>,
     /// enable usb
-    pub usb_enable: Option<bool>,
+    #[serde(default)]
+    pub usb_enable: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -708,21 +689,32 @@ pub enum DebouncerType {
     Fast,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct MatrixConfig {
-    #[serde(default)]
     pub matrix_type: MatrixType,
     pub row_pins: Option<Vec<String>>,
     pub col_pins: Option<Vec<String>>,
     pub direct_pins: Option<Vec<Vec<String>>>,
-    #[serde(default = "default_true")]
     pub direct_pin_low_active: bool,
-    #[serde(default = "default_false")]
     pub row2col: bool,
-    #[serde(default)]
     pub debouncer: DebouncerType,
     pub bootmagic: Option<(u8, u8)>,
+}
+
+impl Default for MatrixConfig {
+    fn default() -> Self {
+        Self {
+            matrix_type: MatrixType::default(),
+            row_pins: None,
+            col_pins: None,
+            direct_pins: None,
+            direct_pin_low_active: true,
+            row2col: false,
+            debouncer: DebouncerType::default(),
+            bootmagic: None,
+        }
+    }
 }
 
 /// Which `[storage]` keys the user explicitly set while `[dfu]` is enabled.
@@ -733,20 +725,31 @@ pub struct DfuStorageConflict {
 }
 
 /// Config for storage
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct StorageConfig {
     /// Start address of local storage, MUST BE start of a sector.
     /// If start_addr is set to 0(this is the default value), the last `num_sectors` sectors will be used.
     pub start_addr: Option<usize>,
     // Number of sectors used for storage, >= 2.
     pub num_sectors: Option<u8>,
-    #[serde(default = "default_true")]
     pub enabled: bool,
     // Clear on the storage at reboot, set this to true if you want to reset the keymap
-    pub clear_storage: Option<bool>,
+    pub clear_storage: bool,
     // Clear on the layout at reboot, set this to true if you want to reset the layout
-    pub clear_layout: Option<bool>,
+    pub clear_layout: bool,
+}
+
+impl Default for StorageConfig {
+    fn default() -> Self {
+        Self {
+            start_addr: None,
+            num_sectors: None,
+            enabled: true,
+            clear_storage: false,
+            clear_layout: false,
+        }
+    }
 }
 
 /// Config for DFU (embassy-boot).
@@ -798,19 +801,36 @@ pub struct ExternalFlashTomlConfig {
     pub spi: SpiConfig,
 }
 
-#[derive(Clone, Default, Debug, Deserialize)]
+#[serde_inline_default]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BleConfig {
     pub enabled: bool,
     pub default_tx_power: Option<i8>,
-    pub use_2m_phy: Option<bool>,
+    #[serde_inline_default(BleConfig::default().use_2m_phy)]
+    pub use_2m_phy: bool,
     /// Append each host profile's number to its advertising and GATT names; requires `ext_adv`.
     #[serde(default)]
     pub profile_name_suffix: bool,
     /// Simultaneous BLE host and dongle connections; 1 by default.
     pub max_connections: Option<usize>,
-    pub passkey_entry: Option<bool>,
+    #[serde(default)]
+    pub passkey_entry: bool,
     pub passkey_entry_timeout: Option<u32>,
+}
+
+impl Default for BleConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            default_tx_power: None,
+            use_2m_phy: true,
+            profile_name_suffix: false,
+            max_connections: None,
+            passkey_entry: false,
+            passkey_entry_timeout: None,
+        }
+    }
 }
 
 /// Default passkey entry timeout in seconds.
@@ -829,15 +849,25 @@ pub enum DcdcReg0Voltage {
 }
 
 /// Config for chip-specific settings
-#[derive(Clone, Default, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct ChipConfig {
     /// DCDC regulator 0 enabled (for nrf52840)
-    pub dcdc_reg0: Option<bool>,
+    pub dcdc_reg0: bool,
     /// DCDC regulator 1 enabled (for nrf52840, nrf52833)
-    pub dcdc_reg1: Option<bool>,
+    pub dcdc_reg1: bool,
     /// DCDC regulator 0 voltage (for nrf52840)
     pub dcdc_reg0_voltage: Option<DcdcReg0Voltage>,
+}
+
+impl Default for ChipConfig {
+    fn default() -> Self {
+        Self {
+            dcdc_reg0: true,
+            dcdc_reg1: true,
+            dcdc_reg0_voltage: None,
+        }
+    }
 }
 
 /// Config for lights
@@ -858,11 +888,10 @@ pub struct PinConfig {
 }
 
 /// Configurations for dependencies
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct DependencyConfig {
     /// Enable defmt log or not
-    #[serde(default = "default_true")]
     pub defmt_log: bool,
 }
 
@@ -890,11 +919,12 @@ pub struct KeyInfo {
 
 /// Configurations for actions behavior
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct BehaviorConfig {
+    pub mouse_key: Option<resolved::behavior::MouseKey>,
     pub tri_layer: Option<TriLayerConfig>,
     pub one_shot: Option<OneShotConfig>,
-    pub one_shot_modifiers: Option<OneShotModifiersConfig>,
+    pub one_shot_modifiers: OneShotModifiersConfig,
     pub combo: Option<CombosConfig>,
     #[serde(alias = "macro")]
     pub macros: Option<MacrosConfig>,
@@ -947,21 +977,22 @@ pub(crate) struct AutoMouseLayerConfig {
     /// Minimum absolute axis delta required to be considered as motion.
     /// Defaults to `1` (any motion). Helpful to filter out sensor noise.
     pub threshold: Option<u16>,
-    /// When `true`, non-mouse key presses deactivate `target_layer` immediately (mouse HID keys and `extra_mouse_keys` excepted).
-    /// Macro-emitted keycodes, `Again`/`Repeat`, and `GraveEscape` cannot be classified and never deactivate the layer.
-    pub deactivate_on_key: Option<bool>,
-    /// Extra keycodes (e.g. modifiers) that do not trigger deactivation when `deactivate_on_key` is set.
-    /// Modifier keycodes listed here also exempt modifier-only actions containing them.
-    pub extra_mouse_keys: Option<Vec<String>>,
+    /// When `true`, pressing a key outside `deactivate_except` deactivates `target_layer` immediately.
+    #[serde(default)]
+    pub deactivate_on_key: bool,
+    /// Key group entries (built-in groups, actions, or `(row, col)` positions) spared when `deactivate_on_key` is set.
+    /// Defaults to `["Mouse"]`.
+    pub deactivate_except: Option<Vec<String>>,
     /// When `true`, key presses that do NOT deactivate `target_layer` extend the timeout deadline
     /// (i.e. reset it to now + `timeout`) at the moment the key's action resolves.
-    pub reset_timeout_on_key: Option<bool>,
+    #[serde(default)]
+    pub reset_timeout_on_key: bool,
 }
 
 /// Per Key configurations profiles for morse, tap-hold, etc.
 /// overrides the defaults given in TapHoldConfig
 #[derive(Clone, Debug, Deserialize, Default)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct MorseProfile {
     pub enable_flow_tap: Option<bool>,
 
@@ -969,10 +1000,10 @@ pub(crate) struct MorseProfile {
     pub unilateral_tap: Option<bool>,
 
     /// The decision mode of the morse/tap-hold key (only one of permissive_hold, hold_on_other_press and normal_mode can be true)
-    /// /// if none of them is given, normal mode will be the default
-    pub permissive_hold: Option<bool>,
-    pub hold_on_other_press: Option<bool>,
-    pub normal_mode: Option<bool>,
+    /// If none is enabled, inherit the default profile's mode.
+    pub permissive_hold: bool,
+    pub hold_on_other_press: bool,
+    pub normal_mode: bool,
 
     /// If the key is pressed longer than this, it is accepted as `hold` (in milliseconds)
     pub hold_timeout: Option<DurationMillis>,
@@ -1000,11 +1031,11 @@ pub(crate) struct OneShotConfig {
 }
 
 /// Configurations for oneshot modifiers
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct OneShotModifiersConfig {
-    pub activate_on_keypress: Option<bool>,
-    pub quick_release: Option<bool>,
+    pub activate_on_keypress: bool,
+    pub quick_release: bool,
 }
 
 /// Configurations for combos
@@ -1081,7 +1112,8 @@ pub(crate) struct ForkConfig {
     pub match_any: Option<String>,
     pub match_none: Option<String>,
     pub kept_modifiers: Option<String>,
-    pub bindable: Option<bool>,
+    #[serde(default)]
+    pub bindable: bool,
     pub layers: Option<Vec<u8>>,
 }
 
@@ -1103,10 +1135,10 @@ impl ForkTrigger {
 }
 
 /// Configurations for morse keys
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct MorsesConfig {
-    pub enable_flow_tap: Option<bool>, //default: false
+    pub enable_flow_tap: bool,
     /// used in permissive_hold mode
     pub prior_idle_time: Option<DurationMillis>,
 
@@ -1115,9 +1147,9 @@ pub(crate) struct MorsesConfig {
 
     /// The decision mode of the morse/tap-hold key (only one of permissive_hold, hold_on_other_press and normal_mode can be true)
     /// if none of them is given, normal mode will be the default
-    pub permissive_hold: Option<bool>,
-    pub hold_on_other_press: Option<bool>,
-    pub normal_mode: Option<bool>,
+    pub permissive_hold: bool,
+    pub hold_on_other_press: bool,
+    pub normal_mode: bool,
 
     /// If the key is pressed longer than this, it is accepted as `hold` (in milliseconds)
     pub hold_timeout: Option<DurationMillis>,
@@ -1250,25 +1282,32 @@ pub struct SplitBoardConfig {
 }
 
 /// Serial port config
-#[derive(Clone, Debug, Default, Deserialize)]
+#[serde_inline_default]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SerialConfig {
+    /// Actively drive PIO UART RX high at 2 mA (enabled by default).
+    #[serde_inline_default(SerialConfig::default().pio_uart_drive_rx_high)]
+    pub pio_uart_drive_rx_high: bool,
     pub instance: String,
     pub tx_pin: String,
     pub rx_pin: String,
 }
 
+impl Default for SerialConfig {
+    fn default() -> Self {
+        Self {
+            pio_uart_drive_rx_high: true,
+            instance: String::new(),
+            tx_pin: String::new(),
+            rx_pin: String::new(),
+        }
+    }
+}
+
 /// Duration in milliseconds
 #[derive(Clone, Debug, Deserialize)]
 pub struct DurationMillis(#[serde(deserialize_with = "parse_duration_millis")] pub u64);
-
-const fn default_true() -> bool {
-    true
-}
-
-const fn default_false() -> bool {
-    false
-}
 
 const fn default_pointing_report_hz() -> u16 {
     125
@@ -1285,7 +1324,9 @@ fn parse_duration_millis<'de, D: de::Deserializer<'de>>(deserializer: D) -> Resu
     })?;
 
     match unit {
-        "s" => Ok(num * 1000),
+        "s" => num
+            .checked_mul(1000)
+            .ok_or_else(|| de::Error::custom("duration in milliseconds is too large")),
         "ms" => Ok(num),
         other => Err(de::Error::custom(format!(
             "Invalid duration unit \"{other}\": unit part must be either \"s\" or \"ms\""
@@ -1294,16 +1335,13 @@ fn parse_duration_millis<'de, D: de::Deserializer<'de>>(deserializer: D) -> Resu
 }
 
 /// Configuration for host tools
-#[serde_inline_default]
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct HostConfig {
     /// Whether Vial is enabled
-    #[serde_inline_default(true)]
     pub vial_enabled: bool,
     /// Whether the RMK-native Rynk protocol is enabled. Mutually exclusive
     /// with `vial_enabled` (the underlying Cargo features conflict).
-    #[serde_inline_default(false)]
     pub rynk_enabled: bool,
     /// Physical keys (row, col) held simultaneously to unlock (optional).
     /// Shared by the Vial lock and the Rynk lock gate.
@@ -1311,11 +1349,9 @@ pub(crate) struct HostConfig {
     /// Start (and stay) unlocked, bypassing the unlock-key combo (default:
     /// false). Renamed from `vial_insecure`; the old name still parses.
     #[serde(alias = "vial_insecure")]
-    #[serde_inline_default(false)]
     pub insecure: bool,
     /// Move the Rynk config-write tier (`SetKeyAction`, `SetMacro`, …) into the
     /// locked set, so writes also require unlock (default: false).
-    #[serde_inline_default(false)]
     pub write_requires_unlock: bool,
 }
 
@@ -1524,7 +1560,7 @@ pub struct EncoderConfig {
     // Available mode:
     // - default: resolution = 1
     // - e8h7: phase table tuned for E8H7 encoders
-    // - resolution: customized resolution, the resolution value and reverse should be specified
+    // - resolution: customized resolution with optional direction reversal
     //   A typical [EC11 encoder](https://tech.alpsalpine.com/cms.media/product_catalog_ec_01_ec11e_en_611f078659.pdf)'s resolution is 2
     //   In resolution mode, you can also specify the number of detent and pulses, the resolution will be calculated by `pulse * 4 / detent`
     #[serde(default)]
@@ -1536,9 +1572,10 @@ pub struct EncoderConfig {
     // The number of pulse
     pub pulse: Option<u8>,
     // Whether the direction of the rotary encoder is reversed.
-    pub reverse: Option<bool>,
+    #[serde(default)]
+    pub reverse: bool,
     // Use MCU's internal pull-up resistor or not, defaults to false, the external pull-up resistor is needed
-    #[serde(default = "default_false")]
+    #[serde(default)]
     pub internal_pullup: bool,
     // Debounce interval in milliseconds. Suppresses spurious events from mechanical contact bounce.
     // Defaults to 0 (disabled) if not specified.
@@ -1668,10 +1705,6 @@ impl KeyboardTomlConfig {
             (None, None) => Ok(Default::default()),
             _ => Err("Use [[split.output]] to define outputs for split in your keyboard.toml!".to_string()),
         }
-    }
-
-    pub(crate) fn get_dependency_config(&self) -> DependencyConfig {
-        self.dependency.clone().unwrap_or_default()
     }
 }
 

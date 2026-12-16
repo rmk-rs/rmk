@@ -715,10 +715,10 @@ fn expand_key_info_row(row: &Vec<KeyInfo>) -> proc_macro2::TokenStream {
     let mut key_info = vec![];
     for key in row {
         let hand = match key.hand {
-            'l' | 'L' => quote! { rmk::config::Hand::Left },
-            'r' | 'R' => quote! { rmk::config::Hand::Right },
-            '*' => quote! { rmk::config::Hand::Bilateral },
-            _ => quote! { rmk::config::Hand::Unknown },
+            'l' | 'L' => quote! { rmk::types::key_position::Hand::Left },
+            'r' | 'R' => quote! { rmk::types::key_position::Hand::Right },
+            '*' => quote! { rmk::types::key_position::Hand::Bilateral },
+            _ => quote! { rmk::types::key_position::Hand::Unknown },
         };
         key_info.push(hand);
     }
@@ -771,7 +771,8 @@ mod tests {
         Behavior {
             tri_layer: None,
             one_shot_timeout_ms: None,
-            one_shot_modifiers: None,
+            one_shot_modifiers: Default::default(),
+            mouse_key: Default::default(),
             combos: (!combos.is_empty()).then_some(Combos {
                 combos,
                 timeout_ms: None,
@@ -961,9 +962,9 @@ mod tests {
             default_profile: MorseProfile {
                 enable_flow_tap: None,
                 unilateral_tap: None,
-                permissive_hold: None,
-                hold_on_other_press: None,
-                normal_mode: None,
+                permissive_hold: false,
+                hold_on_other_press: false,
+                normal_mode: false,
                 hold_timeout_ms: None,
                 gap_timeout_ms: None,
                 quick_tap_timeout_ms: None,
