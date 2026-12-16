@@ -24,6 +24,16 @@ use crate::keymap::KeyMap;
 /// Unlock attempts live long enough for BLE WebHID round trips.
 const RYNK_UNLOCK_WINDOW: embassy_time::Duration = embassy_time::Duration::from_millis(500);
 
+type Replies = heapless::VecView<u8>;
+
+async fn flush_replies<W: Write>(tx: &mut W, replies: &mut Replies) -> Result<(), W::Error> {
+    if !replies.is_empty() {
+        tx.write_all(replies).await?;
+        replies.clear();
+    }
+    Ok(())
+}
+
 /// Transport-agnostic Rynk service.
 pub struct RynkService<'a> {
     ctx: KeyboardContext<'a>,
@@ -74,14 +84,42 @@ impl<'a> RynkService<'a> {
         }
     }
 
-    /// Write one reply. A protocol rejection keeps the session open and returns `false`.
+    /// A protocol rejection keeps the session open and returns `false`.
     async fn serve_request<W: Write>(
         &self,
         locker: &HostLock<'_>,
         msg: &mut RynkMessage<'_>,
         tx: &mut W,
+        replies: &mut Replies,
     ) -> Result<bool, W::Error> {
         let cmd = msg.header().cmd;
+        // Only group reads already received together. Flush before any command with side effects.
+        let group = matches!(
+            cmd,
+            Cmd::GetVersion
+                | Cmd::GetMacro
+                | Cmd::GetFork
+                | Cmd::GetEncoderAction
+                | Cmd::GetDefaultLayer
+                | Cmd::GetBehaviorConfig
+                | Cmd::GetDeviceInfo
+                | Cmd::GetLayout
+                | Cmd::GetKeymapBulk
+                | Cmd::GetComboBulk
+                | Cmd::GetMorseBulk
+                | Cmd::GetLockStatus
+                | Cmd::GetBatteryStatus
+                | Cmd::GetCurrentLayer
+                | Cmd::GetLedIndicator
+                | Cmd::GetSleepState
+                | Cmd::GetWpm
+                | Cmd::GetConnectionStatus
+        );
+        #[cfg(feature = "split")]
+        let group = group || cmd == Cmd::GetPeripheralStatus;
+        if !group {
+            flush_replies(tx, replies).await?;
+        }
         let result = match cmd {
             _ if self.requires_unlock(cmd) && !locker.is_unlocked() => Err(RynkError::Locked),
             Cmd::GetVersion => serve::<command::GetVersion, _>(self, msg).await,
@@ -144,11 +182,21 @@ impl<'a> RynkService<'a> {
             _ => Err(RynkError::UnknownCmd),
         };
         match result {
+            // A lone reply can go straight to the transport without a second copy.
+            Ok(())
+                if group
+                    && (!replies.is_empty() || msg.capacity() < RYNK_BUFFER_SIZE)
+                    && replies.extend_from_slice(msg.frame()).is_ok() =>
+            {
+                Ok(true)
+            }
             Ok(()) => {
+                flush_replies(tx, replies).await?;
                 tx.write_all(msg.frame()).await?;
                 Ok(true)
             }
             Err(error) => {
+                flush_replies(tx, replies).await?;
                 // Pipelined frames can leave too little room for the reply.
                 let error = if msg.capacity() < RYNK_BUFFER_SIZE && error == RynkError::Internal {
                     RynkError::Busy
@@ -166,6 +214,10 @@ impl<'a> RynkService<'a> {
 
     /// Serve requests and topic updates until the connection ends.
     pub async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
+        self.run_with_reply_limit::<63>(rx, tx).await;
+    }
+
+    pub(crate) async fn run_with_reply_limit<const N: usize>(&self, rx: &mut impl Read, tx: &mut impl Write) {
         let mut buf = [0u8; RYNK_BUFFER_SIZE];
         let mut handshaked = false;
         let locker = HostLock::new(
@@ -182,6 +234,7 @@ impl<'a> RynkService<'a> {
             // Because the input/output shares a same buffer, while a frame is
             // being served, the pipelined tail behind it is parked at the end
             // of the buffer, so back-to-back requests all get answers.
+            let mut replies = heapless::Vec::<u8, N>::new();
             while let Some(req_len) = df.next(&mut buf) {
                 let parked = df.park_pending(&mut buf);
                 let reply_capacity = buf.len() - parked;
@@ -191,12 +244,15 @@ impl<'a> RynkService<'a> {
                     // Hosts never send topic-range cmds; drop without a reply.
                     warn!("Rynk: dropping topic-range request {:?}", cmd);
                 } else {
-                    let Ok(served) = self.serve_request(&locker, &mut msg, tx).await else {
+                    let Ok(served) = self.serve_request(&locker, &mut msg, tx, &mut replies).await else {
                         return;
                     };
                     handshaked |= served && cmd == Cmd::GetCapabilities;
                 }
                 df.unpark_pending(&mut buf, parked);
+            }
+            if flush_replies(tx, &mut replies).await.is_err() {
+                return;
             }
 
             // A half-received frame must be finished first.
@@ -279,8 +335,10 @@ mod tests {
     }
 
     /// Captures every byte handed to `write` into a `Vec` for later assertion.
+    #[derive(Default)]
     struct VecWrite {
         captured: Vec<u8>,
+        writes: usize,
     }
 
     impl ErrorType for VecWrite {
@@ -289,6 +347,7 @@ mod tests {
 
     impl Write for VecWrite {
         async fn write(&mut self, buf: &[u8]) -> Result<usize, Self::Error> {
+            self.writes += 1;
             self.captured.extend_from_slice(buf);
             Ok(buf.len())
         }
@@ -359,7 +418,7 @@ mod tests {
             let mut rx = ChunkRead {
                 chunks: VecDeque::from([req(Cmd::GetDeviceInfo.raw(), 0)]),
             };
-            let mut tx = VecWrite { captured: Vec::new() };
+            let mut tx = VecWrite::default();
             block_on(service.run(&mut rx, &mut tx));
 
             let frames = decode_frames(&tx.captured);
@@ -393,7 +452,7 @@ mod tests {
             let request = req_with(cmd.raw(), 1, &0u8);
             block_on(service.run(&mut request.as_slice(), &mut [].as_mut_slice()));
 
-            let mut tx = VecWrite { captured: Vec::new() };
+            let mut tx = VecWrite::default();
             block_on(service.run(&mut request.as_slice(), &mut tx));
             assert_eq!(tx.captured, req_with(cmd.raw(), 1, &Err::<(), _>(RynkError::NotReady)));
             assert!(matches!(
@@ -436,7 +495,7 @@ mod tests {
         chunks.push_back(req(Cmd::UnlockPoll.raw(), 0));
         chunks.push_back(req(Cmd::GetMatrixState.raw(), 1));
         let mut rx = ChunkRead { chunks };
-        let mut tx = VecWrite { captured: Vec::new() };
+        let mut tx = VecWrite::default();
         block_on(service.run(&mut rx, &mut tx));
 
         let resp = decode_frames(&tx.captured);
@@ -450,7 +509,7 @@ mod tests {
         let mut chunks2 = VecDeque::new();
         chunks2.push_back(req(Cmd::GetMatrixState.raw(), 0));
         let mut rx2 = ChunkRead { chunks: chunks2 };
-        let mut tx2 = VecWrite { captured: Vec::new() };
+        let mut tx2 = VecWrite::default();
         block_on(service.run(&mut rx2, &mut tx2));
 
         let resp2 = decode_frames(&tx2.captured);
@@ -482,14 +541,14 @@ mod tests {
         chunks_a.push_back(req(Cmd::Lock.raw(), 0x13));
         chunks_a.push_back(req(Cmd::GetMatrixState.raw(), 0x14));
         let mut rx_a = ChunkRead { chunks: chunks_a };
-        let mut tx_a = VecWrite { captured: Vec::new() };
+        let mut tx_a = VecWrite::default();
 
         let mut chunks_b = VecDeque::new();
         chunks_b.push_back(req(Cmd::GetLockStatus.raw(), 0x21));
         chunks_b.push_back(req(Cmd::UnlockPoll.raw(), 0x22));
         chunks_b.push_back(req(Cmd::GetMatrixState.raw(), 0x23));
         let mut rx_b = ChunkRead { chunks: chunks_b };
-        let mut tx_b = VecWrite { captured: Vec::new() };
+        let mut tx_b = VecWrite::default();
 
         block_on(join(
             service.run(&mut rx_a, &mut tx_a),
@@ -551,11 +610,12 @@ mod tests {
         chunks.push_back(combined);
 
         let mut rx = ChunkRead { chunks };
-        let mut tx = VecWrite { captured: Vec::new() };
+        let mut tx = VecWrite::default();
 
         block_on(service.run(&mut rx, &mut tx));
 
         let resp = decode_frames(&tx.captured);
+        assert_eq!(tx.writes, 1, "short replies to one read share a transfer");
         assert_eq!(resp.len(), 2, "both coalesced frames are served");
         for (i, frame) in resp.iter().enumerate() {
             assert_eq!(frame.1, i as u8, "replies follow arrival order");
@@ -564,6 +624,89 @@ mod tests {
                 Ok(ProtocolVersion::CURRENT),
             );
         }
+    }
+
+    #[test]
+    fn high_speed_usb_returns_four_keymap_pages_in_one_transfer() {
+        use rmk_types::action::Action;
+        use rmk_types::keycode::{HidKeyCode, KeyCode};
+        use rmk_types::protocol::rynk::GetKeymapBulkResponse;
+
+        let mut behavior = BehaviorConfig::default();
+        let positional = PositionalConfig::<2, 2>::default();
+        let key = KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::A)));
+        let mut data = KeymapData::<2, 2, 2, 0>::new([[[key; 2]; 2]; 2]);
+        let keymap = block_on(KeyMap::new(&mut data, &mut behavior, &positional));
+        let service = RynkService::new(&keymap, &RmkConfig::default());
+        let batch: Vec<u8> = (1..=4)
+            .flat_map(|seq| req_with(Cmd::GetKeymapBulk.raw(), seq, &[0u8, 0, 0]))
+            .collect();
+        let mut rx = ChunkRead {
+            chunks: VecDeque::from([batch.clone()]),
+        };
+        let mut tx = VecWrite::default();
+        block_on(service.run_with_reply_limit::<511>(&mut rx, &mut tx));
+
+        let frames = decode_frames(&tx.captured);
+        assert_eq!(frames.len(), 4);
+        for (i, (cmd, seq, payload)) in frames.iter().enumerate() {
+            assert_eq!((*cmd, *seq), (Cmd::GetKeymapBulk.raw(), i as u8 + 1));
+            let page = postcard::from_bytes::<Result<GetKeymapBulkResponse, RynkError>>(payload)
+                .unwrap()
+                .unwrap();
+            assert_eq!(page.actions.as_slice(), &[key; 8]);
+        }
+        assert_eq!(tx.captured.len(), 156);
+        assert_eq!(tx.writes, 1);
+
+        let mut rx = ChunkRead {
+            chunks: VecDeque::from([batch]),
+        };
+        let mut small = VecWrite::default();
+        block_on(service.run(&mut rx, &mut small));
+        assert_eq!(small.captured, tx.captured);
+        assert_eq!(small.writes, 4);
+    }
+
+    #[test]
+    fn short_status_replies_flush_before_a_write_and_a_rejection() {
+        let mut behavior = BehaviorConfig::default();
+        let positional: PositionalConfig<1, 1> = PositionalConfig::default();
+        let mut data: KeymapData<1, 1, 1, 0> = KeymapData::new([[[KeyAction::No]]]);
+        let keymap = block_on(KeyMap::new(&mut data, &mut behavior, &positional));
+        let service = RynkService::new(&keymap, &RmkConfig::default());
+        let commands = [
+            Cmd::GetDefaultLayer,
+            Cmd::GetCurrentLayer,
+            Cmd::Lock,
+            Cmd::GetLockStatus,
+            Cmd::GetDefaultLayer,
+            Cmd::GetMatrixState,
+        ];
+        let combined = commands
+            .iter()
+            .enumerate()
+            .flat_map(|(i, cmd)| req(cmd.raw(), i as u8 + 1))
+            .collect();
+        let mut rx = ChunkRead {
+            chunks: VecDeque::from([combined]),
+        };
+        let mut tx = VecWrite::default();
+        block_on(service.run(&mut rx, &mut tx));
+        let replies = decode_frames(&tx.captured);
+        assert_eq!(replies.len(), commands.len());
+        for (i, (cmd, seq, _)) in replies.iter().enumerate() {
+            assert_eq!((*cmd, *seq), (commands[i].raw(), i as u8 + 1));
+        }
+        assert_eq!(
+            postcard::from_bytes::<Result<(), RynkError>>(&replies[2].2).unwrap(),
+            Ok(())
+        );
+        assert_eq!(
+            postcard::from_bytes::<Result<MatrixState, RynkError>>(&replies[5].2).unwrap(),
+            Err(RynkError::Locked)
+        );
+        assert_eq!(tx.writes, 4);
     }
 
     /// A frame split across reads survives the reply served before it completes.
@@ -586,14 +729,42 @@ mod tests {
         chunks.push_back(second[split..].to_vec());
 
         let mut rx = ChunkRead { chunks };
-        let mut tx = VecWrite { captured: Vec::new() };
+        let mut tx = VecWrite::default();
 
         block_on(service.run(&mut rx, &mut tx));
 
         let resp = decode_frames(&tx.captured);
+        assert_eq!(tx.writes, 2, "do not wait for the next read to flush a reply");
         assert_eq!(resp.len(), 2, "the split frame completes and is served");
         assert_eq!(resp[0].1, 0);
         assert_eq!(resp[1].1, 1);
+    }
+
+    #[test]
+    fn coalesced_replies_keep_order_across_errors_and_full_packets() {
+        let mut behavior = BehaviorConfig::default();
+        let positional = PositionalConfig::<1, 1>::default();
+        let mut data = KeymapData::<1, 1, 1, 0>::new([[[KeyAction::No]]]);
+        let keymap = block_on(KeyMap::new(&mut data, &mut behavior, &positional));
+        let service = RynkService::new(&keymap, &RmkConfig::default());
+        let mut chunk = Vec::new();
+        for seq in 0..20 {
+            let cmd = if seq == 12 { Cmd::GetKeyAction } else { Cmd::GetVersion };
+            chunk.extend_from_slice(&req(cmd.raw(), seq));
+        }
+        let mut tx = VecWrite::default();
+        block_on(service.run(&mut chunk.as_slice(), &mut tx));
+        let replies = decode_frames(&tx.captured);
+        assert_eq!(replies.len(), 20);
+        for (seq, (_, echoed, payload)) in replies.iter().enumerate() {
+            assert_eq!(*echoed as usize, seq);
+            let result = postcard::from_bytes::<Result<ProtocolVersion, RynkError>>(payload).unwrap();
+            if seq == 12 {
+                assert_eq!(result, Err(RynkError::Malformed));
+            } else {
+                assert_eq!(result, Ok(ProtocolVersion::CURRENT));
+            }
+        }
     }
 
     /// A bulk page shrinks to the reply window left beside a parked tail
@@ -617,7 +788,7 @@ mod tests {
         chunks.push_back(chunk);
 
         let mut rx = ChunkRead { chunks };
-        let mut tx = VecWrite { captured: Vec::new() };
+        let mut tx = VecWrite::default();
 
         block_on(service.run(&mut rx, &mut tx));
 
@@ -653,7 +824,7 @@ mod tests {
         chunks.push_back(chunk);
 
         let mut rx = ChunkRead { chunks };
-        let mut tx = VecWrite { captured: Vec::new() };
+        let mut tx = VecWrite::default();
 
         block_on(service.run(&mut rx, &mut tx));
 

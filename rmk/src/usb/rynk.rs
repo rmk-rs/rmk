@@ -10,9 +10,9 @@ use rmk_types::protocol::rynk::{RYNK_USB_INTERFACE_CLASS, RYNK_USB_INTERFACE_PRO
 use super::HostSession;
 
 #[cfg(feature = "_usb_high_speed")]
-const RYNK_USB_MAX_PACKET_SIZE: usize = 512;
+pub(super) const RYNK_USB_MAX_PACKET_SIZE: usize = 512;
 #[cfg(not(feature = "_usb_high_speed"))]
-const RYNK_USB_MAX_PACKET_SIZE: usize = 64;
+pub(super) const RYNK_USB_MAX_PACKET_SIZE: usize = 64;
 
 /// GUID WinUSB registers the Rynk interface under; Windows hosts open the
 /// device node by it.
