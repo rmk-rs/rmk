@@ -431,9 +431,9 @@ impl<'a> Keyboard<'a> {
                     && keys[h + 1..].iter().any(|k| k.queued_from(keys[h].event.source))
             });
             let held = self.resolve_explicit_modifiers(true);
-            // A plain key's release only updates the report. An armed one-shot layer ends at the
-            // next release, and a fork's release brings back the held modifiers it hides, so those
-            // releases stay in order.
+            // A plain key's release only updates the report. An armed or queued one-shot layer ends
+            // at the next release, and a fork's release brings back the held modifiers it hides, so
+            // those releases stay in order.
             let passes = |e: &HeldKey| {
                 let source = e.event.source;
                 // A morse key decided while down releases the action it resolved to
@@ -445,6 +445,11 @@ impl<'a> Keyboard<'a> {
                     || !e.event.pressed && repressed && !keys.iter().any(|p| p.event.pressed && p.queued_from(source))
                     || !e.event.pressed
                         && !matches!(self.osl_state, OneShotState::Single(_))
+                        && !keys.iter().any(|p| {
+                            matches!(p.state, KeyState::Queued(_))
+                                && matches!(p.action, KeyAction::Single(Action::OneShotLayer(_)))
+                                && (p.press_time, p.order) < (e.press_time, e.order)
+                        })
                         && !self
                             .fork_states
                             .iter()

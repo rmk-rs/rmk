@@ -568,6 +568,18 @@ steps = [
 ]
 expect = [["C"], ["C", "D"], ["C"], ["C", "B"], ["B"], []]
 
+# OSL(1) is tapped while MT(B, LShift) decides, then A is released. A's release
+# used to skip ahead of the queued OSL, so the layer leaked to (0,2).
+[[test]]
+name = "release_after_queued_osl_tap_ends_the_layer"
+steps = [
+  { press = [1, 0] }, { press = [1, 1] },     # A, MT(B, LShift)
+  { tap = { pos = [0, 1], duration = 10 } },  # OSL(1)
+  { release = [1, 0] }, { press = [0, 2] },   # A on layer 0, not C
+  { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
+]
+expect = [["A"], ["LShift", "A"], ["LShift"], ["LShift", "A"], ["LShift"], []]
+
 # The flow-tapped D and the layer both last until LT(1, D) is released.
 [[test]]
 name = "osl_layer_lasts_until_flow_tapped_key_releases"
