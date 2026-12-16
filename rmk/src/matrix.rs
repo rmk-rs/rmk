@@ -375,9 +375,6 @@ where
                 if let Some(out_pin) = self.get_output_pins_mut().get_mut(out_idx) {
                     out_pin.set_high().ok();
                 }
-                // Let the inputs discharge from the previous output, or the first input reads its state.
-                Timer::after_micros(1).await;
-
                 let in_start = if out_idx == out_idx_start { in_idx_start } else { 0 };
 
                 for in_idx in in_start..Self::INPUT_PIN_NUM {
