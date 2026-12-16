@@ -1,8 +1,9 @@
-//! A matrix that keeps the debounce state in RAM and hands it to a [`WatchedMatrixDriver`] while the CPU sleeps.
-//! The driver samples the held keys in hardware and wakes the CPU only when a key may have changed,
-//! so the CPU doesn't wake every scan interval while keys are held.
+//! A matrix that sleeps through scans whose readings wouldn't change. A [`WatchedMatrixDriver`] wakes the CPU when
+//! a key may read differently from the last scan or a debounce runs out, so the CPU doesn't wake every scan
+//! interval while keys are held. Between wakes every reading is unchanged, so the time slept counts as debounce
+//! time, as if the matrix had polled.
 
-use embassy_time::Timer;
+use embassy_time::{Duration, Instant, Timer};
 use rmk_types::key_position::KeyPos;
 
 use crate::DEBOUNCE_THRESHOLD;
@@ -54,18 +55,6 @@ impl<const ROW: usize, const COL: usize> KeyStates<ROW, COL> {
                 *left = left.saturating_sub(ms);
             }
         }
-    }
-
-    /// Apply what the driver sampled for a key: `None` if it matches its reported state, or the milliseconds left
-    /// until it changes.
-    pub fn set_time_left(&mut self, pos: KeyPos, time_left: Option<u8>) {
-        let key = &mut self.0[pos.col as usize][pos.row as usize];
-        let pressed = key.is_some_and(WatchedKey::pressed);
-        *key = match time_left {
-            None => pressed.then_some(WatchedKey::Held),
-            Some(ms) if pressed => Some(WatchedKey::Releasing(ms)),
-            Some(ms) => Some(WatchedKey::Pressing(ms)),
-        };
     }
 }
 
@@ -120,16 +109,15 @@ impl WatchedKey {
 #[derive(Debug)]
 pub struct WatcherFull;
 
-/// Drives the matrix pins: scans the keys and sleeps until one may have changed, while the hardware keeps
-/// debouncing the held keys.
+/// Drives the matrix pins: scans the keys and sleeps until one may read differently.
 pub trait WatchedMatrixDriver<const ROW: usize, const COL: usize> {
     /// Read which keys are active, by `[col][row]`.
     fn scan(&mut self) -> [[bool; ROW]; COL];
 
-    /// Sleep until any key is pressed, or until a key [`KeyStates::needing_watch`] may have changed while the
-    /// hardware watched it. Then [`KeyStates::set_time_left`] for each watched key: the matrix alone changes the
-    /// reported state. Fails before it sleeps if the hardware can't watch the keys together.
-    async fn watch(&mut self, keys: &mut KeyStates<ROW, COL>) -> Result<(), WatcherFull>;
+    /// Sleep until a key may read differently from the last [`scan`](Self::scan), or a debounce of a key
+    /// [`KeyStates::needing_watch`] runs out. Waking too early is fine; waking later than a scan interval after a
+    /// change isn't. Fails before it sleeps if the hardware can't watch the keys together.
+    async fn watch(&mut self, keys: &KeyStates<ROW, COL>) -> Result<(), WatcherFull>;
 }
 
 /// Hardware-watched keyboard matrix that delegates sleeping and held-key sampling to a [`WatchedMatrixDriver`].
@@ -175,6 +163,7 @@ impl<
 > Runnable for WatchedMatrix<D, ROW, COL, ROW_OFFSET, COL_OFFSET>
 {
     async fn run(&mut self) -> ! {
+        let mut counted_at = Instant::now();
         loop {
             // Debounce every key on its new reading and report the keys that changed.
             let active = self.driver.scan();
@@ -186,13 +175,14 @@ impl<
                     }
                 }
             }
-            if self.driver.watch(&mut self.keys).await.is_ok() {
-                continue;
+            if self.driver.watch(&self.keys).await.is_err() {
+                // Poll the keys the hardware can't watch.
+                Timer::after_millis(1).await;
             }
-            // Poll the keys the hardware can't watch. The time left counts whole milliseconds. Counting the
-            // least time slept only delays a debounce, it never ends one early.
-            Timer::after_millis(1).await;
-            self.keys.count_down(1);
+            // Count whole milliseconds and carry the rest, so wakes less than 1 ms apart still add up.
+            let ms = counted_at.elapsed().as_millis();
+            counted_at += Duration::from_millis(ms);
+            self.keys.count_down(ms.min(u8::MAX.into()) as u8);
         }
     }
 }
@@ -255,17 +245,5 @@ mod tests {
             keys.needing_watch().next(),
             Some((KeyPos { row: 1, col: 2 }, WatchedKey::Held))
         );
-    }
-
-    #[test]
-    fn time_left_from_the_watcher_keeps_the_reported_state() {
-        let mut keys = KeyStates::<2, 2>::RELEASED;
-        update(&mut keys, true);
-        keys.count_down(DEBOUNCE_MS);
-        update(&mut keys, true);
-        keys.set_time_left(POS, Some(5));
-        assert_eq!(keys.needing_watch().next(), Some((POS, WatchedKey::Releasing(5))));
-        keys.set_time_left(POS, None);
-        assert_eq!(keys.needing_watch().next(), Some((POS, WatchedKey::Held)));
     }
 }

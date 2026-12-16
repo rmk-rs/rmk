@@ -32,7 +32,7 @@ col_pins = ["PIN_19", "PIN_20", "PIN_21"]
 # RMK uses col2row as the default matrix diode direction, if you want to use a row2col matrix, add `row2col = true`
 row2col = false
 
-# nRF52840 only: a normal col2row matrix whose held key is debounced in hardware with PPI. It takes row_pins and
+# nRF52840 only: a normal col2row matrix whose held key is sampled in hardware with PPI. It takes row_pins and
 # col_pins like "normal", needs the `async_matrix` feature and a matrix_scan_interval_us of at least 123, and takes
 # no `debouncer`
 matrix_type = "ppi"
