@@ -6,7 +6,7 @@ use crate::event::KeyboardEvent;
 #[cfg(all(feature = "split", feature = "_ble"))]
 use crate::event::{ClearPeerEvent, publish_event};
 
-/// Pending User-key hold gesture, kept flat (16 bytes) instead of `Option<(Instant, u8)>` (24 bytes).
+/// Pending User-key hold gesture.
 #[cfg(feature = "_ble")]
 #[derive(Clone, Copy, Default)]
 pub(super) enum UserHold {

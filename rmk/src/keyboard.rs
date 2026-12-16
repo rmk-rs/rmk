@@ -115,8 +115,7 @@ pub struct Keyboard<'a> {
     /// When the input being processed happened. Queued input keeps its own time.
     input_time: Instant,
 
-    /// Last press time of the unique `KeyState::Released` entry, so its delayed tap counts
-    /// toward flow-tap from the press rather than the release.
+    /// Last press time of the active `KeyState::Released` entry, used for flow-tap idle time.
     released_prior_press: Instant,
 
     /// stores the last KeyCode executed, to be repeated if the repeat key os pressed
@@ -337,7 +336,6 @@ impl<'a> Keyboard<'a> {
                     });
                 }
             }
-            // A post-tap window has passed
             state if state.is_after_tap() => {
                 self.held_buffer.keys.remove(index);
             }
@@ -373,7 +371,7 @@ impl<'a> Keyboard<'a> {
         #[cfg(feature = "_ble")]
         LAST_KEY_TIMESTAMP.sender().send(Instant::now().as_secs() as u32);
 
-        // Capture the event time once per event and thread it through.
+        // Capture the event time once per event.
         let event_time = Instant::now();
         self.input_time = event_time;
 
@@ -424,9 +422,8 @@ impl<'a> Keyboard<'a> {
             self.held_buffer.sort_by_press_time();
             // Later input waits for it, so at most one morse key is undecided.
             let head = self.held_buffer.keys.iter().position(|k| k.state.is_undecided());
-            // A macro started by the previous step plays before the input queued after it, as it
-            // would have live. The run loop paces it, so new input keeps its time. One already
-            // playing keeps its own pace, and an undecided morse key holds input back itself.
+            // Hold queued input while a replay-started macro finishes, unless an undecided morse
+            // key is active or the buffer is full.
             let was_playing = playing;
             playing = self.keymap.macros(|m| m.is_playing());
             self.macro_holds_queue = playing
@@ -562,9 +559,7 @@ impl<'a> Keyboard<'a> {
                     .checked_duration_since(self.last_press_time)
                     .is_some_and(|idle| idle < self.keymap.morse_prior_idle_time())
             {
-                // In a typing streak a morse key taps at once and starts over, holding the tap
-                // until its release. Like an early-fired tap, it can still continue into a quick
-                // tap or a hold-after-tap.
+                // Flow-tap: emit and hold the tap immediately while in a typing streak.
                 self.held_buffer.remove_source(source);
                 let tap = Self::action_from_pattern(self.keymap, &action, TAP);
                 self.held_buffer.push(HeldKey::new(
@@ -726,8 +721,7 @@ impl<'a> Keyboard<'a> {
                 self.osl_state = osl;
             }
         } else {
-            // Decided while the key is down, so its tap or hold is released with the key. Like a
-            // flow tap, a tap can then continue into a quick tap or a hold-after-tap.
+            // Decided while held; keep the entry so release reports the resolved action.
             self.held_buffer.keys[h].state = KeyState::Held {
                 action,
                 is_tap: pattern.is_all_taps(),

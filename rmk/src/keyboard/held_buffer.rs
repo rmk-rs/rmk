@@ -71,11 +71,6 @@ impl HeldBuffer {
 }
 
 /// The state of an entry in [`HeldBuffer`].
-///
-/// Kept free of `Instant` fields (4 bytes, align 2) so [`HeldKey`] stays 24 bytes;
-/// deadlines are derived from `HeldKey::time` in `Keyboard::key_deadline`.
-/// `QuickTap` and `EarlyFired` stay separate variants because adding a `bool` next to
-/// `MorsePattern` would widen this enum to 6 bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
