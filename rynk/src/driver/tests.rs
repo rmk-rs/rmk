@@ -6,11 +6,13 @@ use rmk_types::action::KeyAction;
 use rmk_types::battery::BatteryStatus;
 use rmk_types::ble::BleStatus;
 use rmk_types::connection::{ConnectionStatus, ConnectionType, UsbState};
+#[cfg(feature = "alloc")]
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::protocol::rynk::{
     GetComboBulkResponse, GetKeymapBulkResponse, GetMorseBulkResponse, PeripheralStatus, ProtocolVersion,
     SetComboBulkRequest, SetKeymapBulkRequest, SetMorseBulkRequest,
 };
+use serde::Serialize;
 use tokio::time::timeout;
 
 use super::*;
@@ -138,27 +140,25 @@ async fn slot_reads_stop_at_the_report_limit_and_preserve_write_order() {
     let (client, _) = raw_session(vec![]);
     let mut pending = None;
     // Two 16-byte frames fill a report exactly.
-    let payload = [1u8; 11];
-    for _ in 1..=3 {
-        client.send_frame(Cmd::GetMacro, None, &payload).await.unwrap();
+    let enqueue = |cmd, byte| {
+        let frame = vec![byte; 16];
+        let message = Outgoing {
+            cmd,
+            waiter: None,
+            frame,
+        };
+        client.message.send(message)
+    };
+    for i in 0..3 {
+        enqueue(Cmd::GetMacro, i).await;
     }
-    client.send_frame(Cmd::SetDefaultLayer, None, &1u8).await.unwrap();
-
-    let first = client.next_write(&mut pending).await;
-    assert_eq!(first.len(), rmk_types::protocol::rynk::RYNK_HID_REPORT_SIZE);
-    assert!(pending.is_none(), "a full report must leave the next request queued");
-    assert_eq!(
-        first,
-        [frame(Cmd::GetMacro, 1, &payload), frame(Cmd::GetMacro, 2, &payload)].concat()
-    );
-
-    client.send_frame(Cmd::GetMacro, None, &0u8).await.unwrap();
-    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 3, &payload));
-    assert_eq!(
-        client.next_write(&mut pending).await,
-        frame(Cmd::SetDefaultLayer, 4, &1u8)
-    );
-    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 5, &0u8));
+    enqueue(Cmd::SetDefaultLayer, 3).await;
+    assert_eq!(client.next_write(&mut pending).await, [[0; 16], [1; 16]].concat());
+    assert!(pending.is_none());
+    enqueue(Cmd::GetMacro, 4).await;
+    for i in 2..5 {
+        assert_eq!(client.next_write(&mut pending).await, [i; 16]);
+    }
 }
 
 #[cfg(feature = "alloc")]
@@ -166,36 +166,30 @@ async fn slot_reads_stop_at_the_report_limit_and_preserve_write_order() {
 async fn cancelled_writes_are_skipped_in_the_queue_and_after_lookahead() {
     use embassy_futures::poll_once;
 
-    let (client, mut driver) = raw_session(vec![]);
-    let mut first = Box::pin(client.get_macro(0));
+    let (client, _) = raw_session(vec![]);
+    let mut pending = None;
+    let mut first = core::pin::pin!(client.get_macro(0));
     let mut write = Box::pin(client.set_default_layer(1));
     assert!(poll_once(first.as_mut()).is_pending());
     assert!(poll_once(write.as_mut()).is_pending());
-    assert_eq!(
-        client.next_write(&mut driver.pending).await,
-        frame(Cmd::GetMacro, 1, &0u8)
-    );
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 1, &0u8));
     drop(write);
     assert!(poll_once(client.set_default_layer(2)).is_pending());
     client.reboot().await.unwrap();
-    assert_eq!(client.next_write(&mut driver.pending).await, frame(Cmd::Reboot, 4, &()));
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::Reboot, 4, &()));
 }
 
 #[cfg(feature = "alloc")]
 #[tokio::test]
 async fn macro_reads_leave_room_for_a_full_reply() {
-    let (mut client, mut driver) = raw_session(vec![]);
+    let (mut client, _) = raw_session(vec![]);
     client.capabilities.max_payload_size = 517;
     client.capabilities.macro_space_size = 512;
-    for i in 0..4u8 {
-        client.send_frame(Cmd::GetMacro, None, &i).await.unwrap();
-    }
-    for i in 0..4u8 {
-        assert_eq!(
-            client.next_write(&mut driver.pending).await,
-            frame(Cmd::GetMacro, i + 1, &i)
-        );
-    }
+    let mut reads = core::pin::pin!(join(client.get_macro(0), client.get_macro(1)));
+    assert!(embassy_futures::poll_once(reads.as_mut()).is_pending());
+    let mut pending = None;
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 1, &0u8));
+    assert!(pending.is_none());
 }
 
 #[cfg(feature = "alloc")]

@@ -8,8 +8,6 @@
 //! With no resident task to pump the driver, the in-flight calls elect one:
 //! see `RynkClient::drive` for the mechanism.
 
-use core::pin::pin;
-
 use embassy_futures::select::{Either, select};
 use futures_intrusive::sync::LocalMutex;
 use rynk::rmk_types::action::{EncoderAction, KeyAction};
@@ -67,19 +65,13 @@ pub fn decide_active_connection(status: Ts<ConnectionStatus>) -> Result<Option<T
 }
 
 impl RynkClient {
-    /// Run one client future full-duplex: race it against locking the driver.
-    /// The lock winner pumps both directions for every parked call, and
-    /// releasing the lock when its own future resolves hands the pump to a
-    /// parked call. A dead link surfaces from the pump arm and reproduces for
-    /// every later call — the closed transport keeps reporting EOF.
+    /// One caller pumps the link for everyone. Its lock passes to the next
+    /// waiter as soon as the call completes or the link fails.
     async fn drive<T>(&self, fut: impl Future<Output = Result<T, RynkHostError>>) -> Result<T, JsValue> {
-        let mut fut = pin!(fut);
-        match select(self.driver.lock(), &mut fut).await {
-            Either::Second(r) => r.map_err(Into::into),
-            Either::First(mut driver) => match select(driver.run(&self.client), &mut fut).await {
-                Either::First(err) => Err(err.into()),
-                Either::Second(r) => r.map_err(Into::into),
-            },
+        let pump = async { self.driver.lock().await.run(&self.client).await };
+        match select(pump, fut).await {
+            Either::First(err) => Err(err.into()),
+            Either::Second(result) => result.map_err(Into::into),
         }
     }
 }
@@ -223,16 +215,11 @@ mod tests {
 
         pub fn recv(&self) -> Promise {
             let mut buf = [0; 256];
-            let version = RynkHeader {
-                cmd: Cmd::GetVersion,
-                seq: 1,
-            };
-            let caps = RynkHeader {
-                cmd: Cmd::GetCapabilities,
-                seq: 2,
-            };
-            let n = encode_frame(&mut buf, version, &Ok::<_, RynkError>(ProtocolVersion::CURRENT)).unwrap();
-            let m = encode_frame(&mut buf[n..], caps, &Ok::<_, RynkError>(DeviceCapabilities::default())).unwrap();
+            let header = |cmd, seq| RynkHeader { cmd, seq };
+            let version = Ok::<_, RynkError>(ProtocolVersion::CURRENT);
+            let caps = Ok::<_, RynkError>(DeviceCapabilities::default());
+            let n = encode_frame(&mut buf, header(Cmd::GetVersion, 1), &version).unwrap();
+            let m = encode_frame(&mut buf[n..], header(Cmd::GetCapabilities, 2), &caps).unwrap();
             Promise::resolve(&JsValue::from(Uint8Array::from(&buf[..n + m])))
         }
     }
@@ -248,7 +235,7 @@ mod tests {
         }
 
         let client = connect(JsValue::from(HandshakeLink).unchecked_into()).await.unwrap();
-        let mut topic = pin!(client.next_topic());
+        let mut topic = core::pin::pin!(client.next_topic());
         assert!(embassy_futures::poll_once(topic.as_mut()).is_pending());
         // Two extra callers compete for the first free slot.
         let mut requests: Vec<_> = (0..client.max_in_flight() + 2)
