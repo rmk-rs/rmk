@@ -1,7 +1,5 @@
 use core::pin::{Pin, pin};
 
-#[cfg(feature = "subrating")]
-use bt_hci::cmd::le::LeSubrateRequest;
 use bt_hci::cmd::le::{LeRand, LeReadLocalSupportedFeatures, LeReadPhy, LeSetPhy};
 use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
 #[cfg(feature = "split")]
@@ -25,6 +23,8 @@ use crate::ble::host::{HOST_WRITE_BUFFER_SIZE, HostConnection};
 use crate::ble::led::BleLedReader;
 #[cfg(not(feature = "split"))]
 use crate::ble_stack::NoopHandler;
+#[cfg(feature = "split")]
+use crate::ble_stack::RateCmds;
 use crate::ble_stack::adv::{Adv, advertise};
 use crate::ble_stack::profile::{ProfileManager, set_stack_bond};
 pub use crate::ble_stack::{CentralCmds, ExtAdvCmds};
@@ -136,13 +136,19 @@ pub const fn calculate_sdc_memory_size(
     } else {
         0
     };
-    let subrating = if cfg!(feature = "subrating") {
+    let subrating = if cfg!(any(feature = "subrating", feature = "shorter_conn_interval")) {
         12 + (central_links + peripheral_links) * 60
     } else {
         0
     };
+    let shorter_intervals = if cfg!(feature = "shorter_conn_interval") {
+        // SDC_MEM_EXTENDED_FEATURE_SET(links, 1) + SDC_MEM_SHORTER_CONNECTION_INTERVALS(links).
+        23 + (central_links + peripheral_links) * 95
+    } else {
+        0
+    };
     let filter_accept_list = 4 + 8 * 8; // SDC_MEM_FAL(8).
-    (links + advertising + scanning + subrating + filter_accept_list + 7) & !7
+    (links + advertising + scanning + subrating + shorter_intervals + filter_accept_list + 7) & !7
 }
 
 // Not inlined, so `trouble_host::new`'s by-value temporaries leave the stack before the BLE tasks are polled.
@@ -218,12 +224,8 @@ where
     }
 }
 
-impl<
-    'a,
-    #[cfg(not(feature = "split"))] C,
-    #[cfg(all(feature = "split", not(feature = "subrating")))] C: CentralCmds,
-    #[cfg(feature = "subrating")] C: CentralCmds + ControllerCmdAsync<LeSubrateRequest>,
-> Runnable for BleTransport<'a, C>
+impl<'a, #[cfg(not(feature = "split"))] C, #[cfg(feature = "split")] C: CentralCmds + RateCmds> Runnable
+    for BleTransport<'a, C>
 where
     C: Controller
         + ExtAdvCmds
@@ -653,6 +655,13 @@ async fn serve_keyboard_connection<
     #[cfg(feature = "split")]
     let battery_task = join(ble_battery_server.run(), server.batteries.notify_peripherals(conn));
 
+    let conn_params_task = async {
+        // The dongle sets its link's rate when SCI is enabled.
+        if !cfg!(feature = "shorter_conn_interval") || !dongle_link {
+            set_conn_params(stack, conn).await;
+        }
+    };
+
     // A PHY request sent while the link is still being set up races the controller's own
     // link-layer setup, so wait until the connection reports itself ready.
     let phy_task = async {
@@ -714,7 +723,7 @@ async fn serve_keyboard_connection<
         ),
         join5(
             host_sessions,
-            set_conn_params(stack, conn),
+            conn_params_task,
             join(phy_task, battery_task),
             writer_task,
             dongle_events,

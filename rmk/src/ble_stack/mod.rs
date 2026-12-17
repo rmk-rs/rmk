@@ -1,8 +1,12 @@
 //! Shared BLE radio & TrouBLE stack primitives used by host BLE (`ble`),
 //! BLE split (`split`), and dongle (`dongle`).
 
+#[cfg(feature = "shorter_conn_interval")]
+use bt_hci::cmd::le::LeConnectionRateRequest;
 #[cfg(not(feature = "ext_adv"))]
 use bt_hci::cmd::le::LeSetScanParams;
+#[cfg(feature = "subrating")]
+use bt_hci::cmd::le::LeSubrateRequest;
 #[cfg(feature = "ext_adv")]
 use bt_hci::cmd::le::{
     LeClearAdvSets, LeExtCreateConn, LeReadNumberOfSupportedAdvSets, LeSetAdvSetRandomAddr, LeSetExtAdvData,
@@ -77,6 +81,33 @@ pub trait CentralCmds: ControllerCmdSync<LeSetScanParams> {}
 
 #[cfg(not(feature = "ext_adv"))]
 impl<T: ControllerCmdSync<LeSetScanParams>> CentralCmds for T {}
+
+#[cfg(all(feature = "shorter_conn_interval", feature = "_no_shorter_conn_interval"))]
+compile_error!("You may not enable feature `shorter_conn_interval` on unsupported platforms!");
+
+// SCI can fall back to subrating when both are enabled.
+#[cfg(all(feature = "shorter_conn_interval", feature = "subrating"))]
+pub(crate) trait RateCmds:
+    ControllerCmdSync<LeConnectionRateRequest> + ControllerCmdAsync<LeSubrateRequest>
+{
+}
+#[cfg(all(feature = "shorter_conn_interval", feature = "subrating"))]
+impl<C: ControllerCmdSync<LeConnectionRateRequest> + ControllerCmdAsync<LeSubrateRequest>> RateCmds for C {}
+
+#[cfg(all(feature = "shorter_conn_interval", not(feature = "subrating")))]
+pub(crate) trait RateCmds: ControllerCmdSync<LeConnectionRateRequest> {}
+#[cfg(all(feature = "shorter_conn_interval", not(feature = "subrating")))]
+impl<C: ControllerCmdSync<LeConnectionRateRequest>> RateCmds for C {}
+
+#[cfg(all(feature = "subrating", not(feature = "shorter_conn_interval")))]
+pub(crate) trait RateCmds: ControllerCmdAsync<LeSubrateRequest> {}
+#[cfg(all(feature = "subrating", not(feature = "shorter_conn_interval")))]
+impl<C: ControllerCmdAsync<LeSubrateRequest>> RateCmds for C {}
+
+#[cfg(not(any(feature = "subrating", feature = "shorter_conn_interval")))]
+pub(crate) trait RateCmds {}
+#[cfg(not(any(feature = "subrating", feature = "shorter_conn_interval")))]
+impl<C> RateCmds for C {}
 
 // Not inlined: `from_fn` builds the array in a local before returning it, and inlined that
 // local stays in the BLE poll frame for as long as BLE runs.
@@ -187,4 +218,41 @@ pub(crate) async fn update_conn_params<
     }
     warn!("[update_conn_params] controller stayed busy, giving up");
     false
+}
+
+/// Request an SCI rate and propagate the error so the split link can fall back for legacy peers.
+#[cfg(feature = "shorter_conn_interval")]
+pub(crate) async fn update_conn_rate<C: Controller + ControllerCmdSync<LeConnectionRateRequest>, P: PacketPool>(
+    stack: &Stack<'_, C, P>,
+    conn: &Connection<'_, P>,
+    params: &ConnectRateParams,
+) -> Result<(), BleHostError<C::Error>> {
+    let mut retries = 9;
+    loop {
+        let result = conn.request_connection_rate(stack, params).await;
+        match &result {
+            Err(BleHostError::BleHost(Error::Hci(error))) => {
+                if matches!(
+                    *error,
+                    HciError::CONTROLLER_BUSY | HciError::DIFFERENT_TRANSACTION_COLLISION
+                ) && retries > 0
+                {
+                    retries -= 1;
+                    info!("[update_conn_rate] controller busy, retrying: {:?}", error);
+                    embassy_time::Timer::after_millis(100).await;
+                    continue;
+                }
+                if *error != HciError::UNSUPPORTED_REMOTE_FEATURE {
+                    error!("[update_conn_rate] HCI error: {:?}", error);
+                }
+            }
+            Err(e) => {
+                #[cfg(feature = "defmt")]
+                let e = defmt::Debug2Format(e);
+                error!("[update_conn_rate] BLE host error: {:?}", e);
+            }
+            Ok(()) => {}
+        }
+        return result;
+    }
 }
