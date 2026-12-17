@@ -159,7 +159,8 @@ async fn client_against_run_session() {
         beh.tap_interval_ms = beh.tap_interval_ms.wrapping_add(3);
         beh.morse_default_profile = beh.morse_default_profile.with_enable_flow_tap(Some(true));
         beh.morse_prior_idle_time_ms = beh.morse_prior_idle_time_ms.wrapping_add(5);
-        client.set_behavior(beh).await.unwrap();
+        beh.auto_shift_enabled = !beh.auto_shift_enabled;
+        client.set_behavior(beh.clone()).await.unwrap();
         assert_eq!(client.get_behavior().await.unwrap(), beh);
 
         // A macro travels whole and comes back as written; an unset slot is empty.

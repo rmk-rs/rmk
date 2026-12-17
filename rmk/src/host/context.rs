@@ -6,11 +6,14 @@ use rmk_types::battery::BatteryStatus;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rmk_types::fork::Fork;
+use rmk_types::key_group::KeyGroup;
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
 
+#[cfg(feature = "vial")]
+use crate::config::AutoShiftOptions;
 use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::event::KeyboardEventSource;
 use crate::keymap::KeyMap;
@@ -204,6 +207,32 @@ impl<'a> KeyboardContext<'a> {
         self.keymap.morse_prior_idle_time()
     }
 
+    pub fn auto_shift_enabled(&self) -> bool {
+        self.keymap.auto_shift_enabled()
+    }
+
+    pub fn auto_shift_keys(&self) -> KeyGroup {
+        self.keymap.auto_shift_keys()
+    }
+
+    #[cfg(feature = "vial")]
+    pub fn auto_shift_options(&self) -> AutoShiftOptions {
+        self.keymap.auto_shift_config().options
+    }
+
+    /// Update Auto Shift runtime settings and persist.
+    /// Returns `Ok(false)` when the key group pool is full.
+    #[cfg(feature = "vial")]
+    pub async fn set_auto_shift(&self, enabled: bool, keys: KeyGroup, options: AutoShiftOptions) -> Result<bool, ()> {
+        if !self.keymap.set_auto_shift(enabled, &keys) {
+            return Ok(false);
+        }
+        self.keymap.set_auto_shift_options(options);
+        #[cfg(feature = "storage")]
+        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        Ok(true)
+    }
+
     pub async fn set_combo_timeout(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_combo_timeout(Duration::from_millis(ms as u64));
         #[cfg(feature = "storage")]
@@ -246,8 +275,13 @@ impl<'a> KeyboardContext<'a> {
         Ok(())
     }
 
+    /// Apply all global behavior settings and persist.
+    /// Returns `Ok(false)` when the key group pool is full (leaving RAM unchanged).
     #[cfg(feature = "rynk")]
-    pub async fn set_behavior_config(&self, cfg: BehaviorConfig) -> Result<(), ()> {
+    pub async fn set_behavior_config(&self, cfg: BehaviorConfig) -> Result<bool, ()> {
+        if !self.keymap.set_auto_shift(cfg.auto_shift_enabled, &cfg.auto_shift_keys) {
+            return Ok(false);
+        }
         self.keymap
             .set_combo_timeout(Duration::from_millis(cfg.combo_timeout_ms as u64));
         self.keymap
@@ -259,7 +293,7 @@ impl<'a> KeyboardContext<'a> {
             .set_morse_prior_idle_time(Duration::from_millis(cfg.morse_prior_idle_time_ms as u64));
         #[cfg(feature = "storage")]
         store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
-        Ok(())
+        Ok(true)
     }
 
     pub async fn set_layout_options(&self, opts: u32) -> Result<(), ()> {

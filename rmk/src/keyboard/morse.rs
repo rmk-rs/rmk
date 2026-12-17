@@ -22,7 +22,7 @@ impl<'a> Keyboard<'a> {
                 let final_action = Self::try_predict_final_action(self.keymap, &key.action, pattern);
                 if let Some(action) = final_action {
                     debug!("hold prediction {:?} -> {:?}", pattern, action);
-                    self.process_key_action_normal(action, key.event).await;
+                    let action = self.fire_held_action(key, action, false).await;
                     if let Some(k) = self.held_buffer.find_source_mut(key.event.source) {
                         k.state = KeyState::ProcessedButReleaseNotReportedYet(action);
                     }
@@ -37,7 +37,7 @@ impl<'a> Keyboard<'a> {
             KeyState::Released(pattern) => {
                 // The time since the key release is longer than the timeout, trigger the action
                 let action = Self::action_from_pattern(self.keymap, &key.action, pattern);
-                self.process_key_action_tap(action, key.event).await;
+                self.fire_held_action(key, action, true).await;
                 let _ = self.held_buffer.remove_if(|k| k.event.source == key.event.source);
             }
             KeyState::EarlyFired(_) => {
@@ -60,6 +60,7 @@ impl<'a> Keyboard<'a> {
         key_action: &KeyAction,
         event: KeyboardEvent,
         event_time: Instant,
+        auto_shift: bool,
     ) {
         debug!("Processing morse keys: {:?}", event);
         assert!(key_action.is_morse());
@@ -73,11 +74,14 @@ impl<'a> Keyboard<'a> {
                     // The current key is already in the buffer, update its state
                     match k.state {
                         KeyState::Released(pattern) | KeyState::EarlyFired(pattern) => {
+                            k.action = *key_action;
+                            k.auto_shift = auto_shift;
+                            k.layer_selected = false;
                             // `k.press_time` holds the *release* time while in Released/EarlyFired,
                             // so the subtraction below measures "time since last release".
                             if !pattern.is_empty()
                                 && pattern.is_all_taps()
-                                && let Some(window) = Self::quick_tap_window(self.keymap, key_action)
+                                && let Some(window) = Self::quick_tap_window(self.keymap, key_action, auto_shift)
                                 && event_time.saturating_duration_since(k.press_time) <= window
                             {
                                 let tap_action = Self::action_from_pattern(self.keymap, key_action, TAP);
@@ -108,6 +112,7 @@ impl<'a> Keyboard<'a> {
                     self.held_buffer.push(HeldKey::new(
                         event,
                         *key_action,
+                        auto_shift,
                         KeyState::Pressed(MorsePattern::default()),
                         event_time,
                         timeout_time,
@@ -159,7 +164,7 @@ impl<'a> Keyboard<'a> {
                             && pattern.is_all_taps()
                             && let Some(action) = final_action
                             && action != Action::No
-                            && let Some(window) = Self::quick_tap_window(self.keymap, &k.action)
+                            && let Some(window) = Self::quick_tap_window(self.keymap, &k.action, k.auto_shift)
                         {
                             let stashed_action = k.action;
                             debug!("Stash for quick-tap, fire {:?} immediately", action);
@@ -265,16 +270,19 @@ impl<'a> Keyboard<'a> {
         self.held_buffer.sort_by_press_time();
 
         // Trigger all non morse keys in the buffer
-        while let Some(key) = self.held_buffer.remove_if(|k| !k.action.is_morse()) {
+        while let Some(mut key) = self
+            .held_buffer
+            .remove_if(|k| !k.action.is_morse() && matches!(k.state, KeyState::Pressed(_)))
+        {
             debug!("Trigger non-morse key: {:?}", key);
-            let action = if key.event.source.is_physical() {
-                self.keymap.get_action_with_layer_cache(key.event)
-            } else {
-                key.action
-            };
-            match action {
-                KeyAction::Single(action) => self.process_key_action_normal(action, key.event).await,
-                KeyAction::Tap(action) => self.process_key_action_tap(action, key.event).await,
+            match self.resolve_held(&mut key) {
+                KeyAction::Single(action) => {
+                    self.fire_held_action(&key, action, false).await;
+                }
+                KeyAction::Tap(action) => {
+                    self.fire_held_action(&key, action, true).await;
+                }
+                action if action.is_morse() => self.held_buffer.push(key),
                 _ => (),
             }
         }
@@ -317,7 +325,10 @@ impl<'a> Keyboard<'a> {
             .or_else(|| setting(keymap.morse_default_profile()))
     }
 
-    pub fn quick_tap_window(keymap: &KeyMap, key_action: &KeyAction) -> Option<Duration> {
+    pub fn quick_tap_window(keymap: &KeyMap, key_action: &KeyAction, auto_shift: bool) -> Option<Duration> {
+        if auto_shift && !keymap.auto_shift_config().options.repeat {
+            return None;
+        }
         Self::profile_setting(keymap, key_action, MorseProfile::quick_tap_timeout_ms)
             .filter(|&t| t > 0)
             .map(|t| Duration::from_millis(t as u64))

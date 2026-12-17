@@ -10,6 +10,8 @@ use rmk_types::constants::MACRO_CHUNK_SIZE;
 #[cfg(feature = "host")]
 use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
+use rmk_types::key_group::KeyGroup;
+#[cfg(feature = "host")]
 use rmk_types::morse::Morse;
 use rmk_types::morse::MorseProfile;
 use sequential_storage::map::{Key as MapKey, PostcardValue, SerializationError};
@@ -292,7 +294,8 @@ pub(crate) enum StorageValue {
 
 impl<'a> PostcardValue<'a> for StorageValue {}
 
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(not(feature = "host"), derive(Copy))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) struct BehaviorConfig {
     // Timeouts and intervals are stored as milliseconds.
@@ -303,6 +306,10 @@ pub(crate) struct BehaviorConfig {
     pub(crate) tap_interval: u16,
     // macOS treats capslock specially, so tapping it needs its own interval
     pub(crate) tap_capslock_interval: u16,
+    pub(crate) auto_shift_enabled: bool,
+    pub(crate) auto_shift_options: config::AutoShiftOptions,
+    #[cfg(feature = "host")]
+    pub(crate) auto_shift_keys: KeyGroup,
 }
 
 impl From<&config::BehaviorConfig> for BehaviorConfig {
@@ -315,6 +322,10 @@ impl From<&config::BehaviorConfig> for BehaviorConfig {
             one_shot_timeout: behavior.one_shot.timeout.as_millis() as u16,
             tap_interval: behavior.tap.tap_interval,
             tap_capslock_interval: behavior.tap.tap_capslock_interval,
+            auto_shift_enabled: behavior.auto_shift.enabled,
+            auto_shift_options: behavior.auto_shift.options,
+            #[cfg(feature = "host")]
+            auto_shift_keys: behavior.auto_shift.keys.clone(),
         }
     }
 }

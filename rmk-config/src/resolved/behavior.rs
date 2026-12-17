@@ -11,6 +11,12 @@ pub struct Behavior {
     pub forks: Option<Forks>,
     pub morse: Option<Morse>,
     pub auto_mouse_layer: Vec<AutoMouseLayer>,
+    pub auto_shift: Option<AutoShift>,
+}
+
+pub struct AutoShift {
+    pub keys: KeyGroup,
+    pub profile: Option<String>,
 }
 
 /// Per-keyboard overrides. Omitted fields inherit the firmware's mouse-key defaults.
@@ -306,46 +312,11 @@ impl crate::KeyboardTomlConfig {
                     builtins: vec!["MOUSE"],
                     items: Vec::new(),
                 },
-                Some(raw_items) => {
-                    let mut builtins = Vec::new();
-                    let mut items = Vec::new();
-                    for raw in raw_items {
-                        if let Some(const_name) = parse_builtin_key_group(&raw) {
-                            if !builtins.contains(&const_name) {
-                                builtins.push(const_name);
-                            }
-                        } else if raw.trim().starts_with('(') {
-                            let Some((row, col)) = parse_key_pos(&raw) else {
-                                return Err(format!(
-                                    "keyboard.toml: invalid matrix position `{raw}` in [[behavior.auto_mouse_layer]].deactivate_except (expected `(row, col)`)"
-                                ));
-                            };
-                            if let Some(layout) = &self.layout
-                                && (row >= layout.rows || col >= layout.cols)
-                            {
-                                return Err(format!(
-                                    "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except position ({row}, {col}) is outside the {}x{} matrix",
-                                    layout.rows, layout.cols
-                                ));
-                            }
-                            items.push(KeyGroupItem::Pos { row, col });
-                        } else {
-                            items.push(KeyGroupItem::Action(raw));
-                        }
-                    }
-                    if items.len() > self.rmk.max_key_group_items {
-                        return Err(format!(
-                            "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except has {} custom items, exceeding [rmk] max_key_group_items ({})",
-                            items.len(),
-                            self.rmk.max_key_group_items
-                        ));
-                    }
-                    // A non-empty group also takes one terminator entry in the shared pool.
-                    if !items.is_empty() {
-                        pool_used += items.len() + 1;
-                    }
-                    KeyGroup { builtins, items }
-                }
+                Some(raw_items) => self.parse_key_group(
+                    raw_items,
+                    "[[behavior.auto_mouse_layer]].deactivate_except",
+                    &mut pool_used,
+                )?,
             };
             auto_mouse_layer.push(AutoMouseLayer {
                 device_id: a.device_id,
@@ -357,11 +328,39 @@ impl crate::KeyboardTomlConfig {
                 reset_timeout_on_key: a.reset_timeout_on_key,
             });
         }
+
+        let auto_shift = match toml_behavior.auto_shift {
+            Some(a) => {
+                if let Some(profile) = &a.profile
+                    && !morse.as_ref().is_some_and(|m| m.profiles.contains_key(profile))
+                {
+                    return Err(format!(
+                        "behavior.auto_shift.profile `{profile}` is not found in behavior.morse.profiles"
+                    ));
+                }
+                let keys = match a.keys {
+                    None => KeyGroup {
+                        builtins: vec!["ALPHA", "NUMBER", "SYMBOL"],
+                        items: Vec::new(),
+                    },
+                    Some(raw_items) if raw_items.is_empty() => {
+                        return Err("behavior.auto_shift.keys is empty".to_string());
+                    }
+                    Some(raw_items) => self.parse_key_group(raw_items, "behavior.auto_shift.keys", &mut pool_used)?,
+                };
+                Some(AutoShift {
+                    keys,
+                    profile: a.profile,
+                })
+            }
+            None => None,
+        };
+
         if let Some(pool_size) = self.rmk.key_group_pool_size
             && pool_used > pool_size
         {
             return Err(format!(
-                "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
+                "keyboard.toml: configured key groups need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
             ));
         }
 
@@ -375,7 +374,49 @@ impl crate::KeyboardTomlConfig {
             forks,
             morse,
             auto_mouse_layer,
+            auto_shift,
         })
+    }
+
+    fn parse_key_group(&self, raw_items: Vec<String>, field: &str, pool_used: &mut usize) -> Result<KeyGroup, String> {
+        let mut builtins = Vec::new();
+        let mut items = Vec::new();
+        for raw in raw_items {
+            if let Some(const_name) = parse_builtin_key_group(&raw) {
+                if !builtins.contains(&const_name) {
+                    builtins.push(const_name);
+                }
+            } else if raw.trim().starts_with('(') {
+                let Some((row, col)) = parse_key_pos(&raw) else {
+                    return Err(format!(
+                        "keyboard.toml: invalid matrix position `{raw}` in {field} (expected `(row, col)`)"
+                    ));
+                };
+                if let Some(layout) = &self.layout
+                    && (row >= layout.rows || col >= layout.cols)
+                {
+                    return Err(format!(
+                        "keyboard.toml: {field} position ({row}, {col}) is outside the {}x{} matrix",
+                        layout.rows, layout.cols
+                    ));
+                }
+                items.push(KeyGroupItem::Pos { row, col });
+            } else {
+                items.push(KeyGroupItem::Action(raw));
+            }
+        }
+        if items.len() > self.rmk.max_key_group_items {
+            return Err(format!(
+                "keyboard.toml: {field} has {} custom items, exceeding [rmk] max_key_group_items ({})",
+                items.len(),
+                self.rmk.max_key_group_items
+            ));
+        }
+        // A non-empty group also takes one terminator entry in the shared pool.
+        if !items.is_empty() {
+            *pool_used += items.len() + 1;
+        }
+        Ok(KeyGroup { builtins, items })
     }
 }
 
@@ -707,5 +748,112 @@ deactivate_except = []
         let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
         let err = config.behavior().err().unwrap();
         assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
+    }
+
+    const AUTO_SHIFT_BASE: &str = r#"
+[layout]
+rows = 2
+cols = 2
+map = """
+(0,0) (0,1)
+(1,0) (1,1)
+"""
+
+[keymap]
+layers = 1
+
+[[keymap.layer]]
+keys = """
+A B
+C D
+"""
+
+[behavior.morse.profiles.as]
+hold_timeout = "175ms"
+"#;
+
+    #[test]
+    fn auto_shift_defaults_to_alpha_number_symbol() {
+        let toml = format!("{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\nprofile = \"as\"\n");
+        let config: KeyboardTomlConfig = toml::from_str(&toml).unwrap();
+        let a = config.behavior().unwrap().auto_shift.unwrap();
+        assert_eq!(
+            a.keys,
+            KeyGroup {
+                builtins: vec!["ALPHA", "NUMBER", "SYMBOL"],
+                items: vec![],
+            }
+        );
+        assert_eq!(a.profile.as_deref(), Some("as"));
+    }
+
+    #[test]
+    fn auto_shift_keys_accepts_builtins_actions_and_positions() {
+        let toml = format!(
+            "{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\nkeys = [\"Alpha\", \"LeftHand\", \"Tab\", \"ent\", \"(1, 0)\"]\n"
+        );
+        let config: KeyboardTomlConfig = toml::from_str(&toml).unwrap();
+        let a = config.behavior().unwrap().auto_shift.unwrap();
+        assert_eq!(
+            a.keys,
+            KeyGroup {
+                builtins: vec!["ALPHA", "LEFT_HAND"],
+                items: vec![
+                    KeyGroupItem::Action("Tab".into()),
+                    KeyGroupItem::Action("ent".into()),
+                    KeyGroupItem::Pos { row: 1, col: 0 },
+                ],
+            }
+        );
+        assert_eq!(a.profile, None);
+    }
+
+    #[test]
+    fn auto_shift_rejects_unknown_profile_empty_keys_and_out_of_bounds_pos() {
+        let toml = format!("{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\nprofile = \"nope\"\n");
+        let err = toml::from_str::<KeyboardTomlConfig>(&toml)
+            .unwrap()
+            .behavior()
+            .err()
+            .unwrap();
+        assert!(err.contains("behavior.auto_shift.profile"), "unexpected error: {err}");
+
+        let toml = format!("{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\nkeys = []\n");
+        let err = toml::from_str::<KeyboardTomlConfig>(&toml)
+            .unwrap()
+            .behavior()
+            .err()
+            .unwrap();
+        assert!(err.contains("behavior.auto_shift.keys"), "unexpected error: {err}");
+
+        let toml = format!("{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\nkeys = [\"(3, 0)\"]\n");
+        let err = toml::from_str::<KeyboardTomlConfig>(&toml)
+            .unwrap()
+            .behavior()
+            .err()
+            .unwrap();
+        assert!(err.contains("outside the 2x2 matrix"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn auto_shift_and_auto_mouse_layer_share_key_group_pool_validation() {
+        let toml = |pool: usize| {
+            format!(
+                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\"]\n[behavior.auto_shift]\nkeys = [\"Alpha\", \"Tab\", \"Enter\"]\n"
+            )
+        };
+        // auto_mouse_layer needs 1 + 1 = 2 entries; auto_shift needs 2 + 1 = 3 entries; total = 5.
+        assert!(
+            toml::from_str::<KeyboardTomlConfig>(&toml(5))
+                .unwrap()
+                .behavior()
+                .is_ok()
+        );
+        let err = toml::from_str::<KeyboardTomlConfig>(&toml(4))
+            .unwrap()
+            .behavior()
+            .err()
+            .unwrap();
+        assert!(err.contains("key_group_pool_size (4)"), "unexpected error: {err}");
     }
 }

@@ -123,7 +123,6 @@ pub struct Storage<F: AsyncNorFlash> {
         Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>,
     >,
     buffer: [u8; BUFFER_SIZE],
-    #[cfg(feature = "host")]
     pub(crate) clear_layout: bool,
 }
 
@@ -135,7 +134,6 @@ impl<F: AsyncNorFlash> Storage<F> {
             .map_err(|e| print_storage_error::<F>(e))
     }
 
-    #[cfg(feature = "host")]
     pub(crate) async fn for_each_item(&mut self, mut f: impl FnMut(StorageKey, StorageValue)) -> Result<(), ()> {
         let mut key_iterator = self
             .flash
@@ -154,7 +152,6 @@ impl<F: AsyncNorFlash> Storage<F> {
         Ok(())
     }
 
-    #[cfg(feature = "host")]
     pub(crate) async fn erase_all(&mut self) {
         self.flash.erase_all().await.ok();
     }
@@ -214,7 +211,6 @@ impl<F: AsyncNorFlash> Storage<F> {
         let mut storage = Self {
             flash: MapStorage::new(flash, MapConfig::new(storage_range.clone()), cache()),
             buffer: [0; BUFFER_SIZE],
-            #[cfg(feature = "host")]
             clear_layout: false,
         };
 
@@ -232,10 +228,7 @@ impl<F: AsyncNorFlash> Storage<F> {
             // The erase already handed the compiled-in layout the win: reads miss and the RAM
             // defaults stand, so there is nothing for `clear_layout` to overwrite.
         } else {
-            #[cfg(feature = "host")]
-            {
-                storage.clear_layout = storage_config.clear_layout;
-            }
+            storage.clear_layout = storage_config.clear_layout;
         }
 
         storage
@@ -998,6 +991,120 @@ mod tests {
             let cfg1 = keymap.get_auto_mouse_layer(1).unwrap();
             assert_eq!(cfg1.timeout_ms, 600);
             assert_eq!(cfg1.deactivate_except, DEFAULT_CUSTOM);
+        });
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn max_size_behavior_config_fits_in_storage_buffer() {
+        use rmk_types::action::Action;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::keycode::{ConsumerKey, KeyCode};
+        use rmk_types::morse::MorseProfile;
+
+        let mut auto_shift_keys = KeyGroup::from_builtin(BuiltinKeyGroup::from_bits(u16::MAX));
+        for _ in 0..crate::KEY_GROUP_ITEMS {
+            auto_shift_keys
+                .keys
+                .push(KeyGroupItem::Action(Action::Key(KeyCode::Consumer(
+                    ConsumerKey::PlayPause,
+                ))))
+                .unwrap();
+        }
+        let stored = schema::BehaviorConfig {
+            prior_idle_time: u16::MAX,
+            morse_default_profile: MorseProfile::from(u64::MAX),
+            combo_timeout: u16::MAX,
+            one_shot_timeout: u16::MAX,
+            tap_interval: u16::MAX,
+            tap_capslock_interval: u16::MAX,
+            auto_shift_enabled: true,
+            auto_shift_options: crate::config::AutoShiftOptions::default(),
+            auto_shift_keys: auto_shift_keys.clone(),
+        };
+
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
+            storage.put(StorageItem::BehaviorConfig(stored.clone())).await.unwrap();
+            let fetched = storage.fetch(StorageKey::BehaviorConfig).await.unwrap();
+            assert!(matches!(
+                fetched,
+                Some(StorageValue::BehaviorConfig(v))
+                    if v.auto_shift_enabled && v.auto_shift_keys == auto_shift_keys
+            ));
+        });
+    }
+
+    #[test]
+    fn clear_layout_restores_compiled_behavior_across_restarts() {
+        use rmk_types::action::Action;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::keycode::{HidKeyCode, KeyCode};
+
+        use crate::config::{AutoShiftConfig, PositionalConfig};
+        use crate::keymap::KeymapData;
+
+        static COMPILED_KEYS: KeyGroup = KeyGroup::from_array(
+            BuiltinKeyGroup::ALPHA,
+            [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
+        );
+
+        block_on(async {
+            let mut stored = RuntimeBehaviorConfig::default();
+            stored.auto_shift.keys = KeyGroup::empty();
+            let mut flash = seeded(&[
+                (StorageKey::StorageConfig, StorageValue::StorageConfig(SCHEMA_HASH)),
+                (StorageKey::DefaultLayer, StorageValue::DefaultLayer(0)),
+                (
+                    StorageKey::BehaviorConfig,
+                    StorageValue::BehaviorConfig((&stored).into()),
+                ),
+                (
+                    StorageKey::ConnectionType,
+                    StorageValue::ConnectionType(ConnectionType::Ble),
+                ),
+            ])
+            .await;
+            let positional = PositionalConfig::<1, 1>::default();
+            for (clear_layout, default_layer, enabled, expected_keys) in [
+                (false, 0, false, KeyGroup::empty()),
+                (true, 1, true, &COMPILED_KEYS),
+                (false, 1, true, &COMPILED_KEYS),
+            ] {
+                let mut data = KeymapData::new([[[rmk_types::action::KeyAction::No]]; 2]);
+                let mut behavior = RuntimeBehaviorConfig {
+                    default_layer: 1,
+                    auto_shift: AutoShiftConfig {
+                        enabled: true,
+                        keys: &COMPILED_KEYS,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let config = RuntimeStorageConfig {
+                    clear_layout,
+                    ..Default::default()
+                };
+                let (keymap, mut storage) = Box::pin(crate::initialize_keymap_and_storage(
+                    &mut data,
+                    flash,
+                    &config,
+                    &mut behavior,
+                    &positional,
+                ))
+                .await;
+                assert_eq!(keymap.get_default_layer(), default_layer);
+                assert_eq!(keymap.auto_shift_enabled(), enabled);
+                #[cfg(feature = "host")]
+                assert_eq!(keymap.auto_shift_keys(), *expected_keys);
+                #[cfg(not(feature = "host"))]
+                let _ = expected_keys;
+                assert!(matches!(
+                    storage.fetch(StorageKey::ConnectionType).await,
+                    Ok(Some(StorageValue::ConnectionType(ConnectionType::Ble)))
+                ));
+                flash = storage.flash.destroy().0;
+            }
         });
     }
 }

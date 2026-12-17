@@ -7,6 +7,7 @@ use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 
 use crate::DEVICE_INFO_STRING_MAX_LEN;
+use crate::key_group::KeyGroup;
 use crate::morse::MorseProfile;
 
 /// Protocol version advertised during the connection handshake.
@@ -20,7 +21,7 @@ pub struct ProtocolVersion {
 impl ProtocolVersion {
     /// Current protocol version for this firmware release.
     /// Before 1.0, a minor version change may reshape messages.
-    pub const CURRENT: Self = Self { major: 0, minor: 3 };
+    pub const CURRENT: Self = Self { major: 0, minor: 4 };
 }
 
 /// Device capabilities discovered during the connection handshake.
@@ -129,8 +130,8 @@ pub enum StorageResetMode {
     LayoutOnly,
 }
 
-/// Protocol-facing behavior configuration (global timing settings).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+/// Protocol-facing behavior configuration (global timing and Auto Shift settings).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub struct BehaviorConfig {
     pub combo_timeout_ms: u16,
@@ -144,6 +145,10 @@ pub struct BehaviorConfig {
     /// Flow-tap window: a morse key pressed within this time of the previous
     /// key press is forced to its tap action.
     pub morse_prior_idle_time_ms: u16,
+    /// Runtime auto shift switch
+    pub auto_shift_enabled: bool,
+    /// Keys eligible for Auto Shift
+    pub auto_shift_keys: KeyGroup,
 }
 
 #[cfg(test)]
@@ -277,6 +282,12 @@ mod tests {
 
     #[test]
     fn round_trip_behavior_config() {
+        use crate::action::Action;
+        use crate::constants::KEY_GROUP_ITEMS;
+        use crate::key_group::{BuiltinKeyGroup, KeyGroupItem};
+        use crate::key_position::KeyPos;
+        use crate::keycode::{ConsumerKey, HidKeyCode, KeyCode};
+
         round_trip(&BehaviorConfig {
             combo_timeout_ms: 50,
             oneshot_timeout_ms: 500,
@@ -290,11 +301,28 @@ mod tests {
             )
             .with_quick_tap_timeout_ms(Some(120)),
             morse_prior_idle_time_ms: 130,
+            auto_shift_enabled: true,
+            auto_shift_keys: KeyGroup::from_array(
+                BuiltinKeyGroup::ALPHA | BuiltinKeyGroup::SYMBOL,
+                [
+                    KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab))),
+                    KeyGroupItem::Pos(KeyPos { row: 1, col: 2 }),
+                ],
+            ),
         });
 
         // Max-width case. The profile's setters top out at bit 45, so it is built
         // from raw bits: a host decodes `MorseProfile` from a bare u64, and only
         // the reserved high bits reach the 10-byte varint `MaxSize` counts.
+        let mut full_keys = KeyGroup::from_builtin(BuiltinKeyGroup::from_bits(u16::MAX));
+        for _ in 0..KEY_GROUP_ITEMS {
+            full_keys
+                .keys
+                .push(KeyGroupItem::Action(Action::Key(KeyCode::Consumer(
+                    ConsumerKey::PlayPause,
+                ))))
+                .unwrap();
+        }
         let cfg = BehaviorConfig {
             combo_timeout_ms: u16::MAX,
             oneshot_timeout_ms: u16::MAX,
@@ -302,6 +330,8 @@ mod tests {
             tap_capslock_interval_ms: u16::MAX,
             morse_default_profile: MorseProfile::from(u64::MAX),
             morse_prior_idle_time_ms: u16::MAX,
+            auto_shift_enabled: true,
+            auto_shift_keys: full_keys,
         };
         round_trip(&cfg);
         assert_max_size_bound(&cfg);
