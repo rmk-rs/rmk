@@ -97,13 +97,6 @@ impl StickyEntry {
         }
     }
 
-    fn layer(&self) -> Option<u8> {
-        match self.action {
-            Action::LayerOn(layer) => Some(layer),
-            _ => None,
-        }
-    }
-
     fn add_modifier_producer(
         &mut self,
         effect: &mut StickyModifierEffect,
@@ -203,17 +196,12 @@ impl StickyEntry {
             return PhysicalRelease::Ignored;
         }
         match self.phase {
-            StickyPhase::Pressed => {
-                if self.timing_marker <= now {
-                    self.phase = StickyPhase::HoldQualified;
-                    self.timing_marker = Instant::MAX;
-                    return PhysicalRelease::Released;
-                }
-                self.phase = StickyPhase::Latched;
-                self.timing_marker = deadline_from(now, self.timeout);
-                PhysicalRelease::Latched
+            StickyPhase::Pressed if self.timing_marker <= now => {
+                self.phase = StickyPhase::HoldQualified;
+                self.timing_marker = Instant::MAX;
+                PhysicalRelease::Released
             }
-            StickyPhase::PressDeadlineInactive => {
+            StickyPhase::Pressed | StickyPhase::PressDeadlineInactive => {
                 self.phase = StickyPhase::Latched;
                 self.timing_marker = deadline_from(now, self.timeout);
                 PhysicalRelease::Latched
@@ -417,6 +405,17 @@ pub(crate) struct StickyKeyState {
 }
 
 impl StickyKeyState {
+    fn find_mut(
+        active: &mut [Option<StickyEntry>; MAX_ACTIVE_STICKY_KEYS],
+        predicate: impl Fn(&StickyEntry) -> bool,
+    ) -> Option<(usize, &mut StickyEntry)> {
+        active.iter_mut().enumerate().find_map(|(index, slot)| {
+            slot.as_mut()
+                .filter(|entry| predicate(entry))
+                .map(|entry| (index, entry))
+        })
+    }
+
     fn index_matching(&self, predicate: impl Fn(&StickyEntry) -> bool) -> Option<usize> {
         self.active
             .iter()
@@ -425,10 +424,6 @@ impl StickyKeyState {
 
     fn modifier_index(&self) -> Option<usize> {
         self.index_matching(StickyEntry::is_modifier)
-    }
-
-    fn layer_index(&self) -> Option<usize> {
-        self.index_matching(StickyEntry::is_layer)
     }
 
     fn tap_key_index(&self) -> Option<usize> {
@@ -541,40 +536,40 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     ) -> StickyEffect {
         let producer_source = event.source;
         if event.pressed {
-            let mut modifier_index = self.sticky_key_state.modifier_index();
-            if modifier_index.is_some_and(|index| {
-                self.sticky_key_state.active[index].is_some_and(|entry| entry.is_double_tap(producer_source, policy))
-            }) {
-                return self.release_sticky_entry_effect(modifier_index.expect("modifier checked above"));
-            }
-
-            if let Some(index) = modifier_index
-                && self.sticky_key_state.active[index]
-                    .is_some_and(|entry| entry.phase == StickyPhase::AwaitingKeyRelease)
+            let insert_new = if let Some((index, entry)) =
+                StickyKeyState::find_mut(&mut self.sticky_key_state.active, StickyEntry::is_modifier)
             {
-                self.sticky_key_state.take(index);
-                modifier_index = None;
-            }
-
-            if let Some(index) = modifier_index {
-                let entry = self.sticky_key_state.active[index]
-                    .as_mut()
-                    .expect("modifier index must contain an entry");
-                let insertion =
-                    entry.add_modifier_producer(&mut self.sticky_key_state.modifier_effect, modifiers, producer_source);
-                if insertion == ModifierProducerInsert::Full {
-                    return StickyEffect::None;
+                if entry.is_double_tap(producer_source, policy) {
+                    return self.release_sticky_entry_effect(index);
                 }
-                entry.begin_modifier_press(producer_source, policy, event_time);
-            } else if self
-                .sticky_key_state
-                .insert(StickyEntry::new(
-                    Action::Modifier(modifiers),
-                    producer_source,
-                    policy,
-                    event_time,
-                ))
-                .is_err()
+                if entry.phase == StickyPhase::AwaitingKeyRelease {
+                    self.sticky_key_state.take(index);
+                    true
+                } else {
+                    let insertion = entry.add_modifier_producer(
+                        &mut self.sticky_key_state.modifier_effect,
+                        modifiers,
+                        producer_source,
+                    );
+                    if insertion == ModifierProducerInsert::Full {
+                        return StickyEffect::None;
+                    }
+                    entry.begin_modifier_press(producer_source, policy, event_time);
+                    false
+                }
+            } else {
+                true
+            };
+            if insert_new
+                && self
+                    .sticky_key_state
+                    .insert(StickyEntry::new(
+                        Action::Modifier(modifiers),
+                        producer_source,
+                        policy,
+                        event_time,
+                    ))
+                    .is_err()
             {
                 return StickyEffect::None;
             }
@@ -585,20 +580,12 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             if policy.activate_on_keypress {
                 return self.sticky_report_effect(true);
             }
-        } else {
-            if let Some(index) = self.sticky_key_state.modifier_index() {
-                let transition = {
-                    let entry = self.sticky_key_state.active[index]
-                        .as_mut()
-                        .expect("modifier index must contain an entry");
-                    entry.on_exact_modifier_release(
-                        &mut self.sticky_key_state.modifier_effect,
-                        modifiers,
-                        producer_source,
-                    )
-                };
-                return self.finish_modifier_producer_release(index, transition, event_time);
-            }
+        } else if let Some((index, entry)) =
+            StickyKeyState::find_mut(&mut self.sticky_key_state.active, StickyEntry::is_modifier)
+        {
+            let transition =
+                entry.on_exact_modifier_release(&mut self.sticky_key_state.modifier_effect, modifiers, producer_source);
+            return self.finish_modifier_producer_release(index, transition, event_time);
         }
         StickyEffect::None
     }
@@ -621,10 +608,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
 
         let mut final_effective = new_effective;
         let mut release_entry = false;
-        if !producers_remain {
-            let entry = self.sticky_key_state.active[index]
-                .as_mut()
-                .expect("modifier index must contain an entry");
+        if !producers_remain && let Some(entry) = self.sticky_key_state.active[index].as_mut() {
             match entry.on_physical_release(None, event_time) {
                 PhysicalRelease::Latched => {
                     entry.retain_modifier(&mut self.sticky_key_state.modifier_effect, removed.modifiers);
@@ -678,26 +662,22 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 return StickyEffect::None;
             }
             let mut layer_events = StickyKeyReleaseMode::new();
-            if let Some(index) = self.sticky_key_state.layer_index() {
-                let previous = self.sticky_key_state.active[index]
-                    .as_ref()
-                    .expect("layer index must contain an entry");
+            if let Some((index, previous)) =
+                StickyKeyState::find_mut(&mut self.sticky_key_state.active, StickyEntry::is_layer)
+                && let Action::LayerOn(previous_layer) = previous.action
+            {
                 if previous.is_double_tap(source, policy) {
                     return self.release_sticky_entry_effect(index);
                 }
-                if previous.layer() == Some(layer) {
+                if previous_layer == layer {
                     let entered = self.keymap.activate_layer(layer);
-                    self.sticky_key_state.active[index]
-                        .as_mut()
-                        .expect("layer index must contain an entry")
-                        .begin_press(source, policy, event_time);
+                    previous.begin_press(source, policy, event_time);
                     return if entered {
                         self.release_other_sticky_on_layer_event_effect(index, StickyKeyReleaseMode::LAYER_ENTER)
                     } else {
                         StickyEffect::None
                     };
                 }
-                let previous_layer = previous.layer().expect("layer index must contain a layer action");
                 self.sticky_key_state.take(index);
                 if self.keymap.deactivate_layer_if_active(previous_layer) {
                     layer_events = layer_events.with_layer_exit(true);
@@ -715,15 +695,11 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             if layer_events.into_bits() != 0 {
                 return self.release_other_sticky_on_layer_event_effect(new_index, layer_events);
             }
-        } else if let Some(index) = self.sticky_key_state.layer_index() {
-            let release = self.sticky_key_state.active[index]
-                .as_mut()
-                .expect("layer index must contain an entry")
-                .on_physical_release(Some(source), event_time)
-                == PhysicalRelease::Released;
-            if release {
-                return self.release_sticky_entry_effect(index);
-            }
+        } else if let Some((index, entry)) =
+            StickyKeyState::find_mut(&mut self.sticky_key_state.active, StickyEntry::is_layer)
+            && entry.on_physical_release(Some(source), event_time) == PhysicalRelease::Released
+        {
+            return self.release_sticky_entry_effect(index);
         }
         StickyEffect::None
     }
@@ -741,10 +717,9 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
         let action = Action::KeyWithModifier(key, modifiers);
 
         if event.pressed {
-            if let Some(index) = self.sticky_key_state.tap_key_index() {
-                let entry = self.sticky_key_state.active[index]
-                    .as_mut()
-                    .expect("tap key index must contain an entry");
+            if let Some((index, entry)) =
+                StickyKeyState::find_mut(&mut self.sticky_key_state.active, StickyEntry::is_tap_key)
+            {
                 if entry.is_double_tap(source, policy) || !entry.begin_repeat(source, policy, event_time) {
                     return self.release_sticky_entry_effect(index);
                 }
@@ -756,18 +731,13 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 return StickyEffect::None;
             }
             return StickyEffect::Key(key, event);
-        } else if let Some(index) = self.sticky_key_state.tap_key_index() {
-            let release_physical_key = self.sticky_key_state.active[index].is_some_and(|entry| {
-                entry.source == source
-                    && matches!(entry.phase, StickyPhase::Pressed | StickyPhase::PressDeadlineInactive)
-            });
-            if release_physical_key {
-                self.sticky_key_state.active[index]
-                    .as_mut()
-                    .expect("tap key index must contain an entry")
-                    .on_physical_release(Some(source), event_time);
-                return StickyEffect::Key(key, event);
-            }
+        } else if let Some((_, entry)) =
+            StickyKeyState::find_mut(&mut self.sticky_key_state.active, StickyEntry::is_tap_key)
+            && entry.source == source
+            && matches!(entry.phase, StickyPhase::Pressed | StickyPhase::PressDeadlineInactive)
+        {
+            entry.on_physical_release(Some(source), event_time);
+            return StickyEffect::Key(key, event);
         }
         StickyEffect::None
     }
@@ -837,15 +807,16 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                     if entry.trigger_for_key(event.pressed)
                         && (event.pressed || entry.phase == StickyPhase::AwaitingKeyRelease) =>
                 {
-                    let entry = self.sticky_key_state.take(index).expect("active entry checked above");
-                    match entry.action {
-                        Action::Modifier(_) if STICKY_MODIFIER => {
-                            update.modifier_consumed = true;
+                    if let Some(entry) = self.sticky_key_state.take(index) {
+                        match entry.action {
+                            Action::Modifier(_) if STICKY_MODIFIER => {
+                                update.modifier_consumed = true;
+                            }
+                            Action::LayerOn(layer) if STICKY_LAYER => {
+                                layer_exited |= self.keymap.deactivate_layer_if_active(layer);
+                            }
+                            _ => unreachable!(),
                         }
-                        Action::LayerOn(layer) if STICKY_LAYER => {
-                            layer_exited |= self.keymap.deactivate_layer_if_active(layer);
-                        }
-                        _ => unreachable!("tap-key and unsupported entries are not foreign-key candidates"),
                     }
                 }
                 // The press already carries the latched effect and the key's release
@@ -982,7 +953,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                     self.sticky_report_effect(false)
                 }
             }
-            _ => unreachable!("unsupported action cannot enter Sticky Key state"),
+            _ => unreachable!(),
         }
     }
 
