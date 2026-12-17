@@ -35,6 +35,19 @@ hold_after_tap = "Kp2"
 double_tap = "LGui"
 
 [[test]]
+name = "empty_morse_actions_preserve_the_next_slot"
+behavior.morse.morses = [
+  { morse_actions = [] },
+  { morse_actions = [{ pattern = "0", action = "X" }] },
+]
+steps = [
+  { tap = { pos = [1, 2], duration = 20 } },
+  { no_report = 300 },
+  { tap = { pos = [3, 8], duration = 20 } },
+]
+expect = [["X"], []]
+
+[[test]]
 name = "hold"
 steps = [
   { delay = 150 },
@@ -263,7 +276,7 @@ steps = [
   { delay = 300 },
   { release = [1, 4] },  # Release E after gap timeout
 ]
-expect = [["A"], [], ["E"], []]
+expect = [["A"], ["A", "E"], ["E"], []]
 
 # Permissive hold: releasing the normal key first resolves the morse key as
 # hold (B).
@@ -376,7 +389,7 @@ steps = [
   { press = [0, 5] }, { release = [0, 5] }, { release = [0, 2] },
   { delay = 300 },
 ]
-expect = [["X"], [], ["C"], ["LGui", "B", "C"], ["C"], []]
+expect = [["X"], ["X", "C"], ["C"], ["LGui", "C", "B"], ["C"], []]
 
 # A@(0,2), a combo key pressed in TD(0)@(1,2)'s gap, replays after the TG(1) tap, so
 # it reads C on layer 1.
@@ -412,3 +425,48 @@ steps = [
   { delay = 100 }, { press = [1, 4] }, { release = [1, 4] }, { delay = 300 },
 ]
 expect = [["A"], [], ["B"], [], [], ["W"], [], ["E"], []]
+
+[[test]]
+name = "held_morse_overlaps_a_queued_key_before_its_release"
+behavior.morse = {
+  hold_on_other_press = false,
+  permissive_hold = true,
+  enable_flow_tap = false,
+  morses = [
+    { tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D" },
+    { tap = "X", hold = "Y", hold_after_tap = "Z", double_tap = "Space" },
+    { morse_actions = [{ pattern = "1", action = "B" }, { pattern = "11", action = "C" }] },
+  ]
+}
+steps = [
+  { press = [3, 11] },
+  { press = [1, 4] },
+  { delay = 300 },
+  { release = [3, 11] },
+  { delay = 300 },
+  { release = [1, 4] },
+]
+expect = [["B"], ["B", "E"], ["E"], []]
+
+[[test]]
+name = "released_morse_keeps_its_place_before_a_later_hold"
+behavior.morse = {
+  hold_on_other_press = false,
+  permissive_hold = true,
+  enable_flow_tap = false,
+  morses = [
+    { tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D" },
+    { tap = "X", hold = "Y", hold_after_tap = "Z", double_tap = "Space" },
+    { morse_actions = [{ pattern = "1", action = "B" }, { pattern = "11", action = "C" }] },
+  ]
+}
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { press = [3, 8] },
+  { release = [1, 2] },
+  { delay = 300 },
+  { release = [3, 8] },
+  { release = [1, 4] },
+]
+expect = [["A"], ["A", "E"], ["E"], ["E", "Y"], ["E"], []]

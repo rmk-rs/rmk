@@ -44,7 +44,7 @@ steps = [
   { delay = 80 }, { release = [1, 8] },
   { delay = 260 }, { release = [3, 6] },
 ]
-expect = [["D"], [], ["B"], []]
+expect = [["D"], ["D", "B"], ["B"], []]
 
 # A's release doesn't end the flow-tapped B's quick-tap window. The re-press is past
 # the 120 ms flow window, so only the quick tap keeps it from tapping at its release.
@@ -155,3 +155,23 @@ steps = [
   { delay = 60 }, { tap = { pos = [3, 6], duration = 240 } },
 ]
 expect = [["D"], [], ["B"], []]
+
+[[test]]
+name = "fork_output_uses_flow_tap"
+behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
+behavior.fork.forks = [{ trigger = "W", match_any = "LCtrl", positive_output = "Escape", negative_output = "MT(C, LGui)" }]
+steps = [
+  { delay = 500 }, { tap = { pos = [1, 0], duration = 20 } },
+  { press = [1, 3] }, { delay = 600 }, { release = [1, 3] },
+]
+expect = [["A"], [], ["C"], []]
+
+[[test]]
+name = "fork_replaces_flow_tapped_trigger"
+behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
+behavior.fork.forks = [{ trigger = "MT(B, LShift)", match_any = "LCtrl", positive_output = "Escape", negative_output = "W" }]
+steps = [
+  { delay = 500 }, { tap = { pos = [1, 0], duration = 20 } },
+  { press = [1, 1] }, { delay = 300 }, { release = [1, 1] },
+]
+expect = [["A"], [], ["W"], []]

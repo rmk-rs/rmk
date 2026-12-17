@@ -99,7 +99,7 @@ steps = [
   { delay = 60 },
   { release = [1, 7] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "C"], ["C"], []]
 
 [[test]]
 name = "layer_tap"
@@ -332,4 +332,4 @@ steps = [
   { delay = 60 }, { press = [1, 3] }, { press = [1, 4] }, { release = [1, 8] },
   { release = [1, 4] }, { release = [1, 3] },
 ]
-expect = [["D"], [], ["R"], [], ["Tab"], []]
+expect = [["D"], ["D", "R"], ["D"], ["D", "Tab"], ["Tab"], []]

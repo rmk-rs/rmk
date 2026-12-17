@@ -27,7 +27,7 @@ steps = [
   { release = [1, 1] },  # Release MT first -> tap
   { release = [1, 0] },
 ]
-expect = [["B"], [], ["A"], []]
+expect = [["B"], ["B", "A"], ["A"], []]
 
 [[test]]
 name = "mt_3"
@@ -108,7 +108,7 @@ steps = [
   { release = [1, 8] },  # Release LT first -> tap
   { release = [1, 0] },
 ]
-expect = [["D"], [], ["A"], []]
+expect = [["D"], ["D", "A"], ["A"], []]
 
 [[test]]
 name = "lt_timeout_1"
@@ -200,7 +200,7 @@ steps = [
   { delay = 100 },
   { release = [1, 0] },
 ]
-expect = [["B"], [], ["C"], [], ["A"], []]
+expect = [["B"], [], ["C"], ["C", "A"], ["A"], []]
 
 [[test]]
 name = "rolling_release_order_2"
@@ -217,7 +217,7 @@ steps = [
   { delay = 100 },
   { release = [1, 0] },
 ]
-expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "A"], ["A"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift", "C", "A"], ["LShift", "A"], ["A"], []]
 
 [[test]]
 name = "rolling_release_order_3"
@@ -234,7 +234,7 @@ steps = [
   { delay = 50 },
   { release = [1, 1] },  # Release B
 ]
-expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift", "C", "A"], ["LShift", "A"], ["LShift"], []]
 
 [[test]]
 name = "multiple_permissive_hold"
@@ -268,7 +268,7 @@ steps = [
   { release = [1, 1] },  # Release B
   { release = [1, 7] },  # Release C
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "D"], ["LShift"], ["LShift", "C"], ["LShift"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "D"], ["LShift"], ["LShift", "C"], ["C"], []]
 
 [[test]]
 name = "flow_tap"

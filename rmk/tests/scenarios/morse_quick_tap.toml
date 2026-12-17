@@ -334,7 +334,7 @@ steps = [
   { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] }, { press = [3, 5] }, { release = [3, 7] },
   { delay = 40 }, { press = [3, 7] }, { delay = 300 }, { release = [3, 5] }, { release = [3, 7] }, { delay = 300 },
 ]
-expect = [["B"], [], ["B"], [], ["D"], [], ["B"], []]
+expect = [["B"], [], ["B"], [], ["D"], ["D", "B"], ["B"], []]
 
 # E was pressed before MT(B, LShift, p1)'s quick-tap window opened, so it doesn't end the
 # window. Normal mode keeps MT(B, LShift, p0) deciding until its timeout.
@@ -361,7 +361,7 @@ steps = [
   { press = [3, 6] }, { press = [1, 4] }, { release = [3, 6] }, { release = [1, 4] },
   { delay = 50 }, { press = [3, 6] }, { delay = 400 }, { release = [3, 6] }, { delay = 300 },
 ]
-expect = [["B"], [], ["E"], [], ["B"], []]
+expect = [["B"], ["B", "E"], ["E"], [], ["B"], []]
 
 # Same for a unilateral tap, decided while the key is still down.
 [[test]]
@@ -396,4 +396,4 @@ steps = [
   { press = [3, 0] }, { tap = { pos = [3, 6], duration = 20 } }, { release = [3, 0] },
   { press = [3, 6] }, { tap = { pos = [1, 4], duration = 10 } }, { release = [3, 6] }, { delay = 300 },
 ]
-expect = [["B"], [], ["B"], [], ["E"], []]
+expect = [["B"], [], ["B"], ["B", "E"], ["B"], []]

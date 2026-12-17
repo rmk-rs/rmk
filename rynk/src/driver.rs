@@ -38,10 +38,15 @@ use rmk_types::protocol::rynk::command::Endpoint;
 use rmk_types::protocol::rynk::{
     Cmd, Deframer, DeviceCapabilities, RYNK_HEADER_SIZE, RynkError, RynkHeader, TopicEvent, encode_frame, max_wire_size,
 };
-use serde::Serialize;
 use thiserror::Error;
 
 type CS = CriticalSectionRawMutex;
+
+// Each JS promise needs its own waker while waiting for a slot.
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+type FreeSlots = futures_intrusive::channel::LocalChannel<usize, [usize; MAX_IN_FLIGHT]>;
+#[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+type FreeSlots = Channel<CS, usize, MAX_IN_FLIGHT>;
 
 /// One whole frame as owned bytes: either a COBS-encoded request waiting for
 /// the writer, or a decoded reply handed back to the requester. The no-alloc
@@ -132,10 +137,17 @@ impl From<RynkHostError> for wasm_bindgen::JsValue {
 /// How many requests can be in flight at once. Callers beyond this wait on
 /// the free-list until a slot opens. No-alloc builds hold a full frame buffer
 /// per slot, so they stay at one slot instead of paying RAM for four.
+pub const MAX_IN_FLIGHT: usize = if cfg!(feature = "alloc") { 4 } else { 1 };
+
 #[cfg(feature = "alloc")]
-pub(crate) const MAX_IN_FLIGHT: usize = 4;
+struct Outgoing {
+    cmd: Cmd,
+    // An index alone can refer to a new request after cancellation.
+    waiter: Option<(u8, u8)>,
+    frame: FrameBytes,
+}
 #[cfg(not(feature = "alloc"))]
-pub(crate) const MAX_IN_FLIGHT: usize = 1;
+type Outgoing = FrameBytes;
 
 /// One in-flight request: the SEQ it waits for (0 means the slot is free;
 /// real SEQs cycle `1..=255`) and the signal its reply arrives on.
@@ -167,13 +179,13 @@ impl Drop for SlotGuard<'_> {
 /// concurrently; replies are matched back by SEQ, so they may complete in
 /// any order. Moving the actual bytes is [`Driver::run`]'s job.
 pub struct Client {
-    /// Client → Driver: request frames waiting to be written.
-    message: Channel<CS, FrameBytes, 1>,
+    /// A slot per request avoids competing for the channel's single sender waker.
+    message: Channel<CS, Outgoing, MAX_IN_FLIGHT>,
     /// In-flight requests; the driver delivers each reply here by SEQ.
     slots: [Slot; MAX_IN_FLIGHT],
     /// Free slot indices. Receiving an index claims that slot, so callers
     /// beyond [`MAX_IN_FLIGHT`] wait here instead of flooding the device.
-    free: Channel<CS, usize, MAX_IN_FLIGHT>,
+    free: FreeSlots,
     /// Driver → topic consumer, decoded as they arrive. When full the oldest
     /// is dropped: topics are best-effort by contract, and a missed push can
     /// be recovered with the matching `get_*` call.
@@ -188,7 +200,7 @@ pub struct Client {
 
 impl Client {
     pub(crate) fn new() -> Self {
-        let free = Channel::new();
+        let free = FreeSlots::new();
         for idx in 0..MAX_IN_FLIGHT {
             let _ = free.try_send(idx);
         }
@@ -219,20 +231,16 @@ impl Client {
     /// No built-in timeout (this crate has no async runtime): a silent peer
     /// or a dead link keeps this pending until the surrounding `select`
     /// cancels it; callers that need a deadline use their runtime's timeout.
-    /// Dropping the call is safe: [`SlotGuard`] frees the slot and the late
-    /// reply is dropped as unmatched.
+    /// Dropping the call frees its slot. The writer skips cancelled requests
+    /// in the pipeline, but a write already in progress can still take effect.
     pub(crate) async fn request<E: Endpoint>(&self, req: &E::Request) -> Result<E::Response, RynkHostError> {
         let cmd = E::CMD;
         let idx = self.free.receive().await;
+        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        let idx = idx.expect("the free list never closes");
         let _guard = SlotGuard { client: self, idx };
         let slot = &self.slots[idx];
-        let seq = self.alloc_seq();
-        // Claim the SEQ before the frame can reach the wire, so the reply
-        // always finds its slot; `reset` clears anything a previous request
-        // left behind.
-        slot.resp.reset();
-        slot.seq.store(seq, Ordering::Release);
-        self.send_frame(cmd, seq, req).await?;
+        self.send::<E>(Some(idx), req).await?;
         let bytes = slot.resp.wait().await;
         // The Deframer never yields a frame shorter than the header, so this
         // slice cannot panic.
@@ -252,44 +260,76 @@ impl Client {
         }
     }
 
-    /// Send one request without waiting for a reply — for commands whose
-    /// effect prevents one (reboot, bootloader jump). `Ok` only means the
-    /// frame is queued for the writer; keep the driver running long enough to
-    /// write it out. If the device does not actually reset, its reply matches
-    /// no slot and is dropped.
-    pub(crate) async fn send_no_reply<E: Endpoint>(&self, req: &E::Request) -> Result<(), RynkHostError> {
-        self.send_frame(E::CMD, self.alloc_seq(), req).await
-    }
-
-    /// Return the next request SEQ, cycling through `1..=255`. 0 marks a free
-    /// slot, so it is never handed out.
-    fn alloc_seq(&self) -> u8 {
-        // `try_update` cannot fail because the closure always returns `Some`.
-        let (Ok(seq) | Err(seq)) = self.next_seq.try_update(Ordering::Relaxed, Ordering::Relaxed, |s| {
-            Some(if s == u8::MAX { 1 } else { s + 1 })
-        });
-        seq
-    }
-
-    /// Encode one request into an owned frame and queue it for the writer.
-    async fn send_frame<Req: Serialize>(&self, cmd: Cmd, seq: u8, req: &Req) -> Result<(), RynkHostError> {
-        // The buffer fits the largest allowed request in COBS-encoded form,
-        // so an oversized request fails to encode and never reaches the link.
+    /// Only commands expecting a reply have a slot.
+    pub(crate) async fn send<E: Endpoint>(&self, idx: Option<usize>, req: &E::Request) -> Result<(), RynkHostError> {
+        let cmd = E::CMD;
         let limit = max_wire_size(RYNK_HEADER_SIZE + self.capabilities.max_payload_size as usize);
         #[cfg(feature = "alloc")]
-        let mut buf: FrameBytes = vec![0; limit];
+        let mut frame = vec![0; limit];
         #[cfg(not(feature = "alloc"))]
-        let mut buf: FrameBytes = {
-            let mut b = FrameBytes::new();
-            // The `min` keeps the resize within capacity, so it cannot fail;
-            // an oversized request fails at `encode_frame` below instead.
-            let _ = b.resize(limit.min(b.capacity()), 0);
-            b
+        let mut frame = {
+            let mut buf = FrameBytes::new();
+            buf.resize(limit.min(buf.capacity()), 0).unwrap();
+            buf
         };
-        let frame_len = encode_frame(&mut buf, RynkHeader { cmd, seq }, req).map_err(|_| RynkHostError::Encode(cmd))?;
-        buf.truncate(frame_len);
-        self.message.send(buf).await;
+
+        // SEQ 0 marks a free slot.
+        let seq = self
+            .next_seq
+            .update(Ordering::Relaxed, Ordering::Relaxed, |s| s.wrapping_add(1).max(1));
+        let len = encode_frame(&mut frame, RynkHeader { cmd, seq }, req).map_err(|_| RynkHostError::Encode(cmd))?;
+        frame.truncate(len);
+        if let Some(i) = idx {
+            self.slots[i].resp.reset();
+            self.slots[i].seq.store(seq, Ordering::Release);
+        }
+        #[cfg(feature = "alloc")]
+        let frame = Outgoing {
+            cmd,
+            waiter: idx.map(|i| (i as u8, seq)),
+            frame,
+        };
+        self.message.send(frame).await;
         Ok(())
+    }
+
+    #[cfg(feature = "alloc")]
+    async fn next_write(&self, pending: &mut Option<Outgoing>) -> FrameBytes {
+        use rmk_types::protocol::rynk::RYNK_HID_REPORT_SIZE;
+
+        let cancelled = |req: &Outgoing| {
+            req.waiter
+                .is_some_and(|(i, seq)| self.slots[i as usize].seq.load(Ordering::Acquire) != seq)
+        };
+        let mut first = match pending.take() {
+            Some(req) => req,
+            None => self.message.receive().await,
+        };
+        while cancelled(&first) {
+            first = self.message.receive().await;
+        }
+        let caps = &self.capabilities;
+        // Trailing requests share the firmware buffer with the macro reply.
+        let limit = match first.cmd {
+            Cmd::GetMacro => {
+                RYNK_HID_REPORT_SIZE.min(caps.max_payload_size.saturating_sub(caps.macro_space_size) as usize)
+            }
+            Cmd::GetFork | Cmd::GetEncoderAction => RYNK_HID_REPORT_SIZE,
+            _ => return first.frame,
+        };
+        while first.frame.len() < limit
+            && let Ok(next) = self.message.try_receive()
+        {
+            if cancelled(&next) {
+                continue;
+            }
+            if next.cmd != first.cmd || first.frame.len() + next.frame.len() > limit {
+                *pending = Some(next);
+                break;
+            }
+            first.frame.extend_from_slice(&next.frame);
+        }
+        first.frame
     }
 }
 
@@ -307,6 +347,9 @@ const RX_BUFFER_SIZE: usize = 128 * 1024;
 pub struct Driver<R: Read, W: Write> {
     reader: R,
     writer: W,
+    // Keep the first unbatched request across cancellation of the WASM pump.
+    #[cfg(feature = "alloc")]
+    pending: Option<Outgoing>,
     #[cfg(feature = "alloc")]
     buf: Vec<u8>,
     #[cfg(not(feature = "alloc"))]
@@ -319,6 +362,8 @@ impl<R: Read, W: Write> Driver<R, W> {
         Self {
             reader,
             writer,
+            #[cfg(feature = "alloc")]
+            pending: None,
             #[cfg(feature = "alloc")]
             buf: vec![0; RX_BUFFER_SIZE],
             #[cfg(not(feature = "alloc"))]
@@ -334,18 +379,12 @@ impl<R: Read, W: Write> Driver<R, W> {
     /// receive state lives in the struct, so a cancelled run (a `select`
     /// exit, wasm's call-at-a-time pumping) loses no bytes.
     pub async fn run(&mut self, client: &Client) -> RynkHostError {
-        let Self {
-            reader,
-            writer,
-            buf,
-            df,
-        } = self;
-
+        let (buf, df) = (&mut self.buf, &mut self.df);
         let rx_loop = async {
             loop {
                 // No await between `read` and `commit`, so cancelling `run`
                 // cannot lose bytes that were already read.
-                let n = match reader.read(df.tail(buf)).await {
+                let n = match self.reader.read(df.tail(buf)).await {
                     Ok(0) => break RynkHostError::Disconnected,
                     Ok(n) => n,
                     Err(e) => break RynkHostError::Io(e.kind()),
@@ -369,29 +408,16 @@ impl<R: Read, W: Write> Driver<R, W> {
                             log::debug!("rynk: topic queue full, dropped oldest");
                             let _ = client.topics.try_send(event);
                         }
-                    } else {
-                        #[cfg(feature = "alloc")]
-                        let bytes = FrameBytes::from(frame);
-                        // A decoded frame is never larger than the receive
-                        // buffer, so this always fits.
-                        #[cfg(not(feature = "alloc"))]
-                        let bytes = FrameBytes::try_from(frame).unwrap();
-                        // Deliver the reply to the slot waiting for this SEQ.
-                        // If no slot waits, it is a cancelled request's late
-                        // reply or a fire-and-forget command's echo — drop it.
-                        // SEQ 0 would match a free slot, so those frames are
-                        // dropped outright.
-                        let waiter = if header.seq == 0 {
-                            None
+                    } else if header.seq != 0 {
+                        // Late replies to cancelled requests and fire-and-forget echoes have no waiter.
+                        if let Some(slot) = client
+                            .slots
+                            .iter()
+                            .find(|s| s.seq.load(Ordering::Acquire) == header.seq)
+                        {
+                            slot.resp.signal(FrameBytes::from_iter(frame.iter().copied()));
                         } else {
-                            client
-                                .slots
-                                .iter()
-                                .find(|s| s.seq.load(Ordering::Acquire) == header.seq)
-                        };
-                        match waiter {
-                            Some(slot) => slot.resp.signal(bytes),
-                            None => log::debug!("rynk: unmatched reply {:?} seq {}, dropped", header.cmd, header.seq),
+                            log::debug!("rynk: unmatched reply {:?} seq {}, dropped", header.cmd, header.seq);
                         }
                     }
                 }
@@ -402,12 +428,15 @@ impl<R: Read, W: Write> Driver<R, W> {
             // Send a lone `0x00` first so stale bytes in the peer's receive
             // buffer (an OS port probe, a prior session's half-frame) end as
             // garbage instead of merging with our first request.
-            if let Err(e) = writer.write_all(&[0]).await {
+            if let Err(e) = self.writer.write_all(&[0]).await {
                 return RynkHostError::Io(e.kind());
             }
             loop {
+                #[cfg(feature = "alloc")]
+                let frame = client.next_write(&mut self.pending).await;
+                #[cfg(not(feature = "alloc"))]
                 let frame = client.message.receive().await;
-                if let Err(e) = writer.write_all(&frame).await {
+                if let Err(e) = self.writer.write_all(&frame).await {
                     break RynkHostError::Io(e.kind());
                 }
             }

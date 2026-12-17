@@ -140,7 +140,7 @@ steps = [
   { release = [1, 1] }, # MT taps B
   { delay = 100 },
 ]
-expect = [["B"], [], ["LCtrl"], ["LCtrl", "W"], ["LCtrl"], []]
+expect = [["B"], ["LCtrl", "B"], ["LCtrl", "B", "W"], ["LCtrl", "B"], ["LCtrl"], []]
 
 # A macro tapped by TD(0)@(1,2) at its release plays before E@(1,4), which was
 # pressed under it.
@@ -170,11 +170,7 @@ steps = [
   { release = [1, 3] },
   { delay = 300 },
 ]
-expect = [
-  ["C"], [], ["D"], [], ["E"], [], ["F"], [],
-  ["B"], [],
-  ["W"], [], ["G"], [], [],
-]
+expect = [["C"], [], ["D"], [], ["E"], [], ["F"], [], ["B"], ["B", "W"], ["W"], ["G", "W"], ["W"], ["W"], []]
 
 # TD(0)@(1,2) taps a text macro ahead of E@(1,4). MT(B, LShift)@(1,1), pressed while
 # the text types and held 270 ms, is still a hold.

@@ -2,7 +2,7 @@ use embassy_time::Instant;
 use rmk_types::action::{Action, KeyAction};
 use rmk_types::morse::MorsePattern;
 
-use crate::event::KeyboardEventSource;
+use crate::event::{KeyboardEvent, KeyboardEventSource};
 
 /// The buffer of queued events and active morse keys.
 #[derive(Debug, Default, Clone)]
@@ -51,6 +51,22 @@ impl HeldBuffer {
         self.keys.is_empty()
     }
 
+    /// The host saw this release early. Its effects still run in queue order.
+    pub(super) fn release_pending(&self, source: KeyboardEventSource) -> bool {
+        self.keys
+            .iter()
+            .any(|k| k.source == source && k.state == KeyState::ReportedRelease)
+    }
+
+    /// A pending input can still use the state in effect at its press time.
+    pub(super) fn blocks_deadline(&self, deadline: Instant, paused: bool) -> bool {
+        self.keys.iter().any(|k| match k.state {
+            KeyState::WaitingCombo => k.time < deadline,
+            KeyState::Queued { .. } => paused && k.time < deadline,
+            state => state.is_undecided(),
+        })
+    }
+
     /// Sort keys by event time, keeping the order of entries at the same instant.
     ///
     /// `sort_unstable_by_key` runs this same insertion sort on slices this short, but
@@ -74,14 +90,13 @@ impl HeldBuffer {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
-    /// Queued input waiting to be processed in chronological order.
-    /// When `reread_layer` is true, a physical press re-reads the active layer on dequeue;
-    /// otherwise it keeps the press-time [`HeldKey::action`].
-    Queued { pressed: bool, reread_layer: bool },
+    /// The press-time layer is kept only while combo matching awaits earlier input.
+    Queued { pressed: bool, combo: Option<u8> },
+    /// The host has seen the release. Its effects on queued presses still run in order.
+    ReportedRelease,
 
-    /// Candidate combo press waiting for partner keys or combo timeout.
-    /// `reread_layer` carries over to [`Self::Queued`] if the combo does not fire.
-    WaitingCombo { reread_layer: bool },
+    /// A combo candidate that still needs its partners.
+    WaitingCombo,
 
     /// Morse key held down before hold timeout; the pattern excludes the current press.
     Pressed(MorsePattern),
@@ -108,8 +123,12 @@ pub enum KeyState {
 }
 
 impl KeyState {
+    pub(super) fn queued(pressed: bool) -> Self {
+        Self::Queued { pressed, combo: None }
+    }
+
     pub(super) fn is_pending(self) -> bool {
-        matches!(self, Self::Queued { .. } | Self::WaitingCombo { .. })
+        matches!(self, Self::Queued { .. } | Self::WaitingCombo | Self::ReportedRelease)
     }
 
     pub(super) fn is_undecided(self) -> bool {
@@ -132,6 +151,8 @@ pub struct HeldKey {
     pub state: KeyState,
     /// Event time for queued/combo entries, or last transition time for morse entries.
     pub time: Instant,
+    /// Re-read a physical press that waited for an earlier decision.
+    pub(super) reread_layer: bool,
     /// Tie-breaker preserving arrival order within the same `time` tick.
     pub(super) order: u8,
 }
@@ -144,7 +165,12 @@ impl HeldKey {
             state,
             time,
             order,
+            reread_layer: false,
         }
+    }
+
+    pub(super) fn input(event: KeyboardEvent, action: KeyAction, at: Instant) -> Self {
+        Self::new(event.source, action, KeyState::queued(event.pressed), at, u8::MAX)
     }
 
     /// Sort key ordering entries by `time`, then `order` within the same tick.

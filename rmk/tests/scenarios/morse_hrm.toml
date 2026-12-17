@@ -47,7 +47,7 @@ steps = [
   { release = [1, 1] },  # Release MT first -> tap
   { release = [1, 0] },
 ]
-expect = [["B"], [], ["A"], []]
+expect = [["B"], ["B", "A"], ["A"], []]
 
 [[test]]
 name = "mt_2_1"
@@ -58,7 +58,7 @@ steps = [
   { release = [1, 1] },
   { release = [1, 8] },
 ]
-expect = [["B"], [], ["D"], []]
+expect = [["B"], ["B", "D"], ["D"], []]
 
 [[test]]
 name = "mt_2_2"
@@ -69,7 +69,7 @@ steps = [
   { release = [1, 7] },
   { release = [1, 8] },
 ]
-expect = [["C"], [], ["D"], []]
+expect = [["C"], ["C", "D"], ["D"], []]
 
 [[test]]
 name = "mt_timeout_1"
@@ -210,7 +210,7 @@ steps = [
   { release = [1, 8] },
   { release = [1, 0] },
 ]
-expect = [["D"], [], ["A"], []]
+expect = [["D"], ["D", "A"], ["A"], []]
 
 [[test]]
 name = "lt_timeout_1"
@@ -318,7 +318,7 @@ steps = [
   { delay = 60 },
   { release = [1, 7] },
 ]
-expect = [["A"], [], ["B"], [], ["C"], []]
+expect = [["A"], [], ["B"], ["B", "C"], ["C"], []]
 
 [[test]]
 name = "multi_tap_2"
@@ -378,7 +378,7 @@ steps = [
   { delay = 100 },
   { release = [1, 0] },
 ]
-expect = [["B"], [], ["C"], ["C", "A"], ["A"], []]
+expect = [["B"], ["B", "C"], ["B", "C", "A"], ["C", "A"], ["A"], []]
 
 [[test]]
 name = "rolling_release_order_2"
@@ -396,7 +396,7 @@ steps = [
   { delay = 100 },
   { release = [1, 0] },
 ]
-expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "A"], ["A"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift", "C", "A"], ["LShift", "A"], ["A"], []]
 
 [[test]]
 name = "rolling_release_order_3"
@@ -414,7 +414,7 @@ steps = [
   { delay = 50 },
   { release = [1, 1] },  # Release B
 ]
-expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift", "C", "A"], ["LShift", "A"], ["LShift"], []]
 
 [[test]]
 name = "tap_under_two_mods_taps_same_hand_and_holds_other_hand"
@@ -500,14 +500,14 @@ name = "flow_tap_misorder"
 steps = [
   { delay = 150 },
   { press = [1, 7] },  # Press MT(C, LGui)
-  { delay = 130 },     # Past the 120 ms flow window, so D isn't flow-tapped
+  { delay = 120 },
   { press = [1, 8] },  # Press LT(1, D)
   { release = [1, 7] },
   { press = [1, 9] },  # Press MT(E, LAlt) -> flow tap
   { release = [1, 8] },
   { release = [1, 9] },
 ]
-expect = [["C"], [], ["D"], [], ["E"], []]
+expect = [["C"], [], ["D"], ["D", "E"], ["E"], []]
 
 [[test]]
 name = "mt_lt_combination"
@@ -605,3 +605,19 @@ steps = [
   { delay = 200 }, { press = [1, 1] }, { delay = 50 }, { rotary_cw = 0 }, { delay = 50 }, { release = [1, 1] },
 ]
 expect = [["LShift"], ["LShift", "Right"], ["LShift"], []]
+
+[[test]]
+name = "flow_tap_with_two_overlapping_home_row_keys"
+steps = [
+  { delay = 150 },
+  { press = [1, 1] },  # Press MT(B, LShift)
+  { delay = 30 },
+  { press = [1, 7] },  # Press MT(C, LGui)
+  { delay = 30 },
+  { tap = { pos = [1, 0], duration = 100 } },
+  { delay = 50 },
+  { release = [1, 1] },
+  { delay = 100 },
+  { release = [1, 7] },
+]
+expect = [["B"], ["B", "C"], ["B", "C", "A"], ["B", "C"], ["C"], []]

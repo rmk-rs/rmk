@@ -72,7 +72,7 @@ steps = [
   { release = [1, 1] },  # Release B
   { release = [1, 7] },  # Release C
 ]
-expect = [["B"], [], ["C"], []]
+expect = [["B"], ["B", "C"], ["C"], []]
 
 [[test]]
 name = "three_key_in_window"
@@ -106,7 +106,7 @@ steps = [
   { release = [1, 8] },  # Release D
   { release = [1, 7] },  # Release C
 ]
-expect = [["B"], [], ["D"], ["D", "C"], ["C"], []]
+expect = [["B"], ["B", "D"], ["B", "D", "C"], ["D", "C"], ["C"], []]
 
 [[test]]
 name = "three_key_misses_window_rolled_release"
@@ -122,7 +122,7 @@ steps = [
   { release = [1, 7] },  # Release C while D is still down
   { release = [1, 8] },  # Release D
 ]
-expect = [["B"], [], ["D"], ["D", "C"], ["D"], []]
+expect = [["B"], ["B", "D"], ["B", "D", "C"], ["D", "C"], ["D"], []]
 
 [[test]]
 name = "three_key_misses_window_after_first_key_held"

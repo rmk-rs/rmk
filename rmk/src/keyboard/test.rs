@@ -1,11 +1,14 @@
 use embassy_time::Duration;
 use rmk_types::action::{KeyAction, TouchAction, TouchGesture};
-use rmk_types::fork::Fork;
+use rmk_types::fork::{Fork, StateBits};
 use rmk_types::key_position::KeyPos;
+use rmk_types::led_indicator::LedIndicator;
 use rmk_types::modifier::ModifierCombination;
 use rmk_types::morse::{MorseMode, MorseProfile};
+use rmk_types::mouse_button::MouseButtons;
 
 use super::*;
+use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, ForksConfig, PositionalConfig};
 use crate::event::{KeyboardEvent, KeyboardEventSource, TouchPos};
 use crate::test_support::test_block_on as block_on;
@@ -134,10 +137,45 @@ fn tap_hold_alone_notifies_pending_battery_updates() {
     });
 }
 
+#[test]
+fn plain_release_clears_the_report_while_tap_hold_is_still_pending() {
+    let mut config = BehaviorConfig::default();
+    config.morse.default_profile = MorseProfile::new(Some(false), Some(MorseMode::Normal), Some(500), None);
+    let mut keyboard = create_test_keyboard_with_config(config);
+    block_on(async {
+        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await; // Grave
+        keyboard.process_inner(KeyboardEvent::key(2, 2, true)).await; // MT(S, LGui)
+        keyboard.process_inner(KeyboardEvent::key(1, 2, true)).await; // W
+        keyboard.process_inner(KeyboardEvent::key(1, 2, false)).await;
+        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Grave);
+        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+        assert_eq!(keyboard.held_keycodes(), [HidKeyCode::No; 6]);
+        assert!(keyboard.next_deadline().is_some());
+    });
+}
+
+#[test]
+fn resolved_tap_releases_while_the_next_tap_hold_is_undecided() {
+    let mut config = BehaviorConfig::default();
+    config.morse.default_profile = MorseProfile::new(Some(false), Some(MorseMode::Normal), Some(500), None);
+    config.morse.enable_flow_tap = false;
+    let mut keyboard = create_test_keyboard_with_config(config);
+    block_on(async {
+        keyboard.process_inner(KeyboardEvent::key(2, 2, true)).await; // MT(S, LGui)
+        keyboard.process_inner(KeyboardEvent::key(2, 1, true)).await; // MT(A, LShift)
+        keyboard.process_inner(KeyboardEvent::key(2, 2, false)).await;
+        assert_eq!(keyboard.held_keycodes(), [HidKeyCode::No; 6]);
+        assert!(keyboard.next_deadline().is_some());
+        keyboard.process_inner(KeyboardEvent::key(2, 1, false)).await;
+        assert_eq!(keyboard.held_keycodes(), [HidKeyCode::No; 6]);
+    });
+}
+
 async fn force_timeout_first_hold(keyboard: &mut Keyboard<'static>) {
-    let (_, deadline) = keyboard.next_buffered_key().unwrap();
-    embassy_time::Timer::at(deadline).await;
-    keyboard.process_queued().await;
+    let deadline = keyboard.next_deadline().unwrap();
+    embassy_time::with_deadline(deadline + Duration::from_millis(1), keyboard.run_keyboard())
+        .await
+        .unwrap_err();
 }
 
 fn create_test_keyboard_with_forks(fork1: Fork, fork2: Fork) -> Keyboard<'static> {
@@ -372,14 +410,33 @@ fn direct_keycodes_use_normal_oneshot_and_consumer_execution() {
 }
 
 #[test]
+fn other_reports_do_not_take_keyboard_slots() {
+    block_on(async {
+        let mut keyboard = create_test_keyboard();
+        for i in 0..keyboard.registered.capacity() as u8 {
+            let event = KeyboardEvent::key(i / 14, i % 14, true);
+            keyboard
+                .process_action_consumer_control(ConsumerKey::VolumeIncrement, event)
+                .await;
+        }
+        keyboard.process_inner(KeyboardEvent::key(3, 0, true)).await;
+        keyboard.process_inner(KeyboardEvent::key(3, 1, true)).await;
+        assert_eq!(keyboard.held_modifiers(), ModifierCombination::LSHIFT);
+        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Z);
+    });
+}
+
+#[test]
 fn test_register_key() {
     let main = async {
         let mut keyboard = create_test_keyboard();
-        keyboard.register_key(
-            HidKeyCode::A,
-            ModifierCombination::new(),
-            KeyboardEvent::key(2, 1, true),
-        );
+        keyboard
+            .process_hid_keycode(
+                HidKeyCode::A,
+                ModifierCombination::new(),
+                KeyboardEvent::key(2, 1, true),
+            )
+            .await;
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::A);
     };
     block_on(main);
@@ -407,22 +464,26 @@ fn test_modifier_key() {
         let mut keyboard = create_test_keyboard();
 
         // Press Shift key
-        keyboard.register_key(
-            HidKeyCode::LShift,
-            ModifierCombination::new(),
-            KeyboardEvent::key(3, 0, true),
-        );
+        keyboard
+            .process_hid_keycode(
+                HidKeyCode::LShift,
+                ModifierCombination::new(),
+                KeyboardEvent::key(3, 0, true),
+            )
+            .await;
         assert_eq!(
             keyboard.held_modifiers(),
             ModifierCombination::new().with_left_shift(true)
         ); // Left Shift's modifier bit is 0x02
 
         // Release Shift key
-        keyboard.unregister_key(
-            HidKeyCode::LShift,
-            ModifierCombination::new(),
-            KeyboardEvent::key(3, 0, false),
-        );
+        keyboard
+            .process_hid_keycode(
+                HidKeyCode::LShift,
+                ModifierCombination::new(),
+                KeyboardEvent::key(3, 0, false),
+            )
+            .await;
         assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
     };
     block_on(main);
@@ -571,7 +632,7 @@ fn test_key_action_transparent() {
         let mut keyboard = create_test_keyboard();
 
         // Activate layer 1
-        keyboard.process_action_layer_switch(1, true);
+        keyboard.keymap.activate_layer(1);
 
         // Press Transparent key (Q on lower layer)
         keyboard.process_inner(KeyboardEvent::key(1, 1, true)).await;

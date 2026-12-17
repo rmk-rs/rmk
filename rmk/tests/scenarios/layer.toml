@@ -83,7 +83,7 @@ steps = [
   { press = [0, 12] }, { press = [3, 5] }, { release = [0, 12] },
   { tap = { pos = [0, 12], duration = 40 } }, { release = [3, 5] }, { tap = { pos = [1, 0], duration = 35 } },
 ]
-expect = [["LShift"], ["LShift", "D"], ["LShift"], [], ["LShift"], [], ["A"], []]
+expect = [["LShift"], ["LShift", "D"], ["D"], ["LShift", "D"], ["D"], [], ["A"], []]
 
 [[test]]
 name = "layer_tap_hold_keeps_layer_after_one_shot_layer_ends"
