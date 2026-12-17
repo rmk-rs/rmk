@@ -291,7 +291,6 @@ const MAX_STICKY_MODIFIER_PRODUCERS: usize = 8;
 const MAX_ACTIVE_STICKY_KEYS: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 struct ModifierProducer {
     source: KeyboardEventSource,
     modifiers: ModifierCombination,
@@ -341,10 +340,7 @@ impl StickyModifierEffect {
             *slot = Some(producer);
             ModifierProducerInsert::Added
         } else {
-            warn!(
-                "Too many simultaneous Sticky modifier producers; ignoring {:?}",
-                producer
-            );
+            warn!("Too many simultaneous Sticky modifier producers");
             ModifierProducerInsert::Full
         }
     }
@@ -353,24 +349,12 @@ impl StickyModifierEffect {
         self.retained |= modifiers;
     }
 
+    #[cfg(test)]
     fn effective(&self) -> ModifierCombination {
         self.producers
             .iter()
             .flatten()
             .fold(self.retained, |modifiers, producer| modifiers | producer.modifiers)
-    }
-
-    fn release_at(&mut self, index: usize, old_effective: ModifierCombination) -> ModifierProducerRelease {
-        let removed = self.producers[index]
-            .take()
-            .expect("release index must contain a modifier producer");
-        let new_effective = self.effective();
-        ModifierProducerRelease::Released {
-            removed,
-            old_effective,
-            new_effective,
-            producers_remain: self.producers.iter().any(Option::is_some),
-        }
     }
 
     // `StickyEntry::action` caches `old_effective` so the release path does not
@@ -382,10 +366,23 @@ impl StickyModifierEffect {
         old_effective: ModifierCombination,
     ) -> ModifierProducerRelease {
         let exact = ModifierProducer { source, modifiers };
-        let Some(index) = self.producers.iter().position(|producer| *producer == Some(exact)) else {
+        let Some(slot) = self.producers.iter_mut().find(|producer| **producer == Some(exact)) else {
             return ModifierProducerRelease::Unmatched;
         };
-        self.release_at(index, old_effective)
+        *slot = None;
+        let (new_effective, producers_remain) = self
+            .producers
+            .iter()
+            .flatten()
+            .fold((self.retained, false), |(modifiers, _), producer| {
+                (modifiers | producer.modifiers, true)
+            });
+        ModifierProducerRelease::Released {
+            removed: exact,
+            old_effective,
+            new_effective,
+            producers_remain,
+        }
     }
 }
 
@@ -475,14 +472,6 @@ impl StickyKeyState {
         for entry in self.active.iter_mut().flatten() {
             entry.buffered_claim = false;
         }
-    }
-
-    fn modifier_releases_on_press(&self) -> bool {
-        self.active
-            .iter()
-            .flatten()
-            .find(|entry| entry.is_modifier())
-            .is_some_and(|entry| entry.trigger_for_key(true))
     }
 
     pub(crate) fn modifiers(&self, pressed: bool) -> ModifierCombination {
@@ -587,7 +576,6 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 ))
                 .is_err()
             {
-                warn!("No capacity for Sticky modifier action");
                 return StickyEffect::None;
             }
             // Like a modifier key press, this ends earlier `KeyWithModifier` modifiers.
@@ -656,12 +644,16 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             self.sticky_key_state.take(index);
             final_effective = ModifierCombination::new();
         }
+        // Preserve every unrelated modifier in the last host report.
+        let removed_effective = old_effective & !final_effective;
+        let removed_sticky = removed_effective & self.last_modifier_report.sticky_contributed;
+        if removed_sticky.into_bits() == 0 {
+            return StickyEffect::None;
+        }
         let current_non_sticky = self
             .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent)
             .non_sticky;
-        // Preserve every unrelated modifier in the last host report.
-        let removed_effective = old_effective & !final_effective;
-        let removed_from_host = removed_effective & self.last_modifier_report.sticky_contributed & !current_non_sticky;
+        let removed_from_host = removed_sticky & !current_non_sticky;
         if removed_from_host.into_bits() == 0 {
             return StickyEffect::None;
         }
@@ -715,7 +707,6 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 self.sticky_key_state
                     .insert(StickyEntry::new(Action::LayerOn(layer), source, policy, event_time))
             else {
-                warn!("No capacity for Sticky layer action");
                 return StickyEffect::None;
             };
             if self.keymap.activate_layer(layer) {
@@ -762,7 +753,6 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 .insert(StickyEntry::new(action, source, policy, event_time))
                 .is_err()
             {
-                warn!("No capacity for Sticky tap-key action");
                 return StickyEffect::None;
             }
             return StickyEffect::Key(key, event);
@@ -887,10 +877,9 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             return false;
         }
         let modifier_was_host_visible = self.last_modifier_report.sticky_contributed.into_bits() != 0;
-        let modifier_releases_on_press = self.sticky_key_state.modifier_releases_on_press();
         let update = self.update_sticky_key(event, true);
 
-        (is_basic_keyboard_key && event.pressed && modifier_releases_on_press && update.modifier_consumed)
+        (is_basic_keyboard_key && event.pressed && update.modifier_consumed)
             || (!is_basic_keyboard_key && update.modifier_consumed && modifier_was_host_visible)
             || (update.modifier_released_by_layer_exit && modifier_was_host_visible)
     }
@@ -959,10 +948,14 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
         };
         match entry.action {
             Action::Modifier(modifiers) if STICKY_MODIFIER => {
+                let removed_sticky = modifiers & self.last_modifier_report.sticky_contributed;
+                if removed_sticky.into_bits() == 0 {
+                    return StickyEffect::None;
+                }
                 let current_non_sticky = self
                     .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent)
                     .non_sticky;
-                let removed_from_host = modifiers & self.last_modifier_report.sticky_contributed & !current_non_sticky;
+                let removed_from_host = removed_sticky & !current_non_sticky;
                 if removed_from_host.into_bits() != 0 {
                     self.sticky_report_effect(false)
                 } else {
