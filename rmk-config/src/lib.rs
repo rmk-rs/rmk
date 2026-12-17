@@ -283,14 +283,6 @@ impl KeyboardTomlConfig {
             self.rmk.max_auto_mouse_layers.get_or_insert(0);
         }
     }
-
-    pub(crate) fn configured_sticky_key_profile_count(&self) -> usize {
-        self.behavior
-            .as_ref()
-            .and_then(|behavior| behavior.sticky_key.as_ref())
-            .map(|sticky_key| sticky_key.profiles.len())
-            .unwrap_or_default()
-    }
 }
 
 const DEFAULT_MAX_STICKY_KEY_PROFILES: usize = 4;

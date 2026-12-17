@@ -204,16 +204,14 @@ pub struct StickyKeyHoldDuration(u64);
 const _: [(); core::mem::size_of::<Duration>()] = [(); core::mem::size_of::<StickyKeyHoldDuration>()];
 
 impl StickyKeyHoldDuration {
-    const DISABLED_TICKS: u64 = u64::MAX;
-
-    pub const DISABLED: Self = Self(Self::DISABLED_TICKS);
+    pub const DISABLED: Self = Self(u64::MAX);
 
     pub const fn from_duration(duration: Duration) -> Self {
         Self(duration.as_ticks())
     }
 
     pub(crate) const fn duration(self) -> Option<Duration> {
-        if self.0 == Self::DISABLED_TICKS {
+        if self.0 == Self::DISABLED.0 {
             None
         } else {
             Some(Duration::from_ticks(self.0))
@@ -250,21 +248,12 @@ impl Default for StickyKeyProfile {
 }
 
 /// Sticky Key default policy and indexed custom profiles.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct StickyKeyConfig {
     /// Policy used when `KeyAction::Sticky` carries `u8::MAX` or an unavailable index.
     pub default_profile: StickyKeyProfile,
     /// Profiles selected by the numeric index stored in `KeyAction::Sticky`.
     pub profiles: Vec<StickyKeyProfile, MAX_STICKY_KEY_PROFILES>,
-}
-
-impl Default for StickyKeyConfig {
-    fn default() -> Self {
-        Self {
-            default_profile: StickyKeyProfile::default(),
-            profiles: Vec::new(),
-        }
-    }
 }
 
 /// Compatibility controls for the default Sticky modifier policy.

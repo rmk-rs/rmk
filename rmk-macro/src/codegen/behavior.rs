@@ -65,29 +65,22 @@ fn expand_sticky_key_profile(
 
 /// Statements filling `behavior_config.sticky_key` in place.
 fn expand_sticky_key(behavior: &Behavior) -> proc_macro2::TokenStream {
-    let default = behavior
-        .sticky_key
-        .as_ref()
-        .map(|sticky| StickyKeyProfile {
-            timeout_ms: sticky.timeout_ms.or(behavior.one_shot_timeout_ms),
-            activate_on_keypress: sticky
-                .activate_on_keypress
-                .or(Some(behavior.one_shot_modifiers.activate_on_keypress)),
-            release_after_hold_ms: sticky.release_after_hold_ms,
-            max_repeat: sticky.max_repeat,
-            release_mode: sticky.release_mode,
-        })
-        .unwrap_or_else(|| StickyKeyProfile {
-            timeout_ms: behavior.one_shot_timeout_ms,
-            activate_on_keypress: Some(behavior.one_shot_modifiers.activate_on_keypress),
-            ..Default::default()
-        });
+    let sticky = behavior.sticky_key.as_ref();
+    let default = StickyKeyProfile {
+        timeout_ms: sticky
+            .and_then(|s| s.timeout_ms)
+            .or(behavior.one_shot_timeout_ms),
+        activate_on_keypress: sticky
+            .and_then(|s| s.activate_on_keypress)
+            .or(Some(behavior.one_shot_modifiers.activate_on_keypress)),
+        release_after_hold_ms: sticky.and_then(|s| s.release_after_hold_ms),
+        max_repeat: sticky.and_then(|s| s.max_repeat),
+        release_mode: sticky.and_then(|s| s.release_mode),
+    };
     let default_profile = expand_sticky_key_profile(&default, &StickyKeyProfile::default());
     // The pushes can't overflow: the profile count is validated against the
     // capacity in `build_constants()`.
-    let profiles = behavior
-        .sticky_key
-        .as_ref()
+    let profiles = sticky
         .map(|sticky| {
             sorted_sticky_profile_names(Some(&sticky.profiles))
                 .into_iter()

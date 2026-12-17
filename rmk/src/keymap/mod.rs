@@ -954,8 +954,7 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn set_one_shot_timeout(&self, timeout: Duration) {
-        let mut inner = self.inner.borrow_mut();
-        inner.behavior.sticky_key.default_profile.timeout = timeout;
+        self.inner.borrow_mut().behavior.sticky_key.default_profile.timeout = timeout;
     }
 
     pub(crate) fn set_tap_interval(&self, interval: u16) {

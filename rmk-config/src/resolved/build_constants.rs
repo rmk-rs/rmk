@@ -302,7 +302,12 @@ impl crate::KeyboardTomlConfig {
             ));
         }
         let max_sticky_key_profiles = rmk.max_sticky_key_profiles;
-        let sticky_key_profile_count = self.configured_sticky_key_profile_count();
+        let sticky_key_profile_count = self
+            .behavior
+            .as_ref()
+            .and_then(|behavior| behavior.sticky_key.as_ref())
+            .map(|sticky_key| sticky_key.profiles.len())
+            .unwrap_or_default();
         if sticky_key_profile_count > u8::MAX as usize {
             return Err(format!(
                 "behavior.sticky_key.profiles defines {sticky_key_profile_count} profiles, but at most 255 named profiles are supported"
