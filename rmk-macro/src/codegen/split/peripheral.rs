@@ -1,11 +1,12 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use rmk_config::SplitConnection;
-use rmk_config::resolved::Hardware;
 use rmk_config::resolved::hardware::{
     BoardConfig, ChipModel, ChipSeries, InputDeviceConfig, MatrixType, SplitBoardConfig,
     SplitConfig,
 };
+use rmk_config::resolved::{Hardware, Host, Identity};
+use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
 use syn::ItemMod;
 
 use super::central::expand_serial_init;
@@ -18,7 +19,7 @@ use crate::codegen::chip::comm::expand_usb_init;
 use crate::codegen::chip::flash::{expand_dfu_interface, expand_flash_init};
 use crate::codegen::chip::gpio::expand_output_initialization;
 use crate::codegen::display::expand_display_config;
-use crate::codegen::entry::join_all_tasks;
+use crate::codegen::entry::{expand_tasks, join_all_tasks};
 use crate::codegen::feature::{get_rmk_features, is_feature_enabled};
 use crate::codegen::import::expand_custom_imports;
 use crate::codegen::input_device::adc::expand_adc_device;
@@ -27,14 +28,16 @@ use crate::codegen::input_device::encoder::expand_encoder_device;
 use crate::codegen::input_device::iqs5xx::{expand_iqs5xx_device, expand_iqs5xx_interrupts};
 use crate::codegen::input_device::pmw33xx::expand_pmw33xx_device;
 use crate::codegen::input_device::pmw3610::expand_pmw3610_device;
-use crate::codegen::keyboard_config::{expand_device_config, read_keyboard_toml_config};
+use crate::codegen::keyboard_config::{
+    check_serial, expand_device_config, expand_lock_config, expand_vial_config,
+    read_keyboard_toml_config,
+};
 use crate::codegen::matrix::{
     expand_bootmagic_check, expand_matrix_direct_pins, expand_matrix_input_output_pins,
 };
 use crate::codegen::orchestrator::get_debouncer_type;
 use crate::codegen::registered_processor::expand_registered_processor_init;
 use crate::codegen::watchdog::expand_watchdog_init;
-use rmk_config::resolved::Identity;
 
 /// Parse split peripheral mod and generate a valid RMK main function with all needed code
 pub(crate) fn parse_split_peripheral_mod(
@@ -57,7 +60,7 @@ pub(crate) fn parse_split_peripheral_mod(
     let mut hardware = toml_config
         .hardware()
         .expect("failed to resolve hardware config");
-    let identity = toml_config
+    let mut identity = toml_config
         .identity()
         .expect("failed to resolve identity config");
     let dfu = toml_config
@@ -65,14 +68,60 @@ pub(crate) fn parse_split_peripheral_mod(
         .expect("failed to resolve split-side dfu config");
     hardware.dfu = dfu;
 
-    let (main_function, display_interrupt) =
-        expand_split_peripheral(id, &identity, &hardware, item_mod, &rmk_features);
+    let host = toml_config
+        .peripheral_host(id)
+        .expect("invalid peripheral host config");
+    if let Some(protocol) = &host {
+        if protocol.rynk_enabled != cfg!(feature = "_rynk")
+            || protocol.vial_enabled != cfg!(feature = "_vial")
+        {
+            panic!("[host] must select the same Vial/Rynk protocol as the rmk Cargo features");
+        }
+        if !cfg!(feature = "_host_lock") {
+            panic!("[split.peripheral.host] requires the host_lock Cargo feature");
+        }
+        if cfg!(feature = "_no_usb") || hardware.communication.get_usb_info().is_none() {
+            panic!("[split.peripheral.host] requires USB support");
+        }
+        if cfg!(feature = "_dfu") {
+            panic!(
+                "[split.peripheral.host] is a bootloader entry, and cannot be combined with embassy-boot DFU"
+            );
+        }
+        if !cfg!(feature = "_usb_bootloader") {
+            panic!("[split.peripheral.host] requires a supported bootloader feature");
+        }
+        if let Some(serial) = &mut identity.serial_number {
+            *serial = match check_serial(serial, protocol.vial_enabled, protocol.rynk_enabled) {
+                Ok((central_id, capacity)) => peripheral_serial_id(central_id, id, capacity),
+                Err(error) => return quote! { compile_error!(#error); },
+            };
+        }
+        let suffix = format!(" (peripheral {id})");
+        if protocol.rynk_enabled {
+            let max_len = DEVICE_INFO_STRING_MAX_LEN - suffix.len();
+            identity
+                .product_name
+                .truncate(identity.product_name.floor_char_boundary(max_len));
+        }
+        identity.product_name.push_str(&suffix);
+    }
+
+    let (main_function, display_interrupt) = expand_split_peripheral(
+        id,
+        &identity,
+        &hardware,
+        item_mod,
+        &rmk_features,
+        host.as_ref(),
+    );
 
     let bind_interrupts = expand_bind_interrupt_for_split_peripheral(
         &hardware,
         id,
         &rmk_features,
         &display_interrupt,
+        host.is_some(),
     );
 
     let chip = &hardware.chip;
@@ -95,7 +144,13 @@ pub(crate) fn parse_split_peripheral_mod(
         }
     };
 
+    let host_config = host.as_ref().map(|host| {
+        let vial = expand_vial_config(host, Some(id));
+        let lock = expand_lock_config(host);
+        quote! { #vial #lock }
+    });
     quote! {
+        #host_config
         #main_function_sig {
             // ::defmt::info!("RMK start!");
             #main_function
@@ -103,11 +158,32 @@ pub(crate) fn parse_split_peripheral_mod(
     }
 }
 
+fn peripheral_serial_id(central: &str, index: usize, capacity: usize) -> String {
+    let central = if central.is_empty() { "RMK" } else { central };
+    // The prefix also distinguishes this ID from the central's on case-insensitive hosts.
+    let role = if central.starts_with(['p', 'P']) {
+        'q'
+    } else {
+        'p'
+    };
+    let prefix = format!("{role}{index:x}-");
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in central.bytes() {
+        hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let digest = format!("{hash:016x}");
+    format!(
+        "{prefix}{}",
+        &digest[..(capacity - prefix.len()).min(digest.len())]
+    )
+}
+
 fn expand_bind_interrupt_for_split_peripheral(
     hardware: &Hardware,
     peripheral_id: usize,
     rmk_features: &Option<Vec<String>>,
     display_interrupt: &TokenStream2,
+    host_enabled: bool,
 ) -> TokenStream2 {
     let chip = &hardware.chip;
     let dfu = hardware.dfu.as_ref();
@@ -130,7 +206,7 @@ fn expand_bind_interrupt_for_split_peripheral(
 
     let dfu_enabled = cfg!(feature = "_dfu");
     let usb_log_enabled = is_feature_enabled(rmk_features, "usb_log");
-    let usb_enabled = dfu_enabled || usb_log_enabled;
+    let usb_enabled = dfu_enabled || usb_log_enabled || host_enabled;
     let BoardConfig::Split(split_config) = &hardware.board else {
         unreachable!("Expected split configuration");
     };
@@ -307,7 +383,7 @@ fn expand_bind_interrupt_for_split_peripheral(
             } else if !gpio_interrupts.is_empty()
                 || !display_interrupt.is_empty()
                 || !iqs5xx_interrupt.is_empty()
-                || dfu_enabled
+                || usb_enabled
                 || !dma_irq_0.is_empty()
             {
                 quote! {
@@ -316,6 +392,36 @@ fn expand_bind_interrupt_for_split_peripheral(
                         #usb_int
                         #gpio_interrupts
                         #dma_irq_0
+                        #iqs5xx_interrupt
+                        #display_interrupt
+                    });
+                }
+            } else {
+                quote! {}
+            }
+        }
+        ChipSeries::Stm32 => {
+            let usb_int = if usb_enabled {
+                communication.get_usb_info().map(|usb_info| {
+                    let interrupt_name = format_ident!("{}", usb_info.interrupt_name);
+                    let peripheral_name = format_ident!("{}", usb_info.peripheral_name);
+                    quote! {
+                        #interrupt_name => ::embassy_stm32::usb::InterruptHandler<::embassy_stm32::peripherals::#peripheral_name>;
+                    }
+                })
+            } else {
+                None
+            };
+            if usb_int.is_some()
+                || !gpio_interrupts.is_empty()
+                || !display_interrupt.is_empty()
+                || !iqs5xx_interrupt.is_empty()
+            {
+                quote! {
+                    use ::embassy_stm32::bind_interrupts;
+                    bind_interrupts!(struct Irqs {
+                        #usb_int
+                        #gpio_interrupts
                         #iqs5xx_interrupt
                         #display_interrupt
                     });
@@ -334,6 +440,7 @@ fn expand_split_peripheral(
     hardware: &Hardware,
     item_mod: ItemMod,
     rmk_features: &Option<Vec<String>>,
+    host: Option<&Host>,
 ) -> (TokenStream2, TokenStream2) {
     let dfu = hardware.dfu.as_ref();
     // Check whether keyboard.toml contains split section
@@ -351,7 +458,7 @@ fn expand_split_peripheral(
 
     // True exactly when the flash init defines `state_partition`/`dfu_partition`.
     let dfu_enabled = cfg!(feature = "_dfu");
-    let usb_enabled = dfu_enabled || is_feature_enabled(rmk_features, "usb_log");
+    let usb_enabled = dfu_enabled || is_feature_enabled(rmk_features, "usb_log") || host.is_some();
 
     let imports = expand_custom_imports(&item_mod);
     let mut chip_init = expand_chip_init(hardware, Some(id), &item_mod);
@@ -370,7 +477,28 @@ fn expand_split_peripheral(
         chip_init.extend(quote! { #flash_init });
     }
 
-    // Run usb device if dfu or usb_log is enabled.
+    let host_init = host.map(|host| {
+        let protocol_config = if host.vial_enabled {
+            quote! { vial_config: VIAL_CONFIG, }
+        } else {
+            quote! { lock_config: LOCK_CONFIG, }
+        };
+        let rows = peripheral_config.rows as u8;
+        let cols = peripheral_config.cols as u8;
+        let row_offset = peripheral_config.row_offset as u8;
+        let col_offset = peripheral_config.col_offset as u8;
+        quote! {
+            let peripheral_config = ::rmk::config::RmkConfig {
+                device_config: keyboard_device_config,
+                #protocol_config
+                ..Default::default()
+            };
+            let peripheral_matrix = ::rmk::host::peripheral::PeripheralMatrix::new(::rmk::split::PeripheralMatrixConfig {
+                rows: #rows, cols: #cols, row_offset: #row_offset, col_offset: #col_offset,
+            });
+        }
+    });
+    // Run USB independently of the split link.
     let (usb_task_future, dfu_task) = if usb_enabled {
         let usb_init = expand_usb_init(hardware, &item_mod);
         chip_init.extend(usb_init);
@@ -382,8 +510,10 @@ fn expand_split_peripheral(
             None
         };
         (
-            Some(quote! {
-                ::rmk::usb::run_peripheral_usb(driver, keyboard_device_config)
+            Some(if host.is_some() {
+                quote! { ::rmk::usb::run_peripheral_usb_with_host(driver, peripheral_config, &peripheral_matrix) }
+            } else {
+                quote! { ::rmk::usb::run_peripheral_usb(driver, keyboard_device_config) }
             }),
             dfu_task,
         )
@@ -485,6 +615,7 @@ fn expand_split_peripheral(
         watchdog_task,
         usb_task_future,
         dfu_task,
+        host.is_some(),
     );
 
     let main_function = quote! {
@@ -493,6 +624,7 @@ fn expand_split_peripheral(
         #chip_init
         #registered_processor_initializers
         #matrix_config
+        #host_init
         #output_config
         #device_initialization
         #display_init
@@ -514,17 +646,21 @@ fn expand_split_peripheral_entry(
     watchdog_task: Option<TokenStream2>,
     usb_task_future: Option<TokenStream2>,
     dfu_task: Option<TokenStream2>,
+    host_enabled: bool,
 ) -> TokenStream2 {
-    // Add matrix to devices, and run all devices
-    let mut devs = devices.clone();
-    devs.push(quote! {matrix});
+    let mut devs = devices;
     if split_config.connection == SplitConnection::Ble {
         devs.push(quote! {storage});
     }
-    let device_task = quote! {
-        ::rmk::run_all! (
-            #(#devs),*
-        )
+    let matrix_task = if host_enabled {
+        quote! { peripheral_matrix.run_matrix(&mut matrix) }
+    } else {
+        quote! { ::rmk::run_all!(matrix) }
+    };
+    let device_task = if devs.is_empty() {
+        matrix_task
+    } else {
+        expand_tasks(vec![matrix_task, quote! { ::rmk::run_all!(#(#devs),*) }])
     };
 
     // Create processor task if there are processors
@@ -774,6 +910,26 @@ joystick = [
     }
 
     #[test]
+    fn split_usb_peripherals_use_distinct_explicit_serials() {
+        assert_eq!(
+            peripheral_serial_id("", 0, 18),
+            peripheral_serial_id("RMK", 0, 18)
+        );
+        for (marker, vial, max_len) in [("vial:f64c2b3c;", true, 18), ("rynk:", false, 27)] {
+            let stem = "P".repeat(max_len - 1);
+            let first = format!("{marker}{stem}1");
+            let second = format!("{marker}{stem}2");
+            let (first, limit) = check_serial(&first, vial, !vial).unwrap();
+            let (second, _) = check_serial(&second, vial, !vial).unwrap();
+            let peripheral = peripheral_serial_id(first, 0, limit);
+            assert_eq!(limit, max_len);
+            assert!(peripheral.len() <= limit && peripheral.starts_with("q0-"));
+            assert_ne!(peripheral, peripheral_serial_id(first, 1, limit));
+            assert_ne!(peripheral, peripheral_serial_id(second, 0, limit));
+        }
+    }
+
+    #[test]
     fn nrf_serial_peripheral_does_not_initialize_host_ble() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../examples/use_config/nrf52840_ble_split/keyboard.toml");
@@ -787,6 +943,7 @@ joystick = [
             0,
             &features,
             &TokenStream2::new(),
+            false,
         )
         .to_string();
         assert!(ble.contains("build_sdc"));
@@ -810,6 +967,7 @@ joystick = [
                 0,
                 &features,
                 &TokenStream2::new(),
+                false,
             )
             .to_string();
             assert!(irqs.contains("USBD"));
@@ -821,6 +979,46 @@ joystick = [
                 assert!(!generated.contains("mpsl"));
             }
         }
+    }
+
+    #[test]
+    fn stm32_peripheral_binds_usb_interrupt_when_host_enabled() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../examples/use_config/rp2040_split/keyboard.toml");
+        let mut hardware = rmk_config::KeyboardTomlConfig::new_from_toml_path(&path)
+            .hardware()
+            .unwrap();
+        hardware.chip = ChipModel {
+            series: ChipSeries::Stm32,
+            chip: "stm32f303cb".into(),
+            board: None,
+        };
+        hardware.communication = rmk_config::resolved::hardware::CommunicationConfig::Usb(
+            rmk_config::resolved::hardware::UsbInfo::new("PA11", "PA12", "USB", "USB_LP_CAN_RX0"),
+        );
+        hardware.dfu = None;
+
+        let disabled = expand_bind_interrupt_for_split_peripheral(
+            &hardware,
+            0,
+            &None,
+            &TokenStream2::new(),
+            false,
+        )
+        .to_string();
+        assert!(disabled.is_empty());
+
+        let enabled = expand_bind_interrupt_for_split_peripheral(
+            &hardware,
+            0,
+            &None,
+            &TokenStream2::new(),
+            true,
+        )
+        .to_string();
+        assert!(enabled.contains("embassy_stm32 :: bind_interrupts"));
+        assert!(enabled.contains("USB_LP_CAN_RX0"));
+        assert!(enabled.contains("embassy_stm32 :: usb :: InterruptHandler"));
     }
 
     #[test]
@@ -856,6 +1054,7 @@ charge_led = {{ pin = "PIN_21", low_active = false }}
                 mod keyboard {}
             ),
             &Some(vec!["split".into()]),
+            None,
         );
         let generated = generated.to_string();
         assert!(generated.contains("BatteryProcessor :: charging_only"));

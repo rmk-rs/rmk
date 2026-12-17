@@ -108,6 +108,35 @@ and
 
 A ready-made desktop app is not available yet.
 
+## Enter a split peripheral's bootloader over USB
+
+On Linux, install the D-Bus development headers and `pkg-config` before
+building the example (`libdbus-1-dev` and `pkg-config` on Debian or Ubuntu).
+
+If opening the peripheral fails with `Permission denied` in a local systemd
+session, add this rule to `/etc/udev/rules.d/69-rmk-rynk.rules`. Replace `VID`
+and `PID` with your configured `vendor_id` and `product_id` as four lowercase
+hex digits without the `0x` prefix.
+
+```text
+SUBSYSTEM=="usb", ATTR{idVendor}=="VID", ATTR{idProduct}=="PID", TAG+="uaccess"
+```
+
+Run `sudo udevadm control --reload-rules` and reconnect the peripheral.
+
+1. Enable USB updates for the peripheral in [Host configuration](../configuration/host_config#split-usb-bootloader-entry).
+2. Connect the peripheral you want to update. Keep it as the only Rynk device
+   connected over USB.
+3. Use the RMK source version that built your firmware. From its `rynk` directory,
+   run:
+
+   ```sh
+   cargo run -p rynk --example hw_test -- bootloader
+   ```
+
+4. When prompted, hold that peripheral's configured unlock keys together. Once
+   it leaves Rynk mode, follow your board's bootloader flashing instructions.
+
 ## Managing BLE profiles
 
 On a wireless keyboard, a host tool shows each BLE profile, plus the
@@ -166,8 +195,9 @@ unlock_keys = [[0, 0], [3, 12]]  # hold (row 0, col 0) and (row 3, col 12)
 
 When you trigger a locked action, the host tool reads the challenge and shows
 "hold these keys". Hold them together; the tool polls briefly until the device
-unlocks, and the session stays unlocked until it ends. Unplugging, a Bluetooth
-disconnect, or an explicit lock re-locks the device.
+unlocks. The MCU stays unlocked until it reboots or the host sends `Lock`.
+Protected commands and new USB/BLE sessions retain authorization. On a split
+keyboard, the central and each peripheral unlock independently.
 
 If you leave `unlock_keys` unset, the locked operations can never be unlocked —
 a safe default, but it means a fresh config can't enter the bootloader over Rynk
