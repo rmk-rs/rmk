@@ -43,6 +43,7 @@ struct StickyEntry {
     /// from this value instead of parallel modifier/layer/tap-key slots.
     action: Action,
     source: KeyboardEventSource,
+    /// The foreign key that owns the release of this latch.
     consumer: Option<StickyConsumer>,
     timeout: Duration,
     release_after_hold: StickyKeyHoldDuration,
