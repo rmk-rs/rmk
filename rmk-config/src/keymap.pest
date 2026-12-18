@@ -55,7 +55,7 @@ wm_action = { ^"WM" ~ "(" ~ keycode_name ~ "," ~ modifier_combination ~ ")" }
 mod_action = { ^"MOD" ~ "(" ~ modifier_combination ~ ")" }
 
 // Rule 4.6: OSM(modifier) - One-Shot Modifier (requires quotes)
-sticky_profile_ref = { "@" ~ profile_name }
+sticky_profile_ref = @{ "@" ~ profile_name }
 osm_action = { ^"OSM" ~ "(" ~ modifier_combination ~ ("," ~ sticky_profile_ref)? ~ ")" }
 
 // Rule 4.1: DF(n) - Switch Default Layer

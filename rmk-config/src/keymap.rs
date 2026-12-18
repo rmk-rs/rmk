@@ -479,6 +479,22 @@ mod tests {
     }
 
     #[test]
+    fn sticky_profile_reference_rejects_space_after_at() {
+        let accepted: Vec<_> = ["SK(LShift, @ fast)", "OSM(LShift, @ fast)", "OSL(1, @ fast)"]
+            .into_iter()
+            .filter(|input| ConfigParser::parse(Rule::key_map, input).is_ok())
+            .collect();
+        assert!(accepted.is_empty(), "unexpectedly parsed {accepted:?}");
+    }
+
+    #[test]
+    fn sticky_profile_reference_accepts_adjacent_name() {
+        for input in ["SK(LShift, @fast)", "SK(Tab, [LAlt], @fast)", "SK(MO(1), @fast)"] {
+            assert!(ConfigParser::parse(Rule::key_map, input).is_ok(), "{input}");
+        }
+    }
+
+    #[test]
     fn test_no_action_parsing() {
         let test_cases = vec![
             ("No ", vec!["No"]),

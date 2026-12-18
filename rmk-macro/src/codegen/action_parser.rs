@@ -47,10 +47,6 @@ struct ModifierCombinationMacro {
     ctrl: bool,
 }
 impl ModifierCombinationMacro {
-    fn new() -> Self {
-        Self::default()
-    }
-
     fn is_empty(&self) -> bool {
         !(self.gui || self.alt || self.shift || self.ctrl)
     }
@@ -333,18 +329,21 @@ fn parse_sticky_action(
     key: &str,
     sticky_profiles: &Option<HashMap<String, StickyKeyProfile>>,
 ) -> Option<ParsedKeyAction> {
-    let lower = key.to_lowercase();
-    let (inner, alias) = if lower.starts_with("osm(") {
-        (strip_call(key).trim(), Some("modifier"))
-    } else if lower.starts_with("osl(") {
-        (strip_call(key).trim(), Some("layer"))
-    } else if lower.starts_with("sk(") {
-        (strip_call(key).trim(), None)
-    } else {
-        return None;
+    enum StickyCall {
+        Osm,
+        Osl,
+        Sk,
+    }
+
+    let (callee, _) = key.split_once('(')?;
+    let callee = match callee.to_lowercase().as_str() {
+        "osm" => StickyCall::Osm,
+        "osl" => StickyCall::Osl,
+        "sk" => StickyCall::Sk,
+        _ => return None,
     };
 
-    let args = split_top_level(inner);
+    let args = split_top_level(strip_call(key).trim());
     let profile_name = args
         .last()
         .filter(|part| part.starts_with('@'))
@@ -357,22 +356,14 @@ fn parse_sticky_action(
     };
     let action = action_args.join(", ");
 
-    let (action, sticky_shapes) = match alias {
-        Some("modifier") => {
-            let modifiers = parse_modifiers(&action);
-            if modifiers.is_empty() {
-                panic!("\n❌ keyboard.toml: OSM(modifier) is not valid");
-            }
-            (
-                quote! { ::rmk::types::action::Action::Modifier(#modifiers) },
-                StickyKeyShapes {
-                    modifier: true,
-                    ..Default::default()
-                },
-            )
-        }
-        Some("layer") => {
-            let layer = parse_numeric_arg(&action, "layer");
+    let is_sk = matches!(callee, StickyCall::Sk);
+    let (action, sticky_shapes) = match callee {
+        StickyCall::Osl | StickyCall::Sk if !is_sk || action.to_lowercase().starts_with("mo(") => {
+            let layer = if is_sk {
+                parse_layer(&action)
+            } else {
+                parse_numeric_arg(&action, "layer")
+            };
             (
                 quote! { ::rmk::types::action::Action::LayerOn(#layer) },
                 StickyKeyShapes {
@@ -381,17 +372,7 @@ fn parse_sticky_action(
                 },
             )
         }
-        None if action.to_lowercase().starts_with("mo(") => {
-            let layer = parse_layer(&action);
-            (
-                quote! { ::rmk::types::action::Action::LayerOn(#layer) },
-                StickyKeyShapes {
-                    layer: true,
-                    ..Default::default()
-                },
-            )
-        }
-        None if action.contains('[') => {
+        StickyCall::Sk if action.contains('[') => {
             let start = action.find('[').unwrap();
             let end = action
                 .find(']')
@@ -414,7 +395,7 @@ fn parse_sticky_action(
                 );
             }
             let modifiers = if action[start + 1..end].trim().is_empty() {
-                ModifierCombinationMacro::new()
+                ModifierCombinationMacro::default()
             } else {
                 parse_modifiers(&action[start + 1..end])
             };
@@ -426,14 +407,17 @@ fn parse_sticky_action(
                 },
             )
         }
-        None => {
-            if action.contains('(') {
+        _ => {
+            if is_sk && action.contains('(') {
                 panic!(
                     "\n❌ keyboard.toml: SK only supports MO(n) as its layer shape (got `{action}`)."
                 );
             }
             let modifiers = parse_modifiers(&action);
             if modifiers.is_empty() {
+                if !is_sk {
+                    panic!("\n❌ keyboard.toml: OSM(modifier) is not valid");
+                }
                 panic!("\n❌ keyboard.toml: SK(modifier) is not valid");
             }
             (
@@ -444,7 +428,6 @@ fn parse_sticky_action(
                 },
             )
         }
-        _ => unreachable!(),
     };
     Some(ParsedKeyAction {
         tokens: quote! {
