@@ -25,6 +25,11 @@ watchdog = ["rmk-macro/watchdog"]
 ## Enable host configurator support
 host = ["dep:byteorder"]
 
+## Enable 29-byte bitmap keyboard reports in USB report protocol.
+## USB boot protocol and BLE continue to use eight-byte keyboard reports.
+## Disabled by default to preserve the standard USB descriptor and six-key reports.
+usb_nkro = []
+
 ## Enable vial support
 vial = ["host", "rmk-types/vial"]
 

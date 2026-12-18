@@ -54,6 +54,11 @@ pub(crate) static USB_REMOTE_WAKEUP: Signal<RawMutex, ()> = Signal::new();
 // Such a host reads only the boot keyboard interface, never the composite one.
 static BOOT_MODE: AtomicBool = AtomicBool::new(false);
 
+#[cfg(feature = "usb_nkro")]
+const KEYBOARD_REPORT_SIZE: usize = crate::hid::NKRO_REPORT_SIZE;
+#[cfg(not(feature = "usb_nkro"))]
+const KEYBOARD_REPORT_SIZE: usize = 8;
+
 /// Serves one framed session over the USB byte stream: the keyboard's Vial or
 /// Rynk service, the dongle's router, or `()` in a build that serves none.
 /// Which one is a type parameter of [`UsbTransport`], so only the attached one
@@ -88,7 +93,7 @@ impl HostSession for () {
 /// optional logger; `run` borrows those fields separately so they can run
 /// concurrently without moving the whole transport into one task.
 pub(crate) struct UsbKeyboardWriter<'a, 'd, D: Driver<'d>> {
-    pub(crate) keyboard_writer: &'a mut HidWriter<'d, D, 8>,
+    pub(crate) keyboard_writer: &'a mut HidWriter<'d, D, KEYBOARD_REPORT_SIZE>,
     pub(crate) other_writer: &'a mut HidWriter<'d, D, COMPOSITE_WRITE_SIZE>,
     #[cfg(feature = "steno")]
     pub(crate) steno_writer: &'a mut HidWriter<'d, D, 9>,
@@ -156,7 +161,15 @@ impl<'d, D: Driver<'d>> HidWriterTrait for UsbKeyboardWriter<'_, 'd, D> {
     async fn write_report(&mut self, report: &Self::ReportType) -> Result<usize, HidError> {
         match report {
             Report::KeyboardReport(keyboard_report) => {
-                let mut buf: [u8; 8] = [0; 8];
+                let mut buf = [0; KEYBOARD_REPORT_SIZE];
+                #[cfg(feature = "usb_nkro")]
+                let n = if BOOT_MODE.load(Ordering::Relaxed) {
+                    keyboard_report.usb_boot_report(&mut buf)
+                } else {
+                    keyboard_report.usb_report(&mut buf);
+                    buf.len()
+                };
+                #[cfg(not(feature = "usb_nkro"))]
                 let n: usize = keyboard_report
                     .serialize(&mut buf)
                     .map_err(|_| HidError::ReportSerializeError)?;
@@ -291,7 +304,7 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 pub struct UsbTransport<'a, D: Driver<'static>, S = ()> {
     device: UsbDevice<'static, D>,
     keyboard_reader: HidReader<'static, D, 1>,
-    keyboard_writer: HidWriter<'static, D, 8>,
+    keyboard_writer: HidWriter<'static, D, KEYBOARD_REPORT_SIZE>,
     other_writer: HidWriter<'static, D, COMPOSITE_WRITE_SIZE>,
     #[cfg(feature = "steno")]
     steno_writer: HidWriter<'static, D, 9>,
@@ -358,7 +371,7 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
 /// A [`UsbTransport`] mid-construction. See [`UsbTransport::builder`].
 pub struct UsbTransportBuilder<D: Driver<'static>> {
     builder: Builder<'static, D>,
-    keyboard_rw: HidReaderWriter<'static, D, 1, 8>,
+    keyboard_rw: HidReaderWriter<'static, D, 1, KEYBOARD_REPORT_SIZE>,
     other_writer: HidWriter<'static, D, COMPOSITE_WRITE_SIZE>,
     #[cfg(feature = "steno")]
     steno_writer: HidWriter<'static, D, 9>,
@@ -391,8 +404,8 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
             &mut builder,
             KeyboardReport,
             1,
-            8,
-            8,
+            KEYBOARD_REPORT_SIZE,
+            KEYBOARD_REPORT_SIZE as u16,
             ::embassy_usb::class::hid::HidSubclass::Boot,
             ::embassy_usb::class::hid::HidBootProtocol::Keyboard
         );
@@ -708,9 +721,6 @@ impl RequestHandler for UsbRequestHandler {
     }
 
     fn set_protocol(&mut self, protocol: HidProtocolMode) -> OutResponse {
-        // KeyboardReport is already the 8-byte boot keyboard layout, so the
-        // mode only changes what GET_PROTOCOL answers and whether composite
-        // reports are sent.
         BOOT_MODE.store(protocol == HidProtocolMode::Boot, Ordering::Relaxed);
         OutResponse::Accepted
     }

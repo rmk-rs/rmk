@@ -331,6 +331,8 @@ mod tests {
             reserved: 0,
             leds: 0,
             keycodes: [4, 0, 0, 0, 0, 0],
+            #[cfg(feature = "usb_nkro")]
+            nkro: [0; crate::hid::NKRO_REPORT_SIZE - 1],
         })
     }
 
