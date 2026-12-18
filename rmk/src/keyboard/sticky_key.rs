@@ -178,8 +178,11 @@ impl StickyEntry {
 
         self.source = source;
         self.set_policy(policy);
-        (self.phase, self.timing_marker) = Self::press_state(policy, chord_started_at, pressed_at);
         self.buffered_claim = false;
+        if self.phase == StickyPhase::Held {
+            return;
+        }
+        (self.phase, self.timing_marker) = Self::press_state(policy, chord_started_at, pressed_at);
     }
 
     fn begin_repeat(&mut self, source: KeyboardEventSource, policy: StickyKeyPolicy, pressed_at: Instant) -> bool {

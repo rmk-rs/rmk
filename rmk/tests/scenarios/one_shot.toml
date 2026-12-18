@@ -565,3 +565,28 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } },
 ]
 expect = [["LCtrl", "A"], [], ["LShift", "A"], [], ["A"], []]
+
+# Joining an already used chord must not arm Shift for another key.
+[[test]]
+name = "joining_used_osm_chord_does_not_arm_a_latch"
+steps = [
+  { press = [0, 0] },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 4], duration = 10 } },
+  { release = [0, 0] },
+  { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [["LShift", "A"], ["LShift"], [], ["A"], []]
+
+# A-up must keep both modifiers while their physical keys are held.
+[[test]]
+name = "joining_used_osm_chord_keeps_modifiers_on_key_up"
+steps = [
+  { press = [0, 0] },
+  { press = [0, 2] },
+  { press = [0, 4] },
+  { release = [0, 2] },
+  { release = [0, 4] },
+  { release = [0, 0] },
+]
+expect = [["LShift", "A"], ["LShift", "LCtrl"], ["LShift"], []]
