@@ -122,15 +122,16 @@ impl HandleBulk<SetKeymapBulk> for RynkService<'_> {
         let start = self.keymap_flat_start(layer, start_row, start_col)?;
         let (rows, cols, num_layers) = self.ctx.keymap_dimensions();
         // Bulk order advances columns, then rows, then layers.
-        for (offset, action) in take_bulk::<KeyAction>(&mut cursor, start, num_layers * rows * cols)? {
-            let layer = (offset / (rows * cols)) as u8;
-            let row = (offset / cols % rows) as u8;
-            let col = (offset % cols) as u8;
-            self.ctx
-                .set_action(layer, row, col, action)
-                .await
-                .or(Err(RynkError::StorageFault))?;
-        }
+        let actions = take_bulk::<KeyAction>(&mut cursor, start, num_layers * rows * cols)?;
+        self.ctx
+            .set_actions(actions.map(|(offset, action)| {
+                let layer = (offset / (rows * cols)) as u8;
+                let row = (offset / cols % rows) as u8;
+                let col = (offset % cols) as u8;
+                (layer, row, col, action)
+            }))
+            .await
+            .map_err(|_| RynkError::StorageFault)?;
         msg.encode_response(&())
     }
 }

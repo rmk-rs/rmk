@@ -1,4 +1,11 @@
+#[cfg(all(feature = "rynk", any(feature = "nrf54lm20_ble", test)))]
+mod rram;
 pub(crate) mod schema;
+
+#[cfg(all(feature = "rynk", any(feature = "nrf54lm20_ble", test)))]
+use rram::Media;
+#[cfg(not(all(feature = "rynk", any(feature = "nrf54lm20_ble", test))))]
+type Media<F> = F;
 
 use core::fmt::Debug;
 use core::future::{Future, poll_fn};
@@ -27,6 +34,8 @@ use crate::config::StorageConfig;
 pub(crate) enum FlashOperationMessage {
     /// Save a [`StorageItem`] to the storage.
     Store(StorageItem),
+    #[cfg(all(feature = "rynk", any(feature = "nrf54lm20_ble", test)))]
+    StoreKeys(KeyChanges),
     /// Read a stored value by [`StorageKey`].
     Read(StorageKey),
     /// Fully erase and reset the storage.
@@ -65,6 +74,33 @@ fn request(mut message: FlashOperationMessage) -> impl Future<Output = Result<Op
             }
         }
     }
+}
+
+#[cfg(feature = "host")]
+const KEYS_PER_WRITE: usize = if cfg!(all(feature = "rynk", any(feature = "nrf54lm20_ble", test))) {
+    8
+} else {
+    1
+};
+
+#[cfg(feature = "host")]
+pub(crate) type KeyChanges = heapless::Vec<(u8, u8, u8, rmk_types::action::KeyAction), KEYS_PER_WRITE>;
+
+#[cfg(feature = "host")]
+pub(crate) async fn store_keys(keys: KeyChanges) -> Result<(), ()> {
+    #[cfg(all(feature = "rynk", any(feature = "nrf54lm20_ble", test)))]
+    request(FlashOperationMessage::StoreKeys(keys)).await?;
+    #[cfg(not(all(feature = "rynk", any(feature = "nrf54lm20_ble", test))))]
+    for (layer, row, col, action) in keys {
+        store(StorageItem::Keymap {
+            layer,
+            row,
+            col,
+            action,
+        })
+        .await?;
+    }
+    Ok(())
 }
 
 /// Write `item`, resolving once it has landed on flash.
@@ -116,12 +152,18 @@ pub async fn new_storage_without_keymap<F: AsyncNorFlash>(flash: F, storage_conf
     Storage::new(flash, &storage_config).await
 }
 
+type StorageCache = Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>;
+
+fn storage_cache(sectors: usize) -> StorageCache {
+    Cache::new(
+        CalculatedPageStates::new(sectors),
+        ArrayPagePointers::new(),
+        ArrayKeyPointers::new(),
+    )
+}
+
 pub struct Storage<F: AsyncNorFlash> {
-    flash: MapStorage<
-        StorageKey,
-        F,
-        Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>,
-    >,
+    flash: MapStorage<StorageKey, Media<F>, StorageCache>,
     buffer: [u8; BUFFER_SIZE],
     #[cfg(feature = "host")]
     pub(crate) clear_layout: bool,
@@ -204,13 +246,9 @@ impl<F: AsyncNorFlash> Storage<F> {
             storage_range.start,
         );
 
-        let cache = || {
-            Cache::new(
-                CalculatedPageStates::new(storage_config.num_sectors as usize),
-                ArrayPagePointers::new(),
-                ArrayKeyPointers::new(),
-            )
-        };
+        #[cfg(all(feature = "rynk", any(feature = "nrf54lm20_ble", test)))]
+        let flash = Media::new(flash);
+        let cache = || storage_cache(storage_config.num_sectors as usize);
         let mut storage = Self {
             flash: MapStorage::new(flash, MapConfig::new(storage_range.clone()), cache()),
             buffer: [0; BUFFER_SIZE],
@@ -250,6 +288,12 @@ impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
                 FlashOperationMessage::Store(item) => {
                     self.put(item).await.map(|_| None).map_err(print_storage_error::<F>)
                 }
+                #[cfg(all(feature = "rynk", any(feature = "nrf54lm20_ble", test)))]
+                FlashOperationMessage::StoreKeys(keys) => self
+                    .put_keys(&keys)
+                    .await
+                    .map(|_| None)
+                    .map_err(print_storage_error::<F>),
                 FlashOperationMessage::Read(key) => self.fetch(key).await,
                 FlashOperationMessage::Reset => {
                     let _ = self.flash.erase_all().await;
@@ -427,6 +471,13 @@ mod tests {
         Box::pin(Storage::new(flash, storage_config)).await
     }
 
+    fn into_flash(storage: Storage<TestFlash>) -> TestFlash {
+        let raw = storage.flash.destroy().0;
+        #[cfg(feature = "rynk")]
+        let raw = raw.inner.unwrap();
+        raw
+    }
+
     /// A config item written by some other firmware.
     const STALE_CONFIG: StorageValue = StorageValue::StorageConfig(0);
 
@@ -498,6 +549,144 @@ mod tests {
         });
     }
 
+    #[cfg(feature = "host")]
+    #[test]
+    fn identical_keymap_stores_skip_flash_but_a_new_tap_hold_profile_persists() {
+        use rmk_types::action::Action;
+
+        use crate::config::PositionalConfig;
+        use crate::host::context::KeyboardContext;
+        use crate::keymap::{KeyMap, KeymapData};
+
+        let part = Part::new();
+        let binding = |profile| KeyAction::TapHold(Action::No, Action::No, profile);
+        with_storage_task(part.clone(), async {
+            let mut data = KeymapData::<1, 1, 1, 0>::new([[[binding(0)]]]);
+            let mut behavior = RuntimeBehaviorConfig::default();
+            let positional = PositionalConfig::<1, 1>::default();
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let host = KeyboardContext::new(&keymap);
+
+            let initial = part.writes();
+            host.set_action(0, 0, 0, binding(0)).await.unwrap();
+            let first = part.writes();
+            assert!(first > initial, "a compiled-in default is not yet persisted");
+            host.set_action(0, 0, 0, binding(0)).await.unwrap();
+            assert_eq!(part.writes(), first);
+
+            part.fail_writes(true);
+            assert!(host.set_action(0, 0, 0, binding(1)).await.is_err());
+            part.fail_writes(false);
+            host.set_action(0, 0, 0, binding(1)).await.unwrap();
+            let key = StorageKey::Keymap {
+                layer: 0,
+                row: 0,
+                col: 0,
+            };
+            assert!(matches!(
+                read(key).await,
+                Ok(Some(StorageValue::KeyAction(KeyAction::TapHold(_, _, 1))))
+            ));
+        });
+    }
+
+    #[cfg(feature = "rynk")]
+    #[test]
+    fn rram_groups_eight_keys_and_flushes_a_partial_group() {
+        use crate::config::PositionalConfig;
+        use crate::core_traits::Runnable;
+        use crate::host::context::KeyboardContext;
+        use crate::keymap::{KeyMap, KeymapData};
+
+        crate::test_support::clear_flash_channel();
+        block_on(async {
+            let part = crate::test_support::InMemoryFlash::<16_384, 4_096, 16>::new();
+            let mut storage = Storage::new(async_flash_wrapper(part.clone()), &RuntimeStorageConfig::default()).await;
+            let body = async {
+                let mut data = KeymapData::<1, 9, 1, 0>::new([[[KeyAction::No; 9]]]);
+                let mut behavior = RuntimeBehaviorConfig::default();
+                let positional = PositionalConfig::<1, 9>::default();
+                let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                let host = KeyboardContext::new(&keymap);
+                let before = part.writes();
+                host.set_actions((0..9).map(|col| (0, 0, col, KeyAction::Transparent)))
+                    .await
+                    .unwrap();
+                assert_eq!(part.writes() - before, 2);
+                for col in 0..9 {
+                    let key = StorageKey::Keymap { layer: 0, row: 0, col };
+                    assert!(matches!(
+                        read(key).await,
+                        Ok(Some(StorageValue::KeyAction(KeyAction::Transparent)))
+                    ));
+                }
+                part.fail_writes(true);
+                let clear = || (0..9).map(|col| (0, 0, col, KeyAction::No));
+                assert!(host.set_actions(clear()).await.is_err());
+                part.fail_writes(false);
+                assert_eq!(part.writes() - before, 2);
+                host.set_actions(clear()).await.unwrap();
+                assert_eq!(part.writes() - before, 4);
+                for col in 0..9 {
+                    let key = StorageKey::Keymap { layer: 0, row: 0, col };
+                    assert!(matches!(
+                        read(key).await,
+                        Ok(Some(StorageValue::KeyAction(KeyAction::No)))
+                    ));
+                }
+            };
+            match select(storage.run(), body).await {
+                Either::First(never) => never,
+                Either::Second(out) => out,
+            }
+        });
+    }
+
+    #[cfg(feature = "rynk")]
+    #[test]
+    fn rram_stores_a_key_in_one_write_and_recovers_after_a_failed_write() {
+        block_on(async {
+            let part = crate::test_support::InMemoryFlash::<16_384, 4_096, 16>::new();
+            let mut storage = Storage::new(async_flash_wrapper(part.clone()), &RuntimeStorageConfig::default()).await;
+            let key = StorageKey::Keymap {
+                layer: 0,
+                row: 0,
+                col: 0,
+            };
+            let before = part.writes();
+            storage.put_keys(&[(0, 0, 0, KeyAction::No)]).await.unwrap();
+            assert_eq!(part.writes() - before, 1);
+
+            part.fail_writes(true);
+            assert!(storage.put_keys(&[(0, 0, 0, KeyAction::Transparent)]).await.is_err());
+            part.fail_writes(false);
+            assert!(matches!(
+                storage.fetch(key).await,
+                Ok(Some(StorageValue::KeyAction(KeyAction::No)))
+            ));
+            for i in 0..300 {
+                let action = if i % 2 == 0 {
+                    KeyAction::No
+                } else {
+                    KeyAction::Transparent
+                };
+                storage.put_keys(&[(0, 0, 0, action)]).await.unwrap();
+                assert!(
+                    matches!(storage.fetch(key).await, Ok(Some(StorageValue::KeyAction(saved))) if saved == action)
+                );
+            }
+            let mut raw = MapStorage::<StorageKey, _, _>::new(
+                async_flash_wrapper(part),
+                MapConfig::new(STORAGE_RANGE),
+                Cache::new_uncached(),
+            );
+            assert!(matches!(
+                raw.fetch_item::<StorageValue>(&mut [0; 256], &key).await,
+                Ok(Some(StorageValue::KeyAction(KeyAction::Transparent)))
+            ));
+        });
+    }
+
     #[test]
     fn store_reports_its_own_failure() {
         let part = Part::new();
@@ -523,7 +712,7 @@ mod tests {
                 .await
                 .unwrap();
 
-            let (flash, _) = storage.flash.destroy();
+            let flash = into_flash(storage);
             let mut fresh =
                 MapStorage::<StorageKey, _, _>::new(flash, MapConfig::new(STORAGE_RANGE), Cache::new_uncached());
             let mut buffer = [0u8; 256];
@@ -607,7 +796,7 @@ mod tests {
                 .unwrap();
 
             // A reboot into a firmware compiled with the other keymap: the stored edit still wins.
-            let (flash, _) = storage.flash.destroy();
+            let flash = into_flash(storage);
             let mut storage = new_storage(flash).await;
             let mut data = KeymapData::new([[[b]]]);
             data.read_from_storage(&mut storage, &mut behavior).await.unwrap();
@@ -618,7 +807,7 @@ mod tests {
                 clear_layout: true,
                 ..RuntimeStorageConfig::default()
             };
-            let (flash, _) = storage.flash.destroy();
+            let flash = into_flash(storage);
             let mut storage = new_storage_configured(flash, &clear_layout).await;
             assert!(storage.clear_layout, "a matching schema arms the layout rewrite");
             KeymapData::new([[[b]]]).write_to_storage(&mut storage, &behavior).await;
@@ -660,7 +849,7 @@ mod tests {
         block_on(async {
             // The first boot writes this firmware's schema, so the second honours `clear_layout`.
             let storage = new_storage(async_flash_wrapper(Part::new())).await;
-            let (flash, _) = storage.flash.destroy();
+            let flash = into_flash(storage);
             let mut storage = new_storage_configured(flash, &clear_layout).await;
             let mut data = KeymapData::new([[[KeyAction::No]]]);
             let mut b = behavior();
@@ -680,7 +869,7 @@ mod tests {
                 Either::Second(bytes) => bytes,
             };
 
-            let (flash, _) = storage.flash.destroy();
+            let flash = into_flash(storage);
             let mut storage = new_storage(flash).await;
             let mut data = KeymapData::new([[[KeyAction::No]]]);
             let mut b = behavior();

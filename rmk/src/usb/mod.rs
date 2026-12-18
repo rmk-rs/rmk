@@ -65,7 +65,12 @@ pub(crate) trait HostSession {
 #[cfg(feature = "host")]
 impl HostSession for crate::host::HostService<'_> {
     async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
-        self.run(rx, tx).await
+        // One short bulk packet completes the transfer without a terminating zero-length packet.
+        #[cfg(feature = "rynk")]
+        self.run_with_reply_limit::<{ rynk::RYNK_USB_MAX_PACKET_SIZE - 1 }>(rx, tx)
+            .await;
+        #[cfg(not(feature = "rynk"))]
+        self.run(rx, tx).await;
     }
 }
 

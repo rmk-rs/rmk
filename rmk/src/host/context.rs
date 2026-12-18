@@ -53,16 +53,45 @@ impl<'a> KeyboardContext<'a> {
     }
 
     pub async fn set_action(&self, layer: u8, row: u8, col: u8, action: KeyAction) -> Result<(), ()> {
-        self.keymap
-            .set_action_at(KeyboardEventSource::key_pos(col, row), layer as usize, action);
+        self.set_actions(core::iter::once((layer, row, col, action))).await
+    }
+
+    pub async fn set_actions(&self, actions: impl Iterator<Item = (u8, u8, u8, KeyAction)>) -> Result<(), ()> {
         #[cfg(feature = "storage")]
-        store(StorageItem::Keymap {
-            layer,
-            row,
-            col,
-            action,
-        })
-        .await?;
+        let mut batch = crate::storage::KeyChanges::new();
+        for (layer, row, col, action) in actions {
+            #[cfg(feature = "storage")]
+            let unchanged = self.get_action(layer, row, col) == action;
+            self.keymap
+                .set_action_at(KeyboardEventSource::key_pos(col, row), layer as usize, action);
+            #[cfg(feature = "storage")]
+            if unchanged {
+                use rmk_types::action::KeyAction::TapHold;
+
+                use crate::storage::schema::{StorageKey, StorageValue};
+
+                // RAM can hold a compiled default or an edit whose previous write failed.
+                let key = StorageKey::Keymap { layer, row, col };
+                // Trigger equality ignores the tap-hold profile.
+                if let Ok(Some(StorageValue::KeyAction(old))) = crate::storage::read(key).await
+                    && old == action
+                    && !matches!((old, action), (TapHold(_, _, a), TapHold(_, _, b)) if a != b)
+                {
+                    continue;
+                }
+            }
+            #[cfg(feature = "storage")]
+            {
+                batch.push((layer, row, col, action)).map_err(|_| ())?;
+                if batch.is_full() {
+                    crate::storage::store_keys(core::mem::take(&mut batch)).await?;
+                }
+            }
+        }
+        #[cfg(feature = "storage")]
+        if !batch.is_empty() {
+            crate::storage::store_keys(batch).await?;
+        }
         Ok(())
     }
 
