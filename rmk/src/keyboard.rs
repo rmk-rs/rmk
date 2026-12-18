@@ -1389,14 +1389,10 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     /// - `KeyWithModifier` modifiers, until the next press
     /// - possible fork related modifier suppressions
     pub fn resolve_modifiers(&mut self, pressed: bool) -> ModifierCombination {
-        self.resolve_modifier_breakdown(pressed, None).modifiers
+        self.resolve_modifier_breakdown(pressed).modifiers
     }
 
-    fn resolve_modifier_breakdown(
-        &self,
-        pressed: bool,
-        release: Option<(KeyboardEventSource, Action)>,
-    ) -> ModifierResolution {
+    fn resolve_modifier_breakdown(&self, pressed: bool) -> ModifierResolution {
         // The triggered forks suppress the 'match_any' modifiers automatically
         // unless they are configured as the 'kept_modifiers'
         let mut fork_suppress = ModifierCombination::default();
@@ -1410,7 +1406,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
 
         // Execute the remaining suppressions
         let sticky_contributed = if STICKY_MODIFIER || STICKY_TAP_KEY {
-            self.sticky_key_state.modifiers_for_report(pressed, release) & !fork_suppress
+            self.sticky_key_state.modifiers(pressed) & !fork_suppress
         } else {
             ModifierCombination::new()
         };
@@ -1690,14 +1686,27 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         self.send_resolved_keyboard_report(pressed, None)
     }
 
-    async fn send_resolved_keyboard_report(&mut self, pressed: bool, release: Option<(KeyboardEventSource, Action)>) {
-        let resolution = self.resolve_modifier_breakdown(pressed, release);
-        self.send_keyboard_report(resolution.modifiers).await;
-        self.last_modifier_report = LastKeyboardModifierReport {
-            modifiers: resolution.modifiers,
-            sticky_contributed: resolution.sticky_contributed,
-            pressed_intent: pressed,
-        };
+    fn send_resolved_keyboard_report(
+        &mut self,
+        pressed: bool,
+        release: Option<(KeyboardEventSource, Action)>,
+    ) -> impl core::future::Future<Output = ()> {
+        let mut resolution = self.resolve_modifier_breakdown(pressed);
+        if STICKY_MODIFIER
+            && !pressed
+            && release.is_some_and(|(source, action)| self.sticky_key_state.releases_modifier(source, action))
+        {
+            resolution.modifiers = resolution.non_sticky;
+            resolution.sticky_contributed = ModifierCombination::new();
+        }
+        async move {
+            self.send_keyboard_report(resolution.modifiers).await;
+            self.last_modifier_report = LastKeyboardModifierReport {
+                modifiers: resolution.modifiers,
+                sticky_contributed: resolution.sticky_contributed,
+                pressed_intent: pressed,
+            };
+        }
     }
 
     /// Send the keyboard report for the held keycodes with exactly `modifiers`.

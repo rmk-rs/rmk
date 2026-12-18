@@ -520,27 +520,22 @@ impl StickyKeyState {
     }
 
     pub(crate) fn modifiers(&self, pressed: bool) -> ModifierCombination {
-        self.modifiers_for_report(pressed, None)
-    }
-
-    pub(crate) fn modifiers_for_report(
-        &self,
-        pressed: bool,
-        release: Option<(KeyboardEventSource, Action)>,
-    ) -> ModifierCombination {
         let mut modifiers = ModifierCombination::new();
         for entry in self.active.iter().flatten() {
-            let modifier_active = pressed
-                || entry.phase == StickyPhase::Held
-                || (entry.phase == StickyPhase::AwaitingKeyRelease
-                    && !release.is_some_and(|(source, action)| {
-                        entry.consumer.is_some_and(|consumer| consumer.matches(source, action))
-                    }));
+            let modifier_active = pressed || matches!(entry.phase, StickyPhase::Held | StickyPhase::AwaitingKeyRelease);
             if entry.is_tap_key() || (entry.is_modifier() && modifier_active) {
                 modifiers |= entry.modifiers();
             }
         }
         modifiers
+    }
+
+    pub(super) fn releases_modifier(&self, source: KeyboardEventSource, action: Action) -> bool {
+        self.active.iter().flatten().any(|entry| {
+            entry.is_modifier()
+                && entry.phase == StickyPhase::AwaitingKeyRelease
+                && entry.consumer.is_some_and(|consumer| consumer.matches(source, action))
+        })
     }
 }
 
@@ -699,7 +694,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             return StickyEffect::None;
         }
         let current_non_sticky = self
-            .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent, None)
+            .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent)
             .non_sticky;
         let removed_from_host = removed_sticky & !current_non_sticky;
         if removed_from_host.into_bits() == 0 {
@@ -1023,7 +1018,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                     return StickyEffect::None;
                 }
                 let current_non_sticky = self
-                    .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent, None)
+                    .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent)
                     .non_sticky;
                 let removed_from_host = removed_sticky & !current_non_sticky;
                 if removed_from_host.into_bits() != 0 {
@@ -1057,7 +1052,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     }
 
     fn sticky_report_effect(&self, pressed: bool) -> StickyEffect {
-        let resolution = self.resolve_modifier_breakdown(pressed, None);
+        let resolution = self.resolve_modifier_breakdown(pressed);
         StickyEffect::Report(LastKeyboardModifierReport {
             modifiers: resolution.modifiers,
             sticky_contributed: resolution.sticky_contributed,
