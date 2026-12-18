@@ -845,10 +845,9 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             }
             StickyKeyPostAction::None
         } else if entry.trigger_for_key(false)
-            && (entry.trigger_for_key(true)
-                || entry
-                    .consumer
-                    .is_some_and(|consumer| consumer.matches(event.source, action)))
+            && entry
+                .consumer
+                .is_some_and(|consumer| consumer.matches(event.source, action))
         {
             StickyKeyPostAction::Release
         } else {
