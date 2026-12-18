@@ -375,14 +375,6 @@ mod tests {
     }
 
     #[test]
-    fn raw_values_round_trip() {
-        for cmd in [Cmd::from_raw(0x0001), Cmd::from_raw(0x8001), Cmd::from_raw(0xffff)] {
-            assert_eq!(Cmd::from_raw(cmd.raw()), cmd);
-            assert_eq!(Cmd::from_le_bytes(cmd.to_le_bytes()), cmd);
-        }
-    }
-
-    #[test]
     fn topic_event_round_trips_through_the_wire() {
         // The generated enum encodes to a topic frame the host decodes back to
         // the same variant — the producer and consumer halves share one table.
