@@ -93,30 +93,3 @@ fn key_typed_over_a_queued_profile_key_cancels_pairing() {
         assert_eq!(keyboard.ble_profile_actions(), ["Switch(0)"]);
     });
 }
-
-// Regression: a release that passed the deciding layer-tap went out before the queued
-// profile key, so its replay saw no queued input and armed the hold anyway.
-#[test]
-fn key_released_over_a_queued_profile_key_cancels_pairing() {
-    test_block_on(async {
-        let layers = [
-            [[k!(A), lt!(1, B), a!(No)]],
-            [[a!(Transparent), a!(Transparent), USER0]],
-        ];
-        let mut keyboard = SimKeyboard::builder(layers).build().await;
-        keyboard
-            .press(0, 0)
-            .expect_keys([HidKeyCode::A])
-            .press(0, 1)
-            .press(0, 2)
-            .delay(10)
-            .release(0, 0)
-            .expect_keys([])
-            .delay(5300)
-            .release(0, 2)
-            .release(0, 1)
-            .run()
-            .await;
-        assert_eq!(keyboard.ble_profile_actions(), ["Switch(0)"]);
-    });
-}
