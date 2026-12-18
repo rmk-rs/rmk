@@ -1696,6 +1696,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
             && !pressed
             && release.is_some_and(|(source, action)| self.sticky_key_state.releases_modifier(source, action))
         {
+            // A modifier latch and a Sticky tap key are never active together.
             resolution.modifiers = resolution.non_sticky;
             resolution.sticky_contributed = ModifierCombination::new();
         }
