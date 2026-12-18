@@ -43,7 +43,7 @@ struct StickyEntry {
     /// from this value instead of parallel modifier/layer/tap-key slots.
     action: Action,
     source: KeyboardEventSource,
-    consumer: Option<KeyboardEventSource>,
+    consumer: Option<StickyConsumer>,
     timeout: Duration,
     release_after_hold: StickyKeyHoldDuration,
     release_mode: StickyKeyReleaseMode,
@@ -57,6 +57,42 @@ struct StickyEntry {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StickyConsumer {
+    Source(KeyboardEventSource),
+    Macro(Action),
+}
+
+impl StickyConsumer {
+    fn logical_action(action: Action) -> Action {
+        let (key, mods) = match action {
+            Action::KeyWithModifier(key, mods) => (key, mods),
+            Action::Key(KeyCode::Hid(key)) => (key, ModifierCombination::new()),
+            _ => return action,
+        };
+        if key.is_modifier() {
+            Action::Modifier(mods | key.to_hid_modifiers())
+        } else {
+            Action::Key(KeyCode::Hid(key))
+        }
+    }
+
+    fn new(source: KeyboardEventSource, action: Action) -> Self {
+        if source == KeyboardEventSource::Macro {
+            Self::Macro(Self::logical_action(action))
+        } else {
+            Self::Source(source)
+        }
+    }
+
+    fn matches(self, source: KeyboardEventSource, action: Action) -> bool {
+        match self {
+            Self::Source(owner) => owner == source,
+            Self::Macro(key) => key == Self::logical_action(action),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PhysicalRelease {
     Ignored,
     Latched,
@@ -64,6 +100,15 @@ enum PhysicalRelease {
 }
 
 impl StickyEntry {
+    fn transfer_macro_consumer(&mut self, source: KeyboardEventSource, action: Action) {
+        if source != KeyboardEventSource::Macro
+            && let Some(consumer @ StickyConsumer::Macro(_)) = self.consumer
+            && consumer.matches(source, action)
+        {
+            self.consumer = Some(StickyConsumer::Source(source));
+        }
+    }
+
     fn new(action: Action, source: KeyboardEventSource, policy: StickyKeyPolicy, pressed_at: Instant) -> Self {
         let (phase, timing_marker) = Self::press_state(policy, pressed_at, pressed_at);
         Self {
@@ -481,13 +526,16 @@ impl StickyKeyState {
     pub(crate) fn modifiers_for_report(
         &self,
         pressed: bool,
-        source: Option<KeyboardEventSource>,
+        release: Option<(KeyboardEventSource, Action)>,
     ) -> ModifierCombination {
         let mut modifiers = ModifierCombination::new();
         for entry in self.active.iter().flatten() {
             let modifier_active = pressed
                 || entry.phase == StickyPhase::Held
-                || (entry.phase == StickyPhase::AwaitingKeyRelease && entry.consumer != source);
+                || (entry.phase == StickyPhase::AwaitingKeyRelease
+                    && !release.is_some_and(|(source, action)| {
+                        entry.consumer.is_some_and(|consumer| consumer.matches(source, action))
+                    }));
             if entry.is_tap_key() || (entry.is_modifier() && modifier_active) {
                 modifiers |= entry.modifiers();
             }
@@ -784,15 +832,23 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
         if event.pressed {
             if entry.trigger_for_key(true) {
                 self.release_sticky_entry(index).await;
-            } else if entry.trigger_for_key(false) && entry.consumer.is_none() {
-                entry.consumer = Some(event.source);
-                if entry.phase == StickyPhase::Latched {
-                    entry.phase = StickyPhase::AwaitingKeyRelease;
-                    entry.timing_marker = Instant::MAX;
+            } else if entry.trigger_for_key(false) {
+                if entry.consumer.is_none() {
+                    entry.consumer = Some(StickyConsumer::new(event.source, action));
+                    if entry.phase == StickyPhase::Latched {
+                        entry.phase = StickyPhase::AwaitingKeyRelease;
+                        entry.timing_marker = Instant::MAX;
+                    }
+                } else {
+                    entry.transfer_macro_consumer(event.source, action);
                 }
             }
             StickyKeyPostAction::None
-        } else if entry.trigger_for_key(false) && (entry.trigger_for_key(true) || entry.consumer == Some(event.source))
+        } else if entry.trigger_for_key(false)
+            && (entry.trigger_for_key(true)
+                || entry
+                    .consumer
+                    .is_some_and(|consumer| consumer.matches(event.source, action)))
         {
             StickyKeyPostAction::Release
         } else {
@@ -812,7 +868,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     /// Apply a foreign key event uniformly to all active entries. Without
     /// `modifier_entries`, the event does not consume Sticky modifiers, but a
     /// `layer_exit` modifier is still released when a consumed layer exits.
-    fn update_sticky_key(&mut self, event: KeyboardEvent, modifier_entries: bool) -> StickyKeyUpdate {
+    fn update_sticky_key(&mut self, action: Action, event: KeyboardEvent, modifier_entries: bool) -> StickyKeyUpdate {
         let mut update = StickyKeyUpdate::default();
         if !(STICKY_MODIFIER || STICKY_LAYER) {
             return update;
@@ -838,7 +894,9 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                     if entry.trigger_for_key(event.pressed)
                         && (event.pressed
                             || (entry.phase == StickyPhase::AwaitingKeyRelease
-                                && entry.consumer == Some(event.source))) =>
+                                && entry
+                                    .consumer
+                                    .is_some_and(|consumer| consumer.matches(event.source, action)))) =>
                 {
                     if let Some(entry) = self.sticky_key_state.take(index) {
                         match entry.action {
@@ -855,10 +913,11 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 // The press already carries the latched effect and the key's release
                 // consumes it, so the timeout must not end it while the key is down.
                 StickyPhase::Latched if event.pressed && entry.trigger_for_key(false) => {
-                    entry.consumer = Some(event.source);
+                    entry.consumer = Some(StickyConsumer::new(event.source, action));
                     entry.phase = StickyPhase::AwaitingKeyRelease;
                     entry.timing_marker = Instant::MAX;
                 }
+                StickyPhase::AwaitingKeyRelease if event.pressed => entry.transfer_macro_consumer(event.source, action),
                 _ => {}
             }
         }
@@ -877,12 +936,17 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     /// Finish Sticky Key handling after a concrete key report has been sent.
     /// The result tells the caller whether a balancing keyboard report is
     /// needed; modifier/layer/tap-key details remain inside this module.
-    pub(crate) fn finish_sticky_key_for_key(&mut self, event: KeyboardEvent, is_basic_keyboard_key: bool) -> bool {
+    pub(crate) fn finish_sticky_key_for_key(
+        &mut self,
+        action: Action,
+        event: KeyboardEvent,
+        is_basic_keyboard_key: bool,
+    ) -> bool {
         if !(STICKY_MODIFIER || STICKY_LAYER) {
             return false;
         }
         let modifier_was_host_visible = self.last_modifier_report.sticky_contributed.into_bits() != 0;
-        let update = self.update_sticky_key(event, true);
+        let update = self.update_sticky_key(action, event, true);
 
         (is_basic_keyboard_key && event.pressed && update.modifier_consumed)
             || (!is_basic_keyboard_key && update.modifier_consumed && modifier_was_host_visible)
@@ -892,12 +956,14 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     /// Finish Sticky Key handling after a modifier action has sent its report.
     /// Acts like a plain key on a Sticky Layer, but leaves Sticky Modifiers
     /// alone. Returns whether a balancing keyboard report is needed.
-    pub(crate) fn finish_sticky_layer_for_modifier_action(&mut self, event: KeyboardEvent) -> bool {
+    pub(crate) fn finish_sticky_layer_for_modifier_action(&mut self, action: Action, event: KeyboardEvent) -> bool {
         if !STICKY_LAYER {
             return false;
         }
         let modifier_was_host_visible = self.last_modifier_report.sticky_contributed.into_bits() != 0;
-        self.update_sticky_key(event, false).modifier_released_by_layer_exit && modifier_was_host_visible
+        self.update_sticky_key(action, event, false)
+            .modifier_released_by_layer_exit
+            && modifier_was_host_visible
     }
 
     fn release_other_sticky_on_layer_event_effect(

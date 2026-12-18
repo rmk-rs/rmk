@@ -618,3 +618,45 @@ steps = [
   { tap = { pos = [0, 11], duration = 10 } }, # A from layer 0
 ]
 expect = [["B"], ["B", "C"], ["C"], ["B", "C"], ["C"], [], ["A"], []]
+
+# A physical A takes over the macro's held A and releases its Sticky Shift.
+[[test]]
+name = "osm_consumer_transfers_from_macro_to_physical_key"
+behavior.macro = { macros = [{ operations = [{ operation = "down", keycode = "A" }] }] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 6], duration = 100 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [1, 3], duration = 10 } },
+]
+expect = [["LShift", "A"], ["LShift", "A"], [], ["W"], []]
+
+# A and B share the macro source. B-up must preserve A's Sticky Shift.
+[[test]]
+name = "osm_consumer_distinguishes_keys_from_one_macro"
+behavior.macro = { macros = [{ operations = [
+  { operation = "down", keycode = "A" },
+  { operation = "down", keycode = "B" },
+  { operation = "up", keycode = "B" },
+  { operation = "up", keycode = "A" },
+] }] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 6], duration = 100 } },
+]
+expect = [["LShift", "A"], ["LShift", "A", "B"], ["LShift", "A"], []]
+
+[[test]]
+name = "osl_consumer_transfers_from_macro_to_physical_key"
+behavior.macro = { macros = [{ operations = [
+  { operation = "delay", duration = "50ms" },
+  { operation = "down", keycode = "C" },
+] }] }
+steps = [
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { delay = 50 },
+  { tap = { pos = [0, 2], duration = 10 } }, # C on the latched layer
+  { tap = { pos = [0, 11], duration = 10 } }, # A after the layer is released
+]
+expect = [["C"], ["C"], [], ["A"], []]

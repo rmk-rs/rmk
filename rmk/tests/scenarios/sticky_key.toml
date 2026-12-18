@@ -3,25 +3,25 @@
 # Layer 0:
 #   SK(LShift) SK(Tab,[LAlt],@short) SK(MO(1)) A
 #   SK(LCtrl,@double) SK(B,[LGui],@repeat) SK(LAlt,@short) SK(LGui,@short) MO(2) MO(1)
-#   SK(LShift,@visible) SK(LCtrl,@short) TO(1) B C
+#   SK(LShift,@visible) SK(LCtrl,@short) TO(1) B C MACRO(0)
 # Layers 1/2 leave the behavior keys transparent; col 3 is B/C respectively.
 
 [layout]
 rows = 1
-cols = 15
-map = "(0,0) (0,1) (0,2) (0,3) (0,4) (0,5) (0,6) (0,7) (0,8) (0,9) (0,10) (0,11) (0,12) (0,13) (0,14)"
+cols = 16
+map = "(0,0) (0,1) (0,2) (0,3) (0,4) (0,5) (0,6) (0,7) (0,8) (0,9) (0,10) (0,11) (0,12) (0,13) (0,14) (0,15)"
 
 [keymap]
 layers = 3
 
 [[keymap.layer]]
-keys = "SK(LShift) SK(Tab, [LAlt], @short) SK(MO(1)) A SK(LCtrl, @double) SK(B, [LGui], @repeat) SK(LAlt, @short) SK(LGui, @short) MO(2) MO(1) SK(LShift, @visible) SK(LCtrl, @short) TO(1) B C"
+keys = "SK(LShift) SK(Tab, [LAlt], @short) SK(MO(1)) A SK(LCtrl, @double) SK(B, [LGui], @repeat) SK(LAlt, @short) SK(LGui, @short) MO(2) MO(1) SK(LShift, @visible) SK(LCtrl, @short) TO(1) B C MACRO(0)"
 
 [[keymap.layer]]
-keys = "Trns Trns Trns B Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns"
+keys = "Trns Trns Trns B Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns"
 
 [[keymap.layer]]
-keys = "Trns Trns Trns C Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns"
+keys = "Trns Trns Trns C Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns"
 
 [behavior.sticky_key]
 release_mode = "other_key_press"
@@ -426,3 +426,24 @@ steps = [
   { release = [0, 1] },
 ]
 expect = [["LAlt", "Tab"], ["LAlt", "Tab", "A"], ["LAlt", "Tab"], []]
+
+[[test]]
+name = "tap_key_release_only_tracks_macro_key_and_physical_takeover"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+behavior.macro = { macros = [{ operations = [
+  { operation = "delay", duration = "50ms" },
+  { operation = "down", keycode = "A" },
+  { operation = "down", keycode = "B" },
+  { operation = "up", keycode = "B" },
+] }] }
+steps = [
+  { tap = { pos = [0, 15], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { delay = 50 },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 14], duration = 10 } },
+]
+expect = [
+  ["LAlt", "Tab"], ["LAlt"], ["LAlt", "A"], ["LAlt", "A", "B"], ["LAlt", "A"],
+  ["LAlt", "A"], ["LAlt"], [], ["C"], [],
+]

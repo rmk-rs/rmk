@@ -1220,13 +1220,13 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
                 // Consumer/system keys with no HID alias are dispatched directly here.
                 KeyCode::Consumer(consumer) => {
                     self.process_action_consumer_control(consumer, event).await;
-                    if self.finish_sticky_key_for_key(event, false) {
+                    if self.finish_sticky_key_for_key(action, event, false) {
                         self.send_keyboard_report_with_resolved_modifiers(false).await;
                     }
                 }
                 KeyCode::SystemControl(system_control) => {
                     self.process_action_system_control(system_control, event).await;
-                    if self.finish_sticky_key_for_key(event, false) {
+                    if self.finish_sticky_key_for_key(action, event, false) {
                         self.send_keyboard_report_with_resolved_modifiers(false).await;
                     }
                 }
@@ -1301,7 +1301,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
                 }
                 //report the modifier press/release in its own hid report
                 self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
-                if self.finish_sticky_layer_for_modifier_action(event) {
+                if self.finish_sticky_layer_for_modifier_action(action, event) {
                     self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
                 }
             }
@@ -1392,7 +1392,11 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         self.resolve_modifier_breakdown(pressed, None).modifiers
     }
 
-    fn resolve_modifier_breakdown(&self, pressed: bool, source: Option<KeyboardEventSource>) -> ModifierResolution {
+    fn resolve_modifier_breakdown(
+        &self,
+        pressed: bool,
+        release: Option<(KeyboardEventSource, Action)>,
+    ) -> ModifierResolution {
         // The triggered forks suppress the 'match_any' modifiers automatically
         // unless they are configured as the 'kept_modifiers'
         let mut fork_suppress = ModifierCombination::default();
@@ -1406,7 +1410,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
 
         // Execute the remaining suppressions
         let sticky_contributed = if STICKY_MODIFIER || STICKY_TAP_KEY {
-            self.sticky_key_state.modifiers_for_report(pressed, source) & !fork_suppress
+            self.sticky_key_state.modifiers_for_report(pressed, release) & !fork_suppress
         } else {
             ModifierCombination::new()
         };
@@ -1463,7 +1467,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
             self.unregister_key(key, mods, event);
         }
 
-        self.send_resolved_keyboard_report(event.pressed, Some(event.source))
+        self.send_resolved_keyboard_report(event.pressed, Some((event.source, Action::KeyWithModifier(key, mods))))
             .await;
     }
 
@@ -1576,12 +1580,14 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         } else {
             self.process_hid_keycode(key, mods, event).await;
         }
+        let action = Action::KeyWithModifier(key, mods);
         if hold_mods && !event.pressed {
             self.unregister_key(HidKeyCode::No, mods, event);
-            self.send_resolved_keyboard_report(false, Some(event.source)).await;
+            self.send_resolved_keyboard_report(false, Some((event.source, action)))
+                .await;
         }
 
-        if self.finish_sticky_key_for_key(event, is_basic_keyboard_key) {
+        if self.finish_sticky_key_for_key(action, event, is_basic_keyboard_key) {
             self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
         }
     }
@@ -1684,8 +1690,8 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         self.send_resolved_keyboard_report(pressed, None)
     }
 
-    async fn send_resolved_keyboard_report(&mut self, pressed: bool, source: Option<KeyboardEventSource>) {
-        let resolution = self.resolve_modifier_breakdown(pressed, source);
+    async fn send_resolved_keyboard_report(&mut self, pressed: bool, release: Option<(KeyboardEventSource, Action)>) {
+        let resolution = self.resolve_modifier_breakdown(pressed, release);
         self.send_keyboard_report(resolution.modifiers).await;
         self.last_modifier_report = LastKeyboardModifierReport {
             modifiers: resolution.modifiers,
