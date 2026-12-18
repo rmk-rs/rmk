@@ -447,7 +447,6 @@ impl StickyKeyState {
         Ok(index)
     }
 
-    #[inline(always)]
     fn take(&mut self, index: usize) -> Option<StickyEntry> {
         let entry = self.active[index].take()?;
         if entry.is_modifier() {

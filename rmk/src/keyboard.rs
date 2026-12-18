@@ -183,6 +183,8 @@ impl<'a> Keyboard<'a> {
 impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>
     Keyboard<'a, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
 {
+    const ANY_STICKY: bool = STICKY_MODIFIER || STICKY_LAYER || STICKY_TAP_KEY;
+
     /// Construct a keyboard with the Sticky handlers selected by the type.
     ///
     /// Macro-generated entry points use this constructor. Pure-Rust callers
@@ -244,10 +246,10 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         let buffered = self.next_buffered_key().map(|k| k.timeout_time);
         // A buffered key may still use the Sticky Key it was pressed under, so
         // Sticky deadlines can only fire when the buffer is empty.
-        let sticky = if buffered.is_some() {
-            None
-        } else {
+        let sticky = if Self::ANY_STICKY && buffered.is_none() {
             self.sticky_key_state.deadline()
+        } else {
+            None
         };
         [
             sticky,
@@ -350,7 +352,9 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         let key_action = &self.keymap.get_action_with_layer_cache(event);
 
         if !self.combo_on {
-            self.sticky_key_state.claim_buffered_press(event);
+            if Self::ANY_STICKY {
+                self.sticky_key_state.claim_buffered_press(event);
+            }
             self.process_key_action(key_action, event, event_time).await
         } else if self.process_combo(key_action, event, event_time).await {
             self.process_key_action(key_action, event, event_time).await
@@ -806,7 +810,11 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
 
         if !key_action.is_morse() {
             match key_action {
-                KeyAction::No | KeyAction::Transparent => self.sticky_key_state.finish_buffered_claim(),
+                KeyAction::No | KeyAction::Transparent => {
+                    if Self::ANY_STICKY {
+                        self.sticky_key_state.finish_buffered_claim();
+                    }
+                }
                 KeyAction::Single(action) => {
                     debug!("Process Single key action: {:?}, {:?}", action, event);
                     self.process_key_action_normal(action, event).await;
@@ -836,7 +844,9 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     ) {
         publish_event_async(ActionEvent::new_sticky(action, event)).await;
         self.process_action_sticky_key(action, profile, event, event_time).await;
-        self.sticky_key_state.finish_buffered_claim();
+        if Self::ANY_STICKY {
+            self.sticky_key_state.finish_buffered_claim();
+        }
     }
 
     /// Replaces the incoming key_action if a fork is configured for that key.
@@ -1050,7 +1060,9 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         }
 
         // Claim press-triggered Sticky effects before combo matching can buffer the press.
-        self.sticky_key_state.claim_buffered_press(event);
+        if Self::ANY_STICKY {
+            self.sticky_key_state.claim_buffered_press(event);
+        }
 
         // Combo idle cooldown: skip combo recording if within idle window
         // Equivalent to ZMK's require-prior-idle-ms. Key still dispatches normally.
@@ -1332,7 +1344,9 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
             self.release_sticky_key_on_layer_event(layer_release).await;
         }
         self.finish_sticky_key_after_action(release_sticky_after_action).await;
-        self.sticky_key_state.finish_buffered_claim();
+        if Self::ANY_STICKY {
+            self.sticky_key_state.finish_buffered_claim();
+        }
     }
 
     /// Tap action, send a key when the key is pressed, then release the key.
