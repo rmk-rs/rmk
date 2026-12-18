@@ -32,6 +32,11 @@ col_pins = ["PIN_19", "PIN_20", "PIN_21"]
 # RMK uses col2row as the default matrix diode direction, if you want to use a row2col matrix, add `row2col = true`
 row2col = false
 
+# nRF52840 only: a normal col2row matrix whose held key is sampled in hardware with PPI. It takes row_pins and
+# col_pins like "normal", needs the `async_matrix` feature and a matrix_scan_interval_us of at least 123, and takes
+# no custom `debouncer`
+matrix_type = "ppi"
+
 # Direct Pin Matrix is a Matrix of buttons connected directly to pins. It conflicts with the above.
 matrix_type = "direct_pin"
 direct_pins = [
@@ -48,6 +53,14 @@ direct_pin_low_active = true
 debouncer = "default"
 # Bootmagic: jump to the chip's USB bootloader when the key at (row, col) is held at boot. Optional
 bootmagic = [0, 0]
+
+# Advanced, matrix_type = "ppi" only: the two PPI channels (0–16) and two GPIOTE channels (0–7) the matrix takes,
+# so other code can use the rest. Leave it out unless your own code uses them; nothing else in RMK does. The values
+# below are the defaults. In a split keyboard, each half has its own [split.central.matrix.ppi] or
+# [split.peripheral.matrix.ppi]
+[matrix.ppi]
+ppi_channels = [0, 1]
+gpiote_channels = [0, 1]
 
 # Layout info for the keyboard, this section is mandatory
 [layout]

@@ -4,7 +4,7 @@ The keyboard matrix is the core hardware system responsible for scanning switche
 
 ## Matrix Types in RMK
 
-RMK provides four built-in matrix implementations to match different hardware designs:
+RMK provides five built-in matrix implementations to match different hardware designs:
 
 ### Normal Matrix
 
@@ -28,6 +28,35 @@ This is a gap after a scan, not a fixed scan period or USB/BLE report rate.
 Scan work and executor scheduling add to the period. Nonzero delays round
 up to the time driver's resolution; 125 µs requires a sufficiently fine
 timebase. Smaller gaps trade higher activity for more frequent sampling.
+
+### PPI Matrix (nRF52840)
+
+On the nRF52840, `matrix_type = "ppi"` uses PPI to sample a single held key in hardware, so the CPU sleeps instead of waking every scan interval. The CPU wakes only when a key may have changed or a debounce ends, and reports the same as the normal matrix. When two or more keys are held or debouncing at once, it falls back to polling every scan interval. It supports col2row matrices and requires the `async_matrix` feature:
+
+```toml
+[matrix]
+matrix_type = "ppi"
+row_pins = ["P0_02", "P0_03"]
+col_pins = ["P0_04", "P0_05"]
+
+[rmk]
+# Required: at least 123 µs (the default is 100 µs).
+matrix_scan_interval_us = 1000
+```
+
+It always uses default-style debouncing (custom `debouncer` values are rejected) and requires a `debounce_time` of at least 1 ms. By default it uses RTC2, PPI channels 0 and 1, and GPIOTE channels 0 and 1, none of which are used elsewhere in RMK.
+
+#### Advanced: Choosing PPI and GPIOTE Channels
+
+If custom firmware code uses the default channels, override them with two PPI channels (0–16) and two GPIOTE channels (0–7):
+
+```toml
+[matrix.ppi]
+ppi_channels = [5, 9]
+gpiote_channels = [3, 6]
+```
+
+In a split keyboard, each half configures its own channels under `[split.central.matrix.ppi]` or `[split.peripheral.matrix.ppi]`.
 
 ### Direct Pin Matrix
 
