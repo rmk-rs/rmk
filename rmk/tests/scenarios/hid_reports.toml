@@ -246,11 +246,22 @@ steps = [
 ]
 expect = [["LCtrl"], { mouse = { x = 1 } }, []]
 
-# A mouse button release stays in order behind MT, since forks read the buttons.
+# A mouse button release passes an undecided MT when no fork reads that button.
 [[test]]
-name = "mouse_button_release_waits_for_undecided_mod_tap"
+name = "mouse_button_release_passes_undecided_mod_tap"
 steps = [
   { press = [2, 0] }, { delay = 1 }, { press = [2, 3] }, { delay = 1 }, { release = [2, 0] },
   { delay = 300 }, { release = [2, 3] },
 ]
-expect = [{ mouse = { buttons = 1 } }, ["LCtrl"], { mouse = {} }, []]
+expect = [{ mouse = { buttons = 1 } }, { mouse = {} }, ["LCtrl"], []]
+
+# When a fork reads MouseBtn1, its release stays in order so a queued trigger still sees it.
+[[test]]
+name = "mouse_button_release_used_by_fork_waits_for_undecided_mod_tap"
+behavior.fork.forks = [{ trigger = "MouseUp", match_any = "MouseBtn1", positive_output = "C", negative_output = "B" }]
+steps = [
+  { press = [2, 0] }, { delay = 1 }, { press = [2, 3] }, { delay = 1 },
+  { press = [2, 2] }, { delay = 1 }, { release = [2, 0] },
+  { delay = 300 }, { release = [2, 2] }, { release = [2, 3] },
+]
+expect = [{ mouse = { buttons = 1 } }, ["LCtrl"], ["LCtrl", "C"], { mouse = {} }, ["LCtrl"], []]

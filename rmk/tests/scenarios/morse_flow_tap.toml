@@ -96,15 +96,16 @@ steps = [
 ]
 expect = [["E"], [], ["A"], [], ["C"], []]
 
-# E is pressed before the flow tap's window opens at its release, so it doesn't end it.
+# Another key pressed while the flow-tapped dance is down ends its hold-after-tap window,
+# so holding the dance again fires the plain hold B.
 [[test]]
-name = "press_while_flow_tapped_keeps_hold_after_tap_window"
+name = "press_while_flow_tapped_ends_hold_after_tap_window"
 behavior.morse = { enable_flow_tap = true, morses = [{ tap = "A", hold = "B", hold_after_tap = "C" }] }
 steps = [
   { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 4], duration = 10 } },
   { delay = 200 }, { release = [1, 2] }, { delay = 150 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
 ]
-expect = [["E"], [], ["A"], ["A", "E"], ["A"], [], ["C"], []]
+expect = [["E"], [], ["A"], ["A", "E"], ["A"], [], ["B"], []]
 
 # A dance flow-tapped to the wheel stops scrolling at its release while MT(B, LShift, p1)@(3,7)
 # decides. Its release used to wait, so the wheel kept repeating until the hold.

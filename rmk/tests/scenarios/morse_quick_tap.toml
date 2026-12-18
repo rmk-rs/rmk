@@ -324,22 +324,34 @@ steps = [
 ]
 expect = [["A"], [], ["A"], []]
 
-# MT(B, LShift, p1) is re-pressed inside its window while LT(1, D, p0) decides in Normal
-# mode, so it still quick-taps.
+# Pressing LT(1, D, p0) between the two MT(B, LShift, p1) presses ends the quick-tap
+# window, so the third press holds LShift instead of repeating B.
 [[test]]
-name = "queued_re_press_keeps_quick_tap_window"
+name = "intervening_layer_tap_ends_quick_tap_window"
 behavior.morse.hold_on_other_press = false
 behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "100ms", gap_timeout = "100ms" } }
 steps = [
   { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] }, { press = [3, 5] }, { release = [3, 7] },
   { delay = 40 }, { press = [3, 7] }, { delay = 300 }, { release = [3, 5] }, { release = [3, 7] }, { delay = 300 },
 ]
-expect = [["B"], [], ["B"], [], ["D"], ["D", "B"], ["B"], []]
+expect = [["B"], [], ["B"], [], ["D"], ["LShift", "D"], ["LShift"], []]
 
-# E was pressed before MT(B, LShift, p1)'s quick-tap window opened, so it doesn't end the
-# window. Normal mode keeps MT(B, LShift, p0) deciding until its timeout.
+# Control: when LT(1, D, p0) was pressed before the first MT press, nothing intervenes
+# between the two MT presses, so the queued re-press still quick-taps B.
 [[test]]
-name = "earlier_queued_press_keeps_later_quick_tap_window"
+name = "re_press_queued_behind_earlier_layer_tap_keeps_quick_tap_window"
+behavior.morse.hold_on_other_press = false
+behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "100ms", gap_timeout = "100ms" } }
+steps = [
+  { press = [3, 5] }, { tap = { pos = [3, 7], duration = 20 } }, { delay = 40 }, { press = [3, 7] },
+  { delay = 300 }, { release = [3, 5] }, { release = [3, 7] }, { delay = 300 },
+]
+expect = [["D"], ["D", "B"], ["D"], ["D", "B"], ["B"], []]
+
+# Pressing MT(B, LShift, p0) and E while MT(B, LShift, p1) is down ends its quick-tap
+# window, so holding p1 again resolves to LShift rather than repeating B.
+[[test]]
+name = "earlier_queued_press_ends_later_quick_tap_window"
 behavior.morse.hold_on_other_press = false
 behavior.morse.profiles = { p0 = { hold_timeout = "600ms" }, p1 = { quick_tap_timeout = "200ms" } }
 steps = [
@@ -348,24 +360,24 @@ steps = [
   { delay = 700 }, { release = [3, 7] }, { release = [1, 4] }, { release = [3, 6] }, { delay = 300 },
 ]
 expect = [
-  ["B"], [], ["B"], [], ["LShift"], ["LShift", "E"], ["LShift", "E", "B"], ["LShift", "E"], ["LShift"], [],
+  ["B"], [], ["B"], [], ["LShift"], ["LShift", "E"], ["LShift", "E"], ["LShift", "E"], ["LShift"], [],
 ]
 
-# A tap decided at its own release, after another key interrupted it, keeps its
-# quick-tap window, so the held re-press repeats it.
+# A tap interrupted by another key's press does not open a quick-tap window, so the
+# held re-press resolves to LShift instead of repeating B.
 [[test]]
-name = "re_press_after_interrupted_tap_fires_tap"
+name = "re_press_after_interrupted_tap_holds"
 behavior.morse.hold_on_other_press = false
 behavior.morse.profiles = { p0 = { quick_tap_timeout = "200ms" } }
 steps = [
   { press = [3, 6] }, { press = [1, 4] }, { release = [3, 6] }, { release = [1, 4] },
   { delay = 50 }, { press = [3, 6] }, { delay = 400 }, { release = [3, 6] }, { delay = 300 },
 ]
-expect = [["B"], ["B", "E"], ["E"], [], ["B"], []]
+expect = [["B"], ["B", "E"], ["E"], [], ["LShift"], []]
 
-# Same for a unilateral tap, decided while the key is still down.
+# Same for a unilateral tap, which was also interrupted by E's press.
 [[test]]
-name = "re_press_after_unilateral_tap_fires_tap"
+name = "re_press_after_unilateral_tap_holds"
 behavior.morse.unilateral_tap = true
 behavior.morse.hold_on_other_press = false
 behavior.morse.profiles = { p0 = { quick_tap_timeout = "200ms" } }
@@ -373,7 +385,7 @@ steps = [
   { press = [3, 6] }, { tap = { pos = [1, 4], duration = 10 } }, { release = [3, 6] },
   { delay = 50 }, { press = [3, 6] }, { delay = 400 }, { release = [3, 6] }, { delay = 300 },
 ]
-expect = [["B"], ["B", "E"], ["B"], [], ["B"], []]
+expect = [["B"], ["B", "E"], ["B"], [], ["LShift"], []]
 
 # The re-press lands inside the window, then waits for its combo past the
 # window's end. It still quick-taps.

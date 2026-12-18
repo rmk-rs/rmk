@@ -1,5 +1,6 @@
 use rmk_types::action::{Action, KeyAction};
 use rmk_types::fork::StateBits;
+use rmk_types::keycode::HidKeyCode;
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::modifier::ModifierCombination;
 use rmk_types::mouse_button::MouseButtons;
@@ -99,6 +100,18 @@ impl Keyboard<'_> {
         if (active.hidden & !readded).into_bits() != 0 {
             self.send_keyboard_report_with_resolved_modifiers(true).await;
         }
+    }
+
+    pub(super) fn fork_reads_mouse_button(&self, key: HidKeyCode) -> bool {
+        if !(HidKeyCode::MouseBtn1..=HidKeyCode::MouseBtn8).contains(&key) {
+            return false;
+        }
+        let button = MouseButtons::from_bits(1 << (key as u8 - HidKeyCode::MouseBtn1 as u8));
+        self.keymap.with_forks(|forks| {
+            forks
+                .iter()
+                .any(|f| ((f.match_any.mouse | f.match_none.mouse) & button).into_bits() != 0)
+        })
     }
 
     pub(super) fn track_fork_output(&mut self, key: &mut RegisteredKey) {

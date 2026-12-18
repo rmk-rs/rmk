@@ -20,19 +20,32 @@ impl<'a> Keyboard<'a> {
             _ => return None,
         };
         let deadline = k.time + dur;
-        // A re-press within the window decides it, even if it is still pending.
+        // Own input already pending before the deadline decides the key instead of a timeout.
         let keys = &self.held_buffer.keys;
-        let pending = k.state.is_after_tap()
-            && keys
-                .iter()
-                .any(|q| q.source == k.source && q.state.is_pending() && q.time < deadline);
+        let pending = keys.iter().any(|q| {
+            q.source == k.source
+                && q.time < deadline
+                && if k.state.is_after_tap() {
+                    q.state.is_pending()
+                } else {
+                    q.queued_from(k.source)
+                }
+        });
         (!pending).then_some(deadline)
     }
 
-    /// Drop expired tap windows and identify any unfinished dance whose binding changed.
+    /// End earlier tap windows on another key's press and identify any unfinished dance
+    /// whose binding changed.
     pub(super) fn previous_morse(&mut self, key: &HeldKey, action: KeyAction) -> Option<usize> {
         let keys = &mut self.held_buffer.keys;
-        keys.retain(|k| !k.state.is_after_tap() || k.seq() > key.seq() || k.source == key.source && k.action == action);
+        for k in keys.iter_mut() {
+            if k.source != key.source
+                && let KeyState::Held { is_tap, .. } = &mut k.state
+            {
+                *is_tap = false;
+            }
+        }
+        keys.retain(|k| !k.state.is_after_tap() || k.source == key.source && k.action == action);
         keys.iter()
             .position(|k| k.source == key.source && matches!(k.state, KeyState::Released(_)) && k.action != action)
     }
@@ -251,6 +264,13 @@ impl<'a> Keyboard<'a> {
     pub(super) fn next_morse_input(&self, h: usize, front: Option<usize>) -> Option<usize> {
         let keys = &self.held_buffer.keys;
         let own = keys.iter().position(|k| k.queued_from(keys[h].source))?;
+        if keys[..own]
+            .iter()
+            .skip(h + 1)
+            .any(|k| k.state == KeyState::WaitingCombo)
+        {
+            return None;
+        }
         if matches!(keys[h].state, KeyState::Released(_))
             && !front.is_some_and(|i| matches!(keys[i].state, KeyState::Queued { pressed: true, .. }))
         {
@@ -409,7 +429,10 @@ impl<'a> Keyboard<'a> {
             }
         } else {
             // The release is already queued or will arrive later.
-            self.held_buffer.keys[h].state = KeyState::Held { action, is_tap };
+            self.held_buffer.keys[h].state = KeyState::Held {
+                action,
+                is_tap: is_tap && !interrupted,
+            };
         }
         self.process_key_action_normal(action, event, at).await;
         true

@@ -51,13 +51,6 @@ impl HeldBuffer {
         self.keys.is_empty()
     }
 
-    /// The host saw this release early. Its effects still run in queue order.
-    pub(super) fn release_pending(&self, source: KeyboardEventSource) -> bool {
-        self.keys
-            .iter()
-            .any(|k| k.source == source && k.state == KeyState::ReportedRelease)
-    }
-
     /// A pending input can still use the state in effect at its press time.
     pub(super) fn blocks_deadline(&self, deadline: Instant, paused: bool) -> bool {
         self.keys.iter().any(|k| match k.state {
@@ -92,8 +85,6 @@ impl HeldBuffer {
 pub enum KeyState {
     /// The press-time layer is kept only while combo matching awaits earlier input.
     Queued { pressed: bool, combo: Option<u8> },
-    /// The host has seen the release. Its effects on queued presses still run in order.
-    ReportedRelease,
 
     /// A combo candidate that still needs its partners.
     WaitingCombo,
@@ -128,7 +119,7 @@ impl KeyState {
     }
 
     pub(super) fn is_pending(self) -> bool {
-        matches!(self, Self::Queued { .. } | Self::WaitingCombo | Self::ReportedRelease)
+        matches!(self, Self::Queued { .. } | Self::WaitingCombo)
     }
 
     pub(super) fn is_undecided(self) -> bool {

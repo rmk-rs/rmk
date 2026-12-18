@@ -900,10 +900,10 @@ fn test_fork_with_held_mouse_button() {
     block_on(main);
 }
 
-// Scenarios space steps apart, so they can't put these on one tick. TH(S, LGui)'s
-// release goes after D's press, so the quick-tap window it opens outlives that press.
+// Scenarios space steps apart, so they can't put these on one tick. D's press sits
+// between TH(S, LGui)'s two presses in arrival order, ending the quick-tap window.
 #[test]
-fn same_tick_rollover_keeps_the_quick_tap_window() {
+fn same_tick_rollover_ends_the_quick_tap_window() {
     block_on(async {
         let mut behavior = BehaviorConfig::default();
         behavior.morse.default_profile = MorseProfile::const_default().with_quick_tap_timeout_ms(Some(200));
@@ -911,6 +911,44 @@ fn same_tick_rollover_keeps_the_quick_tap_window() {
         for (col, pressed) in [(2, true), (3, true), (2, false), (3, false), (2, true)] {
             keyboard.process_inner(KeyboardEvent::key(2, col, pressed)).await;
         }
+        assert_eq!(keyboard.held_keycodes(), [HidKeyCode::No; 6]);
+        assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
+        assert!(keyboard.next_deadline().is_some());
+    });
+}
+
+// Control: when D is pressed before TH(S, LGui) on the same tick, only D's release
+// sits between TH's two presses, so the quick-tap window survives.
+#[test]
+fn same_tick_release_of_earlier_key_keeps_the_quick_tap_window() {
+    block_on(async {
+        let mut behavior = BehaviorConfig::default();
+        behavior.morse.default_profile = MorseProfile::const_default().with_quick_tap_timeout_ms(Some(200));
+        let mut keyboard = create_test_keyboard_with_config(behavior);
+        for (col, pressed) in [(3, true), (2, true), (3, false), (2, false), (2, true)] {
+            keyboard.process_inner(KeyboardEvent::key(2, col, pressed)).await;
+        }
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::S);
+    });
+}
+
+#[test]
+fn mouse_button_release_clears_state_while_tap_hold_is_still_pending() {
+    block_on(async {
+        let mut config = BehaviorConfig::default();
+        config.morse.default_profile = MorseProfile::new(Some(false), Some(MorseMode::Normal), Some(500), None);
+        let behavior_config: &'static mut BehaviorConfig = Box::leak(Box::new(config));
+        let per_key_config: &'static PositionalConfig<1, 2> = Box::leak(Box::new(PositionalConfig::default()));
+        let layers = [[[k!(MouseBtn1), crate::mt!(A, ModifierCombination::LCTRL)]]];
+        let data = Box::leak(Box::new(crate::keymap::KeymapData::new(layers)));
+        let keymap = Box::leak(Box::new(KeyMap::new(data, behavior_config, per_key_config).await));
+        let mut keyboard = Keyboard::new(keymap);
+
+        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        keyboard.process_inner(KeyboardEvent::key(0, 1, true)).await;
+        assert_eq!(keyboard.mouse.buttons, 1);
+        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+        assert_eq!(keyboard.mouse.buttons, 0);
+        assert!(keyboard.next_deadline().is_some());
     });
 }

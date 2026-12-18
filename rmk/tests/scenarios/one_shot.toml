@@ -201,6 +201,23 @@ steps = [
 ]
 expect = [["D"], ["D", "A"], ["D"], []]
 
+# OSL expiry behind a held morse key whose hold (MO(0)) does not consume OSL:
+# (0,2) pressed after the deadline reads layer 0 instead of layer 1.
+[[test]]
+name = "osl_expires_before_key_queued_behind_held_morse_layer"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse = { hold_timeout = "500ms", morses = [{ tap = "D", hold = "MO(0)" }] }
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },  # OSL(1), deadline at 120ms
+  { delay = 40 },
+  { press = [2, 13] },                        # TD(0) on layer 1 at 60ms, holds MO(0) at 560ms
+  { delay = 350 },
+  { tap = { pos = [0, 2], duration = 10 } },  # A at 410ms (past OSL deadline)
+  { delay = 200 },
+  { release = [2, 13] },
+]
+expect = [["A"], []]
+
 # An OSM tapped while a tap-hold decides expires 100ms after its own release, not after
 # it is replayed, so A doesn't get it.
 [[test]]
@@ -257,6 +274,38 @@ steps = [
   { tap = { pos = [1, 2], duration = 10 } },  # TD(0), decided at 280ms
   { delay = 470 },
   { press = [0, 2] },                         # A, C on layer 1
+  { delay = 100 },
+  { release = [1, 8] },                       # LT taps D
+  { release = [0, 2] },
+]
+expect = [["D"], ["D", "A"], ["A"], []]
+
+# Exact boundary for the case above: TD(0) decides at 280ms, so the 100ms OSL(1)
+# is still active at 379ms (C on layer 1) and expires at 380ms (A on layer 0).
+[[test]]
+name = "dance_osl_decided_behind_tap_hold_applies_at_379ms"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse = { hold_timeout = "700ms", morses = [{ tap = "OSL(1)", double_tap = "X" }] }
+steps = [
+  { press = [1, 8] },                         # LT(1, D) at 10ms
+  { tap = { pos = [1, 2], duration = 10 } },  # TD(0) at 20..30ms, decided at 280ms
+  { delay = 349 },
+  { press = [0, 2] },                         # 379ms < 380ms -> C on layer 1
+  { delay = 100 },
+  { release = [1, 8] },                       # LT taps D
+  { release = [0, 2] },
+]
+expect = [["D"], ["D", "C"], ["C"], []]
+
+[[test]]
+name = "dance_osl_decided_behind_tap_hold_expires_at_380ms"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse = { hold_timeout = "700ms", morses = [{ tap = "OSL(1)", double_tap = "X" }] }
+steps = [
+  { press = [1, 8] },                         # LT(1, D) at 10ms
+  { tap = { pos = [1, 2], duration = 10 } },  # TD(0) at 20..30ms, decided at 280ms
+  { delay = 350 },
+  { press = [0, 2] },                         # 380ms == deadline -> A on layer 0
   { delay = 100 },
   { release = [1, 8] },                       # LT taps D
   { release = [0, 2] },
@@ -385,6 +434,19 @@ steps = [
   { tap = { pos = [0, 3], duration = 10 } },
 ]
 expect = [["C"], [], ["B"], []]
+
+# Rollover: OSL is consumed on the first key's press (same as OSM), so a second key
+# pressed before the first releases reads layer 0 instead of layer 1.
+[[test]]
+name = "osl_rollover_second_key_uses_base_layer"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },  # OSL(1)
+  { press = [0, 2] },                         # C on layer 1
+  { press = [0, 11] },                        # A on layer 0, not B on layer 1
+  { release = [0, 2] },
+  { release = [0, 11] },
+]
+expect = [["C"], ["C", "A"], ["A"], []]
 
 # OSM consumed by the OSL keypress, so the layer-1 key arrives unshifted.
 [[test]]
@@ -557,63 +619,75 @@ steps = [
 ]
 expect = [["A"], [], ["C"], [], ["A"], []]
 
-# (0,11) is pressed under the one-shot layer while LT(1, D) decides. C's release used
-# to skip ahead and end the layer, so (0,11) read layer 0 as A instead of B.
+# Same when the earlier key releases after OSL(1) is already tapped and armed.
 [[test]]
-name = "osl_layer_covers_press_queued_before_its_key_releases"
+name = "releasing_earlier_key_after_osl_tap_keeps_osl_armed"
+steps = [
+  { press = [0, 2] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { release = [0, 2] },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [["A"], [], ["C"], [], ["A"], []]
+
+# (0,2)'s press consumes OSL(1) immediately, so its release passes the undecided LT(1, D)
+# and the rolled (0,11) reads A on layer 0.
+[[test]]
+name = "osl_key_release_passes_undecided_tap_hold"
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },                     # OSL(1)
-  { press = [0, 2] }, { press = [3, 5] }, { press = [0, 11] },  # C, LT(1, D), B on layer 1
+  { press = [0, 2] }, { press = [3, 5] }, { press = [0, 11] },  # C, LT(1, D), A on layer 0
   { release = [0, 2] }, { release = [3, 5] }, { release = [0, 11] },
 ]
-expect = [["C"], ["C", "D"], ["C", "D", "B"], ["D", "B"], ["B"], []]
+expect = [["C"], [], ["D"], ["D", "A"], ["A"], []]
 
-# A releases immediately while MT is undecided. On replay its release must
-# still end the queued OSL before (0,2) chooses its layer.
+# A was pressed before OSL(1) armed, so its release does not consume the queued OSL(1)
+# and (0,2) reads C on layer 1.
 [[test]]
-name = "release_after_queued_osl_tap_ends_the_layer"
+name = "release_after_queued_osl_tap_keeps_the_layer"
 steps = [
   { press = [1, 0] }, { press = [1, 1] },     # A, MT(B, LShift)
   { tap = { pos = [0, 1], duration = 10 } },  # OSL(1)
-  { release = [1, 0] }, { press = [0, 2] },   # A on layer 0, not C
+  { release = [1, 0] }, { press = [0, 2] },   # C on layer 1
   { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
 # The same with OSL(1) tapped by TD(0) at (1,2).
 [[test]]
-name = "release_after_queued_morse_osl_tap_ends_the_layer"
+name = "release_after_queued_morse_osl_tap_keeps_the_layer"
 behavior.morse.morses = [{ tap = "OSL(1)", hold = "LCtrl" }]
 steps = [
   { press = [1, 0] }, { press = [1, 1] }, { tap = { pos = [1, 2], duration = 10 } },
   { release = [1, 0] }, { press = [0, 2] },
   { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
 # The same with OSL(1) from a fork on W at (1,3).
 [[test]]
-name = "release_after_queued_forked_osl_tap_ends_the_layer"
+name = "release_after_queued_forked_osl_tap_keeps_the_layer"
 behavior.fork.forks = [{ trigger = "W", match_any = "LCtrl", positive_output = "Escape", negative_output = "OSL(1)" }]
 steps = [
   { press = [1, 0] }, { press = [1, 1] }, { tap = { pos = [1, 3], duration = 10 } },
   { release = [1, 0] }, { press = [0, 2] },
   { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# The flow-tapped D and the layer both last until LT(1, D) is released.
+# Flow-tapped D consumes OSL(1) on press, so the rolled (0,11) reads A on layer 0.
 [[test]]
-name = "osl_layer_lasts_until_flow_tapped_key_releases"
+name = "flow_tapped_key_consumes_osl_on_press"
 behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
 steps = [
   { tap = { pos = [0, 2], duration = 10 } },   # A
   { tap = { pos = [0, 1], duration = 10 } },   # OSL(1)
-  { press = [3, 5] }, { press = [0, 11] },     # Flow-tapped D, then B on layer 1
+  { press = [3, 5] }, { press = [0, 11] },     # Flow-tapped D, then A on layer 0
   { release = [3, 5] }, { release = [0, 11] },
-  { tap = { pos = [0, 11], duration = 10 } },  # A: the layer ended at LT(1, D)'s release
+  { tap = { pos = [0, 11], duration = 10 } },  # A
 ]
-expect = [["A"], [], ["D"], ["D", "B"], ["B"], [], ["A"], []]
+expect = [["A"], [], ["D"], ["D", "A"], ["A"], [], ["A"], []]
 
 # The flow-tapped D goes out while OSL(1) is held, so OSL(1)'s release ends the layer.
 [[test]]
@@ -671,6 +745,7 @@ steps = [
 ]
 expect = [["LShift", "A"], ["LShift", "A", "E"], ["A", "E"], ["E"], []]
 
+# Earlier A releasing does not consume a queued double-tap OSL(1).
 [[test]]
 name = "queued_double_tap_osl"
 behavior.morse.morses = [{ tap = "Z", double_tap = "OSL(1)" }]
@@ -680,8 +755,9 @@ steps = [
   { release = [1, 0] }, { press = [0, 2] },
   { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
+# Earlier A releasing does not consume an OSL(1) from a chained fork.
 [[test]]
 name = "queued_chained_fork_osl"
 behavior.fork.forks = [
@@ -693,8 +769,9 @@ steps = [
   { release = [1, 0] }, { press = [0, 2] },
   { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
+# Earlier A releasing does not consume an OSL(1) tapped by a macro.
 [[test]]
 name = "queued_macro_taps_osl"
 behavior.macro = { macros = [{ operations = [{ operation = "tap", keycode = "OSL(1)" }] }] }
@@ -703,8 +780,9 @@ steps = [
   { release = [1, 0] }, { press = [0, 2] },
   { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
+# Earlier A releasing does not consume an OSL(1) armed by a tap-hold's hold action.
 [[test]]
 name = "queued_taphold_hold_arms_osl"
 behavior.morse = { hold_timeout = "80ms", profiles = { p0 = { hold_timeout = "500ms" } } }
@@ -714,16 +792,17 @@ steps = [
   { release = [1, 0] }, { press = [0, 2] },
   { delay = 600 }, { release = [0, 2] }, { release = [3, 6] },
 ]
-expect = [["A"], [], ["LShift"], ["LShift", "A"], ["LShift"], []]
+expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
+# Tapping LT(1, D) consumes OSL(1) on press, so the rolled (0,11) reads A on layer 0.
 [[test]]
-name = "release_of_key_pressed_before_osl_remains_in_order"
+name = "tapped_layer_tap_consumes_osl_before_rolled_key"
 steps = [
   { press = [1, 0] }, { tap = { pos = [0, 1], duration = 10 } },
   { press = [3, 5] }, { press = [0, 11] }, { release = [1, 0] },
   { release = [3, 5] }, { release = [0, 11] },
 ]
-expect = [["A"], [], ["D"], ["D", "B"], ["B"], []]
+expect = [["A"], [], ["D"], ["D", "A"], ["A"], []]
 
 [[test]]
 name = "release_after_osl_timeout_no_longer_waits"
@@ -733,14 +812,14 @@ steps = [
 ]
 expect = [["A"], [], ["B"], []]
 
-# The first (0,2) release separates two queued presses. (0,11) still reads B,
-# then pressing (0,2) again reads A even though B is still held.
+# (0,2)'s first press consumes OSL(1), so its release goes out immediately while LT(1, D)
+# decides, and both later presses read A on layer 0.
 [[test]]
-name = "reported_release_ends_osl_between_queued_presses"
+name = "osl_consumed_on_press_releases_before_queued_presses"
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },
   { press = [0, 2] }, { press = [3, 5] }, { press = [0, 11] },
   { release = [0, 2] }, { press = [0, 2] }, { release = [3, 5] },
   { release = [0, 2] }, { release = [0, 11] },
 ]
-expect = [["C"], ["C", "D"], ["C", "D", "B"], ["D", "B"], ["D", "B", "A"], ["B", "A"], ["B"], []]
+expect = [["C"], [], ["D"], ["D", "A"], ["D", "A"], ["A"], ["A"], []]

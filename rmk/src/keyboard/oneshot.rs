@@ -2,7 +2,7 @@ use embassy_time::Instant;
 use rmk_types::modifier::ModifierCombination;
 
 use crate::event::KeyboardEvent;
-use crate::keyboard::{Keyboard, RegisteredKey};
+use crate::keyboard::Keyboard;
 
 /// State machine for one shot keys
 #[derive(Default)]
@@ -172,19 +172,10 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    pub(super) fn track_osl_output(&self, key: &mut RegisteredKey) {
-        // The key that used the layer also ends it on release.
-        if key.is_key() && matches!(self.osl_state, OneShotState::Single(_)) {
-            key.report_only = false;
-        }
-    }
-
     pub(super) fn update_osl(&mut self, event: KeyboardEvent) {
         match self.osl_state {
             OneShotState::Initial(l) if event.pressed => self.osl_state = OneShotState::Held(l),
-            OneShotState::Single(_) if !event.pressed && !self.held_buffer.release_pending(event.source) => {
-                self.finish_osl();
-            }
+            OneShotState::Single(_) if event.pressed => self.finish_osl(),
             _ => (),
         }
     }

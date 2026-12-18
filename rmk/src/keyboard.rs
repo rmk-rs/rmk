@@ -334,9 +334,7 @@ impl<'a> Keyboard<'a> {
                 && head.is_none()
                 && !keys.is_full()
                 && (self.macro_holds_queue || !was_playing && keys.iter().any(|k| k.state.is_pending()));
-            let front = keys
-                .iter()
-                .position(|k| matches!(k.state, KeyState::Queued { .. } | KeyState::ReportedRelease));
+            let front = keys.iter().position(|k| matches!(k.state, KeyState::Queued { .. }));
             // Finish combo matching before its input can interrupt a tap or be held up by its own output.
             let next = if self.macro_holds_queue {
                 None
@@ -371,22 +369,19 @@ impl<'a> Keyboard<'a> {
                 keys.remove(index)
             } else if head.is_some() {
                 // A release can become visible during replay. Do not hold it past another decision.
-                let Some(pending) = keys.iter_mut().find(|k| {
+                let Some(index) = keys.iter().position(|k| {
                     k.state == KeyState::queued(false)
                         && self.registered.iter().any(|r| r.source == k.source && r.report_only)
                 }) else {
                     return;
                 };
-                let key = *pending;
-                pending.state = KeyState::ReportedRelease;
-                key
+                keys.remove(index)
             } else {
                 return;
             };
             self.input_time = key.time;
             let KeyState::Queued { pressed, combo } = key.state else {
-                self.finish_osl();
-                continue;
+                unreachable!()
             };
             if combo.is_some() {
                 self.process_combo(key);
@@ -747,7 +742,7 @@ impl<'a> Keyboard<'a> {
         } else if let Some(system_control) = key.process_as_system_control() {
             self.process_action_system_control(system_control, event).await;
         } else if key.is_mouse_key() {
-            if !(HidKeyCode::MouseBtn1..=HidKeyCode::MouseBtn8).contains(&key) {
+            if !self.fork_reads_mouse_button(key) {
                 self.update_output(event, Output::Other, ModifierCombination::new());
             }
             self.update_mouse(Some((key, event))).await;
@@ -965,7 +960,6 @@ impl<'a> Keyboard<'a> {
                 report_only: output != Output::Modifier,
             };
             self.track_fork_output(&mut key);
-            self.track_osl_output(&mut key);
             let _ = self.registered.push(key);
         }
         if output == Output::Modifier {
