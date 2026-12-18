@@ -22,18 +22,18 @@ rmk = { path = "../../../rmk", default-features = false, features = [
 ] }
 
 embassy-executor = { version = "0.10" }
-esp-alloc = { version = "0.11" }
-esp-backtrace = { version = "0.20", features = [
+esp-alloc = { version = "0.12" }
+esp-backtrace = { version = "0.21", features = [
     "esp32s3",
     "panic-handler",
     "println",
 ] }
-esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3", "log-04"] }
-esp-hal = { version = "1.2.3", features = ["esp32s3", "unstable"] }
-esp-println = { version = "0.18", features = ["esp32s3", "log-04"] }
-esp-radio = { version = "1.0.0-beta.1", features = ["esp32s3", "unstable", "ble"] }
-esp-rtos = { version = "0.4", features = ["esp32s3", "esp-radio", "embassy"] }
-esp-storage = { version = "0.10", features = ["embedded-storage", "esp32s3"] }
+esp-bootloader-esp-idf = { version = "0.7", features = ["esp32s3", "log-04"] }
+esp-hal = { version = "1.3", features = ["esp32s3", "unstable"] }
+esp-println = { version = "0.19", features = ["esp32s3", "log-04"] }
+esp-radio = { version = "1.0.0-rc.0", features = ["esp32s3", "unstable", "ble"] }
+esp-rtos = { version = "0.5", features = ["esp32s3", "esp-radio", "embassy"] }
+esp-storage = { version = "0.11", features = ["embedded-storage", "esp32s3"] }
 
 bt-hci = { version = "0.11" }
 
@@ -68,14 +68,12 @@ opt-level = "s"
 # Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
 
 [patch.crates-io]
-# ESP HAL still uses embassy-usb-driver 0.2 for native USB.
-# Embassy USB and the time driver must resolve from the same revision.
-embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
-embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
-embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
-embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
-embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
-embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
-embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
-embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
-embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
+embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }

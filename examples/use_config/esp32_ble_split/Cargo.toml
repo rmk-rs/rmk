@@ -52,17 +52,17 @@ rmk = { path = "../../../rmk", default-features = false, features = [
 
 bt-hci = { version = "0.11" }
 embassy-executor = { version = "0.10" }
-esp-alloc = { version = "0.11" }
-esp-backtrace = { version = "0.20", features = [
+esp-alloc = { version = "0.12" }
+esp-backtrace = { version = "0.21", features = [
     "panic-handler",
     "println",
 ] }
-esp-bootloader-esp-idf = { version = "0.6", features = ["log-04"] }
-esp-hal = { version = "1.2.3", features = ["unstable"] }
-esp-println = { version = "0.18", features = ["log-04"] }
-esp-radio = { version = "1.0.0-beta.1", features = ["ble", "unstable"] }
-esp-rtos = { version = "0.4", features = ["esp-radio", "embassy"] }
-esp-storage = { version = "0.10", features = ["embedded-storage"] }
+esp-bootloader-esp-idf = { version = "0.7", features = ["log-04"] }
+esp-hal = { version = "1.3", features = ["unstable"] }
+esp-println = { version = "0.19", features = ["log-04"] }
+esp-radio = { version = "1.0.0-rc.0", features = ["ble", "unstable"] }
+esp-rtos = { version = "0.5", features = ["esp-radio", "embassy"] }
+esp-storage = { version = "0.11", features = ["embedded-storage"] }
 
 [build-dependencies]
 cc = "1.2.9"
@@ -90,12 +90,12 @@ overflow-checks = false
 # Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
 
 [patch.crates-io]
-embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-# Use released embassy-sync for esp-hal's GenericAtomicWaker.
-embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }

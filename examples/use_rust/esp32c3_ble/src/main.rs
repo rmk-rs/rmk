@@ -38,7 +38,7 @@ async fn main(_s: Spawner) {
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
     esp_alloc::heap_allocator!(size: 72 * 1024);
     let timg0 = TimerGroup::new(peripherals.TIMG0);
-    esp_rtos::start(timg0.timer0, peripherals.FROM_CPU_INTR0);
+    esp_rtos::start(timg0.timer0);
     let _trng_source = TrngSource::new(peripherals.RNG, peripherals.ADC1);
 
     const BLE_CAPACITY: u8 = rmk::ble::calculate_esp_ble_capacity(0, rmk::ble::NUM_HOST_LINKS);

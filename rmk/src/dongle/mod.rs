@@ -419,7 +419,10 @@ where
                     });
                     return true;
                 }
-                Ok(ConnectionEvent::Encrypted { .. } | ConnectionEvent::PairingComplete { .. }) => return true,
+                // Encryption can precede pairing completion. A new keyboard that wasn't
+                // bondable yet must reconnect so both sides can save a key before relaying.
+                Ok(ConnectionEvent::PairingComplete { bond: None, .. }) => return peer == Peer::Bonded,
+                Ok(ConnectionEvent::Encrypted { .. }) if peer == Peer::Bonded => return true,
                 Ok(ConnectionEvent::PairingFailed(e)) => {
                     warn!("[dongle] pairing failed: {:?}", e);
                     if peer == Peer::Bonded {

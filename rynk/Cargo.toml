@@ -27,8 +27,8 @@ repository = "https://github.com/rmk-rs/rmk"
 rust-version = "1.95"
 
 [workspace.dependencies]
-bluest = "0.6"
-embassy-sync = "0.8"
+bluest = "0.7"
+embassy-sync = "0.9"
 embedded-io-adapters = "0.7"
 embedded-io-async = "0.7"
 futures-intrusive = { version = "0.5", default-features = false }
@@ -96,23 +96,17 @@ rmk = { path = "../rmk", default-features = false, features = [
 ] }
 rynk-ble = { path = "rynk-ble" }
 rynk-usb = { path = "rynk-usb" }
-# TODO: remove once an embassy-usb release drops the stale `dep:ssmarshal`.
-ssmarshal = { version = "1.0", features = ["std"] }
 tokio = { version = "1.47", features = ["test-util", "macros", "net", "rt", "rt-multi-thread", "time"] }
 
 # Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
 
 [patch.crates-io]
-# bluest 0.6.9 pins bluer 0.16.1, which no longer compiles on Rust 1.100 (never
-# type fallback change). Upstream main uses bluer 0.17.4, but 0.6.10 is unreleased;
-# drop this patch once bluest 0.6.10 is on crates.io.
-bluest                       = { git = "https://github.com/alexmoon/bluest", rev = "de787d02a45dbc93ef9bbff6e387dc31651ec882" }
-embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }
+embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "d5005bd9089193995eeb568a33acc52b68b37bdb" }

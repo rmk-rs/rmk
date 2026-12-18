@@ -214,8 +214,8 @@ const DEFAULT_CONFIG_DESC_SIZE: usize = if cfg!(any(
 } else {
     128
 };
-const CONFIG_DESC_COPIES: usize =
-    1 + (cfg!(feature = "_usb_high_speed") && !cfg!(any(feature = "esp32s3", feature = "esp32s31"))) as usize;
+// Embassy keeps the alternate-speed fields for each endpoint in the same buffer.
+const HIGH_SPEED_CONFIG_DESC_EXTRA: usize = 64 * cfg!(feature = "_usb_high_speed") as usize;
 
 fn new_usb_builder<'d, D: Driver<'d>>(
     driver: D,
@@ -233,11 +233,6 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 
     // Required for windows compatibility.
     usb_config.max_packet_size_0 = 64;
-    #[cfg(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31"))))]
-    let (descriptor_buf, other_speed_buf) = {
-        usb_config.max_speed = embassy_usb::UsbDeviceSpeed::High;
-        descriptor_buf.split_at_mut(descriptor_buf.len() / 2)
-    };
     usb_config.device_class = 0xEF;
     usb_config.device_sub_class = 0x02;
     usb_config.device_protocol = 0x01;
@@ -263,23 +258,14 @@ fn new_usb_builder<'d, D: Driver<'d>>(
     static MSOS_DESC: StaticCell<[u8; MSOS_BUF_SIZE]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; CONTROL_BUF_SIZE]> = StaticCell::new();
 
-    #[cfg_attr(
-        not(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31")))),
-        allow(unused_mut)
-    )]
-    let mut builder = Builder::new(
+    Builder::new(
         driver,
         usb_config,
         descriptor_buf,
         &mut BOS_DESC.init([0; BOS_BUF_SIZE])[..],
         &mut MSOS_DESC.init([0; MSOS_BUF_SIZE])[..],
         &mut CONTROL_BUF.init([0; CONTROL_BUF_SIZE])[..],
-    );
-
-    #[cfg(all(feature = "_usb_high_speed", not(any(feature = "esp32s3", feature = "esp32s31"))))]
-    builder.other_speed_config_descriptor(other_speed_buf);
-
-    builder
+    )
 }
 
 /// USB transport. Owns the embassy-usb device + every HID reader/writer
@@ -315,7 +301,7 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
         device_config: DeviceConfig<'static>,
         #[cfg(feature = "dfu_split")] num_peripherals: usize,
     ) -> Self {
-        const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE * CONFIG_DESC_COPIES;
+        const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE + HIGH_SPEED_CONFIG_DESC_EXTRA;
         static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
         UsbTransportBuilder::new(
             driver,
@@ -339,11 +325,9 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
     /// );
     /// let mut usb_transport = builder.build().with_host_service(&host_service);
     /// ```
-    ///
-    /// On ESP32-S3 and ESP32-S31, the third argument is a packet size such as `64`.
     pub fn builder(driver: D, device_config: DeviceConfig<'static>) -> UsbTransportBuilder<D> {
         // A CDC ACM function costs ~66 descriptor bytes, an extra HID interface ~40.
-        const SIZE: usize = (DEFAULT_CONFIG_DESC_SIZE + 256) * CONFIG_DESC_COPIES;
+        const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE + 256 + HIGH_SPEED_CONFIG_DESC_EXTRA;
         static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
         UsbTransportBuilder::new(
             driver,
@@ -577,7 +561,7 @@ async fn run_usb_logger<D: Driver<'static>>(logger_class: CdcAcmClass<'static, D
 #[cfg(any(feature = "usb_log", feature = "_dfu"))]
 pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceConfig<'static>) {
     // A peripheral exposes one DFU alternate setting and optional CDC logging.
-    const SIZE: usize = 64 * (1 + cfg!(feature = "usb_log") as usize) * CONFIG_DESC_COPIES;
+    const SIZE: usize = 64 * (1 + cfg!(feature = "usb_log") as usize) + HIGH_SPEED_CONFIG_DESC_EXTRA;
     static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
     #[cfg(feature = "_dfu")]
     let product_name = config.product_name;
@@ -612,11 +596,7 @@ macro_rules! add_usb_logger {
         // The usb logger can be only initialized once, so just use a fixed name for the state
         static LOGGER_STATE: StaticCell<State> = StaticCell::new();
         let state = LOGGER_STATE.init(State::new());
-        #[cfg(any(feature = "esp32s3", feature = "esp32s31"))]
-        let config = embassy_usb_logger::MAX_PACKET_SIZE as u16;
-        #[cfg(not(any(feature = "esp32s3", feature = "esp32s31")))]
-        let config = Default::default();
-        CdcAcmClass::new($usb_builder, state, config)
+        CdcAcmClass::new($usb_builder, state, Default::default())
     }};
 }
 
@@ -643,7 +623,6 @@ macro_rules! usb_hid_state_and_config {
             max_packet_size: $max_packet,
             hid_subclass: $subclass,
             hid_boot_protocol: $protocol,
-            #[cfg(not(any(feature = "esp32s3", feature = "esp32s31")))]
             interface_name: None,
         };
         (state, hid_config)
