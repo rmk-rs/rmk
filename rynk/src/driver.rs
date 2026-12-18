@@ -27,6 +27,8 @@
 
 #[cfg(feature = "alloc")]
 use alloc::{string::String, vec, vec::Vec};
+#[cfg(feature = "alloc")]
+use core::sync::atomic::AtomicBool;
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use embassy_futures::select::{Either, select};
@@ -153,6 +155,8 @@ type Outgoing = FrameBytes;
 /// real SEQs cycle `1..=255`) and the signal its reply arrives on.
 struct Slot {
     seq: AtomicU8,
+    #[cfg(feature = "alloc")]
+    needs_full_reply: AtomicBool,
     resp: Signal<CS, FrameBytes>,
 }
 
@@ -167,6 +171,8 @@ impl Drop for SlotGuard<'_> {
     fn drop(&mut self) {
         let slot = &self.client.slots[self.idx];
         slot.seq.store(0, Ordering::Release);
+        #[cfg(feature = "alloc")]
+        slot.needs_full_reply.store(false, Ordering::Release);
         slot.resp.reset();
         // Capacity equals the slot count, so the free-list always has room.
         let _ = self.client.free.try_send(self.idx);
@@ -208,6 +214,8 @@ impl Client {
             message: Channel::new(),
             slots: core::array::from_fn(|_| Slot {
                 seq: AtomicU8::new(0),
+                #[cfg(feature = "alloc")]
+                needs_full_reply: AtomicBool::new(false),
                 resp: Signal::new(),
             }),
             free,
@@ -234,12 +242,29 @@ impl Client {
     /// Dropping the call frees its slot. The writer skips cancelled requests
     /// in the pipeline, but a write already in progress can still take effect.
     pub(crate) async fn request<E: Endpoint>(&self, req: &E::Request) -> Result<E::Response, RynkHostError> {
+        self.request_inner::<E>(req, false).await
+    }
+
+    pub(crate) async fn request_inner<E: Endpoint>(
+        &self,
+        req: &E::Request,
+        _allow_short_page: bool,
+    ) -> Result<E::Response, RynkHostError> {
         let cmd = E::CMD;
         let idx = self.free.receive().await;
         #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
         let idx = idx.expect("the free list never closes");
         let _guard = SlotGuard { client: self, idx };
         let slot = &self.slots[idx];
+        #[cfg(feature = "alloc")]
+        if !_allow_short_page
+            && matches!(
+                cmd,
+                Cmd::GetLayout | Cmd::GetKeymapBulk | Cmd::GetComboBulk | Cmd::GetMorseBulk
+            )
+        {
+            slot.needs_full_reply.store(true, Ordering::Release);
+        }
         self.send::<E>(Some(idx), req).await?;
         let bytes = slot.resp.wait().await;
         // The Deframer never yields a frame shorter than the header, so this
@@ -308,13 +333,37 @@ impl Client {
         while cancelled(&first) {
             first = self.message.receive().await;
         }
+        let can_share = |cmd: Cmd| {
+            matches!(
+                cmd,
+                Cmd::GetFork
+                    | Cmd::GetEncoderAction
+                    | Cmd::GetKeymapBulk
+                    | Cmd::GetComboBulk
+                    | Cmd::GetMorseBulk
+                    | Cmd::GetDeviceInfo
+                    | Cmd::GetBehaviorConfig
+                    | Cmd::GetDefaultLayer
+                    | Cmd::GetLockStatus
+                    | Cmd::GetBatteryStatus
+                    | Cmd::GetCurrentLayer
+                    | Cmd::GetLedIndicator
+                    | Cmd::GetMatrixState
+                    | Cmd::GetSleepState
+                    | Cmd::GetWpm
+                    | Cmd::GetConnectionStatus
+                    | Cmd::GetPeripheralStatus
+            )
+        };
         let caps = &self.capabilities;
-        // Trailing requests share the firmware buffer with the macro reply.
         let limit = match first.cmd {
+            // Trailing requests share the firmware buffer with the macro reply.
             Cmd::GetMacro => {
                 RYNK_HID_REPORT_SIZE.min(caps.max_payload_size.saturating_sub(caps.macro_space_size) as usize)
             }
-            Cmd::GetFork | Cmd::GetEncoderAction => RYNK_HID_REPORT_SIZE,
+            cmd if can_share(cmd) => {
+                RYNK_HID_REPORT_SIZE.min(max_wire_size(RYNK_HEADER_SIZE + caps.max_payload_size as usize))
+            }
             _ => return first.frame,
         };
         while first.frame.len() < limit
@@ -323,7 +372,16 @@ impl Client {
             if cancelled(&next) {
                 continue;
             }
-            if next.cmd != first.cmd || first.frame.len() + next.frame.len() > limit {
+            let compatible = if first.cmd == Cmd::GetMacro {
+                next.cmd == Cmd::GetMacro
+            } else {
+                can_share(next.cmd)
+            };
+            // GATT can deliver successive writes together. A trailing batch can squeeze an earlier reply.
+            if !compatible
+                || first.frame.len() + next.frame.len() > limit
+                || self.slots.iter().any(|s| s.needs_full_reply.load(Ordering::Acquire))
+            {
                 *pending = Some(next);
                 break;
             }
