@@ -3,25 +3,25 @@
 # Layer 0:
 #   SK(LShift) SK(Tab,[LAlt],@short) SK(MO(1)) A
 #   SK(LCtrl,@double) SK(B,[LGui],@repeat) SK(LAlt,@short) SK(LGui,@short) MO(2) MO(1)
-#   SK(LShift,@visible) SK(LCtrl,@short) TO(1)
+#   SK(LShift,@visible) SK(LCtrl,@short) TO(1) B C
 # Layers 1/2 leave the behavior keys transparent; col 3 is B/C respectively.
 
 [layout]
 rows = 1
-cols = 13
-map = "(0,0) (0,1) (0,2) (0,3) (0,4) (0,5) (0,6) (0,7) (0,8) (0,9) (0,10) (0,11) (0,12)"
+cols = 15
+map = "(0,0) (0,1) (0,2) (0,3) (0,4) (0,5) (0,6) (0,7) (0,8) (0,9) (0,10) (0,11) (0,12) (0,13) (0,14)"
 
 [keymap]
 layers = 3
 
 [[keymap.layer]]
-keys = "SK(LShift) SK(Tab, [LAlt], @short) SK(MO(1)) A SK(LCtrl, @double) SK(B, [LGui], @repeat) SK(LAlt, @short) SK(LGui, @short) MO(2) MO(1) SK(LShift, @visible) SK(LCtrl, @short) TO(1)"
+keys = "SK(LShift) SK(Tab, [LAlt], @short) SK(MO(1)) A SK(LCtrl, @double) SK(B, [LGui], @repeat) SK(LAlt, @short) SK(LGui, @short) MO(2) MO(1) SK(LShift, @visible) SK(LCtrl, @short) TO(1) B C"
 
 [[keymap.layer]]
-keys = "Trns Trns Trns B Trns Trns Trns Trns Trns Trns Trns Trns Trns"
+keys = "Trns Trns Trns B Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns"
 
 [[keymap.layer]]
-keys = "Trns Trns Trns C Trns Trns Trns Trns Trns Trns Trns Trns Trns"
+keys = "Trns Trns Trns C Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns"
 
 [behavior.sticky_key]
 release_mode = "other_key_press"
@@ -365,3 +365,64 @@ steps = [
   { tap = { pos = [0, 3], duration = 10 } },
 ]
 expect = [["A"], []]
+
+# Once A uses Alt, the idle latch timeout must not end it during A's hold.
+[[test]]
+name = "tap_key_release_only_waits_past_timeout"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { press = [0, 3] },
+  { delay = 150 },
+  { release = [0, 3] },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "A"], ["LAlt"], []]
+
+# Releasing a key pressed before the latch must leave Alt armed for C.
+[[test]]
+name = "tap_key_release_only_ignores_key_held_before_latching"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { press = [0, 3] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { release = [0, 3] },
+  { tap = { pos = [0, 14], duration = 10 } },
+]
+expect = [["A"], ["LAlt", "A", "Tab"], ["LAlt", "A"], ["LAlt"], ["LAlt", "C"], ["LAlt"], []]
+
+# B-up must keep Alt once A has claimed it.
+[[test]]
+name = "tap_key_release_only_ignores_other_key_up_after_claim"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { press = [0, 13] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { press = [0, 3] },
+  { release = [0, 13] },
+  { release = [0, 3] },
+]
+expect = [["B"], ["LAlt", "B", "Tab"], ["LAlt", "B"], ["LAlt", "A", "B"], ["LAlt", "A"], ["LAlt"], []]
+
+# Sticky-up sends Tab-up while A stays down, and A-up ends Alt.
+[[test]]
+name = "tap_key_release_only_owner_up_before_consumer"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { press = [0, 1] },
+  { press = [0, 3] },
+  { release = [0, 1] },
+  { release = [0, 3] },
+]
+expect = [["LAlt", "Tab"], ["LAlt", "Tab", "A"], ["LAlt", "A"], ["LAlt"], []]
+
+# A-up sends one synthetic Tab-up even while the Sticky key is still held.
+[[test]]
+name = "tap_key_release_only_consumer_up_before_owner"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { press = [0, 1] },
+  { press = [0, 3] },
+  { release = [0, 3] },
+  { release = [0, 1] },
+]
+expect = [["LAlt", "Tab"], ["LAlt", "Tab", "A"], ["LAlt", "Tab"], []]

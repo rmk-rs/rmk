@@ -43,6 +43,7 @@ struct StickyEntry {
     /// from this value instead of parallel modifier/layer/tap-key slots.
     action: Action,
     source: KeyboardEventSource,
+    consumer: Option<KeyboardEventSource>,
     timeout: Duration,
     release_after_hold: StickyKeyHoldDuration,
     release_mode: StickyKeyReleaseMode,
@@ -68,6 +69,7 @@ impl StickyEntry {
         Self {
             action,
             source,
+            consumer: None,
             timeout: policy.timeout,
             release_after_hold: policy.release_after_hold,
             release_mode: policy.release_mode,
@@ -157,6 +159,7 @@ impl StickyEntry {
 
     fn begin_press(&mut self, source: KeyboardEventSource, policy: StickyKeyPolicy, pressed_at: Instant) {
         self.source = source;
+        self.consumer = None;
         self.set_policy(policy);
         (self.phase, self.timing_marker) = Self::press_state(policy, pressed_at, pressed_at);
         self.buffered_claim = false;
@@ -740,6 +743,10 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             && matches!(entry.phase, StickyPhase::Pressed | StickyPhase::PressDeadlineInactive)
         {
             entry.on_physical_release(Some(source), event_time);
+            if entry.consumer.is_some() {
+                entry.phase = StickyPhase::AwaitingKeyRelease;
+                entry.timing_marker = Instant::MAX;
+            }
             return StickyEffect::Key(key, event);
         }
         StickyEffect::None
@@ -755,17 +762,28 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
         if !STICKY_TAP_KEY {
             return StickyKeyPostAction::None;
         }
-        let Some(index) = self.sticky_key_state.tap_key_index() else {
-            return StickyKeyPostAction::None;
-        };
         let preserves_tap_key = matches!(action, Action::Modifier(_))
             || matches!(action, Action::Key(KeyCode::Hid(key)) if key.is_modifier());
-        let releases = self.sticky_key_state.active[index]
-            .is_some_and(|entry| !preserves_tap_key && entry.trigger_for_key(event.pressed));
-        if releases && event.pressed {
-            self.release_sticky_entry(index).await;
+        if preserves_tap_key {
+            return StickyKeyPostAction::None;
+        }
+        let Some((index, entry)) = StickyKeyState::find_mut(&mut self.sticky_key_state.active, StickyEntry::is_tap_key)
+        else {
+            return StickyKeyPostAction::None;
+        };
+        if event.pressed {
+            if entry.trigger_for_key(true) {
+                self.release_sticky_entry(index).await;
+            } else if entry.trigger_for_key(false) && entry.consumer.is_none() {
+                entry.consumer = Some(event.source);
+                if entry.phase == StickyPhase::Latched {
+                    entry.phase = StickyPhase::AwaitingKeyRelease;
+                    entry.timing_marker = Instant::MAX;
+                }
+            }
             StickyKeyPostAction::None
-        } else if releases {
+        } else if entry.trigger_for_key(false) && (entry.trigger_for_key(true) || entry.consumer == Some(event.source))
+        {
             StickyKeyPostAction::Release
         } else {
             StickyKeyPostAction::None
