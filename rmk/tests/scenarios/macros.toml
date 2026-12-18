@@ -237,10 +237,9 @@ expect = [
   ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
 ]
 
-# OSM(LShift)@(0,0) is armed when E@(1,4) is pressed, so it doesn't expire while the
-# text tapped by TD(0)@(1,2) holds E back.
+# Triggering a macro consumes OSM(LShift)@(0,0), so E@(1,4) pressed after it arrives unshifted.
 [[test]]
-name = "one_shot_armed_at_press_survives_macro_hold"
+name = "macro_tapped_by_morse_key_consumes_one_shot"
 behavior.one_shot = { timeout = "50ms" }
 behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ABCD" }] }] }
 behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
@@ -255,7 +254,7 @@ steps = [
 expect = [
   ["LShift", "A"], ["LShift"], ["LShift", "B"], ["LShift"],
   ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
-  ["LShift", "E"], [],
+  ["E"], [],
 ]
 
 # MACRO(0)@(0,6)'s release passes TD(0)@(1,2), which waits in its gap with its
@@ -466,13 +465,25 @@ steps = [
 ]
 expect = [["A"], []]
 
-# A character does not consume a one-shot modifier; the next physical key does.
+# Triggering a macro consumes a one-shot modifier, so the next physical key arrives unshifted.
 [[test]]
-name = "one_shot_is_not_consumed_by_text"
+name = "macro_consumes_one_shot"
 behavior.macro = { macros = [{ operations = [{ operation = "text", text = "a" }] }] }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 6], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
-expect = [["A"], [], [], ["LShift", "A"], []]
+expect = [["A"], [], [], ["A"], []]
+
+# With activate_on_keypress, triggering a macro clears the already-reported modifier.
+[[test]]
+name = "macro_consumes_activate_on_keypress_one_shot"
+behavior.one_shot_modifiers = { activate_on_keypress = true }
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "a" }] }] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], [], [], ["A"], []]

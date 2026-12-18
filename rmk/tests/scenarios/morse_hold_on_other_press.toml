@@ -296,16 +296,16 @@ steps = [
 ]
 expect = [["A"], [], ["Kp2"], []]
 
-# Pressing MT(B, LShift) makes the dance's second press a hold. Tap-then-hold has no
-# action, so it falls back to the plain hold.
+# Pressing MT(B, LShift) makes the dance's second press a hold. Tap-then-hold is
+# unbound, so it emits nothing.
 [[test]]
-name = "unbound_tap_then_hold_falls_back_to_hold"
+name = "unbound_tap_then_hold_does_nothing"
 behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "TG(1)" }]
 steps = [
   { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] }, { press = [1, 1] }, { press = [1, 0] },
   { release = [1, 2] }, { release = [1, 1] }, { release = [1, 0] },
 ]
-expect = [["C"], ["LShift", "C"], ["LShift", "C", "A"], ["LShift", "A"], ["A"], []]
+expect = [["LShift"], ["LShift", "A"], ["A"], []]
 
 # Unilateral tap goes before the profile: a same-hand press waits for its release.
 [[test]]

@@ -507,6 +507,13 @@ impl<'a> Keyboard<'a> {
                 self.update_osl(event);
             }
             Action::TriggerMacro(idx) => {
+                let clear_osm = event.pressed
+                    && matches!(self.osm_state, OneShotState::Single(_))
+                    && self.keymap.one_shot_modifiers_config().activate_on_keypress;
+                self.update_oneshot(event);
+                if clear_osm {
+                    self.send_keyboard_report_with_resolved_modifiers(false).await;
+                }
                 if !self.keymap.macros(|m| m.queue(idx, event.pressed)) {
                     warn!("Macro queue full, dropped macro {}", idx);
                 }

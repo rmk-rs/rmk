@@ -75,7 +75,7 @@ impl<'a> Keyboard<'a> {
 
             // Both flow tap and quick tap hold the resolved tap until release.
             self.held_buffer.remove_source(source);
-            if flow || after_tap && within_quick && pattern.is_all_taps() {
+            if flow || after_tap && within_quick && pattern == TAP {
                 let action = Self::action_from_pattern(self.keymap, key_action, TAP);
                 if flow || action != Action::No {
                     let state = KeyState::Held { action, is_tap: true };
@@ -134,7 +134,7 @@ impl<'a> Keyboard<'a> {
                 if let Some(action) = final_action.or(early) {
                     if final_action.is_none() {
                         k.state = KeyState::EarlyFired(pattern);
-                    } else if quick && pattern.is_all_taps() && action != Action::No {
+                    } else if quick && pattern == TAP && action != Action::No {
                         k.state = KeyState::QuickTap(pattern);
                     } else {
                         self.held_buffer.remove_source(event.source);
@@ -322,12 +322,6 @@ impl<'a> Keyboard<'a> {
                         || i > h + 1 && Self::try_predict_final_action(self.keymap, &key.action, tap).is_some())
                 {
                     decided = Some(tap);
-                } else if !pressed
-                    && pattern.is_all_taps()
-                    && Self::quick_tap_window(self.keymap, &key.action).is_some_and(|w| k.time < key.time + w)
-                    && Self::action_from_pattern(self.keymap, &key.action, TAP) != Action::No
-                {
-                    decided = Some(pattern);
                 } else {
                     return false;
                 }
@@ -384,20 +378,12 @@ impl<'a> Keyboard<'a> {
         // A typing streak counts from the key's own press, not from its release or timeout
         let released = matches!(key.state, KeyState::Released(_));
         self.input_time = if released { self.released_prior_press } else { key.time };
-        // An unbound pattern falls back to the plain tap or hold
-        let action = match Self::action_from_pattern(self.keymap, &key.action, pattern) {
-            Action::No => Self::action_from_pattern(
-                self.keymap,
-                &key.action,
-                if pattern.last_is_hold() { HOLD } else { TAP },
-            ),
-            action => action,
-        };
+        let action = Self::action_from_pattern(self.keymap, &key.action, pattern);
         let event = KeyboardEvent {
             source: key.source,
             pressed: true,
         };
-        let is_tap = pattern.is_all_taps();
+        let is_tap = pattern == TAP && action != Action::No;
         // A tapped toggle takes effect on the stroke that completes the pattern.
         if released || !pattern.last_is_hold() && matches!(action, Action::LayerToggle(_)) {
             let overlap = released
