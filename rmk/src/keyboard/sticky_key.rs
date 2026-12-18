@@ -476,9 +476,20 @@ impl StickyKeyState {
     }
 
     pub(crate) fn modifiers(&self, pressed: bool) -> ModifierCombination {
+        self.modifiers_for_report(pressed, None)
+    }
+
+    pub(crate) fn modifiers_for_report(
+        &self,
+        pressed: bool,
+        source: Option<KeyboardEventSource>,
+    ) -> ModifierCombination {
         let mut modifiers = ModifierCombination::new();
         for entry in self.active.iter().flatten() {
-            if entry.is_tap_key() || (entry.is_modifier() && (pressed || entry.phase == StickyPhase::Held)) {
+            let modifier_active = pressed
+                || entry.phase == StickyPhase::Held
+                || (entry.phase == StickyPhase::AwaitingKeyRelease && entry.consumer != source);
+            if entry.is_tap_key() || (entry.is_modifier() && modifier_active) {
                 modifiers |= entry.modifiers();
             }
         }
@@ -641,7 +652,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             return StickyEffect::None;
         }
         let current_non_sticky = self
-            .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent)
+            .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent, None)
             .non_sticky;
         let removed_from_host = removed_sticky & !current_non_sticky;
         if removed_from_host.into_bits() == 0 {
@@ -826,7 +837,9 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 }
                 StickyPhase::Latched | StickyPhase::AwaitingKeyRelease
                     if entry.trigger_for_key(event.pressed)
-                        && (event.pressed || entry.phase == StickyPhase::AwaitingKeyRelease) =>
+                        && (event.pressed
+                            || (entry.phase == StickyPhase::AwaitingKeyRelease
+                                && entry.consumer == Some(event.source))) =>
                 {
                     if let Some(entry) = self.sticky_key_state.take(index) {
                         match entry.action {
@@ -843,6 +856,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 // The press already carries the latched effect and the key's release
                 // consumes it, so the timeout must not end it while the key is down.
                 StickyPhase::Latched if event.pressed && entry.trigger_for_key(false) => {
+                    entry.consumer = Some(event.source);
                     entry.phase = StickyPhase::AwaitingKeyRelease;
                     entry.timing_marker = Instant::MAX;
                 }
@@ -945,7 +959,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                     return StickyEffect::None;
                 }
                 let current_non_sticky = self
-                    .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent)
+                    .resolve_modifier_breakdown(self.last_modifier_report.pressed_intent, None)
                     .non_sticky;
                 let removed_from_host = removed_sticky & !current_non_sticky;
                 if removed_from_host.into_bits() != 0 {
@@ -979,7 +993,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
     }
 
     fn sticky_report_effect(&self, pressed: bool) -> StickyEffect {
-        let resolution = self.resolve_modifier_breakdown(pressed);
+        let resolution = self.resolve_modifier_breakdown(pressed, None);
         StickyEffect::Report(LastKeyboardModifierReport {
             modifiers: resolution.modifiers,
             sticky_contributed: resolution.sticky_contributed,

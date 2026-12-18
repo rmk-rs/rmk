@@ -590,3 +590,31 @@ steps = [
   { release = [0, 0] },
 ]
 expect = [["LShift", "A"], ["LShift", "LCtrl"], ["LShift"], []]
+
+# A uses Shift after B is already down. Neither B-up nor C-up ends the latch.
+[[test]]
+name = "osm_waits_for_the_consuming_key_to_release"
+steps = [
+  { press = [2, 4] },                         # B
+  { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift)
+  { press = [0, 2] },                         # A
+  { release = [2, 4] },
+  { tap = { pos = [2, 12], duration = 10 } }, # C
+  { release = [0, 2] },
+  { tap = { pos = [2, 12], duration = 10 } },
+]
+expect = [["B"], ["LShift", "A", "B"], ["LShift", "A"], ["LShift", "A", "C"], ["LShift", "A"], [], ["C"], []]
+
+# B was held before OSL was armed. Keep the layer until its consuming C is up.
+[[test]]
+name = "osl_waits_for_the_consuming_key_to_release"
+steps = [
+  { press = [2, 4] },                         # B from layer 0
+  { tap = { pos = [0, 1], duration = 10 } },  # OSL(1)
+  { press = [0, 2] },                         # C from layer 1
+  { release = [2, 4] },
+  { tap = { pos = [0, 11], duration = 10 } }, # B from layer 1
+  { release = [0, 2] },
+  { tap = { pos = [0, 11], duration = 10 } }, # A from layer 0
+]
+expect = [["B"], ["B", "C"], ["C"], ["B", "C"], ["C"], [], ["A"], []]

@@ -1375,10 +1375,10 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     /// - `KeyWithModifier` modifiers, until the next press
     /// - possible fork related modifier suppressions
     pub fn resolve_modifiers(&mut self, pressed: bool) -> ModifierCombination {
-        self.resolve_modifier_breakdown(pressed).modifiers
+        self.resolve_modifier_breakdown(pressed, None).modifiers
     }
 
-    fn resolve_modifier_breakdown(&self, pressed: bool) -> ModifierResolution {
+    fn resolve_modifier_breakdown(&self, pressed: bool, source: Option<KeyboardEventSource>) -> ModifierResolution {
         // The triggered forks suppress the 'match_any' modifiers automatically
         // unless they are configured as the 'kept_modifiers'
         let mut fork_suppress = ModifierCombination::default();
@@ -1392,7 +1392,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
 
         // Execute the remaining suppressions
         let sticky_contributed = if STICKY_MODIFIER || STICKY_TAP_KEY {
-            self.sticky_key_state.modifiers(pressed) & !fork_suppress
+            self.sticky_key_state.modifiers_for_report(pressed, source) & !fork_suppress
         } else {
             ModifierCombination::new()
         };
@@ -1449,7 +1449,8 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
             self.unregister_key(key, mods, event);
         }
 
-        self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
+        self.send_resolved_keyboard_report(event.pressed, Some(event.source))
+            .await;
     }
 
     // Process action special keys
@@ -1563,7 +1564,7 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
         }
         if hold_mods && !event.pressed {
             self.unregister_key(HidKeyCode::No, mods, event);
-            self.send_keyboard_report_with_resolved_modifiers(false).await;
+            self.send_resolved_keyboard_report(false, Some(event.source)).await;
         }
 
         if self.finish_sticky_key_for_key(event, is_basic_keyboard_key) {
@@ -1662,8 +1663,15 @@ impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP
     }
 
     /// Send the keyboard report with resolved modifiers to the host.
-    pub(crate) async fn send_keyboard_report_with_resolved_modifiers(&mut self, pressed: bool) {
-        let resolution = self.resolve_modifier_breakdown(pressed);
+    pub(crate) fn send_keyboard_report_with_resolved_modifiers(
+        &mut self,
+        pressed: bool,
+    ) -> impl core::future::Future<Output = ()> {
+        self.send_resolved_keyboard_report(pressed, None)
+    }
+
+    async fn send_resolved_keyboard_report(&mut self, pressed: bool, source: Option<KeyboardEventSource>) {
+        let resolution = self.resolve_modifier_breakdown(pressed, source);
         self.send_keyboard_report(resolution.modifiers).await;
         self.last_modifier_report = LastKeyboardModifierReport {
             modifiers: resolution.modifiers,
