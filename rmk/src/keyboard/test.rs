@@ -1042,3 +1042,52 @@ fn test_fork_with_held_mouse_button() {
 
     block_on(main);
 }
+
+#[test]
+fn sticky_modifier_only_releases_after_macro_modifier_takeover() {
+    block_on(async {
+        let keymap = create_test_keyboard().keymap;
+        let mut keyboard = Keyboard::<true, false, false>::new_with_sticky_shapes(keymap);
+        for pressed in [true, false] {
+            keyboard
+                .process_action_sticky_key(
+                    Action::Modifier(ModifierCombination::LCTRL),
+                    u8::MAX,
+                    KeyboardEvent::key(0, 0, pressed),
+                    Instant::now(),
+                )
+                .await;
+        }
+        keyboard
+            .process_key_action_normal(
+                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
+                KeyboardEvent {
+                    source: KeyboardEventSource::Macro,
+                    pressed: true,
+                },
+            )
+            .await;
+        for pressed in [true, false] {
+            keyboard
+                .process_key_action_normal(
+                    Action::Modifier(ModifierCombination::LALT),
+                    KeyboardEvent::key(0, 2, pressed),
+                )
+                .await;
+        }
+        assert_eq!(
+            keyboard.last_modifier_report.modifiers,
+            ModifierCombination::LCTRL | ModifierCombination::LSHIFT
+        );
+        for pressed in [true, false] {
+            keyboard
+                .process_key_action_normal(
+                    Action::Modifier(ModifierCombination::LSHIFT),
+                    KeyboardEvent::key(0, 1, pressed),
+                )
+                .await;
+        }
+        assert_eq!(keyboard.last_modifier_report.modifiers, ModifierCombination::new());
+        assert_eq!(keyboard.sticky_key_state.modifiers(true), ModifierCombination::new());
+    });
+}
