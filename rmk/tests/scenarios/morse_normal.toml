@@ -528,3 +528,20 @@ steps = [
   { release = [1, 8] },
 ]
 expect = [["LShift"], ["LShift", "Kp1"], ["LShift"], []]
+
+# Control for the case above: releasing (3,6) at 265ms (held 245ms) exceeds layer 0's
+# p0 hold timeout (100ms) but stays within layer 1's p1 hold timeout (250ms), so it taps B.
+[[test]]
+name = "layer_tap_remaps_queued_key_to_longer_hold_term"
+behavior.morse = { unilateral_tap = false, profiles = { p0 = { hold_timeout = "100ms" } } }
+steps = [
+  { press = [1, 8] },                          # LT(1, D): hold due at 260ms
+  { press = [3, 6] },                          # p0 on layer 0 (100ms), p1 on layer 1 (250ms -> 270ms)
+  { tap = { pos = [1, 0], duration = 10 } },   # Kp1 on layer 1
+  { delay = 150 },
+  { tap = { pos = [1, 11], duration = 10 } },  # No on layer 1
+  { delay = 65 },                              # 265ms: after LT holds (260ms), before p1 timeout (270ms)
+  { release = [3, 6] },
+  { release = [1, 8] },
+]
+expect = [["B"], ["B", "Kp1"], ["B"], []]

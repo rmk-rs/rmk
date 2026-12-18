@@ -21,9 +21,10 @@ mod vial;
 
 rmk_macro::run_tests!("tests/scenarios");
 
-// A Rust Tap binding can arm OSL before its physical key goes up.
+// A Rust Tap binding can arm OSL before its physical key goes up; releasing an earlier
+// key does not consume that OSL before the next key uses layer 1.
 #[test]
-fn explicit_tap_osl_ends_at_an_earlier_keys_release() {
+fn explicit_tap_osl_survives_an_earlier_keys_release() {
     use rmk::test_support::test_block_on;
     use rmk::types::action::{Action, KeyAction};
     use rmk::types::keycode::HidKeyCode;
@@ -60,7 +61,7 @@ fn explicit_tap_osl_ends_at_an_earlier_keys_release() {
             .expect_keys([HidKeyCode::A])
             .expect_keys([])
             .expect_keys_with_mods(ModifierCombination::LSHIFT.into_bits(), [])
-            .expect_keys_with_mods(ModifierCombination::LSHIFT.into_bits(), [HidKeyCode::A])
+            .expect_keys_with_mods(ModifierCombination::LSHIFT.into_bits(), [HidKeyCode::C])
             .expect_keys_with_mods(ModifierCombination::LSHIFT.into_bits(), [])
             .expect_keys([])
             .run()

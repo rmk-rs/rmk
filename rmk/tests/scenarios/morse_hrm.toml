@@ -586,17 +586,17 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "LGui"], ["LShift", "LGui", "Y"], ["LShift", "LGui"], ["LShift"], []]
 
-# Like a flow tap, a unilateral tap can continue into hold-after-tap. The re-press is
-# past the prior-idle window after A, so it doesn't flow-tap.
+# Same-hand A interrupted the dance into a unilateral tap, which ends the dance.
+# Past the prior-idle window after A, holding it again fires LShift, not hold-after-tap C.
 [[test]]
-name = "unilateral_tap_continues_into_hold_after_tap"
+name = "unilateral_tap_does_not_continue_into_hold_after_tap"
 behavior.morse.morses = [{ tap = "B", hold = "LShift", hold_after_tap = "C" }]
 steps = [
   { delay = 150 },
   { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },
   { delay = 130 }, { press = [1, 2] }, { delay = 400 }, { release = [1, 2] },
 ]
-expect = [["B"], ["B", "A"], ["B"], [], ["C"], []]
+expect = [["B"], ["B", "A"], ["B"], [], ["LShift"], []]
 
 # An encoder turn has no hand, so unilateral tap doesn't apply and permissive hold makes Shift+Right.
 [[test]]
