@@ -356,21 +356,19 @@ fn parse_sticky_action(
     };
     let action = action_args.join(", ");
 
-    let is_sk = matches!(callee, StickyCall::Sk);
+    let layer_action = |layer: u8| {
+        (
+            quote! { ::rmk::types::action::Action::LayerOn(#layer) },
+            StickyKeyShapes {
+                layer: true,
+                ..Default::default()
+            },
+        )
+    };
     let (action, sticky_shapes) = match callee {
-        StickyCall::Osl | StickyCall::Sk if !is_sk || action.to_lowercase().starts_with("mo(") => {
-            let layer = if is_sk {
-                parse_layer(&action)
-            } else {
-                parse_numeric_arg(&action, "layer")
-            };
-            (
-                quote! { ::rmk::types::action::Action::LayerOn(#layer) },
-                StickyKeyShapes {
-                    layer: true,
-                    ..Default::default()
-                },
-            )
+        StickyCall::Osl => layer_action(parse_numeric_arg(&action, "layer")),
+        StickyCall::Sk if action.to_lowercase().starts_with("mo(") => {
+            layer_action(parse_layer(&action))
         }
         StickyCall::Sk if action.contains('[') => {
             let start = action.find('[').unwrap();
@@ -407,15 +405,15 @@ fn parse_sticky_action(
                 },
             )
         }
-        _ => {
-            if is_sk && action.contains('(') {
-                panic!(
-                    "\n❌ keyboard.toml: SK only supports MO(n) as its layer shape (got `{action}`)."
-                );
-            }
+        StickyCall::Sk if action.contains('(') => {
+            panic!(
+                "\n❌ keyboard.toml: SK only supports MO(n) as its layer shape (got `{action}`)."
+            );
+        }
+        StickyCall::Osm | StickyCall::Sk => {
             let modifiers = parse_modifiers(&action);
             if modifiers.is_empty() {
-                if !is_sk {
+                if matches!(callee, StickyCall::Osm) {
                     panic!("\n❌ keyboard.toml: OSM(modifier) is not valid");
                 }
                 panic!("\n❌ keyboard.toml: SK(modifier) is not valid");
