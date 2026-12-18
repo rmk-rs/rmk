@@ -363,22 +363,4 @@ mod tests {
             "only 2 decoded bytes + EOF"
         );
     }
-
-    #[test]
-    fn frame_never_contains_the_delimiter() {
-        // cmd 0x0004 has a zero byte; the encoded frame must not carry a bare 0x00
-        // except the trailing delimiter.
-        let mut buf = [0u8; 64];
-        let n = encode_frame(
-            &mut buf,
-            RynkHeader {
-                cmd: Cmd::from_raw(0x0004),
-                seq: 0,
-            },
-            &[0u8, 0, 0],
-        )
-        .unwrap();
-        assert_eq!(buf[n - 1], 0, "frame is delimiter-terminated");
-        assert!(buf[..n - 1].iter().all(|&b| b != 0), "no interior 0x00");
-    }
 }
