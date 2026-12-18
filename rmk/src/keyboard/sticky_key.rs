@@ -100,6 +100,11 @@ enum PhysicalRelease {
 }
 
 impl StickyEntry {
+    fn await_consumer(&mut self) {
+        self.phase = StickyPhase::AwaitingKeyRelease;
+        self.timing_marker = Instant::MAX;
+    }
+
     fn transfer_macro_consumer(&mut self, source: KeyboardEventSource, action: Action) {
         if source != KeyboardEventSource::Macro
             && let Some(consumer @ StickyConsumer::Macro(_)) = self.consumer
@@ -795,10 +800,10 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
             && entry.source == source
             && matches!(entry.phase, StickyPhase::Pressed | StickyPhase::PressDeadlineInactive)
         {
-            entry.on_physical_release(Some(source), event_time);
             if entry.consumer.is_some() {
-                entry.phase = StickyPhase::AwaitingKeyRelease;
-                entry.timing_marker = Instant::MAX;
+                entry.await_consumer();
+            } else {
+                entry.on_physical_release(Some(source), event_time);
             }
             return StickyEffect::Key(key, event);
         }
@@ -831,8 +836,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 if entry.consumer.is_none() {
                     entry.consumer = Some(StickyConsumer::new(event.source, action));
                     if entry.phase == StickyPhase::Latched {
-                        entry.phase = StickyPhase::AwaitingKeyRelease;
-                        entry.timing_marker = Instant::MAX;
+                        entry.await_consumer();
                     }
                 } else {
                     entry.transfer_macro_consumer(event.source, action);
@@ -908,8 +912,7 @@ impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY
                 // consumes it, so the timeout must not end it while the key is down.
                 StickyPhase::Latched if event.pressed && entry.trigger_for_key(false) => {
                     entry.consumer = Some(StickyConsumer::new(event.source, action));
-                    entry.phase = StickyPhase::AwaitingKeyRelease;
-                    entry.timing_marker = Instant::MAX;
+                    entry.await_consumer();
                 }
                 StickyPhase::AwaitingKeyRelease if event.pressed => entry.transfer_macro_consumer(event.source, action),
                 _ => {}
