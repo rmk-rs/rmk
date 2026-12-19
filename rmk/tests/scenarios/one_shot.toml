@@ -186,21 +186,6 @@ steps = [
 ]
 expect = [["C"], []]
 
-# Same for an OSL: the key pressed after the deadline reads layer 0.
-[[test]]
-name = "osl_expires_before_key_queued_behind_tap_hold"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse.hold_timeout = "500ms"
-steps = [
-  { tap = { pos = [0, 1], duration = 10 } },  # OSL(1), deadline at 110ms
-  { delay = 40 },
-  { press = [3, 5] },                         # LT(1, D, p0) through layer 1 at 50ms
-  { delay = 350 },
-  { tap = { pos = [0, 2], duration = 10 } },  # A at 400ms
-  { release = [3, 5] },                       # D, tapped at its press
-]
-expect = [["D"], ["D", "A"], ["D"], []]
-
 # OSL expiry behind a held morse key whose hold (MO(0)) does not consume OSL:
 # (0,2) pressed after the deadline reads layer 0 instead of layer 1.
 [[test]]

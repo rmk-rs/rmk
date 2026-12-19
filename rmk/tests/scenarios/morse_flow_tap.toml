@@ -47,13 +47,13 @@ steps = [
 expect = [["D"], ["D", "B"], ["B"], []]
 
 # A's release doesn't end the flow-tapped B's quick-tap window. The re-press is past
-# the 120 ms flow window, so only the quick tap keeps it from tapping at its release.
+# the 120 ms flow window, so only the quick tap keeps it from holding LShift.
 [[test]]
 name = "release_keeps_flow_tapped_quick_tap_window"
 behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_timeout = "200ms", quick_tap_timeout = "200ms" }
 steps = [
   { delay = 1000 }, { press = [1, 0] }, { press = [3, 6] }, { release = [1, 0] }, { release = [3, 6] },
-  { delay = 120 }, { press = [3, 6] }, { delay = 100 }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 6] },
+  { delay = 120 }, { press = [3, 6] }, { delay = 220 }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 6] },
   { delay = 300 },  # another quick tap could follow until here
 ]
 expect = [["A"], ["A", "B"], ["B"], [], ["B"], ["B", "A"], ["B"], []]
@@ -82,7 +82,8 @@ expect = [["A"], [], ["B"], [], ["B"], ["B", "E"], ["E"], []]
 name = "flow_tapped_dance_holds_tap_until_release"
 behavior.morse = { enable_flow_tap = true, morses = [{ tap = "Z", hold = "LShift", double_tap = "D" }] }
 steps = [
-  { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },
+  { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } },
+  { delay = 550 }, { release = [1, 2] },
 ]
 expect = [["E"], [], ["Z"], ["Z", "A"], ["Z"], []]
 

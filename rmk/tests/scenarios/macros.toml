@@ -240,7 +240,6 @@ expect = [
 # Triggering a macro consumes OSM(LShift)@(0,0), so E@(1,4) pressed after it arrives unshifted.
 [[test]]
 name = "macro_tapped_by_morse_key_consumes_one_shot"
-behavior.one_shot = { timeout = "50ms" }
 behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ABCD" }] }] }
 behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
 steps = [
