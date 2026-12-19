@@ -43,6 +43,7 @@ Use stable Rust and install `cargo-nextest`. Run scripts from the repository roo
 
 ## Testing Guidelines
 
+- Changes to expected test outputs **must** go in a separate pull request. Base the implementation pull request on the test pull request.
 - Read `rmk/tests/scenarios/README.md` before adding scenarios.
 - TOML cases expand into ordinary Rust tests.
 - Name cases after the behavior they verify.

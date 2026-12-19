@@ -276,7 +276,7 @@ steps = [
   { delay = 300 },
   { release = [1, 4] },  # Release E after gap timeout
 ]
-expect = [["A"], [], ["E"], []]
+expect = [["A"], ["A", "E"], ["E"], []]
 
 # Permissive hold: releasing the normal key first resolves the morse key as
 # hold (B).
@@ -294,39 +294,11 @@ steps = [
 ]
 expect = [["B"], ["B", "E"], ["B"], []]
 
-# Regression for timeout cleanup: when one morse key times out, buffered normal
-# keys must still wait behind any other unresolved morse key.
-#
 # TD(2) at (3,11) is a hold-only morse whose hold pattern continues into a
-# longer hold ("1" -> B, "11" -> C), so reaching the hold timeout does not
-# resolve it.
+# longer hold ("1" -> B, "11" -> C), so its hold timeout leaves it waiting.
+# E's press then ends the pattern as B and goes after it.
 [[test]]
-name = "timeout_does_not_flush_normal_keys_before_released_morse"
-behavior.morse = {
-  hold_on_other_press = false,
-  permissive_hold = true,
-  enable_flow_tap = false,
-  morses = [
-    { tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D" },
-    { tap = "X", hold = "Y", hold_after_tap = "Z", double_tap = "Space" },
-    { morse_actions = [{ pattern = "1", action = "B" }, { pattern = "11", action = "C" }] },
-  ]
-}
-steps = [
-  { press = [1, 2] },
-  { press = [1, 4] },
-  { press = [3, 8] },
-  { release = [1, 2] },
-  { delay = 300 },
-  { release = [3, 8] },
-  { release = [1, 4] },
-]
-expect = [["Y"], ["Y", "A"], ["Y"], ["Y", "E"], ["E"], []]
-
-# Regression for timeout cleanup: a morse key that reached hold timeout can
-# still be unresolved if a longer hold pattern exists.
-[[test]]
-name = "timeout_does_not_flush_normal_keys_before_holding_morse"
+name = "press_ends_morse_holding_for_longer_pattern"
 behavior.morse = {
   hold_on_other_press = false,
   permissive_hold = true,
@@ -339,13 +311,12 @@ behavior.morse = {
 }
 steps = [
   { press = [3, 11] },
-  { press = [1, 4] },
-  { delay = 300 },
+  { delay = 300 },     # past the hold timeout, still waiting for "11"
+  { press = [1, 4] },  # E
   { release = [3, 11] },
-  { delay = 300 },
   { release = [1, 4] },
 ]
-expect = [["B"], [], ["E"], []]
+expect = [["B"], ["B", "E"], ["E"], []]
 
 # Regression: rapid repeat tapping a FlowTap+EarlyFire key must not jam the key.
 #
@@ -391,3 +362,111 @@ steps = [
   { tap = { pos = [1, 2], duration = 400 } },
 ]
 expect = [["A"], [], ["Backspace"], [], ["Backspace"], []]
+
+# (2,13) is TD(0) on layer 1 and F on layer 0. TD(0) is tapped under MO(1)@(3,0),
+# MO(1) is released, and (2,13) is pressed again in the gap: the re-press reads F, so
+# the dance ends as a single tap first.
+[[test]]
+name = "re_press_with_other_binding_ends_dance_first"
+behavior.morse.morses = [{ tap = "Z", double_tap = "C" }]
+steps = [
+  { press = [3, 0] },
+  { tap = { pos = [2, 13], duration = 10 } },
+  { release = [3, 0] },
+  { tap = { pos = [2, 13], duration = 10 } },
+  { delay = 300 },
+]
+expect = [["Z"], [], ["F"], []]
+
+# OSL(1)@(0,1) makes (2,13) TD(0). Its tap X consumes the one-shot layer on press,
+# so the rolled (0,2) reads A on layer 0 and (0,5) reads WM(B, LGui) on layer 0.
+[[test]]
+name = "early_fired_morse_tap_consumes_osl"
+behavior.morse = { hold_on_other_press = false, quick_tap_timeout = "200ms", morses = [{ tap = "X", hold = "Y" }] }
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { press = [2, 13] }, { press = [0, 2] }, { release = [2, 13] },
+  { press = [0, 5] }, { release = [0, 5] }, { release = [0, 2] },
+  { delay = 300 },
+]
+expect = [["X"], ["X", "A"], ["A"], ["LGui", "A", "B"], ["A"], []]
+
+# A@(0,2), a combo key pressed in TD(0)@(1,2)'s gap, replays after the TG(1) tap, so
+# it reads C on layer 1.
+[[test]]
+name = "combo_key_in_dance_gap_reads_toggled_layer"
+behavior.morse = { morses = [{ tap = "TG(1)", double_tap = "Z" }] }
+behavior.combo = { timeout = "50ms", combos = [{ actions = ["A", "T"], output = "X" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } }, { delay = 230 },
+  { press = [0, 2] }, { delay = 300 }, { release = [0, 2] }, { delay = 300 },
+]
+expect = [["C"], []]
+
+# A quick re-press of TD(0)@(1,2), which has no tap, continues the dance to its double tap.
+[[test]]
+name = "double_tap_with_unbound_tap_and_quick_tap"
+behavior.morse = { quick_tap_timeout = "200ms", morses = [{ hold = "B", double_tap = "D" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 20 } }, { delay = 30 },
+  { tap = { pos = [1, 2], duration = 20 } }, { delay = 400 },
+]
+expect = [["D"], []]
+
+# TD(0)@(1,2) tapping MACRO(0) consumes OSM(LShift)@(0,0), so neither the macro's W
+# nor E@(1,4) is shifted even when E arrives before the one-shot timeout.
+[[test]]
+name = "dance_macro_tap_consumes_one_shot"
+behavior.one_shot = { timeout = "50ms" }
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ab" }, { operation = "tap", keycode = "W" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", double_tap = "Z" }] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } }, { tap = { pos = [1, 2], duration = 10 } },
+  { delay = 10 }, { press = [1, 4] }, { release = [1, 4] }, { delay = 300 },
+]
+expect = [["A"], [], ["B"], [], [], ["W"], [], ["E"], []]
+
+[[test]]
+name = "held_morse_overlaps_a_queued_key_before_its_release"
+behavior.morse = {
+  hold_on_other_press = false,
+  permissive_hold = true,
+  enable_flow_tap = false,
+  morses = [
+    { tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D" },
+    { tap = "X", hold = "Y", hold_after_tap = "Z", double_tap = "Space" },
+    { morse_actions = [{ pattern = "1", action = "B" }, { pattern = "11", action = "C" }] },
+  ]
+}
+steps = [
+  { press = [3, 11] },
+  { press = [1, 4] },
+  { delay = 300 },
+  { release = [3, 11] },
+  { delay = 300 },
+  { release = [1, 4] },
+]
+expect = [["B"], ["B", "E"], ["E"], []]
+
+[[test]]
+name = "released_morse_keeps_its_place_before_a_later_hold"
+behavior.morse = {
+  hold_on_other_press = false,
+  permissive_hold = true,
+  enable_flow_tap = false,
+  morses = [
+    { tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D" },
+    { tap = "X", hold = "Y", hold_after_tap = "Z", double_tap = "Space" },
+    { morse_actions = [{ pattern = "1", action = "B" }, { pattern = "11", action = "C" }] },
+  ]
+}
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { press = [3, 8] },
+  { release = [1, 2] },
+  { delay = 300 },
+  { release = [3, 8] },
+  { release = [1, 4] },
+]
+expect = [["A"], ["A", "E"], ["E"], ["E", "Y"], ["E"], []]

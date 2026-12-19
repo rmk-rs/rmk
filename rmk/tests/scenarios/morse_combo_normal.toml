@@ -34,6 +34,35 @@ steps = [
   { delay = 60 },
   { tap = { pos = [1, 7], duration = 10 } },
   { delay = 300 },
-  { release = [1, 1] },  # Release B — Normal mode resolves it only on release
+  { release = [1, 1] },  # Release B — it held at its timeout, so C is shifted
 ]
-expect = [["C"], [], ["LShift"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], []]
+
+# A's second press is still waiting for its combo when the first tap is replayed, and
+# reads layer 1 as well.
+[[test]]
+name = "replayed_combo_press_keeps_its_layer"
+behavior.morse.hold_timeout = "200ms"
+behavior.combo.combos = [{ actions = ["A", "E"], output = "X" }]
+steps = [
+  { press = [1, 8] },                                         # LT(1, D)
+  { delay = 20 }, { tap = { pos = [1, 0], duration = 10 } },  # A on the base layer, Kp1 on layer 1
+  { delay = 160 }, { tap = { pos = [1, 0], duration = 70 } },
+  { release = [1, 8] },
+  { tap = { pos = [1, 0], duration = 20 } },
+]
+expect = [["Kp1"], [], ["Kp1"], [], ["A"], []]
+
+# MT(C, LGui)'s second press is still waiting for its combo when the first tap is
+# replayed, and is shifted as well.
+[[test]]
+name = "replayed_combo_press_keeps_its_modifier"
+behavior.morse.hold_timeout = "200ms"
+behavior.combo.combos = [{ actions = ["MT(C, LGui)", "E"], output = "X" }]
+steps = [
+  { press = [1, 1] },                                         # MT(B, LShift)
+  { delay = 20 }, { tap = { pos = [1, 7], duration = 10 } },  # MT(C, LGui)
+  { delay = 160 }, { tap = { pos = [1, 7], duration = 90 } },
+  { release = [1, 1] },
+]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], ["LShift", "C"], ["LShift"], []]

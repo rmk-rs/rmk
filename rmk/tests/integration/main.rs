@@ -20,3 +20,51 @@ mod rynk;
 mod vial;
 
 rmk_macro::run_tests!("tests/scenarios");
+
+// A Rust Tap binding can arm OSL before its physical key goes up; releasing an earlier
+// key does not consume that OSL before the next key uses layer 1.
+#[test]
+fn explicit_tap_osl_survives_an_earlier_keys_release() {
+    use rmk::test_support::test_block_on;
+    use rmk::types::action::{Action, KeyAction};
+    use rmk::types::keycode::HidKeyCode;
+    use rmk::types::modifier::ModifierCombination;
+    use rmk::{a, k, mt};
+
+    use crate::simulator::SimKeyboard;
+    test_block_on(async {
+        let layers = [
+            [[
+                k!(A),
+                mt!(B, ModifierCombination::LSHIFT),
+                KeyAction::Tap(Action::OneShotLayer(1)),
+                k!(A),
+            ]],
+            [[a!(Transparent), a!(Transparent), a!(Transparent), k!(C)]],
+        ];
+        let mut keyboard = SimKeyboard::builder(layers).build().await;
+        keyboard
+            .press(0, 0)
+            .delay(10)
+            .press(0, 1)
+            .delay(10)
+            .press(0, 2)
+            .delay(30)
+            .release(0, 0)
+            .delay(10)
+            .press(0, 3)
+            .delay(300)
+            .release(0, 3)
+            .release(0, 2)
+            .delay(10)
+            .release(0, 1)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([])
+            .expect_keys_with_mods(ModifierCombination::LSHIFT.into_bits(), [])
+            .expect_keys_with_mods(ModifierCombination::LSHIFT.into_bits(), [HidKeyCode::C])
+            .expect_keys_with_mods(ModifierCombination::LSHIFT.into_bits(), [])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}

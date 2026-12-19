@@ -1,0 +1,178 @@
+# Flow tap: in a typing streak, a morse key taps at once instead of deciding.
+#
+# Most cases use MT(B, LShift, p0)@(3,6), whose `p0` profile here turns flow tap on
+# with a 200 ms hold timeout. MACRO(0)@(0,6) types A 250 ms after its press. Other
+# keys: A@(1,0), TD(0)@(1,2), E@(1,4) and LT(1, D)@(1,8).
+
+keyboard = "boards/split.toml"
+
+behavior.morse = { hold_timeout = "500ms", profiles = { p0 = { enable_flow_tap = true, hold_timeout = "200ms" } } }
+[[behavior.macro.macros]]
+operations = [{ operation = "delay", duration = "250ms" }, { operation = "tap", keycode = "A" }]
+
+# The window starts at the last key press, not at output sent later: the dance's A at
+# its gap timeout and the macro's delayed A each land 20 ms before B, but B still holds.
+[[test]]
+name = "delayed_output_does_not_start_the_flow_window"
+behavior.morse.morses = [{ tap = "A", hold = "RShift", double_tap = "D" }]
+steps = [
+  { delay = 400 }, { tap = { pos = [1, 2], duration = 20 } },
+  { delay = 270 }, { tap = { pos = [3, 6], duration = 240 } },
+  { delay = 400 }, { tap = { pos = [0, 6], duration = 20 } },
+  { delay = 270 }, { tap = { pos = [3, 6], duration = 240 } },
+]
+expect = [["A"], [], ["LShift"], [], ["A"], [], ["LShift"], []]
+
+# A pending dance tap counts from its press: B lands 80 ms after the dance's release
+# but 380 ms after its press, so it holds.
+[[test]]
+name = "pending_dance_tap_counts_from_its_press"
+behavior.morse.morses = [{ tap = "A", hold = "RShift", double_tap = "D" }]
+steps = [
+  { delay = 400 }, { press = [1, 2] }, { delay = 300 }, { release = [1, 2] },
+  { delay = 80 }, { tap = { pos = [3, 6], duration = 240 } },
+]
+expect = [["A"], [], ["LShift"], []]
+
+# D is decided at its release, after B's press, but counts from its own press 40 ms
+# before B. B is checked at its press, not when it leaves the queue 120 ms later.
+[[test]]
+name = "deferred_mod_tap_uses_the_flow_window_at_press_time"
+steps = [
+  { delay = 1000 }, { press = [1, 8] },
+  { delay = 40 }, { press = [3, 6] },
+  { delay = 80 }, { release = [1, 8] },
+  { delay = 260 }, { release = [3, 6] },
+]
+expect = [["D"], ["D", "B"], ["B"], []]
+
+# A's release doesn't end the flow-tapped B's quick-tap window. The re-press is past
+# the 120 ms flow window, so only the quick tap keeps it from tapping at its release.
+[[test]]
+name = "release_keeps_flow_tapped_quick_tap_window"
+behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_timeout = "200ms", quick_tap_timeout = "200ms" }
+steps = [
+  { delay = 1000 }, { press = [1, 0] }, { press = [3, 6] }, { release = [1, 0] }, { release = [3, 6] },
+  { delay = 120 }, { press = [3, 6] }, { delay = 100 }, { tap = { pos = [1, 0], duration = 10 } }, { release = [3, 6] },
+  { delay = 300 },  # another quick tap could follow until here
+]
+expect = [["A"], ["A", "B"], ["B"], [], ["B"], ["B", "A"], ["B"], []]
+
+[[test]]
+name = "quick_tap_after_long_held_flow_tap"
+behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_timeout = "200ms", quick_tap_timeout = "200ms" }
+steps = [
+  { delay = 1000 }, { tap = { pos = [1, 0], duration = 10 } }, { press = [3, 6] }, { delay = 300 }, { release = [3, 6] },
+  { delay = 50 }, { press = [3, 6] }, { delay = 300 }, { release = [3, 6] }, { delay = 300 },
+]
+expect = [["A"], [], ["B"], [], ["B"], []]
+
+# The re-press is past B's 50 ms quick-tap window but still in the typing streak, so it flow-taps.
+[[test]]
+name = "double_letter_flow_taps_past_quick_tap_window"
+behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_on_other_press = true, quick_tap_timeout = "50ms" }
+steps = [
+  { delay = 1000 }, { tap = { pos = [1, 0], duration = 10 } }, { press = [3, 6] }, { delay = 20 }, { release = [3, 6] },
+  { delay = 70 }, { press = [3, 6] }, { press = [1, 4] }, { release = [3, 6] }, { release = [1, 4] }, { delay = 300 },
+]
+expect = [["A"], [], ["B"], [], ["B"], ["B", "E"], ["E"], []]
+
+# A flow-tapped dance holds its tap until its own release, like a mod-tap.
+[[test]]
+name = "flow_tapped_dance_holds_tap_until_release"
+behavior.morse = { enable_flow_tap = true, morses = [{ tap = "Z", hold = "LShift", double_tap = "D" }] }
+steps = [
+  { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },
+]
+expect = [["E"], [], ["Z"], ["Z", "A"], ["Z"], []]
+
+# The flow-tapped dance is held past its gap, so its window starts at the release.
+[[test]]
+name = "flow_tapped_dance_continues_into_hold_after_tap_after_long_hold"
+behavior.morse = { enable_flow_tap = true, morses = [{ tap = "A", hold = "B", hold_after_tap = "C" }] }
+steps = [
+  { tap = { pos = [1, 4], duration = 10 } }, { delay = 30 }, { press = [1, 2] }, { delay = 300 }, { release = [1, 2] },
+  { delay = 50 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
+]
+expect = [["E"], [], ["A"], [], ["C"], []]
+
+# Another key pressed while the flow-tapped dance is down ends its hold-after-tap window,
+# so holding the dance again fires the plain hold B.
+[[test]]
+name = "press_while_flow_tapped_ends_hold_after_tap_window"
+behavior.morse = { enable_flow_tap = true, morses = [{ tap = "A", hold = "B", hold_after_tap = "C" }] }
+steps = [
+  { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 4], duration = 10 } },
+  { delay = 200 }, { release = [1, 2] }, { delay = 150 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
+]
+expect = [["E"], [], ["A"], ["A", "E"], ["A"], [], ["B"], []]
+
+# A dance flow-tapped to the wheel stops scrolling at its release while MT(B, LShift, p1)@(3,7)
+# decides. Its release used to wait, so the wheel kept repeating until the hold.
+[[test]]
+name = "flow_tapped_wheel_release_passes_undecided_key"
+behavior.morse.morses = [{ profile = "p0", tap = "MouseWheelUp", hold = "RShift" }]
+steps = [
+  { tap = { pos = [1, 0], duration = 10 } }, { press = [1, 2] }, { press = [3, 7] }, { release = [1, 2] },
+  { delay = 600 }, { release = [3, 7] },
+]
+expect = [["A"], [], { mouse = { wheel = 1 } }, ["LShift"], []]
+
+# LT(1, D)@(1,8) taps D at its release. The streak counts from its press, 380 ms
+# before MT(B, LShift, p0)@(3,6), so MT holds.
+[[test]]
+name = "tap_hold_tap_counts_from_its_press"
+steps = [
+  { delay = 400 }, { press = [1, 8] }, { delay = 300 }, { release = [1, 8] },
+  { delay = 80 }, { tap = { pos = [3, 6], duration = 240 } },
+]
+expect = [["D"], [], ["LShift"], []]
+
+# A flow-tapped MT@(3,6) keeps its 200 ms quick-tap window past its 100 ms gap, so
+# the re-press 150 ms later repeats B.
+[[test]]
+name = "flow_tapped_quick_tap_window_outlasts_shorter_gap"
+behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_timeout = "200ms", gap_timeout = "100ms", quick_tap_timeout = "200ms" }
+steps = [
+  { delay = 1000 }, { press = [1, 0] }, { press = [3, 6] }, { release = [1, 0] }, { release = [3, 6] },
+  { delay = 150 }, { press = [3, 6] }, { delay = 300 }, { release = [3, 6] },
+  { delay = 300 },
+]
+expect = [["A"], ["A", "B"], ["B"], [], ["B"], []]
+
+# A double tap of TD(0)@(1,2) counts the streak from its second press, 80 ms before
+# MT(B, LShift, p0)@(3,6), so MT flow-taps.
+[[test]]
+name = "pending_double_tap_counts_from_its_last_press"
+behavior.morse.morses = [{ morse_actions = [
+  { pattern = "0", action = "A" },
+  { pattern = "1", action = "RShift" },
+  { pattern = "00", action = "D" },
+  { pattern = "000", action = "S" },
+] }]
+steps = [
+  { delay = 400 }, { tap = { pos = [1, 2], duration = 20 } },
+  { delay = 100 }, { tap = { pos = [1, 2], duration = 20 } },
+  { delay = 60 }, { tap = { pos = [3, 6], duration = 240 } },
+]
+expect = [["D"], [], ["B"], []]
+
+[[test]]
+name = "fork_output_uses_flow_tap"
+behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
+behavior.fork.forks = [{ trigger = "W", match_any = "LCtrl", positive_output = "Escape", negative_output = "MT(C, LGui)" }]
+steps = [
+  { delay = 500 }, { tap = { pos = [1, 0], duration = 20 } },
+  { press = [1, 3] }, { delay = 600 }, { release = [1, 3] },
+]
+expect = [["A"], [], ["C"], []]
+
+[[test]]
+name = "fork_replaces_flow_tapped_trigger"
+behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
+behavior.fork.forks = [{ trigger = "MT(B, LShift)", match_any = "LCtrl", positive_output = "Escape", negative_output = "W" }]
+steps = [
+  { delay = 500 }, { tap = { pos = [1, 0], duration = 20 } },
+  { press = [1, 1] }, { delay = 300 }, { release = [1, 1] },
+]
+expect = [["A"], [], ["W"], []]

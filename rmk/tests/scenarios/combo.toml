@@ -388,6 +388,31 @@ steps = [
 ]
 expect = [["Equal"], ["Equal", "RightBracket"], ["Equal"], []]
 
+# Same, while LT(1, D)@(1,8) holds 15 inputs back. Only the first combo's release fits in
+# the buffer; the second waits for room instead of being dropped.
+[[test]]
+name = "overlapping_triggered_combos_release_all_outputs_from_full_buffer"
+behavior.morse.hold_timeout = "1000ms"
+behavior.combo = {
+  timeout = "40ms",
+  combos = [
+    { actions = ["M", "Comma"], output = "RightBracket", layer = 0 },
+    { actions = ["Comma", "Dot"], output = "Equal", layer = 0 },
+  ]
+}
+steps = [
+  { press = [2, 9] }, { press = [2, 8] }, { press = [2, 7] }, { release = [2, 9] }, { release = [2, 7] },
+  { press = [1, 8] },
+  # Seven taps of No@(3,13) queue behind the undecided LT
+  { tap = { pos = [3, 13], duration = 10 } }, { tap = { pos = [3, 13], duration = 10 } },
+  { tap = { pos = [3, 13], duration = 10 } }, { tap = { pos = [3, 13], duration = 10 } },
+  { tap = { pos = [3, 13], duration = 10 } }, { tap = { pos = [3, 13], duration = 10 } },
+  { tap = { pos = [3, 13], duration = 10 } },
+  { release = [2, 8] },
+  { delay = 1100 }, { release = [1, 8] },
+]
+expect = [["Equal"], ["Equal", "RightBracket"], ["Equal"], []]
+
 [[test]]
 name = "combo_with_one_shot_modifier_quick_release"
 behavior.one_shot = { timeout = "300ms" }
@@ -610,3 +635,300 @@ steps = [
   { release = [1, 1] },
 ]
 expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
+
+# R waits behind LT(1, D), but it was still typed right before W and E.
+[[test]]
+name = "press_queued_behind_tap_hold_counts_for_prior_idle_time"
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 8] }, { press = [1, 5] }, { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 4] }, { release = [1, 3] }, { release = [1, 5] }, { release = [1, 8] },
+]
+expect = [["D"], ["D", "R"], ["D", "R", "W"], ["D", "R", "W", "E"], ["D", "R", "W"], ["D", "R"], ["D"], []]
+
+# Same with WM(B, LGui)@(0,5): a shifted symbol counts as a typed key too.
+[[test]]
+name = "queued_key_with_modifier_counts_for_prior_idle_time"
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 8] }, { press = [0, 5] }, { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 4] }, { release = [1, 3] }, { release = [0, 5] }, { release = [1, 8] },
+]
+expect = [["D"], ["LGui", "D", "B"], ["D", "B", "W"], ["D", "B", "W", "E"], ["D", "B", "W"], ["D", "B"], ["D"], []]
+
+# A mod-tap that tapped C before W and E counts for prior idle time.
+[[test]]
+name = "tapped_mod_tap_counts_for_prior_idle_time"
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { tap = { pos = [1, 7], duration = 10 } }, { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 4] }, { release = [1, 3] },
+]
+expect = [["C"], [], ["W"], ["W", "E"], ["W"], []]
+
+# Still held, it is a modifier rather than typing, so Shift+Gui+Tab fires.
+[[test]]
+name = "queued_held_mod_tap_does_not_count_for_prior_idle_time"
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 1] }, { press = [1, 7] }, { press = [1, 3] }, { press = [1, 4] },
+  { delay = 300 },      # MT(B, LShift) and MT(C, LGui) both hold
+  { release = [1, 4] }, { release = [1, 3] }, { release = [1, 7] }, { release = [1, 1] },
+]
+expect = [["LShift"], ["LShift", "LGui"], ["LShift", "LGui", "Tab"], ["LShift", "LGui"], ["LShift"], []]
+
+# A combo key keeps the layer it was pressed on while later input runs past it.
+# A@(0,2) is C on layer 1; V+B holds MO(1). Here layer 1 ends before C's combo
+# times out.
+[[test]]
+name = "combo_key_keeps_layer_after_layer_combo_releases"
+behavior.combo = {
+  timeout = "100ms",
+  combos = [
+    { actions = ["V", "B"], output = "MO(1)" },
+    { actions = ["A", "T"], output = "X" },
+    { actions = ["C", "T"], output = "X" },
+  ]
+}
+steps = [
+  { press = [2, 3] }, { press = [2, 4] },
+  { press = [0, 2] },
+  { release = [2, 3] }, { release = [2, 4] },
+  { delay = 150 },
+  { release = [0, 2] },
+]
+expect = [["C"], []]
+
+# Here layer 1 starts before A's combo times out.
+[[test]]
+name = "combo_key_keeps_layer_before_layer_combo_presses"
+behavior.combo = {
+  timeout = "100ms",
+  combos = [
+    { actions = ["V", "B"], output = "MO(1)" },
+    { actions = ["A", "T"], output = "X" },
+    { actions = ["C", "T"], output = "X" },
+  ]
+}
+steps = [
+  { press = [0, 2] },
+  { press = [2, 3] }, { press = [2, 4] },
+  { delay = 150 },
+  { release = [0, 2] }, { release = [2, 3] }, { release = [2, 4] },
+]
+expect = [["A"], []]
+
+# A combo key pressed while LT(1, D)@(1,8) still waits for its own combo replays
+# behind it, so it reads LT's hold layer: A@(1,0) is Kp1 on layer 1.
+[[test]]
+name = "combo_key_behind_waiting_layer_tap_reads_its_hold_layer"
+behavior.combo = { timeout = "50ms", combos = [
+  { actions = ["LT(1, D)", "W"], output = "X" },
+  { actions = ["A", "E"], output = "Y" },
+] }
+steps = [
+  { press = [1, 8] },
+  { press = [1, 0] },
+  { delay = 300 },
+  { release = [1, 0] },
+  { release = [1, 8] },
+]
+expect = [["Kp1"], []]
+
+# MO(1)@(3,0) and the combo key A@(0,2), C on layer 1, are pressed while a text
+# tapped by TD(0)@(1,2) holds the queue. A replays behind MO(1), so it is C.
+[[test]]
+name = "combo_key_behind_layer_key_held_by_macro_reads_its_layer"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ABCD" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+behavior.combo = { timeout = "50ms", combos = [
+  { actions = ["A", "T"], output = "X" },
+  { actions = ["C", "T"], output = "Y" },
+] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { press = [3, 0] },
+  { press = [0, 2] },
+  { delay = 300 },
+  { release = [0, 2] },
+  { release = [3, 0] },
+]
+expect = [
+  ["LShift", "A"], ["LShift"], ["LShift", "B"], ["LShift"],
+  ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
+  ["E"], [],
+  ["C"], [],
+]
+
+# A@(0,2), a combo key still waiting for T when TD(0)@(1,2)'s gap ends and taps the
+# text, goes after the whole text.
+[[test]]
+name = "combo_key_pressed_in_dance_gap_waits_for_tapped_text"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "mnopqrstuv" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", double_tap = "Z" }] }
+behavior.combo = { timeout = "50ms", combos = [{ actions = ["A", "T"], output = "X" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 10 } },
+  { delay = 230 },
+  { press = [0, 2] },
+  { delay = 300 },
+  { release = [0, 2] },
+  { delay = 300 },
+]
+expect = [
+  ["M"], [], ["N"], [], ["O"], [], ["P"], [], ["Q"], [],
+  ["R"], [], ["S"], [], ["T"], [], ["U"], [], ["V"], [], [],
+  ["A"], [],
+]
+
+# V@(2,3)+B@(2,4) outputs TD(0). A@(0,2), pressed while that TD(0) is down, misses
+# its A+T combo, so it interrupts the first dance and overlaps its Z tap. The second
+# V+B starts a fresh dance instead of double-tapping C, and A does not stick.
+[[test]]
+name = "combo_key_released_while_combo_dance_waits_does_not_stick"
+behavior.morse = { morses = [{ tap = "Z", double_tap = "C" }] }
+behavior.combo = { timeout = "50ms", combos = [
+  { actions = ["V", "B"], output = "TD(0)" },
+  { actions = ["A", "T"], output = "X" },
+] }
+steps = [
+  { press = [2, 3] }, { press = [2, 4] },
+  { press = [0, 2] },
+  { release = [2, 3] }, { release = [2, 4] },
+  { delay = 60 },
+  { release = [0, 2] },
+  { press = [2, 3] }, { press = [2, 4] },
+  { release = [2, 3] }, { release = [2, 4] },
+  { delay = 400 },
+  { tap = { pos = [1, 3], duration = 10 } },
+]
+expect = [["Z"], ["Z", "A"], ["A"], [], ["Z"], [], ["W"], []]
+
+# E's earlier tap replays on layer 1 once LT holds, so E's release reads layer 1. The
+# delayed E+R combo still fires on that release.
+[[test]]
+name = "delayed_combo_fires_on_release_after_its_key_replays_on_another_layer"
+behavior.combo.timeout = "1000ms"
+behavior.morse.hold_timeout = "500ms"
+steps = [
+  { press = [1, 8] },                         # LT(1, D)
+  { tap = { pos = [1, 4], duration = 10 } },  # E, No on layer 1
+  { press = [1, 4] },
+  { press = [1, 5] },                         # R: E+R waits for E+R+T
+  { delay = 500 },
+  { release = [1, 4] },
+  { release = [1, 5] },
+  { release = [1, 8] },
+]
+expect = [["A"], []]
+
+# OSM(LShift)@(0,0) expires before the delayed E+R combo times out, but E and R were
+# pressed while it was armed, so the combo's A is shifted.
+[[test]]
+name = "delayed_combo_uses_one_shot_armed_at_its_press"
+behavior.one_shot = { timeout = "100ms" }
+steps = [
+  { delay = 1000 },
+  { tap = { pos = [0, 0], duration = 10 } }, { press = [1, 4] }, { press = [1, 5] },
+  { delay = 200 }, { release = [1, 4] }, { release = [1, 5] },
+]
+expect = [["LShift", "A"], []]
+
+[[test]]
+name = "double_tap_counts_for_combo_idle"
+behavior.morse.morses = [{ tap = "LCtrl", double_tap = "Z" }]
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { tap = { pos = [1, 2], duration = 10 } }, { tap = { pos = [1, 2], duration = 10 } },
+  { press = [1, 3] }, { press = [1, 4] }, { release = [1, 4] }, { release = [1, 3] },
+]
+expect = [["Z"], [], ["W"], ["W", "E"], ["W"], []]
+
+[[test]]
+name = "queued_hold_does_not_count_for_combo_idle"
+behavior.morse = { hold_timeout = "80ms", profiles = { p0 = { hold_timeout = "500ms" } } }
+behavior.combo = { timeout = "100ms", prior_idle_time = "200ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 }, { press = [3, 6] }, { tap = { pos = [1, 7], duration = 110 } },
+  { press = [1, 3] }, { press = [1, 4] }, { release = [1, 4] }, { release = [1, 3] },
+  { delay = 600 }, { release = [3, 6] },
+]
+expect = [["LShift"], ["LShift", "LGui"], ["LShift"], ["LShift", "Tab"], ["LShift"], []]
+
+[[test]]
+name = "fork_to_modifier_allows_chord"
+behavior.fork.forks = [{ trigger = "R", match_any = "LCtrl", positive_output = "Escape", negative_output = "LGui" }]
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 }, { tap = { pos = [1, 5], duration = 30 } },
+  { press = [1, 3] }, { press = [1, 4] }, { release = [1, 4] }, { release = [1, 3] },
+]
+expect = [["LGui"], [], ["Tab"], []]
+
+[[test]]
+name = "queued_fork_to_letter_inhibits_chord"
+behavior.fork.forks = [{ trigger = "MouseWheelUp", match_any = "LCtrl", positive_output = "Escape", negative_output = "Z" }]
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 }, { press = [1, 1] }, { tap = { pos = [0, 8], duration = 30 } },
+  { press = [1, 3] }, { press = [1, 4] }, { release = [1, 4] }, { release = [1, 3] },
+  { delay = 300 }, { release = [1, 1] },
+]
+expect = [["LShift"], ["LShift", "Z"], ["LShift"], ["LShift", "W"], ["LShift", "W", "E"], ["LShift", "W"], ["LShift"], []]
+
+[[test]]
+name = "deferred_chord_preserves_tap"
+behavior.morse = { hold_timeout = "80ms", profiles = { p0 = { hold_timeout = "500ms" } } }
+behavior.combo = { timeout = "100ms", prior_idle_time = "200ms", combos = [{ actions = ["W", "E"], output = "MT(D, LAlt)", layer = 0 }] }
+steps = [
+  { delay = 1000 }, { press = [3, 6] }, { tap = { pos = [1, 7], duration = 110 } },
+  { press = [1, 3] }, { press = [1, 4] }, { release = [1, 4] }, { release = [1, 3] },
+  { delay = 600 }, { release = [3, 6] },
+]
+expect = [["LShift"], ["LShift", "LGui"], ["LShift"], ["LShift", "D"], ["LShift"], []]
+
+[[test]]
+name = "deferred_chord_preserves_hold"
+behavior.morse = { hold_timeout = "80ms", profiles = { p0 = { hold_timeout = "500ms" } } }
+behavior.combo = { timeout = "100ms", prior_idle_time = "200ms", combos = [{ actions = ["W", "E"], output = "MT(D, LAlt)", layer = 0 }] }
+steps = [
+  { delay = 1000 }, { press = [3, 6] }, { tap = { pos = [1, 7], duration = 110 } },
+  { press = [1, 3] }, { press = [1, 4] }, { delay = 120 }, { release = [1, 4] }, { release = [1, 3] },
+  { delay = 600 }, { release = [3, 6] },
+]
+expect = [["LShift"], ["LShift", "LGui"], ["LShift"], ["LShift", "LAlt"], ["LShift"], []]
+
+[[test]]
+name = "combo_key_behind_forked_layer_tap"
+behavior.fork.forks = [{ trigger = "V", match_any = "LCtrl", positive_output = "Escape", negative_output = "LT(1, D)" }]
+behavior.combo = { timeout = "50ms", combos = [
+  { actions = ["V", "W"], output = "X" },
+  { actions = ["A", "E"], output = "Y" },
+] }
+steps = [
+  { press = [2, 3] }, { press = [1, 0] }, { delay = 300 }, { release = [1, 0] }, { release = [2, 3] },
+]
+expect = [["Kp1"], []]
+
+# A combo whose output is a tap-dance can be double-tapped while its gap is open.
+[[test]]
+name = "combo_tap_dance_double_tap"
+behavior.morse = { morses = [{ tap = "Z", double_tap = "C" }] }
+behavior.combo = { timeout = "50ms", combos = [{ actions = ["V", "B"], output = "TD(0)" }] }
+steps = [
+  { press = [2, 3] }, { press = [2, 4] },
+  { release = [2, 3] }, { release = [2, 4] },
+  { delay = 20 },
+  { press = [2, 3] }, { press = [2, 4] },
+  { release = [2, 3] }, { release = [2, 4] },
+  { delay = 400 },
+]
+expect = [["C"], []]

@@ -1,10 +1,10 @@
 //! Profile-key gestures, which a scenario cannot observe: the harness records
 //! what the keyboard sent the BLE profile task.
 
-use rmk::k;
 use rmk::test_support::test_block_on;
 use rmk::types::action::{Action, KeyAction};
 use rmk::types::keycode::{HidKeyCode, KeyCode};
+use rmk::{a, k, lt};
 
 use crate::simulator::SimKeyboard;
 
@@ -65,6 +65,31 @@ fn tapped_profile_key_action_does_not_clear_its_bond() {
         let tap_hold = KeyAction::TapHold(Action::User(0), Action::Key(KeyCode::Hid(HidKeyCode::Z)), u8::MAX);
         let mut keyboard = SimKeyboard::builder([[[tap_hold]]]).build().await;
         keyboard.tap(0, 0, 20).delay(5200).run().await;
+        assert_eq!(keyboard.ble_profile_actions(), ["Switch(0)"]);
+    });
+}
+
+// Regression: a profile key queued behind a deciding layer-tap armed its hold only when
+// replayed, after the key typed over it had passed, so nothing cancelled it.
+#[test]
+fn key_typed_over_a_queued_profile_key_cancels_pairing() {
+    test_block_on(async {
+        let layers = [
+            [[lt!(1, B), a!(No), k!(A)]],
+            [[a!(Transparent), USER0, a!(Transparent)]],
+        ];
+        let mut keyboard = SimKeyboard::builder(layers).build().await;
+        keyboard
+            .press(0, 0)
+            .press(0, 1)
+            .tap(0, 2, 10)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([])
+            .delay(5300)
+            .release(0, 1)
+            .release(0, 0)
+            .run()
+            .await;
         assert_eq!(keyboard.ble_profile_actions(), ["Switch(0)"]);
     });
 }
