@@ -8,8 +8,35 @@ use std::collections::HashMap;
 use proc_macro2::{Ident, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
 use rmk_config::resolved::KEYCODE_ALIAS;
-use rmk_config::resolved::behavior::MorseProfile;
+use rmk_config::resolved::behavior::{MorseProfile, StickyKeyProfile};
 use strum::VariantNames;
+
+/// Sticky effect handlers needed by a generated, immutable keymap.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StickyKeyShapes {
+    pub modifier: bool,
+    pub layer: bool,
+    pub tap_key: bool,
+}
+
+impl StickyKeyShapes {
+    pub(crate) const ALL: Self = Self {
+        modifier: true,
+        layer: true,
+        tap_key: true,
+    };
+
+    pub(crate) fn include(&mut self, other: Self) {
+        self.modifier |= other.modifier;
+        self.layer |= other.layer;
+        self.tap_key |= other.tap_key;
+    }
+}
+
+pub(crate) struct ParsedKeyAction {
+    pub tokens: TokenStream2,
+    pub sticky_shapes: StickyKeyShapes,
+}
 
 #[derive(Default)]
 struct ModifierCombinationMacro {
@@ -18,6 +45,11 @@ struct ModifierCombinationMacro {
     alt: bool,
     shift: bool,
     ctrl: bool,
+}
+impl ModifierCombinationMacro {
+    fn is_empty(&self) -> bool {
+        !(self.gui || self.alt || self.shift || self.ctrl)
+    }
 }
 // Allows to use `#modifiers` in the quote
 impl quote::ToTokens for ModifierCombinationMacro {
@@ -229,6 +261,31 @@ pub(crate) fn expand_profile_name(
     }
 }
 
+pub(crate) fn sorted_sticky_profile_names(
+    profiles: Option<&HashMap<String, StickyKeyProfile>>,
+) -> Vec<String> {
+    let mut names: Vec<String> = profiles
+        .map(|profiles| profiles.keys().cloned().collect())
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+fn sticky_profile_index(
+    name: Option<&str>,
+    profiles: &Option<HashMap<String, StickyKeyProfile>>,
+) -> TokenStream2 {
+    let Some(name) = name else {
+        return quote! { ::core::primitive::u8::MAX };
+    };
+    let names = sorted_sticky_profile_names(profiles.as_ref());
+    let Some(index) = names.iter().position(|candidate| candidate == name) else {
+        panic!("\n❌ `{name}` profile name is not found in behavior.sticky_key.profiles");
+    };
+    let index = index as u8;
+    quote! { #index }
+}
+
 /// Split `s` on commas that are *not* nested inside parentheses.
 ///
 /// Each piece is trimmed and empty pieces are dropped. This lets an argument
@@ -268,6 +325,116 @@ fn strip_call(s: &str) -> &str {
     })
 }
 
+fn parse_sticky_action(
+    key: &str,
+    sticky_profiles: &Option<HashMap<String, StickyKeyProfile>>,
+) -> Option<ParsedKeyAction> {
+    enum StickyCall {
+        Osm,
+        Osl,
+        Sk,
+    }
+
+    let (callee, _) = key.split_once('(')?;
+    let callee = match callee.to_lowercase().as_str() {
+        "osm" => StickyCall::Osm,
+        "osl" => StickyCall::Osl,
+        "sk" => StickyCall::Sk,
+        _ => return None,
+    };
+
+    let args = split_top_level(strip_call(key).trim());
+    let profile_name = args
+        .last()
+        .filter(|part| part.starts_with('@'))
+        .map(|part| part.trim_start_matches('@'));
+    let profile = sticky_profile_index(profile_name, sticky_profiles);
+    let action_args = if profile_name.is_some() {
+        &args[..args.len() - 1]
+    } else {
+        &args[..]
+    };
+    let action = action_args.join(", ");
+
+    let layer_action = |layer: u8| {
+        (
+            quote! { ::rmk::types::action::Action::LayerOn(#layer) },
+            StickyKeyShapes {
+                layer: true,
+                ..Default::default()
+            },
+        )
+    };
+    let (action, sticky_shapes) = match callee {
+        StickyCall::Osl => layer_action(parse_numeric_arg(&action, "layer")),
+        StickyCall::Sk if action.to_lowercase().starts_with("mo(") => {
+            layer_action(parse_layer(&action))
+        }
+        StickyCall::Sk if action.contains('[') => {
+            let start = action.find('[').unwrap();
+            let end = action
+                .find(']')
+                .unwrap_or_else(|| panic!("\n❌ keyboard.toml: SK has unclosed '['"));
+            let key_name = action[..start].trim().trim_end_matches(',').trim();
+            let key_ident = get_key_with_alias(key_name.to_string());
+            if !rmk_types::keycode::HidKeyCode::VARIANTS
+                .iter()
+                .zip(rmk_types::keycode::HidKeyCode::all())
+                .any(|(name, key)| key_ident == *name && key.is_keyboard_key())
+            {
+                panic!(
+                    "\n\u{274c} keyboard.toml: SK({key_name}, [...]) is not valid: it needs a keyboard key, not a consumer, system-control or mouse key"
+                );
+            }
+            let after = action[end + 1..].trim_start_matches(',').trim();
+            if !after.is_empty() {
+                panic!(
+                    "\n❌ keyboard.toml: the 5-positional SK(...) form is removed; use SK(key, [mods])."
+                );
+            }
+            let modifiers = if action[start + 1..end].trim().is_empty() {
+                ModifierCombinationMacro::default()
+            } else {
+                parse_modifiers(&action[start + 1..end])
+            };
+            (
+                quote! { ::rmk::types::action::Action::KeyWithModifier(::rmk::types::keycode::HidKeyCode::#key_ident, #modifiers) },
+                StickyKeyShapes {
+                    tap_key: true,
+                    ..Default::default()
+                },
+            )
+        }
+        StickyCall::Sk if action.contains('(') => {
+            panic!(
+                "\n❌ keyboard.toml: SK only supports MO(n) as its layer shape (got `{action}`)."
+            );
+        }
+        StickyCall::Osm | StickyCall::Sk => {
+            let modifiers = parse_modifiers(&action);
+            if modifiers.is_empty() {
+                if matches!(callee, StickyCall::Osm) {
+                    panic!("\n❌ keyboard.toml: OSM(modifier) is not valid");
+                }
+                panic!("\n❌ keyboard.toml: SK(modifier) is not valid");
+            }
+            (
+                quote! { ::rmk::types::action::Action::Modifier(#modifiers) },
+                StickyKeyShapes {
+                    modifier: true,
+                    ..Default::default()
+                },
+            )
+        }
+    };
+    Some(ParsedKeyAction {
+        tokens: quote! {
+            ::rmk::types::action::KeyAction::Sticky(#action, #profile)
+        },
+        sticky_shapes,
+    })
+}
+
 /// Parse a single "action expression" into an [`rmk_types::action::Action`] token stream.
 ///
 /// These forms each map to exactly one `Action`, so they may appear both at the
@@ -278,7 +445,11 @@ fn strip_call(s: &str) -> &str {
 pub(crate) fn parse_action(key: &str) -> TokenStream2 {
     let lower = key.to_lowercase();
 
-    if lower == "no" {
+    if lower.starts_with("osm(") || lower.starts_with("osl(") || lower.starts_with("sk(") {
+        panic!(
+            "\n❌ keyboard.toml: Sticky Keys are key actions and cannot be nested inside MT/TH/LT"
+        );
+    } else if lower == "no" {
         return quote! { ::rmk::types::action::Action::No };
     } else if lower.starts_with("mod(") {
         let modifiers = parse_modifiers(strip_call(key));
@@ -296,9 +467,6 @@ pub(crate) fn parse_action(key: &str) -> TokenStream2 {
                 #modifiers,
             )
         };
-    } else if lower.starts_with("osm(") {
-        let modifiers = parse_modifiers(strip_call(key));
-        return quote! { ::rmk::types::action::Action::OneShotModifier(#modifiers) };
     } else if lower.starts_with("lm(") {
         let keys = split_top_level(strip_call(key));
         if keys.len() != 2 {
@@ -310,9 +478,6 @@ pub(crate) fn parse_action(key: &str) -> TokenStream2 {
     } else if lower.starts_with("mo(") {
         let layer = parse_layer(key);
         return quote! { ::rmk::types::action::Action::LayerOn(#layer) };
-    } else if lower.starts_with("osl(") {
-        let layer = parse_layer(key);
-        return quote! { ::rmk::types::action::Action::OneShotLayer(#layer) };
     } else if lower.starts_with("tg(") {
         let layer = parse_layer(key);
         return quote! { ::rmk::types::action::Action::LayerToggle(#layer) };
@@ -413,16 +578,51 @@ pub(crate) fn parse_action(key: &str) -> TokenStream2 {
 pub(crate) fn parse_key(
     key: String,
     profiles: &Option<HashMap<String, MorseProfile>>,
+    sticky_profiles: &Option<HashMap<String, StickyKeyProfile>>,
 ) -> TokenStream2 {
+    parse_key_with_shapes(key, profiles, sticky_profiles).tokens
+}
+
+/// Morse entries store `Action`, so Sticky key actions cannot be represented.
+pub(crate) fn parse_morse_action(
+    key: String,
+    profiles: &Option<HashMap<String, MorseProfile>>,
+    sticky_profiles: &Option<HashMap<String, StickyKeyProfile>>,
+) -> TokenStream2 {
+    let parsed = parse_key_with_shapes(key, profiles, sticky_profiles);
+    if parsed.sticky_shapes != StickyKeyShapes::default() {
+        panic!("keyboard.toml: Sticky Keys (OSM/OSL/SK) cannot be nested inside Morse actions");
+    }
+    parsed.tokens
+}
+
+/// Parse one key and return both its generated tokens and the Sticky handler it
+/// can reach. Keeping both results here prevents capability inference from
+/// acquiring a second action grammar.
+pub(crate) fn parse_key_with_shapes(
+    key: String,
+    profiles: &Option<HashMap<String, MorseProfile>>,
+    sticky_profiles: &Option<HashMap<String, StickyKeyProfile>>,
+) -> ParsedKeyAction {
     if !key.is_empty() && (key.trim_start_matches("_").is_empty() || key.to_lowercase() == "trns") {
-        return quote! { ::rmk::a!(Transparent) };
+        return ParsedKeyAction {
+            tokens: quote! { ::rmk::a!(Transparent) },
+            sticky_shapes: StickyKeyShapes::default(),
+        };
     } else if !key.is_empty() && key == "No" {
-        return quote! { ::rmk::a!(No) };
+        return ParsedKeyAction {
+            tokens: quote! { ::rmk::a!(No) },
+            sticky_shapes: StickyKeyShapes::default(),
+        };
     }
 
     let lower = key.to_lowercase();
 
-    if lower.starts_with("mt(") {
+    if let Some(action) = parse_sticky_action(&key, sticky_profiles) {
+        return action;
+    }
+
+    let tokens = if lower.starts_with("mt(") {
         let keys = split_top_level(strip_call(&key));
         if keys.len() < 2 || keys.len() > 3 {
             panic!("\n\u{274c} keyboard.toml: MT(key, modifier) invalid");
@@ -462,6 +662,10 @@ pub(crate) fn parse_key(
     } else {
         let action = parse_action(&key);
         quote! { ::rmk::types::action::KeyAction::Single(#action) }
+    };
+    ParsedKeyAction {
+        tokens,
+        sticky_shapes: StickyKeyShapes::default(),
     }
 }
 
@@ -656,7 +860,71 @@ mod tests {
     use rmk_config::resolved::behavior::MorseProfile;
 
     fn expand(key: &str) -> String {
-        parse_key(key.to_string(), &None).to_string()
+        parse_key(key.to_string(), &None, &None).to_string()
+    }
+
+    fn sticky_shapes(key: &str) -> StickyKeyShapes {
+        parse_key_with_shapes(key.to_string(), &None, &None).sticky_shapes
+    }
+
+    #[test]
+    fn sticky_shape_metadata_comes_from_canonical_parser() {
+        let modifier = StickyKeyShapes {
+            modifier: true,
+            ..Default::default()
+        };
+        let layer = StickyKeyShapes {
+            layer: true,
+            ..Default::default()
+        };
+        let tap_key = StickyKeyShapes {
+            tap_key: true,
+            ..Default::default()
+        };
+
+        for action in ["OSM(LShift)", "SK(LAlt)", "SK(LCtrl | LShift)"] {
+            assert_eq!(sticky_shapes(action), modifier, "{action}");
+        }
+        for action in ["OSL(1)", "SK(MO(2))"] {
+            assert_eq!(sticky_shapes(action), layer, "{action}");
+        }
+        for action in ["SK(Tab, [])", "SK(Tab, [LAlt | LShift])"] {
+            assert_eq!(sticky_shapes(action), tap_key, "{action}");
+        }
+        for action in [
+            "A",
+            "No",
+            "_",
+            "MOD(LShift)",
+            "MO(1)",
+            "WM(A, LShift)",
+            "MT(A, LShift)",
+            "TH(A, B)",
+            "LT(1, A)",
+            "TT(1)",
+            "TD(0)",
+        ] {
+            assert_eq!(
+                sticky_shapes(action),
+                StickyKeyShapes::default(),
+                "{action}"
+            );
+        }
+    }
+
+    #[test]
+    fn sticky_profiles_do_not_change_shape_metadata() {
+        let profiles = Some(HashMap::from([(
+            "custom".to_string(),
+            StickyKeyProfile::default(),
+        )]));
+        let shapes = |action: &str| {
+            parse_key_with_shapes(action.to_string(), &None, &profiles).sticky_shapes
+        };
+
+        assert!(shapes("OSM(LShift, @custom)").modifier);
+        assert!(shapes("OSL(1, @custom)").layer);
+        assert!(shapes("SK(Tab, [LAlt], @custom)").tap_key);
     }
 
     fn profile(enable_flow_tap: Option<bool>) -> MorseProfile {
@@ -762,7 +1030,7 @@ mod tests {
         );
         assert!(squash(&expand("WM(C,LCtrl)")).contains("Action::KeyWithModifier"));
         assert!(squash(&expand("MOD(LCtrl | LAlt | LGui)")).contains("Action::Modifier"));
-        assert!(squash(&expand("OSM(LShift)")).contains("Action::OneShotModifier"));
+        assert!(squash(&expand("OSM(LShift)")).contains("KeyAction::Sticky"));
     }
 
     #[test]
@@ -817,7 +1085,7 @@ mod tests {
     )]
     fn morse_profile_suggests_closest_defined_profile() {
         let profiles = Some(HashMap::from([("home_row".to_string(), profile(None))]));
-        let _ = parse_key("TH(Space, Enter, home_roww)".to_string(), &profiles);
+        let _ = parse_key("TH(Space, Enter, home_roww)".to_string(), &profiles, &None);
     }
 
     #[test]
@@ -911,8 +1179,97 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "cannot be nested inside MT/TH/LT")]
+    fn nested_sticky_with_profile_reports_nesting_error() {
+        let _ = expand("MT(OSM(LShift, @missing), LCtrl)");
+    }
+
+    #[test]
+    #[should_panic(expected = "layer index must be a number, got 'two'")]
+    fn invalid_osl_layer_index_is_reported_in_context() {
+        let _ = expand("OSL(two)");
+    }
+
+    #[test]
     #[should_panic(expected = "empty segment")]
     fn parse_modifiers_rejects_doubled_separator() {
         let _ = parse_modifiers("LShift || LCtrl");
+    }
+
+    /// The panic message of `expand(key)`, or `None` when it expands.
+    fn expand_panic(key: &str) -> Option<String> {
+        let key = key.to_string();
+        std::panic::catch_unwind(move || expand(&key))
+            .err()
+            .map(|error| {
+                error
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| error.downcast_ref::<&str>().copied())
+                    .unwrap()
+                    .to_string()
+            })
+    }
+
+    #[test]
+    fn sk_tap_key_rejects_exactly_the_non_keyboard_keys() {
+        for key in rmk_types::keycode::HidKeyCode::all() {
+            let name = format!("{key:?}");
+            for mods in ["[LAlt]", "[]"] {
+                let rejected = expand_panic(&format!("SK({name}, {mods})"));
+                assert_eq!(
+                    rejected.is_some(),
+                    !key.is_keyboard_key(),
+                    "SK({name}, {mods})"
+                );
+            }
+        }
+        for key in ["AudioVolUp", "SystemSleep", "MouseLeft"] {
+            let message = expand_panic(&format!("SK({key}, [LAlt])")).unwrap();
+            assert!(
+                message.contains(&format!(
+                    "SK({key}, [...]) is not valid: it needs a keyboard key, not a consumer, system-control or mouse key"
+                )),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn sk_tap_key_rejects_aliases_of_non_keyboard_keys() {
+        for key in ["VolU", "volu", "AUDIO_VOL_UP", "Ms_Left", "PWR"] {
+            let message = expand_panic(&format!("SK({key}, [LAlt])")).unwrap();
+            assert!(
+                message.contains(&format!("SK({key}, [...]) is not valid")),
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn sk_tap_key_accepts_keyboard_keys() {
+        let profiles = Some(HashMap::from([(
+            "custom".to_string(),
+            StickyKeyProfile::default(),
+        )]));
+        for action in [
+            "SK(Tab, [LAlt])",
+            "SK(Tab, [LCtrl | LShift])",
+            "SK(Tab, [])",
+            "SK(Tab, [LAlt], @custom)",
+            "SK(ent, [LAlt])",
+            "SK(Bspc, [])",
+        ] {
+            let tokens = squash(&parse_key(action.to_string(), &None, &profiles).to_string());
+            assert!(
+                tokens.contains("Action::KeyWithModifier"),
+                "{action}: {tokens}"
+            );
+        }
+    }
+
+    #[test]
+    fn wm_still_accepts_non_keyboard_keys() {
+        assert!(squash(&expand("WM(AudioVolUp, LAlt)")).contains("HidKeyCode::AudioVolUp"));
     }
 }

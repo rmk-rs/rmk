@@ -99,3 +99,22 @@ steps = [
   { tap = { pos = [0, 0], duration = 10 } },
 ]
 expect = [["A"], [], ["A"], []]
+
+# A one-shot op written over the wire reads back as written and runs as the
+# default-profile Sticky Key: `tap OSM(LShift)` modifies the next op only.
+[[test]]
+name = "one_shot_op_reads_back_and_acts_as_osm"
+steps = [
+  { rynk = { cmd = "SetMacro", payload = { index = 1, macro_ops = [
+    { Tap = { OneShotModifier = { left_shift = true } } },
+    { Tap = { Key = { Hid = "A" } } },
+    { Tap = { Key = { Hid = "A" } } },
+  ] } } },
+  { rynk = { cmd = "GetMacro", payload = 1, reply = [
+    { Tap = { OneShotModifier = { left_shift = true } } },
+    { Tap = { Key = { Hid = "A" } } },
+    { Tap = { Key = { Hid = "A" } } },
+  ] } },
+  { tap = { pos = [0, 1], duration = 10 } },
+]
+expect = [["LShift", "A"], [], ["A"], []]

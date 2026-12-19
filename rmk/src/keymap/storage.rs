@@ -46,7 +46,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 behavior.morse.prior_idle_time = Duration::from_millis(c.prior_idle_time as u64);
                 behavior.morse.default_profile = c.morse_default_profile;
                 behavior.combo.timeout = Duration::from_millis(c.combo_timeout as u64);
-                behavior.one_shot.timeout = Duration::from_millis(c.one_shot_timeout as u64);
+                behavior.sticky_key.default_profile.timeout = Duration::from_millis(c.one_shot_timeout as u64);
                 behavior.tap.tap_interval = c.tap_interval;
                 behavior.tap.tap_capslock_interval = c.tap_capslock_interval;
             }

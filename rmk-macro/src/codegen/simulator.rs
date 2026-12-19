@@ -213,6 +213,16 @@ fn expand_test(
     let keymap = config.keymap().map_err(|e| format!("{ctx}: {e}"))?;
     let behavior = config.behavior().map_err(|e| format!("{ctx}: {e}"))?;
 
+    let sticky_capacity_check = behavior.sticky_key.as_ref().map(|sticky| {
+        let count = sticky.profiles.len();
+        let message = format!(
+            "{ctx}: behavior.sticky_key.profiles defines {count} profiles, exceeding MAX_STICKY_KEY_PROFILES in the simulator"
+        );
+        quote! {
+            const _: () = assert!(#count <= ::rmk::types::constants::MAX_STICKY_KEY_PROFILES, #message);
+        }
+    });
+
     // The input runs first and the assertions follow it, so a test reads as
     // "this happened, then the host saw that". Reports queue up meanwhile, so
     // splitting the two only moves when they are asserted, not what arrives.
@@ -265,6 +275,7 @@ fn expand_test(
         #[cfg(all(#(#gates),*))]
         #[test]
         fn #fn_name() {
+            #sticky_capacity_check
             ::rmk::test_support::test_block_on(async {
                 #behavior_stmt
                 let mut keyboard = #builder .#build.await;
@@ -282,11 +293,15 @@ fn expand_builder(
     rmk_config: Option<TokenStream2>,
 ) -> TokenStream2 {
     let profiles = behavior.morse.as_ref().map(|m| m.profiles.clone());
+    let sticky_profiles = behavior
+        .sticky_key
+        .as_ref()
+        .map(|sticky| sticky.profiles.clone());
     let rows = keymap.rows as usize;
     let cols = keymap.cols as usize;
     let layers = keymap.layers as usize;
     let layer_tokens = keymap.keymap.iter();
-    let layer_tokens = layer_tokens.map(|l| expand_layer(l.clone(), &profiles));
+    let layer_tokens = layer_tokens.map(|l| expand_layer(l.clone(), &profiles, &sticky_profiles));
 
     let num_encoder = keymap.num_encoder;
     let encoder_call = (num_encoder > 0).then(|| {
@@ -295,7 +310,7 @@ fn expand_builder(
         encoder_map.resize(layers, Vec::new());
         let encoder_layers = encoder_map
             .into_iter()
-            .map(|e| expand_encoder_layer(e, num_encoder, &profiles));
+            .map(|e| expand_encoder_layer(e, num_encoder, &profiles, &sticky_profiles));
         quote! { .encoders([#(#encoder_layers),*]) }
     });
 
@@ -704,6 +719,16 @@ expect = [[]]
         assert!(
             tests.contains(".delay(99u64).press(0u8,0u8)"),
             "unexpected expansion: {tests}"
+        );
+    }
+
+    #[test]
+    fn sticky_profile_capacity_is_checked_against_the_test_binary() {
+        let doc = format!("{MINIMAL}\n[behavior.sticky_key.profiles.short]\n");
+        let tests = expand(&doc, None).unwrap();
+        assert!(
+            tests.contains("1usize<=::rmk::types::constants::MAX_STICKY_KEY_PROFILES"),
+            "missing compile-time Sticky profile capacity check"
         );
     }
 

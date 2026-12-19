@@ -234,6 +234,11 @@ impl KeyboardTomlConfig {
                     last_index = alias_start;
                     continue;
                 }
+                if Self::is_sticky_profile_reference(&current_keys, start_index) {
+                    next_keys.push_str(&current_keys[start_index..end_index]);
+                    last_index = end_index;
+                    continue;
+                }
                 match aliases.get(alias_key) {
                     Some(value) => {
                         next_keys.push_str(value);
@@ -262,6 +267,36 @@ impl KeyboardTomlConfig {
         }
 
         Ok(current_keys)
+    }
+
+    fn is_sticky_profile_reference(input: &str, at: usize) -> bool {
+        let Some(previous) = input[..at].chars().rev().find(|c| !c.is_whitespace()) else {
+            return false;
+        };
+        if previous != ',' {
+            return false;
+        }
+
+        let bytes = input.as_bytes();
+        let mut depth = 0usize;
+        for index in (0..at).rev() {
+            match bytes[index] {
+                b')' => depth += 1,
+                b'(' if depth > 0 => depth -= 1,
+                b'(' => {
+                    let mut name_start = index;
+                    while name_start > 0 && bytes[name_start - 1].is_ascii_alphabetic() {
+                        name_start -= 1;
+                    }
+                    let callee = &input[name_start..index];
+                    return callee.eq_ignore_ascii_case("sk")
+                        || callee.eq_ignore_ascii_case("osm")
+                        || callee.eq_ignore_ascii_case("osl");
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Reconstruct an action string from a parsed pair, resolving every named
@@ -420,6 +455,42 @@ mod tests {
                 "separator U+{:04X}",
                 separator as u32
             );
+        }
+    }
+
+    #[test]
+    fn unicode_alias_resolution_preserves_sticky_profile_references() {
+        let aliases = HashMap::from([("ö".to_string(), "Kc0".to_string())]);
+
+        for action in [
+            "SK(LShift,\u{3000}@profile)",
+            "OSM(LShift,\u{3000}@profile)",
+            "OSL(1,\u{3000}@profile)",
+        ] {
+            assert_eq!(
+                KeyboardTomlConfig::alias_resolver(action, &aliases),
+                Ok(action.to_string())
+            );
+        }
+        assert_eq!(
+            KeyboardTomlConfig::alias_resolver("@ö", &aliases),
+            Ok("Kc0".to_string())
+        );
+    }
+
+    #[test]
+    fn sticky_profile_reference_rejects_space_after_at() {
+        let accepted: Vec<_> = ["SK(LShift, @ fast)", "OSM(LShift, @ fast)", "OSL(1, @ fast)"]
+            .into_iter()
+            .filter(|input| ConfigParser::parse(Rule::key_map, input).is_ok())
+            .collect();
+        assert!(accepted.is_empty(), "unexpectedly parsed {accepted:?}");
+    }
+
+    #[test]
+    fn sticky_profile_reference_accepts_adjacent_name() {
+        for input in ["SK(LShift, @fast)", "SK(Tab, [LAlt], @fast)", "SK(MO(1), @fast)"] {
+            assert!(ConfigParser::parse(Rule::key_map, input).is_ok(), "{input}");
         }
     }
 

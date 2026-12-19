@@ -16,6 +16,9 @@ max_forks = 8
 max_morses = 8
 # Maximum number of named morse profiles, shared by morse and tap-hold keys (max 255)
 max_morse_profiles = 16
+# Maximum number of named Sticky Key profiles (max 255). If omitted, RMK uses
+# max(4, number of configured profiles).
+# max_sticky_key_profiles = 4
 # Maximum number of patterns a morse key can handle (default: 8, min: 4, max: 32)
 max_patterns_per_key = 8
 # Maximum number of macros
@@ -60,6 +63,7 @@ Increasing the number of combos, forks, morses (tap dances), and macros will inc
 - `max_forks`: Maximum number of forks for conditional key actions, default value is 8. This value must be between 0 and 255.
 - `max_morses`: Maximum number of morses that can be stored, default value is 8. This value must be between 0 and 255.
 - `max_morse_profiles`: Capacity of the morse profile table (the named profiles in `[behavior.morse.profiles]`, referenced by morse and tap-hold keys), default value is 16. This value must be between 0 and 255.
+- `max_sticky_key_profiles`: Capacity of the named Sticky Key profile table. Defaults to four for both TOML and Rust configurations. An explicit value must be between 0 and 255 and cannot be smaller than the configured profile count. Zero is valid only when there are no named profiles.
 - `max_patterns_per_key` : Maximum number of tap/hold patterns a morse key can handle, default value is 8. This value must be between 4 and 32. (Automatically raised to fit the largest `tap_actions` + `hold_actions` + `morse_actions` count among the configured morse keys.)
 - `max_macros`: Maximum number of macros, default value is 32. This value must be between 0 and 255.
 - `macro_space_size`: Bytes of memory all macros share, default value is 256. This value must be a multiple of 32 between 32 and 8192, and costs as many bytes of RAM. Saved macros take flash too, so a large value may need more [storage sectors](./storage). See [Keyboard macros](./keymap_configuration/keyboard_macros#limits) for how much a macro takes.

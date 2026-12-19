@@ -126,6 +126,10 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
         bc.max_morse_profiles
     ));
     lines.push(format!(
+        "pub const MAX_STICKY_KEY_PROFILES: usize = {};",
+        bc.max_sticky_key_profiles
+    ));
+    lines.push(format!(
         "pub const MAX_AUTO_MOUSE_LAYERS: usize = {};",
         bc.max_auto_mouse_layers
     ));

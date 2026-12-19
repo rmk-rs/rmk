@@ -8,7 +8,9 @@ use crate::keyboard::held_buffer::{HeldKey, KeyState};
 use crate::keymap::KeyMap;
 
 // 'morse' is an alias for the superset of tap dance and tap hold keys, since their handling have many similarities
-impl<'a> Keyboard<'a> {
+impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>
+    Keyboard<'a, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
+{
     // When a morse key reaches timeout after press / release
     pub(crate) async fn handle_morse_timeout(&mut self, key: &HeldKey) {
         assert!(key.action.is_morse());
@@ -275,6 +277,10 @@ impl<'a> Keyboard<'a> {
             match action {
                 KeyAction::Single(action) => self.process_key_action_normal(action, key.event).await,
                 KeyAction::Tap(action) => self.process_key_action_tap(action, key.event).await,
+                KeyAction::Sticky(action, profile) => {
+                    self.process_key_action_sticky(action, profile, key.event, key.press_time)
+                        .await
+                }
                 _ => (),
             }
         }

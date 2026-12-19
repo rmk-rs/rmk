@@ -11,6 +11,7 @@ use rmk_types::led_indicator::LedIndicator;
 use rmk_types::modifier::ModifierCombination;
 use rmk_types::morse::{MorseMode, MorsePattern, TAP};
 use rmk_types::mouse_button::MouseButtons;
+use rmk_types::sticky_key::StickyKeyReleaseMode;
 use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
 use crate::config::behavior::Combo;
@@ -24,7 +25,7 @@ use crate::keyboard::caps_word::CapsWordState;
 use crate::keyboard::fork::ActiveFork;
 use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
 use crate::keyboard::mouse::MouseState;
-use crate::keyboard::oneshot::OneShotState;
+use crate::keyboard::sticky_key::StickyKeyState;
 use crate::keymap::KeyMap;
 use crate::keymap::combo::ComboState;
 use crate::sleep::report_activity;
@@ -37,11 +38,11 @@ pub(crate) mod fork;
 pub(crate) mod held_buffer;
 pub(crate) mod morse;
 pub(crate) mod mouse;
-pub(crate) mod oneshot;
 #[cfg(feature = "_ble")]
 pub(crate) mod passkey;
 #[cfg(feature = "steno")]
 pub(crate) mod steno;
+pub(crate) mod sticky_key;
 mod user_action;
 
 use crate::keymap::HOLD_BUFFER_SIZE;
@@ -49,7 +50,24 @@ use crate::keymap::HOLD_BUFFER_SIZE;
 use crate::state::LAST_KEY_TIMESTAMP;
 use crate::state::{LOCK_LED_STATES, send_hid_report};
 
-impl Runnable for Keyboard<'_> {
+/// Modifiers in the last keyboard report, and which of them Sticky Keys contributed.
+#[derive(Clone, Copy, Debug, Default)]
+struct LastKeyboardModifierReport {
+    modifiers: ModifierCombination,
+    sticky_contributed: ModifierCombination,
+    pressed_intent: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ModifierResolution {
+    modifiers: ModifierCombination,
+    non_sticky: ModifierCombination,
+    sticky_contributed: ModifierCombination,
+}
+
+impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool> Runnable
+    for Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
+{
     /// Main keyboard processing task, it receives input devices result, processes keys.
     /// The report is sent using `send_report`.
     async fn run(&mut self) -> ! {
@@ -59,7 +77,9 @@ impl Runnable for Keyboard<'_> {
     }
 }
 
-impl Keyboard<'_> {
+impl<const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>
+    Keyboard<'_, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
+{
     async fn run_keyboard(&mut self) -> ! {
         loop {
             // Wait for the next event, but wake up at the earliest pending deadline.
@@ -78,7 +98,17 @@ impl Keyboard<'_> {
     }
 }
 
-pub struct Keyboard<'a> {
+/// The keyboard runner.
+///
+/// The const parameters select which Sticky Key handlers are compiled in.
+/// `keyboard.toml` builds drop the handlers their static keymap cannot reach;
+/// [`Keyboard::new`] keeps all of them.
+pub struct Keyboard<
+    'a,
+    const STICKY_MODIFIER: bool = true,
+    const STICKY_LAYER: bool = true,
+    const STICKY_TAP_KEY: bool = true,
+> {
     /// Keymap
     pub(crate) keymap: &'a KeyMap<'a>,
 
@@ -103,17 +133,10 @@ pub struct Keyboard<'a> {
     /// Used in repeat-key
     last_key_code: HidKeyCode,
 
-    /// Oneshot Layer state
-    osl_state: OneShotState<u8>,
+    sticky_key_state: StickyKeyState,
 
-    /// Expiry deadline while the oneshot layer is armed (`Single`)
-    osl_deadline: Option<Instant>,
-
-    /// Oneshot Modifier state
-    osm_state: OneShotState<ModifierCombination>,
-
-    /// Expiry deadline while the oneshot modifiers are armed (`Single`)
-    osm_deadline: Option<Instant>,
+    /// Modifier ownership recorded at the last normal keyboard report.
+    last_modifier_report: LastKeyboardModifierReport,
 
     /// The pending User-key hold gesture: when it fires, and the id of the held key.
     /// Any key event cancels it.
@@ -153,14 +176,27 @@ pub struct Keyboard<'a> {
 
 impl<'a> Keyboard<'a> {
     pub fn new(keymap: &'a KeyMap<'a>) -> Self {
+        Self::new_with_sticky_shapes(keymap)
+    }
+}
+
+impl<'a, const STICKY_MODIFIER: bool, const STICKY_LAYER: bool, const STICKY_TAP_KEY: bool>
+    Keyboard<'a, STICKY_MODIFIER, STICKY_LAYER, STICKY_TAP_KEY>
+{
+    const ANY_STICKY: bool = STICKY_MODIFIER || STICKY_LAYER || STICKY_TAP_KEY;
+
+    /// Construct a keyboard with the Sticky handlers selected by the type.
+    ///
+    /// Macro-generated entry points use this constructor. Pure-Rust callers
+    /// should use [`Keyboard::new`], which retains every Sticky handler.
+    #[doc(hidden)]
+    pub fn new_with_sticky_shapes(keymap: &'a KeyMap<'a>) -> Self {
         Keyboard {
             keymap,
             keyboard_event_subscriber: KeyboardEvent::subscriber(),
             last_press_time: Instant::now(),
-            osl_state: OneShotState::default(),
-            osl_deadline: None,
-            osm_state: OneShotState::default(),
-            osm_deadline: None,
+            sticky_key_state: StickyKeyState::default(),
+            last_modifier_report: LastKeyboardModifierReport::default(),
             #[cfg(feature = "_ble")]
             user_hold: None,
             caps_word: CapsWordState::default(),
@@ -208,15 +244,15 @@ impl<'a> Keyboard<'a> {
     /// cleared or moved forward by `fire_expired`, otherwise `run()` busy-loops on it.
     fn next_deadline(&self) -> Option<Instant> {
         let buffered = self.next_buffered_key().map(|k| k.timeout_time);
-        // A buffered key may still use the one-shot it was pressed under, so the
-        // one-shot can only expire when the buffer is empty.
-        let one_shot = if buffered.is_some() {
-            None
+        // A buffered key may still use the Sticky Key it was pressed under, so
+        // Sticky deadlines can only fire when the buffer is empty.
+        let sticky = if Self::ANY_STICKY && buffered.is_none() {
+            self.sticky_key_state.deadline()
         } else {
-            [self.osm_deadline, self.osl_deadline].into_iter().flatten().min()
+            None
         };
         [
-            one_shot,
+            sticky,
             #[cfg(feature = "_ble")]
             self.user_hold.map(|(at, _)| at),
             buffered,
@@ -232,10 +268,10 @@ impl<'a> Keyboard<'a> {
     /// calling this too early does nothing.
     async fn fire_expired(&mut self) {
         match self.next_buffered_key() {
-            // `next_deadline` hides the one-shot while a key is buffered, so at most
-            // one of these two can be due.
+            // `next_deadline` hides Sticky deadlines while a key is buffered, so at
+            // most one of these two can be due.
             Some(key) => self.fire_buffered_key_timeout(key).await,
-            None => self.fire_oneshot_timeout().await,
+            None => self.release_sticky_key_if_active_on_timeout().await,
         }
         #[cfg(feature = "_ble")]
         self.fire_user_hold().await;
@@ -315,7 +351,12 @@ impl<'a> Keyboard<'a> {
         // Process key
         let key_action = &self.keymap.get_action_with_layer_cache(event);
 
-        if !self.combo_on || self.process_combo(key_action, event, event_time).await {
+        if !self.combo_on {
+            if Self::ANY_STICKY {
+                self.sticky_key_state.claim_buffered_press(event);
+            }
+            self.process_key_action(key_action, event, event_time).await
+        } else if self.process_combo(key_action, event, event_time).await {
             self.process_key_action(key_action, event, event_time).await
         }
     }
@@ -515,6 +556,15 @@ impl<'a> Keyboard<'a> {
                                 }
                                 KeyAction::Tap(action) => {
                                     self.process_key_action_tap(action, held_key.event).await;
+                                }
+                                KeyAction::Sticky(action, profile) => {
+                                    self.process_key_action_sticky(
+                                        action,
+                                        profile,
+                                        held_key.event,
+                                        held_key.press_time,
+                                    )
+                                    .await;
                                 }
                                 KeyAction::No => {
                                     self.process_key_action_tap(key_action.to_action(), held_key.event)
@@ -750,6 +800,8 @@ impl<'a> Keyboard<'a> {
     ) {
         // Start forks
         let (key_action, dropped_modifiers) = self.try_start_forks(original_key_action, event);
+        // A fork's replacement may be a host-written one-shot; run it as Sticky.
+        let key_action = key_action.canonical();
 
         // Send the modifier release in its own report. macOS may apply the key first if both share a report.
         if dropped_modifiers {
@@ -758,12 +810,19 @@ impl<'a> Keyboard<'a> {
 
         if !key_action.is_morse() {
             match key_action {
-                KeyAction::No | KeyAction::Transparent => (),
+                KeyAction::No | KeyAction::Transparent => {
+                    if Self::ANY_STICKY {
+                        self.sticky_key_state.finish_buffered_claim();
+                    }
+                }
                 KeyAction::Single(action) => {
                     debug!("Process Single key action: {:?}, {:?}", action, event);
                     self.process_key_action_normal(action, event).await;
                 }
                 KeyAction::Tap(action) => self.process_key_action_tap(action, event).await,
+                KeyAction::Sticky(action, profile) => {
+                    self.process_key_action_sticky(action, profile, event, event_time).await
+                }
                 _ => unreachable!(),
             }
         } else {
@@ -772,6 +831,21 @@ impl<'a> Keyboard<'a> {
         // Restore the modifiers the fork suppressed
         if self.try_finish_forks(event) {
             self.send_keyboard_report_with_resolved_modifiers(false).await;
+        }
+    }
+
+    /// Process a Sticky Key action resolved from the keymap, a combo, or the held buffer.
+    pub(crate) async fn process_key_action_sticky(
+        &mut self,
+        action: Action,
+        profile: u8,
+        event: KeyboardEvent,
+        event_time: Instant,
+    ) {
+        publish_event_async(ActionEvent::new_sticky(action, event)).await;
+        self.process_action_sticky_key(action, profile, event, event_time).await;
+        if Self::ANY_STICKY {
+            self.sticky_key_state.finish_buffered_claim();
         }
     }
 
@@ -799,7 +873,7 @@ impl<'a> Keyboard<'a> {
         }
 
         let mut decision_state = StateBits {
-            // "explicit modifiers" includes the effect of one-shot modifiers, held modifiers keys only
+            // "explicit modifiers" includes Sticky Key modifiers and held modifier keys only
             modifiers: self.resolve_explicit_modifiers(event.pressed),
             leds: LedIndicator::from_bits(LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed)),
             mouse: MouseButtons::from_bits(self.mouse.buttons),
@@ -985,6 +1059,11 @@ impl<'a> Keyboard<'a> {
             self.trigger_delayed_combo(key_action, event).await;
         }
 
+        // Claim press-triggered Sticky effects before combo matching can buffer the press.
+        if Self::ANY_STICKY {
+            self.sticky_key_state.claim_buffered_press(event);
+        }
+
         // Combo idle cooldown: skip combo recording if within idle window
         // Equivalent to ZMK's require-prior-idle-ms. Key still dispatches normally.
         let skip_combo = event.pressed
@@ -1122,11 +1201,17 @@ impl<'a> Keyboard<'a> {
     }
 
     async fn process_key_action_normal(&mut self, action: Action, event: KeyboardEvent) {
-        publish_event_async(ActionEvent {
-            action,
-            keyboard_event: event,
-        })
-        .await;
+        // One-shot actions run as the default-profile Sticky Key.
+        if let Some(target) = action.one_shot_target() {
+            self.process_key_action_sticky(target, u8::MAX, event, Instant::now())
+                .await;
+            return;
+        }
+
+        publish_event_async(ActionEvent::new(action, event)).await;
+
+        let release_sticky_after_action = self.prepare_sticky_key_for_action(action, event).await;
+        let mut layer_release = StickyKeyReleaseMode::new();
 
         match action {
             Action::No => {}
@@ -1135,28 +1220,36 @@ impl<'a> Keyboard<'a> {
                 // Consumer/system keys with no HID alias are dispatched directly here.
                 KeyCode::Consumer(consumer) => {
                     self.process_action_consumer_control(consumer, event).await;
-                    self.update_osm(event);
-                    self.update_osl(event);
+                    if self.finish_sticky_key_for_key(action, event, false) {
+                        self.send_keyboard_report_with_resolved_modifiers(false).await;
+                    }
                 }
                 KeyCode::SystemControl(system_control) => {
                     self.process_action_system_control(system_control, event).await;
-                    self.update_osm(event);
-                    self.update_osl(event);
+                    if self.finish_sticky_key_for_key(action, event, false) {
+                        self.send_keyboard_report_with_resolved_modifiers(false).await;
+                    }
                 }
                 _ => warn!("KeyCode variant not supported: {:?}", key),
             },
-            Action::LayerOn(layer_num) => self.process_action_layer_switch(layer_num, event),
+            Action::LayerOn(layer_num) => self.process_action_layer_switch(layer_num, event).await,
             Action::LayerOff(layer_num) => {
                 // Turn off a layer temporarily when the key is pressed
                 // Reactivate the layer after the key is released
-                if event.pressed {
-                    self.keymap.deactivate_layer(layer_num);
+                if event.pressed && self.keymap.deactivate_layer(layer_num) {
+                    layer_release = StickyKeyReleaseMode::LAYER_EXIT;
                 }
             }
             Action::LayerToggle(layer_num) => {
                 // Toggle a layer when the key is release
-                if !event.pressed {
-                    self.keymap.toggle_layer(layer_num);
+                if !event.pressed
+                    && let Some(active) = self.keymap.toggle_layer(layer_num)
+                {
+                    layer_release = if active {
+                        StickyKeyReleaseMode::LAYER_ENTER
+                    } else {
+                        StickyKeyReleaseMode::LAYER_EXIT
+                    };
                 }
             }
             Action::LayerToggleOnly(layer_num) => {
@@ -1165,22 +1258,35 @@ impl<'a> Keyboard<'a> {
                     // Disable all layers except the default layer
                     let default_layer = self.keymap.get_default_layer();
                     let (_, _, num_layer) = self.keymap.get_keymap_config();
+                    let mut exited = false;
                     for i in 0..num_layer as u8 {
                         if i != default_layer {
-                            self.keymap.deactivate_layer(i);
+                            exited |= self.keymap.deactivate_layer(i);
                         }
                     }
+                    // Release before activating, or a Sticky layer released on exit
+                    // would turn the target layer off again.
+                    if exited {
+                        self.release_sticky_key_on_layer_event(StickyKeyReleaseMode::LAYER_EXIT)
+                            .await;
+                    }
                     // Activate the target layer
-                    self.keymap.activate_layer(layer_num);
+                    if self.keymap.activate_layer(layer_num) {
+                        layer_release = StickyKeyReleaseMode::LAYER_ENTER;
+                    }
                 }
             }
             Action::DefaultLayer(layer_num) => {
                 // Set the default layer
-                self.keymap.set_default_layer(layer_num);
+                if self.keymap.set_default_layer(layer_num) {
+                    layer_release = StickyKeyReleaseMode::new().with_layer_exit(true).with_layer_enter(true);
+                }
             }
             Action::PersistentDefaultLayer(layer_num) => {
                 // Set the default layer and persist it so it survives a reboot
-                self.keymap.set_default_layer(layer_num);
+                if self.keymap.set_default_layer(layer_num) {
+                    layer_release = StickyKeyReleaseMode::new().with_layer_exit(true).with_layer_enter(true);
+                }
                 // Persist only if the layer was valid (set_default_layer rejects out-of-range)
                 #[cfg(feature = "storage")]
                 if event.pressed && self.keymap.get_default_layer() == layer_num {
@@ -1193,9 +1299,11 @@ impl<'a> Keyboard<'a> {
                 } else {
                     self.unregister_key(HidKeyCode::No, modifiers, event);
                 }
-                //report the modifier press/release in its own hid report
-                self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
-                self.update_osl(event);
+                self.send_resolved_keyboard_report(event.pressed, Some((event.source, action)))
+                    .await;
+                if self.finish_sticky_for_modifier_action(action, event) {
+                    self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
+                }
             }
             Action::TriggerMacro(idx) => {
                 if !self.keymap.macros(|m| m.queue(idx, event.pressed)) {
@@ -1209,18 +1317,8 @@ impl<'a> Keyboard<'a> {
                 } else {
                     self.unregister_key(HidKeyCode::No, modifiers, event);
                 }
-                self.process_action_layer_switch(layer_num, event);
+                self.process_action_layer_switch(layer_num, event).await;
                 self.send_keyboard_report_with_resolved_modifiers(event.pressed).await
-            }
-            Action::OneShotLayer(l) => {
-                self.process_action_osl(l, event).await;
-                // Process OSM to avoid the OSL state stuck when an OSL is followed by an OSM
-                self.update_osm(event);
-            }
-            Action::OneShotModifier(m) => {
-                self.process_action_osm(m, event).await;
-                // Process OSL to avoid the OSM state stuck when an OSM is followed by an OSL
-                self.update_osl(event);
             }
             Action::OneShotKey(_k) => warn!("One-shot key is not supported: {:?}", action),
             Action::Light(_light_action) => warn!("Light control is not supported"),
@@ -1229,17 +1327,25 @@ impl<'a> Keyboard<'a> {
             Action::User(id) => self.process_user(id, event).await,
             Action::TriLayerLower => {
                 // Tri-layer lower, turn layer 1 on and update layer state
-                self.process_action_layer_switch(1, event);
+                self.process_action_layer_switch(1, event).await;
                 self.keymap.update_fn_layer_state();
             }
             Action::TriLayerUpper => {
                 // Tri-layer upper, turn layer 2 on and update layer state
-                self.process_action_layer_switch(2, event);
+                self.process_action_layer_switch(2, event).await;
                 self.keymap.update_fn_layer_state();
             }
             #[cfg(feature = "steno")]
             Action::Steno(key) => crate::state::try_send_hid_report(self.steno.on_event(key, event.pressed)),
             _ => warn!("Action variant not supported: {:?}", action),
+        }
+
+        if layer_release.into_bits() != 0 {
+            self.release_sticky_key_on_layer_event(layer_release).await;
+        }
+        self.finish_sticky_key_after_action(release_sticky_after_action).await;
+        if Self::ANY_STICKY {
+            self.sticky_key_state.finish_buffered_claim();
         }
     }
 
@@ -1268,36 +1374,25 @@ impl<'a> Keyboard<'a> {
 
     /// Calculates the combined effect of "explicit modifiers":
     /// - registered modifiers
-    /// - one-shot modifiers
+    /// - Sticky Key modifiers
     pub fn resolve_explicit_modifiers(&self, pressed: bool) -> ModifierCombination {
-        // if a one-shot modifier is active, decorate the hid report of keypress with those modifiers
-        let mut result = self.held_modifiers();
-
-        // OneShotState::Held keeps the temporary modifiers active until the key is released
-        if pressed {
-            if let Some(osm) = self.osm_state.value() {
-                result |= *osm;
-            }
-        } else if let OneShotState::Held(osm) = self.osm_state {
-            // One shot modifiers usually "released" together with the key release,
-            // except when oneshot is in "held mode" (to allow Alt+Tab like use cases)
-            // In this later case Held -> None state change will report
-            // the "modifier released" change in a separate hid report
-            result |= osm;
-        };
-
-        result
+        if STICKY_MODIFIER || STICKY_TAP_KEY {
+            self.held_modifiers() | self.sticky_key_state.modifiers(pressed)
+        } else {
+            self.held_modifiers()
+        }
     }
 
     /// Calculates the combined effect of all modifiers:
     /// - registered (held) modifiers keys
-    /// - one-shot modifiers
+    /// - Sticky Key modifiers
     /// - `KeyWithModifier` modifiers, until the next press
     /// - possible fork related modifier suppressions
     pub fn resolve_modifiers(&mut self, pressed: bool) -> ModifierCombination {
-        // "explicit" modifiers: one-shot modifier, registered held modifiers:
-        let mut result = self.resolve_explicit_modifiers(pressed);
+        self.resolve_modifier_breakdown(pressed).modifiers
+    }
 
+    fn resolve_modifier_breakdown(&self, pressed: bool) -> ModifierResolution {
         // The triggered forks suppress the 'match_any' modifiers automatically
         // unless they are configured as the 'kept_modifiers'
         let mut fork_suppress = ModifierCombination::default();
@@ -1310,23 +1405,32 @@ impl<'a> Keyboard<'a> {
         fork_suppress &= !self.fork_keep_mask;
 
         // Execute the remaining suppressions
-        result &= !fork_suppress;
+        let sticky_contributed = if STICKY_MODIFIER || STICKY_TAP_KEY {
+            self.sticky_key_state.modifiers(pressed) & !fork_suppress
+        } else {
+            ModifierCombination::new()
+        };
+        let mut non_sticky = self.held_modifiers() & !fork_suppress;
 
         // Apply the modifiers from registered [`Action::KeyWithModifiers`],
         // the suppression effect of forks should not apply on these
         for k in self.registered.iter().filter(|k| k.keycode != HidKeyCode::No) {
-            result |= k.mods;
+            non_sticky |= k.mods;
         }
 
         // Apply Caps Word shift
         if self.caps_word.is_active() && pressed && self.caps_word.is_shift_current() {
-            result |= ModifierCombination::new().with_left_shift(true);
+            non_sticky |= ModifierCombination::new().with_left_shift(true);
         }
 
-        result
+        ModifierResolution {
+            modifiers: non_sticky | sticky_contributed,
+            non_sticky,
+            sticky_contributed,
+        }
     }
 
-    // Process a basic keypress/release and also take care of applying one shot modifiers
+    // Process a basic keypress/release and apply any active Sticky Key modifiers.
     async fn process_hid_keycode(&mut self, key: HidKeyCode, mods: ModifierCombination, event: KeyboardEvent) {
         #[cfg(feature = "passkey_entry")]
         if self.passkey_entry_state.is_active() {
@@ -1359,7 +1463,8 @@ impl<'a> Keyboard<'a> {
             self.unregister_key(key, mods, event);
         }
 
-        self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
+        self.send_resolved_keyboard_report(event.pressed, Some((event.source, Action::KeyWithModifier(key, mods))))
+            .await;
     }
 
     // Process action special keys
@@ -1425,7 +1530,7 @@ impl<'a> Keyboard<'a> {
 
     // Process action key
     /// Universal HID keyboard-key pipeline: `Again` resolution, last-key/caps-word
-    /// bookkeeping, dispatch (a `HidKeyCode` may alias to consumer/system/mouse), and one-shot post.
+    /// bookkeeping, dispatch (a `HidKeyCode` may alias to consumer/system/mouse), and Sticky Key post-processing.
     async fn process_action_key(&mut self, mut key: HidKeyCode, mods: ModifierCombination, event: KeyboardEvent) {
         // Process `Again` key first.
         // Not all platform support `Again` key, so we manually repeat it for users.
@@ -1471,28 +1576,29 @@ impl<'a> Keyboard<'a> {
         } else {
             self.process_hid_keycode(key, mods, event).await;
         }
+        let action = Action::KeyWithModifier(key, mods);
         if hold_mods && !event.pressed {
             self.unregister_key(HidKeyCode::No, mods, event);
-            self.send_keyboard_report_with_resolved_modifiers(false).await;
+            self.send_resolved_keyboard_report(false, Some((event.source, action)))
+                .await;
         }
 
-        // Consume any pending one-shot; on quick-release of a basic key, re-send the report.
-        let quick_release = self.keymap.one_shot_modifiers_config().quick_release;
-        let osm_consumed = self.update_osm(event);
-        if quick_release && osm_consumed && is_basic_keyboard_key && event.pressed {
-            self.send_keyboard_report_with_resolved_modifiers(true).await;
+        if self.finish_sticky_key_for_key(action, event, is_basic_keyboard_key) {
+            self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
         }
-        self.update_osl(event);
     }
 
     /// Process layer switch action.
-    fn process_action_layer_switch(&mut self, layer_num: u8, event: KeyboardEvent) {
+    async fn process_action_layer_switch(&mut self, layer_num: u8, event: KeyboardEvent) {
         // Change layer state only when the key's state is changed
-        if event.pressed {
-            self.keymap.activate_layer(layer_num);
+        let mode = if event.pressed && self.keymap.activate_layer(layer_num) {
+            StickyKeyReleaseMode::LAYER_ENTER
+        } else if !event.pressed && self.keymap.deactivate_layer(layer_num) {
+            StickyKeyReleaseMode::LAYER_EXIT
         } else {
-            self.keymap.deactivate_layer(layer_num);
-        }
+            return;
+        };
+        self.release_sticky_key_on_layer_event(mode).await;
     }
 
     /// Process consumer control action. Consumer control keys are keys in hid consumer page, such as media keys.
@@ -1573,9 +1679,35 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Send the keyboard report with resolved modifiers to the host.
-    pub(crate) async fn send_keyboard_report_with_resolved_modifiers(&mut self, pressed: bool) {
-        let modifiers = self.resolve_modifiers(pressed);
-        self.send_keyboard_report(modifiers).await;
+    pub(crate) fn send_keyboard_report_with_resolved_modifiers(
+        &mut self,
+        pressed: bool,
+    ) -> impl core::future::Future<Output = ()> {
+        self.send_resolved_keyboard_report(pressed, None)
+    }
+
+    fn send_resolved_keyboard_report(
+        &mut self,
+        pressed: bool,
+        release: Option<(KeyboardEventSource, Action)>,
+    ) -> impl core::future::Future<Output = ()> {
+        let mut resolution = self.resolve_modifier_breakdown(pressed);
+        if STICKY_MODIFIER
+            && !pressed
+            && release.is_some_and(|(source, action)| self.sticky_key_state.releases_modifier(source, action))
+        {
+            // A modifier latch and a Sticky tap key are never active together.
+            resolution.modifiers = resolution.non_sticky;
+            resolution.sticky_contributed = ModifierCombination::new();
+        }
+        async move {
+            self.send_keyboard_report(resolution.modifiers).await;
+            self.last_modifier_report = LastKeyboardModifierReport {
+                modifiers: resolution.modifiers,
+                sticky_contributed: resolution.sticky_contributed,
+                pressed_intent: pressed,
+            };
+        }
     }
 
     /// Send the keyboard report for the held keycodes with exactly `modifiers`.

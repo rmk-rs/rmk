@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **BREAKING**: Reject OSM/OSL/SK nested in TH/LT/MT/TD/Morse, with a compile error in TOML. Vial tap-dance slots and macros still accept OSM and OSL, which run as default-profile Sticky Keys. See [Sticky Key migration](https://rmk.rs/docs/migration/v09_v10#sticky-key-rust-configuration).
+- Add public `ActionEvent::is_sticky` to identify Sticky Key actions.
+- **BREAKING**: Remove the ignored Rust fields `BehaviorConfig::one_shot` and `OneShotModifiersConfig::activate_on_keypress`, and `OneShotConfig`. Set `behavior.sticky_key.default_profile.timeout` and `activate_on_keypress` instead. TOML aliases remain supported. See [Sticky Key migration](https://rmk.rs/docs/migration/v09_v10#sticky-key-rust-configuration).
 - Make Trouble BLE roles explicit, document environment-variable memory tuning, update the nRF52832 examples to peripheral-only SDC, and derive split notification capacity from Trouble's configured packet-pool MTU.
 
 All notable changes to this project will be documented in this file.
@@ -23,12 +26,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING**: Use bare `#[register_processor]` to run the type's `Runnable`. See [processor migration](https://rmk.rs/docs/migration/v09_v10#processors).
 - **BREAKING**: Keyboard macros are reworked around `MacroOp` lists.
 - **BREAKING**: Bump Rynk protocol version to 0.3: `GetMacro`/`SetMacro` read and write a whole macro by index, `Fork` gained a `layers` field, and `ConnectionStatus` lists every BLE profile in `ble`, with the selected one in `selected`, replacing `GetBleStatus`. `ConnectionStatus` is no longer `Copy`, `BleStatus` drops `profile`, and the display's `RenderContext.ble_status` becomes `connection`.
+- **BREAKING**: Keymap OSM/OSL entries are `KeyAction::Sticky(action, profile)` instead of `Action::OneShotLayer` and `Action::OneShotModifier`. `osm!`/`osl!` still build the default-profile actions; `sk!`, `sk_mod!`, and `sk_layer!` select a profile. The `Action` one-shot variants remain for morse and macro slots and run as the default-profile Sticky Key; `Action::OneShotKey` stays unsupported. Named profile capacity defaults to four; `[rmk] max_sticky_key_profiles` overrides it, including zero. Bump the Rynk protocol version to 0.4 for the new `KeyAction` variant.
+- **BREAKING**: `OSM`/`OSL` now run on Sticky Keys and change their defaults: the default `other_key_release` mode keeps a one-shot modifier until the triggering key's release, so a key rolled over before that release is also modified; a pending one-shot modifier and layer coexist instead of the held `OSL` consuming the modifier; releasing a held `OSM` drops its modifier from the live report. Set `[behavior.one_shot_modifiers] quick_release = true` (or `release_mode = "other_key_press"`) for consume-on-press modifiers.
 - **BREAKING**: Serial numbers no longer contain the RMK version, so they stay the same across upgrades. USB, BLE, and Rynk report a protocol marker followed by a configured device serial ID or one derived from the hardware UID. `DeviceConfig.serial_number` now owns the complete string built by `build_serial_number`; `DeviceConfig` is `Clone` rather than `Copy`. `RMK_BUILD_INFO` is removed. See [serial number migration](https://rmk.rs/docs/migration/v09_v10#serial-numbers).
 - A new host can pair with the selected BLE profile while its bonded host is away, replacing the old bond. Bonded and re-pairing profiles advertise at 50 ms for the first 30 s, then at 200 ms.
 - Holding a BLE profile key or the dongle key for 5 seconds keeps the old bond until a new host or dongle pairs, instead of erasing it at once. Tapping the key again, or selecting that profile through Rynk, cancels the re-pairing and restores the bond. Profile and dongle keys now switch on press instead of release.
 
 ### Added
 
+- Add configurable Sticky Keys (`SK`) for modifiers, layers, and repeated modified keys, with named profiles, timeout/repeat limits, configurable release triggers (including modifier or layer key-up after a configurable hold duration), and `OSM`/`OSL` compatibility aliases. Legacy `[behavior.one_shot_modifiers] quick_release` remains available for the default Sticky modifier profile
 - `KeyboardEvent::keycode` executes a direct keycode without keymap, combo or fork lookup; `Virtual(u8)` remains a software keymap position.
 - Pointer acceleration in `PointingProcessor` for every pointing device: motion faster than a threshold is scaled up in proportion to its speed, up to a maximum, in cursor mode (`acceleration = { from, max }` in `keyboard.toml`) and scroll mode (`scroll_acceleration`). Off by default.
 - Fractional cursor speed: `CursorConfig::divisor_x`/`divisor_y` divide cursor motion, carrying the remainder between motions, so a cursor slower than the sensor loses no movement and still accelerates.

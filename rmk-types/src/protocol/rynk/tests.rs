@@ -423,6 +423,13 @@ fn wire_values_locked() {
             )),
         ),
         ("KeyAction::Morse(3)", encode(&KeyAction::Morse(3))),
+        (
+            "KeyAction::Sticky(KeyWithModifier(Tab,LAlt),7)",
+            encode(&KeyAction::Sticky(
+                Action::KeyWithModifier(HidKeyCode::Tab, ModifierCombination::LALT),
+                7,
+            )),
+        ),
         // --- Action: every feature-independent variant tag (positional) ---
         ("Action::No", encode(&Action::No)),
         ("Action::Key(Hid(A))", encode(&Action::Key(KeyCode::Hid(HidKeyCode::A)))),

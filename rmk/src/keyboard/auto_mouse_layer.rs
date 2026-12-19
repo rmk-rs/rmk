@@ -135,6 +135,7 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
                 &mut self.deadlines,
                 &mut self.overlap_warned,
                 event.action,
+                event.is_sticky,
                 Instant::now(),
                 |idx, action| keymap.matches_auto_mouse_deactivate_except(idx, action, event.keyboard_event.source),
             )
@@ -265,12 +266,14 @@ fn pointing_step(
 ///
 /// Actions that emit no single keycode/modifier set (layer switches, macros,
 /// `Again`/`Repeat`, `GraveEscape`, ...) are unclassifiable and never deactivate;
-/// the timeout path clears the layer instead.
+/// the timeout path clears the layer instead. Sticky actions are also
+/// unclassifiable regardless of their wrapped action.
 fn keypress_step(
     configs: &[AutoMouseLayerConfig],
     deadlines: &mut [Option<Instant>],
     overlap_warned: &mut [bool],
     action: Action,
+    is_sticky: bool,
     now: Instant,
     mut matches_deactivate_except: impl FnMut(usize, Action) -> bool,
 ) -> Vec<u8, MAX_AUTO_MOUSE_LAYERS> {
@@ -298,7 +301,7 @@ fn keypress_step(
             continue;
         }
         let cfg = &configs[i];
-        let causes_deactivation = cfg.deactivate_on_key && classifiable && !is_deactivate_except(i);
+        let causes_deactivation = cfg.deactivate_on_key && classifiable && !is_sticky && !is_deactivate_except(i);
         if causes_deactivation {
             deadlines[i] = None;
             overlap_warned[i] = false;
@@ -409,7 +412,7 @@ mod tests {
         now: Instant,
     ) -> Vec<u8, MAX_AUTO_MOUSE_LAYERS> {
         let mut warned = [false; MAX_AUTO_MOUSE_LAYERS];
-        keypress_step(configs, deadlines, &mut warned, action, now, |idx, a| {
+        keypress_step(configs, deadlines, &mut warned, action, false, now, |idx, a| {
             configs[idx].deactivate_except.matches(Some(a), pos, hand)
         })
     }
@@ -801,6 +804,48 @@ mod tests {
             assert!(released.is_empty(), "{:?} should not release layer", action);
             assert!(deadlines[0].is_some());
         }
+    }
+
+    #[test]
+    fn sticky_action_does_not_deactivate_layer() {
+        let configs = [deactivate_cfg(3, KeyGroup::mouse())];
+        let mut deadlines = [Some(at(1000))];
+        let mut warned = [false; 1];
+
+        let released = keypress_step(
+            &configs,
+            &mut deadlines,
+            &mut warned,
+            Action::Modifier(ModifierCombination::LCTRL),
+            true,
+            at(2000),
+            |_, _| false,
+        );
+
+        assert!(released.is_empty());
+        assert_eq!(deadlines[0], Some(at(1000)));
+    }
+
+    #[test]
+    fn sticky_action_extends_deadline_when_configured() {
+        let mut c = deactivate_cfg(3, KeyGroup::mouse());
+        c.reset_timeout_on_key = true;
+        c.timeout = Duration::from_millis(500);
+        let mut deadlines = [Some(at(1000))];
+        let mut warned = [false; 1];
+
+        let released = keypress_step(
+            &[c],
+            &mut deadlines,
+            &mut warned,
+            Action::Modifier(ModifierCombination::LCTRL),
+            true,
+            at(2000),
+            |_, _| false,
+        );
+
+        assert!(released.is_empty());
+        assert_eq!(deadlines[0], Some(at(2500)));
     }
 
     #[test]

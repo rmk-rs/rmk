@@ -87,3 +87,16 @@ pub enum Action {
     #[cfg(feature = "steno")]
     Steno(StenoKey),
 }
+
+impl Action {
+    /// The action a one-shot variant holds until the next key: `LayerOn` for
+    /// [`Action::OneShotLayer`], `Modifier` for [`Action::OneShotModifier`].
+    /// `None` for every other action, including [`Action::OneShotKey`].
+    pub const fn one_shot_target(self) -> Option<Action> {
+        match self {
+            Action::OneShotLayer(layer) => Some(Action::LayerOn(layer)),
+            Action::OneShotModifier(modifiers) => Some(Action::Modifier(modifiers)),
+            _ => None,
+        }
+    }
+}

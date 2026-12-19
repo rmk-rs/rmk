@@ -5,8 +5,9 @@ use rmk_types::fork::Fork;
 use rmk_types::key_group::KeyGroup;
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::morse::{Morse, MorseMode, MorseProfile};
+pub use rmk_types::sticky_key::StickyKeyReleaseMode;
 
-use crate::{MAX_AUTO_MOUSE_LAYERS, MAX_COMBOS, MAX_FORKS, MAX_MORSE_PROFILES, MAX_MORSES};
+use crate::{MAX_AUTO_MOUSE_LAYERS, MAX_COMBOS, MAX_FORKS, MAX_MORSE_PROFILES, MAX_MORSES, MAX_STICKY_KEY_PROFILES};
 
 /// Config for configurable action behavior
 #[derive(Debug, Default)]
@@ -15,7 +16,7 @@ pub struct BehaviorConfig {
     pub default_layer: u8,
     pub tri_layer: Option<[u8; 3]>,
     pub tap: TapConfig,
-    pub one_shot: OneShotConfig,
+    /// Legacy quick-release control for the default Sticky modifier policy.
     pub one_shot_modifiers: OneShotModifiersConfig,
     pub combo: CombosConfig,
     pub fork: ForksConfig,
@@ -25,6 +26,7 @@ pub struct BehaviorConfig {
     /// `const _: () = assert!(validate_default_macros(MACROS));`.
     pub keyboard_macros: &'static [&'static [MacroOp]],
     pub mouse_key: MouseKeyConfig,
+    pub sticky_key: StickyKeyConfig,
     pub auto_mouse_layer: Vec<AutoMouseLayerConfig, MAX_AUTO_MOUSE_LAYERS>,
 }
 
@@ -192,26 +194,75 @@ impl Default for MorsesConfig {
     }
 }
 
-/// Config for one shot behavior
-#[derive(Clone, Copy, Debug)]
-pub struct OneShotConfig {
-    /// Timeout after which modifiers/layers are canceled/released
-    pub timeout: Duration,
-}
+/// Compact runtime representation of the optional physical-hold threshold.
+///
+/// Configuration parsing keeps using `Option`, while firmware profiles use one
+/// `Duration`-sized value instead of a niche-less `Option<Duration>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StickyKeyHoldDuration(u64);
 
-impl Default for OneShotConfig {
-    fn default() -> Self {
-        Self {
-            timeout: Duration::from_secs(1),
+const _: [(); core::mem::size_of::<Duration>()] = [(); core::mem::size_of::<StickyKeyHoldDuration>()];
+
+impl StickyKeyHoldDuration {
+    pub const DISABLED: Self = Self(u64::MAX);
+
+    pub const fn from_duration(duration: Duration) -> Self {
+        Self(duration.as_ticks())
+    }
+
+    pub(crate) const fn duration(self) -> Option<Duration> {
+        if self.0 == Self::DISABLED.0 {
+            None
+        } else {
+            Some(Duration::from_ticks(self.0))
         }
     }
 }
-/// Config for one-shot behavior
+
+#[derive(Clone, Copy, Debug)]
+pub struct StickyKeyProfile {
+    /// Maximum idle time after the physical Sticky key is released and latched.
+    pub timeout: Duration,
+    /// Send a pure modifier report as soon as the Sticky key is pressed.
+    pub activate_on_keypress: bool,
+    /// Release a held modifier or layer on physical key-up after this duration,
+    /// instead of latching it. Sticky tap keys ignore this field.
+    pub release_after_hold: StickyKeyHoldDuration,
+    /// Maximum emissions in one Sticky tap-key sequence, including the first.
+    /// Zero is unlimited; modifier and layer actions ignore this field.
+    pub max_repeat: u16,
+    /// Release triggers. `None` selects the default for the action shape.
+    pub release_mode: Option<StickyKeyReleaseMode>,
+}
+
+impl Default for StickyKeyProfile {
+    fn default() -> Self {
+        Self {
+            timeout: Duration::from_secs(1),
+            activate_on_keypress: false,
+            release_after_hold: StickyKeyHoldDuration::DISABLED,
+            max_repeat: 0,
+            release_mode: None,
+        }
+    }
+}
+
+/// Sticky Key default policy and indexed custom profiles.
+#[derive(Clone, Debug, Default)]
+pub struct StickyKeyConfig {
+    /// Policy used when `KeyAction::Sticky` carries `u8::MAX` or an unavailable index.
+    pub default_profile: StickyKeyProfile,
+    /// Profiles selected by the numeric index stored in `KeyAction::Sticky`.
+    pub profiles: Vec<StickyKeyProfile, MAX_STICKY_KEY_PROFILES>,
+}
+
+/// Compatibility controls for the default Sticky modifier policy.
+///
+/// New Rust configurations should set [`BehaviorConfig::sticky_key`] directly.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OneShotModifiersConfig {
-    /// Should modifiers be active from keypress (sticky modifiers)
-    pub activate_on_keypress: bool,
-    /// If true, OSM releases on next key press (ZMK skq); if false, on next key release (ZMK skn)
+    /// Selects release on the next key press when the canonical default has no
+    /// explicit release mode. Otherwise, the default releases on key-up.
     pub quick_release: bool,
 }
 

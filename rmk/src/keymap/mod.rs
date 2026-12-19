@@ -14,6 +14,7 @@ use rmk_types::fork::Fork;
 use rmk_types::key_group::KeyGroupItem;
 use rmk_types::key_position::Hand;
 use rmk_types::morse::{Morse, MorseProfile};
+use rmk_types::sticky_key::StickyKeyReleaseMode;
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
     crate::{boot::reboot_keyboard, storage::Storage},
@@ -25,7 +26,7 @@ use self::combo::ComboState;
 use self::key_groups::{KeyGroupHandle, KeyGroupPool};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
-use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
+use crate::config::{BehaviorConfig, MouseKeyConfig, PositionalConfig, StickyKeyHoldDuration};
 use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
 
 /// Recording the matrix pressed state for host unlock and matrix queries.
@@ -86,6 +87,22 @@ impl MatrixState {
 }
 
 pub(crate) const HOLD_BUFFER_SIZE: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StickyKeyShape {
+    PureMod,
+    TapKey,
+    Layer,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StickyKeyPolicy {
+    pub timeout: Duration,
+    pub activate_on_keypress: bool,
+    pub release_after_hold: StickyKeyHoldDuration,
+    pub max_repeat: u16,
+    pub release_mode: StickyKeyReleaseMode,
+}
 
 /// All allocated data needed to build a [`KeyMap`].
 pub struct KeymapData<
@@ -293,13 +310,16 @@ impl KeyMapInner<'_> {
         self.behavior.default_layer
     }
 
-    fn set_default_layer(&mut self, layer_num: u8) {
+    fn set_default_layer(&mut self, layer_num: u8) -> bool {
         if layer_num as usize >= self.num_layer {
             warn!(
                 "Not a valid default layer {}, keyboard supports only {} layers",
                 layer_num, self.num_layer
             );
-            return;
+            return false;
+        }
+        if self.behavior.default_layer == layer_num {
+            return false;
         }
         let before = self.get_activated_layer();
         self.behavior.default_layer = layer_num;
@@ -309,6 +329,7 @@ impl KeyMapInner<'_> {
         if before != after {
             publish_event(LayerChangeEvent::new(after));
         }
+        true
     }
 
     fn get_action_at(&self, source: KeyboardEventSource, layer_num: usize) -> KeyAction {
@@ -452,40 +473,46 @@ impl KeyMapInner<'_> {
         publish_event(LayerChangeEvent::new(layer));
     }
 
-    fn activate_layer(&mut self, layer_num: u8) {
+    fn activate_layer(&mut self, layer_num: u8) -> bool {
         if layer_num as usize >= self.num_layer {
             warn!(
                 "Not a valid layer {}, keyboard supports only {} layers",
                 layer_num, self.num_layer
             );
-            return;
+            return false;
         }
+        let changed = !self.layer_state[layer_num as usize];
         self.layer_state[layer_num as usize] = true;
         self.update_tri_layer();
+        changed
     }
 
-    fn deactivate_layer(&mut self, layer_num: u8) {
+    fn deactivate_layer(&mut self, layer_num: u8) -> bool {
         if layer_num as usize >= self.num_layer {
             warn!(
                 "Not a valid layer {}, keyboard supports only {} layers",
                 layer_num, self.num_layer
             );
-            return;
+            return false;
         }
+        let changed = self.layer_state[layer_num as usize];
         self.layer_state[layer_num as usize] = false;
         self.update_tri_layer();
+        changed
     }
 
-    fn toggle_layer(&mut self, layer_num: u8) {
+    fn toggle_layer(&mut self, layer_num: u8) -> Option<bool> {
         if layer_num as usize >= self.num_layer {
             warn!(
                 "Not a valid layer {}, keyboard supports only {} layers",
                 layer_num, self.num_layer
             );
-            return;
+            return None;
         }
         self.layer_state[layer_num as usize] = !self.layer_state[layer_num as usize];
+        let active = self.layer_state[layer_num as usize];
         self.update_tri_layer();
+        Some(active)
     }
 }
 
@@ -618,7 +645,7 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn get_action_with_layer_cache(&self, event: KeyboardEvent) -> KeyAction {
-        self.inner.borrow_mut().get_action_with_layer_cache(event)
+        self.inner.borrow_mut().get_action_with_layer_cache(event).canonical()
     }
 
     pub(crate) fn get_action_at(&self, source: KeyboardEventSource, layer: usize) -> KeyAction {
@@ -671,16 +698,16 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().set_action_at(source, layer, action);
     }
 
-    pub(crate) fn activate_layer(&self, layer_num: u8) {
-        self.inner.borrow_mut().activate_layer(layer_num);
+    pub(crate) fn activate_layer(&self, layer_num: u8) -> bool {
+        self.inner.borrow_mut().activate_layer(layer_num)
     }
 
-    pub(crate) fn deactivate_layer(&self, layer_num: u8) {
-        self.inner.borrow_mut().deactivate_layer(layer_num);
+    pub(crate) fn deactivate_layer(&self, layer_num: u8) -> bool {
+        self.inner.borrow_mut().deactivate_layer(layer_num)
     }
 
-    pub(crate) fn toggle_layer(&self, layer_num: u8) {
-        self.inner.borrow_mut().toggle_layer(layer_num);
+    pub(crate) fn toggle_layer(&self, layer_num: u8) -> Option<bool> {
+        self.inner.borrow_mut().toggle_layer(layer_num)
     }
 
     /// Activate `layer_num` only if it is currently inactive.
@@ -704,14 +731,15 @@ impl<'a> KeyMap<'a> {
     /// deactivates when the layer is currently active. Skips the
     /// `update_tri_layer` call (which would publish a `LayerChangeEvent`) when
     /// the layer is already inactive, avoiding a redundant event publish.
-    pub(crate) fn deactivate_layer_if_active(&self, layer_num: u8) {
+    pub(crate) fn deactivate_layer_if_active(&self, layer_num: u8) -> bool {
         let mut inner = self.inner.borrow_mut();
         let idx = layer_num as usize;
         if idx >= inner.num_layer || !inner.layer_state[idx] {
-            return;
+            return false;
         }
         inner.layer_state[idx] = false;
         inner.update_tri_layer();
+        true
     }
 
     pub(crate) fn with_auto_mouse_layers<R>(&self, f: impl FnOnce(&[crate::config::AutoMouseLayerConfig]) -> R) -> R {
@@ -799,8 +827,8 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().get_default_layer()
     }
 
-    pub(crate) fn set_default_layer(&self, layer_num: u8) {
-        self.inner.borrow_mut().set_default_layer(layer_num);
+    pub(crate) fn set_default_layer(&self, layer_num: u8) -> bool {
+        self.inner.borrow_mut().set_default_layer(layer_num)
     }
 
     pub(crate) fn layout_option(&self) -> u32 {
@@ -845,11 +873,36 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn one_shot_timeout(&self) -> Duration {
-        self.inner.borrow().behavior.one_shot.timeout
+        self.inner.borrow().behavior.sticky_key.default_profile.timeout
     }
 
-    pub(crate) fn one_shot_modifiers_config(&self) -> OneShotModifiersConfig {
-        self.inner.borrow().behavior.one_shot_modifiers
+    pub(crate) fn sticky_key_profile(&self, index: u8, shape: StickyKeyShape) -> StickyKeyPolicy {
+        let inner = self.inner.borrow();
+        let config = &inner.behavior.sticky_key;
+        let uses_default = index as usize >= config.profiles.len();
+        let profile = config
+            .profiles
+            .get(index as usize)
+            .copied()
+            .unwrap_or(config.default_profile);
+        let release_mode = profile.release_mode.unwrap_or_else(|| match shape {
+            StickyKeyShape::TapKey => StickyKeyReleaseMode::OTHER_KEY_PRESS,
+            StickyKeyShape::PureMod if uses_default && inner.behavior.one_shot_modifiers.quick_release => {
+                StickyKeyReleaseMode::OTHER_KEY_PRESS
+            }
+            StickyKeyShape::PureMod | StickyKeyShape::Layer => StickyKeyReleaseMode::OTHER_KEY_RELEASE,
+        });
+        StickyKeyPolicy {
+            timeout: profile.timeout,
+            activate_on_keypress: profile.activate_on_keypress,
+            release_after_hold: if shape == StickyKeyShape::TapKey {
+                StickyKeyHoldDuration::DISABLED
+            } else {
+                profile.release_after_hold
+            },
+            max_repeat: profile.max_repeat,
+            release_mode,
+        }
     }
 
     pub(crate) fn tap_interval(&self) -> u16 {
@@ -901,7 +954,7 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn set_one_shot_timeout(&self, timeout: Duration) {
-        self.inner.borrow_mut().behavior.one_shot.timeout = timeout;
+        self.inner.borrow_mut().behavior.sticky_key.default_profile.timeout = timeout;
     }
 
     pub(crate) fn set_tap_interval(&self, interval: u16) {
@@ -1116,6 +1169,78 @@ mod test {
         };
         assert!(keymap.set_auto_mouse_layer(0, &moved));
         assert!(!keymap.is_layer_active(1));
+    }
+
+    #[test]
+    fn rust_sticky_default_profile_overrides_are_used_by_runtime_policy() {
+        use embassy_time::Duration;
+
+        use crate::config::{BehaviorConfig, PositionalConfig, StickyKeyProfile};
+        use crate::keymap::{KeyMap, KeymapData, StickyKeyShape};
+
+        let mut data = KeymapData::<1, 1, 1>::new([[[k!(A)]]]);
+        let mut behavior = BehaviorConfig::default();
+        behavior.sticky_key.default_profile = StickyKeyProfile {
+            timeout: Duration::from_secs(7),
+            activate_on_keypress: true,
+            ..Default::default()
+        };
+        let positional = PositionalConfig::<1, 1>::default();
+        let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
+
+        let policy = keymap.sticky_key_profile(u8::MAX, StickyKeyShape::PureMod);
+        assert_eq!(policy.timeout, Duration::from_secs(7));
+        assert!(policy.activate_on_keypress);
+    }
+
+    #[test]
+    fn keyup_hold_release_applies_to_modifiers_and_layers_only() {
+        use embassy_time::Duration;
+
+        use crate::config::{BehaviorConfig, PositionalConfig, StickyKeyHoldDuration};
+        use crate::keymap::{KeyMap, KeymapData, StickyKeyShape};
+
+        let mut data = KeymapData::<1, 1, 1>::new([[[k!(A)]]]);
+        let mut behavior = BehaviorConfig::default();
+        behavior.sticky_key.default_profile.release_after_hold =
+            StickyKeyHoldDuration::from_duration(Duration::from_millis(300));
+        let positional = PositionalConfig::<1, 1>::default();
+        let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
+
+        assert_eq!(
+            keymap
+                .sticky_key_profile(u8::MAX, StickyKeyShape::PureMod)
+                .release_after_hold,
+            StickyKeyHoldDuration::from_duration(Duration::from_millis(300))
+        );
+        assert_eq!(
+            keymap
+                .sticky_key_profile(u8::MAX, StickyKeyShape::Layer)
+                .release_after_hold,
+            StickyKeyHoldDuration::from_duration(Duration::from_millis(300))
+        );
+        assert_eq!(
+            keymap
+                .sticky_key_profile(u8::MAX, StickyKeyShape::TapKey)
+                .release_after_hold,
+            StickyKeyHoldDuration::DISABLED
+        );
+    }
+
+    #[test]
+    fn keyup_hold_release_runtime_storage_is_compact() {
+        use core::mem::size_of;
+
+        use embassy_time::Duration;
+        use rmk_types::sticky_key::StickyKeyReleaseMode;
+
+        use crate::config::StickyKeyHoldDuration;
+        use crate::keymap::StickyKeyPolicy;
+
+        type OptionBasedPolicy = (Duration, bool, Option<Duration>, u16, StickyKeyReleaseMode);
+
+        assert_eq!(size_of::<StickyKeyHoldDuration>(), size_of::<Duration>());
+        assert!(size_of::<StickyKeyPolicy>() < size_of::<OptionBasedPolicy>());
     }
 
     #[test]

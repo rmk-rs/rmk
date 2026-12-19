@@ -285,6 +285,8 @@ impl KeyboardTomlConfig {
     }
 }
 
+const DEFAULT_MAX_STICKY_KEY_PROFILES: usize = 4;
+
 /// Keyboard constants configuration for performance and hardware limits
 #[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -305,6 +307,9 @@ pub(crate) struct RmkConstantsConfig {
     /// Capacity of the morse profile table (named profiles in `[behavior.morse.profiles]`)
     #[serde(deserialize_with = "check_max_morse_profiles")]
     pub max_morse_profiles: usize,
+    /// Capacity of the named Sticky Key profile table (maximum 255).
+    #[serde(deserialize_with = "check_max_sticky_key_profiles")]
+    pub max_sticky_key_profiles: usize,
     /// Maximum number of patterns a morse key can handle
     #[serde(deserialize_with = "check_max_patterns_per_key")]
     pub max_patterns_per_key: usize,
@@ -412,6 +417,19 @@ where
     Ok(value)
 }
 
+fn check_max_sticky_key_profiles<'de, D>(deserializer: D) -> Result<usize, D::Error>
+where
+    D: de::Deserializer<'de>,
+{
+    let value = usize::deserialize(deserializer)?;
+    if value > u8::MAX as usize {
+        return Err(de::Error::custom(format!(
+            "max_sticky_key_profiles must be between 0 and 255, got {value}"
+        )));
+    }
+    Ok(value)
+}
+
 fn check_max_patterns_per_key<'de, D>(deserializer: D) -> Result<usize, D::Error>
 where
     D: de::Deserializer<'de>,
@@ -447,6 +465,7 @@ impl Default for RmkConstantsConfig {
             max_forks: 8,
             max_morses: 8,
             max_morse_profiles: 16,
+            max_sticky_key_profiles: DEFAULT_MAX_STICKY_KEY_PROFILES,
             max_patterns_per_key: 8,
             max_macros: 32,
             macro_space_size: 256,
@@ -903,7 +922,32 @@ pub(crate) struct BehaviorConfig {
     pub macros: Option<MacrosConfig>,
     pub fork: Option<ForksConfig>,
     pub morse: Option<MorsesConfig>,
+    pub sticky_key: Option<StickyKeyConfig>,
     pub auto_mouse_layer: Option<Vec<AutoMouseLayerConfig>>,
+}
+
+/// Default Sticky Key settings and named profile overrides.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StickyKeyConfig {
+    pub timeout: Option<DurationMillis>,
+    pub activate_on_keypress: Option<bool>,
+    pub release_after_hold: Option<DurationMillis>,
+    pub max_repeat: Option<u16>,
+    pub release_mode: Option<String>,
+    #[serde(default)]
+    pub profiles: HashMap<String, StickyKeyProfile>,
+}
+
+/// Per-profile Sticky Key overrides.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StickyKeyProfile {
+    pub timeout: Option<DurationMillis>,
+    pub activate_on_keypress: Option<bool>,
+    pub release_after_hold: Option<DurationMillis>,
+    pub max_repeat: Option<u16>,
+    pub release_mode: Option<String>,
 }
 
 /// Configurations for auto mouse layer
@@ -1255,7 +1299,7 @@ impl Default for SerialConfig {
 
 /// Duration in milliseconds
 #[derive(Clone, Debug, Deserialize)]
-pub(crate) struct DurationMillis(#[serde(deserialize_with = "parse_duration_millis")] pub u64);
+pub struct DurationMillis(#[serde(deserialize_with = "parse_duration_millis")] pub u64);
 
 const fn default_pointing_report_hz() -> u16 {
     125

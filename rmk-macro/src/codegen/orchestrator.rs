@@ -8,6 +8,7 @@ use rmk_config::resolved::{Behavior, Hardware, Host, Identity, Keymap, Layout};
 use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
 use rmk_types::ble::BLE_ADV_NAME_MAX_LEN;
 
+use super::action_parser::{StickyKeyShapes, parse_key_with_shapes};
 use super::behavior::expand_behavior_config;
 use super::chip::bind_interrupt::expand_bind_interrupt;
 use super::chip::chip_init::expand_chip_init;
@@ -119,6 +120,20 @@ pub(crate) fn parse_keyboard_mod(item_mod: syn::ItemMod) -> TokenStream2 {
         }
     }
 
+    let has_custom_entry = item_mod.content.as_ref().is_some_and(|(_, items)| {
+        items.iter().any(|item| {
+            let syn::Item::Fn(item_fn) = item else {
+                return false;
+            };
+            matches!(
+                crate::codegen::override_helper::find_overwritten(item_fn),
+                Some(Ok(crate::codegen::override_helper::Overwritten::Entry))
+            )
+        })
+    });
+    let sticky_key_shapes =
+        infer_sticky_key_shapes(&keymap, &behavior, &rmk_features, has_custom_entry);
+
     // Generate imports and statics
     let imports_and_statics = expand_imports_and_constants(&host, &hardware, &behavior, &keymap);
 
@@ -132,6 +147,7 @@ pub(crate) fn parse_keyboard_mod(item_mod: syn::ItemMod) -> TokenStream2 {
         &layout,
         item_mod,
         &rmk_features,
+        sticky_key_shapes,
     );
 
     quote! {
@@ -139,6 +155,70 @@ pub(crate) fn parse_keyboard_mod(item_mod: syn::ItemMod) -> TokenStream2 {
 
         #main_function
     }
+}
+
+/// Determine which Sticky effect handlers a generated, immutable keyboard can
+/// reach. Manual entry points and mutable keymaps keep every handler.
+fn infer_sticky_key_shapes(
+    keymap: &Keymap,
+    behavior: &Behavior,
+    rmk_features: &Option<Vec<String>>,
+    has_custom_entry: bool,
+) -> StickyKeyShapes {
+    if has_custom_entry
+        || rmk_features.is_none()
+        || ["vial", "rynk", "storage"]
+            .iter()
+            .any(|feature| is_feature_enabled(rmk_features, feature))
+    {
+        return StickyKeyShapes::ALL;
+    }
+
+    let profiles = behavior
+        .morse
+        .as_ref()
+        .map(|morse| morse.profiles.clone())
+        .filter(|profiles| !profiles.is_empty());
+    let sticky_profiles = behavior
+        .sticky_key
+        .as_ref()
+        .map(|sticky| sticky.profiles.clone())
+        .filter(|profiles| !profiles.is_empty());
+    let mut shapes = StickyKeyShapes::default();
+    let mut include = |action: &str| {
+        shapes.include(
+            parse_key_with_shapes(action.to_string(), &profiles, &sticky_profiles).sticky_shapes,
+        );
+    };
+
+    for action in keymap.keymap.iter().flatten().flatten() {
+        include(action);
+    }
+    for [clockwise, counter_clockwise] in keymap.encoder_map.iter().flatten() {
+        include(clockwise);
+        include(counter_clockwise);
+    }
+    if let Some(combos) = &behavior.combos {
+        for combo in &combos.combos {
+            for trigger in &combo.actions {
+                include(trigger);
+            }
+            include(&combo.output);
+        }
+    }
+    if let Some(forks) = &behavior.forks {
+        for fork in &forks.forks {
+            include(&fork.trigger);
+            if let Some(negative_output) = &fork.negative_output {
+                include(negative_output);
+            }
+            include(&fork.positive_output);
+        }
+    }
+
+    // Morse and macro slots hold plain Actions, and keyboard.toml rejects Sticky
+    // syntax there, so they add no shapes.
+    shapes
 }
 
 fn validate_feature_config_parity(
@@ -254,6 +334,7 @@ fn expand_main(
     layout: &Layout,
     item_mod: syn::ItemMod,
     rmk_features: &Option<Vec<String>>,
+    sticky_key_shapes: StickyKeyShapes,
 ) -> TokenStream2 {
     // Expand components of main function
     let imports = expand_custom_imports(&item_mod);
@@ -279,7 +360,7 @@ fn expand_main(
     let keymap_and_storage = expand_keymap_and_storage(hardware, keymap);
     let split_central_config = expand_split_central_config(hardware);
     let (input_device_config, devices, processors) = expand_input_device_config(hardware);
-    let matrix_and_keyboard = expand_matrix_and_keyboard_init(hardware);
+    let matrix_and_keyboard = expand_matrix_and_keyboard_init(hardware, sticky_key_shapes);
     let (registered_processor_initializers, mut registered_processors) =
         expand_registered_processor_init(hardware, &item_mod);
 
@@ -538,7 +619,10 @@ pub(crate) fn expand_keymap_and_storage(hardware: &Hardware, keymap: &Keymap) ->
     }
 }
 
-pub(crate) fn expand_matrix_and_keyboard_init(hardware: &Hardware) -> TokenStream2 {
+pub(crate) fn expand_matrix_and_keyboard_init(
+    hardware: &Hardware,
+    sticky_key_shapes: StickyKeyShapes,
+) -> TokenStream2 {
     let matrix = match &hardware.board {
         BoardConfig::UniBody(UniBodyConfig {
             matrix: matrix_config,
@@ -594,9 +678,26 @@ pub(crate) fn expand_matrix_and_keyboard_init(hardware: &Hardware) -> TokenStrea
             }
         }
     };
+    let keyboard = expand_keyboard_init(sticky_key_shapes);
     quote! {
-        let mut keyboard = ::rmk::keyboard::Keyboard::new(&keymap);
+        #keyboard
         #matrix
+    }
+}
+
+fn expand_keyboard_init(sticky_key_shapes: StickyKeyShapes) -> TokenStream2 {
+    let modifier = sticky_key_shapes.modifier;
+    let layer = sticky_key_shapes.layer;
+    let tap_key = sticky_key_shapes.tap_key;
+    quote! {
+        const RMK_HAS_STICKY_MODIFIER: bool = #modifier;
+        const RMK_HAS_STICKY_LAYER: bool = #layer;
+        const RMK_HAS_STICKY_TAP_KEY: bool = #tap_key;
+        let mut keyboard = ::rmk::keyboard::Keyboard::<
+            RMK_HAS_STICKY_MODIFIER,
+            RMK_HAS_STICKY_LAYER,
+            RMK_HAS_STICKY_TAP_KEY,
+        >::new_with_sticky_shapes(&keymap);
     }
 }
 
@@ -634,11 +735,261 @@ pub(crate) fn get_debouncer_type(matrix_config: &MatrixConfig) -> TokenStream2 {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_feature_config_parity;
+    use std::collections::HashMap;
+
+    use rmk_config::resolved::behavior::{
+        Combo, Combos, Fork, Forks, Morse, MorseKey, MorseProfile,
+    };
+
+    use super::{
+        Behavior, Keymap, StickyKeyShapes, expand_keyboard_init, infer_sticky_key_shapes,
+        validate_feature_config_parity,
+    };
 
     /// Build the enabled-Cargo-features list that `validate_feature_config_parity` reads.
     fn features(enabled: &[&str]) -> Option<Vec<String>> {
         Some(enabled.iter().map(|f| f.to_string()).collect())
+    }
+
+    fn keymap(matrix_action: &str, encoder_actions: Option<[&str; 2]>) -> Keymap {
+        Keymap {
+            rows: 1,
+            cols: 1,
+            layers: 1,
+            keymap: vec![vec![vec![matrix_action.to_string()]]],
+            encoder_map: encoder_actions
+                .map(|[clockwise, counter_clockwise]| {
+                    vec![vec![[clockwise.to_string(), counter_clockwise.to_string()]]]
+                })
+                .unwrap_or_default(),
+            key_info: vec![vec![Default::default()]],
+            num_encoder: usize::from(encoder_actions.is_some()),
+        }
+    }
+
+    fn behavior(combos: Vec<Combo>, forks: Vec<Fork>) -> Behavior {
+        Behavior {
+            tri_layer: None,
+            one_shot_timeout_ms: None,
+            one_shot_modifiers: Default::default(),
+            mouse_key: Default::default(),
+            combos: (!combos.is_empty()).then_some(Combos {
+                combos,
+                timeout_ms: None,
+                prior_idle_time_ms: None,
+            }),
+            macros: None,
+            forks: (!forks.is_empty()).then_some(Forks { forks }),
+            morse: None,
+            sticky_key: None,
+            auto_mouse_layer: Vec::new(),
+        }
+    }
+
+    fn infer(keymap: &Keymap, behavior: &Behavior) -> StickyKeyShapes {
+        infer_sticky_key_shapes(keymap, behavior, &features(&[]), false)
+    }
+
+    fn modifier_shape() -> StickyKeyShapes {
+        StickyKeyShapes {
+            modifier: true,
+            ..Default::default()
+        }
+    }
+
+    fn layer_shape() -> StickyKeyShapes {
+        StickyKeyShapes {
+            layer: true,
+            ..Default::default()
+        }
+    }
+
+    fn tap_key_shape() -> StickyKeyShapes {
+        StickyKeyShapes {
+            tap_key: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn matrix_and_encoder_endpoints_each_contribute() {
+        let mut matrix = keymap("A", None);
+        matrix.keymap = vec![vec![vec!["A".to_string(), "OSM(LShift)".to_string()]]];
+        assert_eq!(infer(&matrix, &behavior(vec![], vec![])), modifier_shape());
+
+        assert_eq!(
+            infer(
+                &keymap("A", Some(["OSL(1)", "A"])),
+                &behavior(vec![], vec![]),
+            ),
+            layer_shape()
+        );
+        assert_eq!(
+            infer(
+                &keymap("A", Some(["A", "SK(Tab, [])"])),
+                &behavior(vec![], vec![]),
+            ),
+            tap_key_shape()
+        );
+    }
+
+    #[test]
+    fn combo_input_and_output_each_contribute() {
+        let input = Combo {
+            actions: vec!["A".to_string(), "OSM(LShift)".to_string()],
+            output: "A".to_string(),
+            layer: None,
+        };
+        assert_eq!(
+            infer(&keymap("A", None), &behavior(vec![input], vec![])),
+            modifier_shape()
+        );
+
+        let output = Combo {
+            actions: vec!["A".to_string()],
+            output: "OSL(1)".to_string(),
+            layer: None,
+        };
+        assert_eq!(
+            infer(&keymap("A", None), &behavior(vec![output], vec![])),
+            layer_shape()
+        );
+    }
+
+    fn fork(trigger: &str, negative_output: &str, positive_output: &str) -> Fork {
+        Fork {
+            trigger: trigger.to_string(),
+            negative_output: Some(negative_output.to_string()),
+            positive_output: positive_output.to_string(),
+            match_any: Some("Shift".to_string()),
+            match_none: None,
+            kept_modifiers: None,
+            bindable: false,
+            layers: u32::MAX,
+        }
+    }
+
+    #[test]
+    fn fork_endpoints_each_contribute() {
+        for (fork, expected) in [
+            (fork("OSM(LShift)", "A", "A"), modifier_shape()),
+            (fork("A", "OSL(1)", "A"), layer_shape()),
+            (fork("A", "A", "SK(Tab, [])"), tap_key_shape()),
+        ] {
+            assert_eq!(
+                infer(&keymap("A", None), &behavior(vec![], vec![fork])),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn empty_static_keymap_needs_no_sticky_handler() {
+        let mut empty = keymap("A", None);
+        empty.rows = 0;
+        empty.cols = 0;
+        empty.layers = 0;
+        empty.keymap.clear();
+        empty.key_info.clear();
+
+        assert_eq!(
+            infer(&empty, &behavior(vec![], vec![])),
+            StickyKeyShapes::default()
+        );
+    }
+
+    #[test]
+    fn generated_keyboard_init_preserves_every_shape_tuple() {
+        for modifier in [false, true] {
+            for layer in [false, true] {
+                for tap_key in [false, true] {
+                    let tokens = expand_keyboard_init(StickyKeyShapes {
+                        modifier,
+                        layer,
+                        tap_key,
+                    })
+                    .to_string()
+                    .chars()
+                    .filter(|ch| !ch.is_whitespace())
+                    .collect::<String>();
+
+                    assert!(
+                        tokens.contains(&format!("constRMK_HAS_STICKY_MODIFIER:bool={modifier};"))
+                    );
+                    assert!(tokens.contains(&format!("constRMK_HAS_STICKY_LAYER:bool={layer};")));
+                    assert!(
+                        tokens.contains(&format!("constRMK_HAS_STICKY_TAP_KEY:bool={tap_key};"))
+                    );
+                    assert!(tokens.contains(
+                        "Keyboard::<RMK_HAS_STICKY_MODIFIER,RMK_HAS_STICKY_LAYER,RMK_HAS_STICKY_TAP_KEY,>::new_with_sticky_shapes"
+                    ));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn runtime_mutable_uncertain_and_custom_entries_force_all_shapes() {
+        let keymap = keymap("OSL(1)", None);
+        let behavior = behavior(vec![], vec![]);
+
+        for enabled in ["vial", "rynk", "storage"] {
+            assert_eq!(
+                infer_sticky_key_shapes(&keymap, &behavior, &features(&[enabled]), false),
+                StickyKeyShapes::ALL,
+                "{enabled}"
+            );
+        }
+        assert_eq!(
+            infer_sticky_key_shapes(&keymap, &behavior, &None, false),
+            StickyKeyShapes::ALL
+        );
+        assert_eq!(
+            infer_sticky_key_shapes(&keymap, &behavior, &features(&[]), true),
+            StickyKeyShapes::ALL
+        );
+    }
+
+    #[test]
+    fn morse_action_only_outputs_do_not_enable_sticky_dispatch() {
+        use rmk_types::action::{Action, KeyAction};
+        use rmk_types::modifier::ModifierCombination;
+
+        let mut behavior = behavior(vec![], vec![]);
+        behavior.morse = Some(Morse {
+            enable_flow_tap: false,
+            prior_idle_time_ms: 120,
+            default_profile: MorseProfile {
+                enable_flow_tap: None,
+                unilateral_tap: None,
+                permissive_hold: false,
+                hold_on_other_press: false,
+                normal_mode: false,
+                hold_timeout_ms: None,
+                gap_timeout_ms: None,
+                quick_tap_timeout_ms: None,
+            },
+            profiles: HashMap::new(),
+            morses: vec![MorseKey {
+                profile: None,
+                tap: Some("OSM(LShift)".to_string()),
+                hold: None,
+                hold_after_tap: None,
+                double_tap: None,
+                tap_actions: None,
+                hold_actions: None,
+                morse_actions: None,
+            }],
+        });
+
+        assert_eq!(
+            infer(&keymap("A", None), &behavior),
+            StickyKeyShapes::default()
+        );
+        assert_eq!(
+            KeyAction::Sticky(Action::Modifier(ModifierCombination::LSHIFT), 0).to_action(),
+            Action::No
+        );
     }
 
     #[test]

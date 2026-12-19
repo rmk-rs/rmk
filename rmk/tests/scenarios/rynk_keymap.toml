@@ -93,3 +93,29 @@ steps = [
   { rynk = { cmd = "GetKeyAction", payload = { layer = 1, row = 0, col = 0 }, reply = { Single = { Key = { Hid = "Z" } } } } },
 ]
 expect = [["Y"], []]
+
+# A host that writes the one-shot `Action` variants reads them back unchanged,
+# and the key runs as the default-profile Sticky Key: the modifier reaches the
+# next key only.
+[[test]]
+name = "one_shot_modifier_write_reads_back_and_acts_as_osm"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Single = { OneShotModifier = { left_shift = true } } } } } },
+  { rynk = { cmd = "GetKeyAction", payload = { layer = 0, row = 0, col = 0 }, reply = { Single = { OneShotModifier = { left_shift = true } } } } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+]
+expect = [["LShift", "B"], [], ["B"], []]
+
+# The layer applies to the next key only; `D` sits on layer 1.
+[[test]]
+name = "one_shot_layer_write_reads_back_and_acts_as_osl"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Single = { OneShotLayer = 1 } } } } },
+  { rynk = { cmd = "GetKeyAction", payload = { layer = 0, row = 0, col = 0 }, reply = { Single = { OneShotLayer = 1 } } } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+]
+expect = [["D"], [], ["B"], []]

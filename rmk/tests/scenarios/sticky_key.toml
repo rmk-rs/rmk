@@ -1,0 +1,475 @@
+# Canonical Sticky Key forms. OSM/OSL compatibility is covered by one_shot.toml.
+#
+# Layer 0:
+#   SK(LShift) SK(Tab,[LAlt],@short) SK(MO(1)) A
+#   SK(LCtrl,@double) SK(B,[LGui],@repeat) SK(LAlt,@short) SK(LGui,@short) MO(2) MO(1)
+#   SK(LShift,@visible) SK(LCtrl,@short) TO(1) B C MACRO(0) LCtrl
+# Layers 1/2 leave the behavior keys transparent; col 3 is B/C respectively.
+
+[layout]
+rows = 1
+cols = 17
+map = "(0,0) (0,1) (0,2) (0,3) (0,4) (0,5) (0,6) (0,7) (0,8) (0,9) (0,10) (0,11) (0,12) (0,13) (0,14) (0,15) (0,16)"
+
+[keymap]
+layers = 3
+
+[[keymap.layer]]
+keys = "SK(LShift) SK(Tab, [LAlt], @short) SK(MO(1)) A SK(LCtrl, @double) SK(B, [LGui], @repeat) SK(LAlt, @short) SK(LGui, @short) MO(2) MO(1) SK(LShift, @visible) SK(LCtrl, @short) TO(1) B C MACRO(0) LCtrl"
+
+[[keymap.layer]]
+keys = "Trns Trns Trns B Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns"
+
+[[keymap.layer]]
+keys = "Trns Trns Trns C Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns Trns"
+
+[behavior.sticky_key]
+release_mode = "other_key_press"
+
+[behavior.sticky_key.profiles.short]
+timeout = "100ms"
+release_after_hold = "50ms"
+release_mode = "layer_enter | layer_exit"
+
+[behavior.sticky_key.profiles.double]
+timeout = "100ms"
+release_mode = "double_tap"
+
+[behavior.sticky_key.profiles.repeat]
+max_repeat = 2
+
+[behavior.sticky_key.profiles.visible]
+activate_on_keypress = true
+timeout = "1s"
+release_after_hold = "100ms"
+
+[[test]]
+name = "canonical_modifier_uses_press_policy"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift", "A"], ["A"], []]
+
+[[test]]
+name = "canonical_layer_applies_to_one_key"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], [], ["A"], []]
+
+[[test]]
+name = "sticky_cleanup_is_latest_command_for_shared_layer"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { press = [0, 9] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 9] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], [], ["A"], []]
+
+[[test]]
+name = "tap_key_holds_modifiers_until_profile_timeout"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { delay = 150 },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], []]
+
+[[test]]
+name = "canonical_modifier_and_layer_latches_coexist"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift", "B"], ["B"], []]
+
+[[test]]
+name = "tap_key_replaces_layer_and_releases_owned_layer"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { delay = 150 },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], [], ["A"], []]
+
+[[test]]
+name = "tap_key_replaces_pending_modifier"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { delay = 150 },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], []]
+
+[[test]]
+name = "held_tap_key_displaced_by_modifier_synthesizes_release"
+steps = [
+  { press = [0, 1] },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { release = [0, 1] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], [], ["LShift", "A"], ["A"], []]
+
+# Retained and physically held modifier bits keep the existing shared entry
+# lifecycle. Releasing the final producer while A remains down releases the
+# whole entry, including the previously retained Ctrl bit.
+[[test]]
+name = "mixed_retained_and_held_modifiers_keep_shared_lifecycle"
+steps = [
+  { tap = { pos = [0, 4], duration = 10 } },
+  { press = [0, 0] },
+  { press = [0, 3] },
+  { release = [0, 0] },
+  { release = [0, 3] },
+]
+expect = [["LShift", "LCtrl", "A"], ["A"], []]
+
+[[test]]
+name = "held_tap_key_displaced_by_layer_synthesizes_release"
+steps = [
+  { press = [0, 1] },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { release = [0, 1] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], [], ["B"], []]
+
+[[test]]
+name = "held_tap_key_displaced_by_tap_key_synthesizes_release"
+steps = [
+  { press = [0, 1] },
+  { tap = { pos = [0, 5], duration = 10 } },
+  { release = [0, 1] },
+  { delay = 1100 },
+]
+expect = [["LAlt", "Tab"], [], ["LGui", "B"], ["LGui"], []]
+
+[[test]]
+name = "max_repeat_deactivates_tap_key_on_third_press"
+steps = [
+  { tap = { pos = [0, 5], duration = 10 } },
+  { tap = { pos = [0, 5], duration = 10 } },
+  { tap = { pos = [0, 5], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LGui", "B"], ["LGui"], ["LGui", "B"], ["LGui"], [], ["A"], []]
+
+[[test]]
+name = "double_tap_cancels_modifier_before_next_key"
+steps = [
+  { tap = { pos = [0, 4], duration = 10 } },
+  { tap = { pos = [0, 4], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["A"], []]
+
+[[test]]
+name = "late_release_after_double_tap_does_not_consume_new_modifier"
+steps = [
+  { tap = { pos = [0, 4], duration = 10 } },
+  { press = [0, 4] },
+  { press = [0, 0] },
+  { release = [0, 4] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 0] },
+]
+expect = [["LShift", "A"], ["LShift"], []]
+
+[[test]]
+name = "mixed_visibility_profiles_release_host_visible_modifiers"
+steps = [
+  { tap = { pos = [0, 10], duration = 10 } },
+  { tap = { pos = [0, 11], duration = 10 } },
+  { delay = 150 },
+]
+expect = [["LShift"], []]
+
+[[test]]
+name = "timeout_is_deferred_while_sticky_modifier_is_held"
+steps = [
+  { press = [0, 4] },
+  { delay = 150 },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 4] },
+]
+expect = [["LCtrl", "A"], ["LCtrl"], []]
+
+[[test]]
+name = "held_modifier_releases_on_keyup_after_hold_threshold"
+steps = [
+  { press = [0, 10] },
+  { delay = 150 },
+  { release = [0, 10] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], []]
+
+[[test]]
+name = "short_modifier_tap_gets_full_timeout_after_keyup"
+steps = [
+  { tap = { pos = [0, 10], duration = 50 } },
+  { delay = 150 },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], ["LShift", "A"], ["A"], []]
+
+[[test]]
+name = "default_profile_restarts_timeout_on_keyup_after_elapsed_timeout"
+steps = [
+  { press = [0, 0] },
+  { delay = 1100 },
+  { release = [0, 0] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift", "A"], ["A"], []]
+
+[[test]]
+name = "layer_enter_profile_releases_modifier"
+steps = [
+  { tap = { pos = [0, 6], duration = 10 } },
+  { press = [0, 8] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 8] },
+]
+expect = [["C"], []]
+
+[[test]]
+name = "layer_exit_profile_releases_modifier"
+steps = [
+  { press = [0, 8] },
+  { tap = { pos = [0, 7], duration = 10 } },
+  { release = [0, 8] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["A"], []]
+
+[[test]]
+name = "sticky_layer_cleanup_overrides_preexisting_layer_state"
+steps = [
+  { press = [0, 9] },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 9] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], [], ["A"], []]
+
+# Regression: process_layer_effect previously ignored activate_layer's return
+# value, so entering layer 1 via SK(MO(1)) left LAlt (@short, layer_enter)
+# armed and emitted ["LAlt", "B"] instead of ["B"].
+[[test]]
+name = "sticky_layer_enter_releases_modifier_with_layer_enter_profile"
+steps = [
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], []]
+
+[[test]]
+name = "sticky_layer_with_layer_enter_profile_does_not_release_itself"
+behavior.sticky_key = { release_mode = "layer_enter | other_key_press" }
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], [], ["A"], []]
+
+[[test]]
+name = "sticky_layer_enter_releases_host_visible_modifier_before_next_key"
+behavior.sticky_key.profiles.visible = { activate_on_keypress = true, timeout = "1s", release_after_hold = "100ms", release_mode = "layer_enter" }
+steps = [
+  { tap = { pos = [0, 10], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], [], ["B"], []]
+
+[[test]]
+name = "sticky_layer_repress_after_external_exit_releases_layer_enter_modifier"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 9], duration = 10 } },
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], []]
+
+[[test]]
+name = "sticky_layer_double_tap_exit_releases_layer_exit_modifier"
+behavior.sticky_key.release_mode = "other_key_press | double_tap"
+behavior.sticky_key.profiles.visible = { activate_on_keypress = true, timeout = "1s", release_after_hold = "100ms", release_mode = "layer_exit" }
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 10], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], []]
+
+[[test]]
+name = "sticky_layer_repress_while_active_keeps_modifier_until_layer_exits"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "B"], ["B"], [], ["A"], []]
+
+[[test]]
+name = "sticky_layer_hold_release_exits_layer_and_releases_layer_exit_modifier"
+behavior.sticky_key.release_after_hold = "50ms"
+behavior.sticky_key.profiles.visible = { activate_on_keypress = true, timeout = "1s", release_after_hold = "100ms", release_mode = "layer_exit" }
+steps = [
+  { press = [0, 2] },
+  { tap = { pos = [0, 10], duration = 10 } },
+  { delay = 60 },
+  { release = [0, 2] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], []]
+
+# TO(1) exits the Sticky layer before it enters layer 1, so the release on exit
+# must not undo the activation that follows it.
+[[test]]
+name = "layer_exit_sticky_layer_does_not_undo_to_the_same_layer"
+behavior.sticky_key.release_mode = "layer_exit"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 12], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["B"], [], ["B"], []]
+
+# The MO tap neither uses the latch nor extends its 150ms deadline.
+[[test]]
+name = "non_consuming_press_does_not_restart_timeout"
+behavior.sticky_key = { timeout = "150ms", release_mode = "other_key_press" }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { delay = 100 },
+  { tap = { pos = [0, 8], duration = 10 } },
+  { delay = 100 },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["A"], []]
+
+# Once A uses Alt, the idle latch timeout must not end it during A's hold.
+[[test]]
+name = "tap_key_release_only_waits_past_timeout"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { press = [0, 3] },
+  { delay = 150 },
+  { release = [0, 3] },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "A"], ["LAlt"], []]
+
+# Releasing a key pressed before the latch must leave Alt armed for C.
+[[test]]
+name = "tap_key_release_only_ignores_key_held_before_latching"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { press = [0, 3] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { release = [0, 3] },
+  { tap = { pos = [0, 14], duration = 10 } },
+]
+expect = [["A"], ["LAlt", "A", "Tab"], ["LAlt", "A"], ["LAlt"], ["LAlt", "C"], ["LAlt"], []]
+
+# B-up must keep Alt once A has claimed it.
+[[test]]
+name = "tap_key_release_only_ignores_other_key_up_after_claim"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { press = [0, 13] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { press = [0, 3] },
+  { release = [0, 13] },
+  { release = [0, 3] },
+]
+expect = [["B"], ["LAlt", "B", "Tab"], ["LAlt", "B"], ["LAlt", "A", "B"], ["LAlt", "A"], ["LAlt"], []]
+
+# Sticky-up sends Tab-up while A stays down, and A-up ends Alt.
+[[test]]
+name = "tap_key_release_only_owner_up_before_consumer"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { press = [0, 1] },
+  { press = [0, 3] },
+  { release = [0, 1] },
+  { release = [0, 3] },
+]
+expect = [["LAlt", "Tab"], ["LAlt", "Tab", "A"], ["LAlt", "A"], ["LAlt"], []]
+
+# A-up sends one synthetic Tab-up even while the Sticky key is still held.
+[[test]]
+name = "tap_key_release_only_consumer_up_before_owner"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+steps = [
+  { press = [0, 1] },
+  { press = [0, 3] },
+  { release = [0, 3] },
+  { release = [0, 1] },
+]
+expect = [["LAlt", "Tab"], ["LAlt", "Tab", "A"], ["LAlt", "Tab"], []]
+
+[[test]]
+name = "tap_key_release_only_tracks_macro_key_and_physical_takeover"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_release" }
+behavior.macro = { macros = [{ operations = [
+  { operation = "delay", duration = "50ms" },
+  { operation = "down", keycode = "A" },
+  { operation = "down", keycode = "B" },
+  { operation = "up", keycode = "B" },
+] }] }
+steps = [
+  { tap = { pos = [0, 15], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { delay = 50 },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 14], duration = 10 } },
+]
+expect = [
+  ["LAlt", "Tab"], ["LAlt"], ["LAlt", "A"], ["LAlt", "A", "B"], ["LAlt", "A"],
+  ["LAlt", "A"], ["LAlt"], [], ["C"], [],
+]
+
+# The older A-up must leave Alt armed until C-down ends the combined-mode latch.
+[[test]]
+name = "tap_key_combined_ignores_key_held_before_latching"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_press | other_key_release" }
+steps = [
+  { press = [0, 3] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { release = [0, 3] },
+  { tap = { pos = [0, 16], duration = 10 } },
+  { tap = { pos = [0, 14], duration = 10 } },
+]
+expect = [["A"], ["LAlt", "A", "Tab"], ["LAlt", "A"], ["LAlt"], ["LAlt", "LCtrl"], ["LAlt"], [], ["C"], []]
+
+# A-down still ends the latch while B is held. Neither later release reapplies Alt.
+[[test]]
+name = "tap_key_combined_releases_before_the_foreign_press"
+behavior.sticky_key.profiles.short = { release_mode = "other_key_press | other_key_release" }
+steps = [
+  { press = [0, 13] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { press = [0, 3] },
+  { release = [0, 13] },
+  { release = [0, 3] },
+]
+expect = [["B"], ["LAlt", "B", "Tab"], ["LAlt", "B"], ["B"], ["A", "B"], ["A"], []]

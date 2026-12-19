@@ -9,7 +9,7 @@ use super::*;
 use crate::config::{BehaviorConfig, ForksConfig, PositionalConfig};
 use crate::event::{KeyboardEvent, KeyboardEventSource, TouchPos};
 use crate::test_support::test_block_on as block_on;
-use crate::{a, k, layer, mo, th, thp};
+use crate::{a, k, layer, mo, osl, th, thp};
 
 #[rustfmt::skip]
 pub const fn get_keymap() -> [[[KeyAction; 14]; 5]; 2] {
@@ -132,6 +132,199 @@ fn tap_hold_alone_notifies_pending_battery_updates() {
             );
         }
     });
+}
+
+#[test]
+fn every_sticky_shape_set_handles_only_its_own_shapes() {
+    async fn check<const MODIFIER: bool, const LAYER: bool, const TAP_KEY: bool>() {
+        for (action, enabled) in [
+            (Action::Modifier(ModifierCombination::LSHIFT), MODIFIER),
+            (Action::LayerOn(1), LAYER),
+            (
+                Action::KeyWithModifier(HidKeyCode::Tab, ModifierCombination::LALT),
+                TAP_KEY,
+            ),
+        ] {
+            let keymap = create_test_keyboard().keymap;
+            let mut keyboard = Keyboard::<MODIFIER, LAYER, TAP_KEY>::new_with_sticky_shapes(keymap);
+            for pressed in [true, false] {
+                keyboard
+                    .process_action_sticky_key(action, u8::MAX, KeyboardEvent::key(0, 0, pressed), Instant::now())
+                    .await;
+            }
+            assert_eq!(keyboard.sticky_key_state.deadline().is_some(), enabled, "{action:?}");
+        }
+    }
+
+    block_on(async {
+        check::<false, false, false>().await;
+        check::<false, false, true>().await;
+        check::<false, true, false>().await;
+        check::<false, true, true>().await;
+        check::<true, false, false>().await;
+        check::<true, false, true>().await;
+        check::<true, true, false>().await;
+        check::<true, true, true>().await;
+    });
+}
+
+#[test]
+fn sticky_layer_keyup_observes_hold_threshold_without_timeout_poll() {
+    let main = async {
+        let mut config = BehaviorConfig::default();
+        config.sticky_key.default_profile.timeout = Duration::from_secs(1);
+        config.sticky_key.default_profile.release_after_hold =
+            crate::config::StickyKeyHoldDuration::from_duration(Duration::from_millis(100));
+        let mut keyboard = create_test_keyboard_with_config(config);
+        keyboard
+            .keymap
+            .set_action_at(KeyboardEventSource::Key(KeyPos { row: 0, col: 0 }), 0, osl!(1));
+
+        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        assert!(keyboard.keymap.is_layer_active(1));
+
+        // Model an event-first wakeup: time has elapsed, but the keyboard
+        // loop has not processed the sticky timeout before this key-up.
+        embassy_time::MockDriver::get().advance(Duration::from_millis(150));
+        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+
+        assert!(!keyboard.keymap.is_layer_active(1));
+    };
+    block_on(main);
+}
+
+#[test]
+fn host_written_one_shot_layer_observes_hold_threshold_like_sticky() {
+    let main = async {
+        let mut config = BehaviorConfig::default();
+        config.sticky_key.default_profile.timeout = Duration::from_secs(1);
+        config.sticky_key.default_profile.release_after_hold =
+            crate::config::StickyKeyHoldDuration::from_duration(Duration::from_millis(100));
+        let mut keyboard = create_test_keyboard_with_config(config);
+        keyboard.keymap.set_action_at(
+            KeyboardEventSource::Key(KeyPos { row: 0, col: 0 }),
+            0,
+            KeyAction::Single(Action::OneShotLayer(1)),
+        );
+
+        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        assert!(keyboard.keymap.is_layer_active(1));
+
+        embassy_time::MockDriver::get().advance(Duration::from_millis(150));
+        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+
+        assert!(!keyboard.keymap.is_layer_active(1));
+    };
+    block_on(main);
+}
+
+#[test]
+fn buffered_one_shot_layer_uses_the_original_press_time() {
+    let main = async {
+        let mut config = BehaviorConfig::default();
+        config.sticky_key.default_profile.release_after_hold =
+            crate::config::StickyKeyHoldDuration::from_duration(Duration::from_millis(100));
+        let mut keyboard = create_test_keyboard_with_config(config);
+        let action = KeyAction::Single(Action::OneShotLayer(1));
+
+        // The key was pressed 150 ms before it is processed, as when it waited in the buffer.
+        let press_time = Instant::now();
+        embassy_time::MockDriver::get().advance(Duration::from_millis(150));
+        keyboard
+            .process_key_action(&action, KeyboardEvent::combo(3, true), press_time)
+            .await;
+        assert!(keyboard.keymap.is_layer_active(1));
+
+        keyboard
+            .process_key_action(&action, KeyboardEvent::combo(3, false), Instant::now())
+            .await;
+        assert!(!keyboard.keymap.is_layer_active(1));
+    };
+    block_on(main);
+}
+
+#[test]
+fn buffered_physical_one_shot_layer_uses_the_original_press_time() {
+    let main = async {
+        let mut config = BehaviorConfig::default();
+        config.sticky_key.default_profile.release_after_hold =
+            crate::config::StickyKeyHoldDuration::from_duration(Duration::from_millis(100));
+        let mut keyboard = create_test_keyboard_with_config(config);
+        let action = KeyAction::Single(Action::OneShotLayer(1));
+        keyboard
+            .keymap
+            .set_action_at(KeyboardEventSource::Key(KeyPos { row: 0, col: 0 }), 0, action);
+
+        // Buffered behind an unresolved key for 150 ms, then fired.
+        keyboard.held_buffer.push(HeldKey::new(
+            KeyboardEvent::key(0, 0, true),
+            action,
+            KeyState::Pressed(MorsePattern::default()),
+            Instant::now(),
+            Instant::now(),
+        ));
+        embassy_time::MockDriver::get().advance(Duration::from_millis(150));
+        keyboard.fire_held_non_morse_keys().await;
+        assert!(keyboard.keymap.is_layer_active(1));
+
+        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+        assert!(!keyboard.keymap.is_layer_active(1));
+    };
+    block_on(main);
+}
+
+#[test]
+fn buffered_combo_sticky_layer_keeps_action_and_release_identity() {
+    let main = async {
+        let mut config = BehaviorConfig::default();
+        config.sticky_key.default_profile.release_after_hold =
+            crate::config::StickyKeyHoldDuration::from_duration(Duration::from_millis(0));
+        let mut keyboard = create_test_keyboard_with_config(config);
+        let action = osl!(1);
+
+        keyboard.held_buffer.push(HeldKey::new(
+            KeyboardEvent::combo(3, true),
+            action,
+            KeyState::Pressed(MorsePattern::default()),
+            Instant::now(),
+            Instant::now(),
+        ));
+        keyboard.fire_held_non_morse_keys().await;
+        assert!(keyboard.keymap.is_layer_active(1));
+
+        keyboard
+            .process_key_action(&action, KeyboardEvent::combo(3, false), Instant::now())
+            .await;
+        assert!(!keyboard.keymap.is_layer_active(1));
+    };
+    block_on(main);
+}
+
+#[test]
+fn buffered_combo_sticky_tap_key_keeps_action_and_release_identity() {
+    let main = async {
+        let mut config = BehaviorConfig::default();
+        config.sticky_key.default_profile.release_after_hold =
+            crate::config::StickyKeyHoldDuration::from_duration(Duration::from_millis(0));
+        let mut keyboard = create_test_keyboard_with_config(config);
+        let action = KeyAction::Sticky(Action::KeyWithModifier(HidKeyCode::Tab, ModifierCombination::LALT), 0);
+
+        keyboard.held_buffer.push(HeldKey::new(
+            KeyboardEvent::combo(4, true),
+            action,
+            KeyState::Pressed(MorsePattern::default()),
+            Instant::now(),
+            Instant::now(),
+        ));
+        keyboard.fire_held_non_morse_keys().await;
+        assert!(keyboard.held_keycodes().contains(&HidKeyCode::Tab));
+
+        keyboard
+            .process_key_action(&action, KeyboardEvent::combo(4, false), Instant::now())
+            .await;
+        assert!(!keyboard.held_keycodes().contains(&HidKeyCode::Tab));
+    };
+    block_on(main);
 }
 
 async fn force_timeout_first_hold(keyboard: &mut Keyboard<'static>) {
@@ -330,12 +523,20 @@ fn direct_keycodes_use_normal_oneshot_and_consumer_execution() {
     use rmk_types::keycode::ConsumerKey;
 
     use crate::channel::USB_REPORT_CHANNEL;
+    use crate::osm;
 
     block_on(async {
         let mut keyboard = create_test_keyboard();
         crate::state::set_usb_state(UsbState::Configured);
         USB_REPORT_CHANNEL.clear();
-        keyboard.osm_state = OneShotState::Single(ModifierCombination::new().with_left_shift(true));
+        // Arm OSM(LShift): press and release it before the direct keycode.
+        let osm_pos = KeyboardEventSource::Key(KeyPos { row: 0, col: 0 });
+        keyboard
+            .keymap
+            .set_action_at(osm_pos, 0, osm!(ModifierCombination::LSHIFT));
+        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+        assert!(USB_REPORT_CHANNEL.try_receive().is_err());
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, true))
             .await;
@@ -344,7 +545,6 @@ fn direct_keycodes_use_normal_oneshot_and_consumer_execution() {
         };
         assert_eq!(report.modifier, 2);
         assert_eq!(report.keycodes[0], HidKeyCode::Right as u8);
-        assert!(matches!(keyboard.osm_state, OneShotState::None));
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, false))
             .await;
@@ -353,6 +553,8 @@ fn direct_keycodes_use_normal_oneshot_and_consumer_execution() {
         };
         assert_eq!(report.modifier, 0);
         assert_eq!(report.keycodes, [0; 6]);
+        // The default Sticky modifier is consumed by the direct key's release.
+        assert_eq!(keyboard.sticky_key_state.modifiers(true), ModifierCombination::new());
 
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::AudioVolUp, true))
@@ -571,7 +773,9 @@ fn test_key_action_transparent() {
         let mut keyboard = create_test_keyboard();
 
         // Activate layer 1
-        keyboard.process_action_layer_switch(1, KeyboardEvent::key(0, 0, true));
+        keyboard
+            .process_action_layer_switch(1, KeyboardEvent::key(0, 0, true))
+            .await;
 
         // Press Transparent key (Q on lower layer)
         keyboard.process_inner(KeyboardEvent::key(1, 1, true)).await;
@@ -837,4 +1041,53 @@ fn test_fork_with_held_mouse_button() {
     };
 
     block_on(main);
+}
+
+#[test]
+fn sticky_modifier_only_releases_after_macro_modifier_takeover() {
+    block_on(async {
+        let keymap = create_test_keyboard().keymap;
+        let mut keyboard = Keyboard::<true, false, false>::new_with_sticky_shapes(keymap);
+        for pressed in [true, false] {
+            keyboard
+                .process_action_sticky_key(
+                    Action::Modifier(ModifierCombination::LCTRL),
+                    u8::MAX,
+                    KeyboardEvent::key(0, 0, pressed),
+                    Instant::now(),
+                )
+                .await;
+        }
+        keyboard
+            .process_key_action_normal(
+                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
+                KeyboardEvent {
+                    source: KeyboardEventSource::Macro,
+                    pressed: true,
+                },
+            )
+            .await;
+        for pressed in [true, false] {
+            keyboard
+                .process_key_action_normal(
+                    Action::Modifier(ModifierCombination::LALT),
+                    KeyboardEvent::key(0, 2, pressed),
+                )
+                .await;
+        }
+        assert_eq!(
+            keyboard.last_modifier_report.modifiers,
+            ModifierCombination::LCTRL | ModifierCombination::LSHIFT
+        );
+        for pressed in [true, false] {
+            keyboard
+                .process_key_action_normal(
+                    Action::Modifier(ModifierCombination::LSHIFT),
+                    KeyboardEvent::key(0, 1, pressed),
+                )
+                .await;
+        }
+        assert_eq!(keyboard.last_modifier_report.modifiers, ModifierCombination::new());
+        assert_eq!(keyboard.sticky_key_state.modifiers(true), ModifierCombination::new());
+    });
 }
