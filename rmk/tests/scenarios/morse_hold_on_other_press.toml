@@ -296,16 +296,25 @@ steps = [
 ]
 expect = [["A"], [], ["Kp2"], []]
 
-# Pressing MT(B, LShift) makes the dance's second press a hold. Tap-then-hold is
-# unbound, so it emits nothing.
+# Tap-then-hold is unbound, so rolling onto MT(B, LShift) does not promote the
+# second press to hold; releasing it toggles layer 1 for the rolled keys.
 [[test]]
-name = "unbound_tap_then_hold_does_nothing"
+name = "double_tap_layer_toggle_applies_to_keys_rolled_after_second_press"
 behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "TG(1)" }]
 steps = [
   { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] }, { press = [1, 1] }, { press = [1, 0] },
   { release = [1, 2] }, { release = [1, 1] }, { release = [1, 0] },
 ]
-expect = [["LShift"], ["LShift", "A"], ["A"], []]
+expect = [["Kp2"], ["Kp2", "Kp1"], ["Kp1"], []]
+
+# A tap-dance without a hold binding is not promoted to an empty hold on rollover.
+[[test]]
+name = "rollover_on_dance_without_hold_taps"
+behavior.morse.morses = [{ tap = "Z", double_tap = "C" }]
+steps = [
+  { press = [1, 2] }, { press = [1, 0] }, { release = [1, 2] }, { release = [1, 0] },
+]
+expect = [["Z"], ["Z", "A"], ["A"], []]
 
 # Unilateral tap goes before the profile: a same-hand press waits for its release.
 [[test]]

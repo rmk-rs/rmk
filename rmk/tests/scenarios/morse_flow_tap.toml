@@ -86,21 +86,22 @@ steps = [
 ]
 expect = [["E"], [], ["Z"], ["Z", "A"], ["Z"], []]
 
-# The flow-tapped dance is held past its gap, so its window starts at the release.
+# Flow-tap resolves the press as an independent tap, so holding the dance again
+# resolves as a fresh hold (B) rather than continuing into hold_after_tap (C).
 [[test]]
-name = "flow_tapped_dance_continues_into_hold_after_tap_after_long_hold"
+name = "flow_tapped_dance_ends_before_next_hold"
 behavior.morse = { enable_flow_tap = true, morses = [{ tap = "A", hold = "B", hold_after_tap = "C" }] }
 steps = [
   { tap = { pos = [1, 4], duration = 10 } }, { delay = 30 }, { press = [1, 2] }, { delay = 300 }, { release = [1, 2] },
   { delay = 50 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
 ]
-expect = [["E"], [], ["A"], [], ["C"], []]
+expect = [["E"], [], ["A"], [], ["B"], []]
 
-# Another key pressed while the flow-tapped dance is down ends its hold-after-tap window,
-# so holding the dance again fires the plain hold B.
+# Another key pressed while the flow-tapped dance is down ends its quick-tap window,
+# so holding the dance again within 200 ms fires the plain hold B.
 [[test]]
-name = "press_while_flow_tapped_ends_hold_after_tap_window"
-behavior.morse = { enable_flow_tap = true, morses = [{ tap = "A", hold = "B", hold_after_tap = "C" }] }
+name = "press_while_flow_tapped_ends_quick_tap_window"
+behavior.morse = { enable_flow_tap = true, quick_tap_timeout = "200ms", morses = [{ tap = "A", hold = "B" }] }
 steps = [
   { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 4], duration = 10 } },
   { delay = 200 }, { release = [1, 2] }, { delay = 150 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
