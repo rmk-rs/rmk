@@ -6,6 +6,16 @@ use crate::event::KeyboardEvent;
 #[cfg(all(feature = "split", feature = "_ble"))]
 use crate::event::{ClearPeerEvent, publish_event};
 
+/// Pending User-key hold gesture.
+#[cfg(feature = "_ble")]
+#[derive(Clone, Copy, Default)]
+pub(super) enum UserHold {
+    #[default]
+    None,
+    /// Armed hold gesture with its trigger deadline and user key id.
+    Pending(Instant, u8),
+}
+
 impl Keyboard<'_> {
     pub(super) async fn process_user(&mut self, id: u8, event: KeyboardEvent) {
         debug!("Processing user key id: {:?}, event: {:?}", id, event);
@@ -17,7 +27,10 @@ impl Keyboard<'_> {
             if event.pressed {
                 // Start the 5s hold gesture for any user key. `fire_user_hold` decides
                 // which ids actually do something, so the id list lives in one place.
-                self.user_hold = Some((Instant::now() + Duration::from_secs(5), id));
+                // Input that arrived after this press, while it was queued, cancels the hold.
+                if self.last_input <= self.input_time {
+                    self.user_hold = UserHold::Pending(self.input_time + Duration::from_secs(5), id);
+                }
                 // Profile keys select on press, so a hold only has to start re-pairing.
                 if id < NUM_BLE_PROFILES as u8 {
                     info!("Switch to profile: {}", id);
@@ -32,7 +45,7 @@ impl Keyboard<'_> {
                 }
             } else {
                 // A tap sends press and release back to back, so cancel what the press started.
-                self.user_hold = None;
+                self.user_hold = UserHold::None;
                 // Other user keys are processed when released.
                 if id == NUM_BLE_PROFILES as u8 {
                     // Next profile
@@ -66,9 +79,13 @@ impl Keyboard<'_> {
         use crate::NUM_BLE_PROFILES;
         use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
 
-        let Some((_, id)) = self.user_hold.take_if(|(at, _)| *at <= Instant::now()) else {
+        let UserHold::Pending(at, id) = self.user_hold else {
             return;
         };
+        if at > Instant::now() {
+            return;
+        }
+        self.user_hold = UserHold::None;
 
         // Keep the old bond until a replacement pairing succeeds.
         if id < NUM_BLE_PROFILES as u8 {

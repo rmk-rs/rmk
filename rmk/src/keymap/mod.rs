@@ -5,7 +5,7 @@ pub(crate) mod macros;
 #[cfg(all(feature = "storage", feature = "host"))]
 mod storage;
 
-use core::cell::RefCell;
+use core::cell::{Ref, RefCell};
 
 use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
@@ -84,8 +84,6 @@ impl MatrixState {
         self.state[byte_index] & (1 << bit_index) != 0
     }
 }
-
-pub(crate) const HOLD_BUFFER_SIZE: usize = 16;
 
 /// All allocated data needed to build a [`KeyMap`].
 pub struct KeymapData<
@@ -920,8 +918,8 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().behavior.morse.prior_idle_time = time;
     }
 
-    pub(crate) fn get_morse(&self, idx: usize) -> Option<Morse> {
-        self.inner.borrow().behavior.morse.morses.get(idx).cloned()
+    pub(crate) fn get_morse(&self, idx: usize) -> Option<Ref<'_, Morse>> {
+        Ref::filter_map(self.inner.borrow(), |inner| inner.behavior.morse.morses.get(idx)).ok()
     }
 
     pub(crate) fn with_morse_mut<R>(&self, idx: usize, f: impl FnOnce(&mut Morse) -> R) -> Option<R> {

@@ -26,7 +26,7 @@ pub enum MorseMode {
     /// When another key is pressed and released during the current morse key is held,
     /// the hold action of current morse key will be triggered
     PermissiveHold,
-    /// Trigger hold immediately if any other non-morse key is pressed when the current morse key is held
+    /// Trigger hold as soon as another key is pressed while the current morse key is held
     HoldOnOtherPress,
     /// Normal mode, the decision is made when timeout
     Normal,

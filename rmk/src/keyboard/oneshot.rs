@@ -29,7 +29,16 @@ impl<T> OneShotState<T> {
 }
 
 impl<'a> Keyboard<'a> {
+    pub(super) fn one_shot_modifiers(&self, pressed: bool) -> ModifierCombination {
+        match self.osm_state {
+            OneShotState::Held(mods) => mods,
+            OneShotState::Initial(mods) | OneShotState::Single(mods) if pressed => mods,
+            _ => ModifierCombination::default(),
+        }
+    }
+
     pub(crate) async fn process_action_osm(&mut self, new_modifiers: ModifierCombination, event: KeyboardEvent) {
+        self.update_osl(event);
         let activate_on_keypress = self.keymap.one_shot_modifiers_config().activate_on_keypress;
 
         // Update one shot state
@@ -62,8 +71,6 @@ impl<'a> Keyboard<'a> {
                 OneShotState::Held(cur_modifiers) => OneShotState::Held(cur_modifiers | new_modifiers),
             };
 
-            self.update_osl(event);
-
             // Send report for updated osm_state modifiers
             if was_active || activate_on_keypress {
                 self.send_keyboard_report_with_resolved_modifiers(true).await;
@@ -75,7 +82,7 @@ impl<'a> Keyboard<'a> {
                     // next keypress. Expiry is deadline-driven from `run()`, so the
                     // keyboard task keeps serving other events in the meantime.
                     self.osm_state = OneShotState::Single(cur_modifiers);
-                    self.osm_deadline = Some(Instant::now() + self.keymap.one_shot_timeout());
+                    self.osm_deadline = Some(self.input_time + self.keymap.one_shot_timeout());
                 }
                 OneShotState::Held(cur_modifiers) => {
                     let was_active = cur_modifiers & new_modifiers == new_modifiers;
@@ -85,7 +92,6 @@ impl<'a> Keyboard<'a> {
                     }
 
                     // Release modifier
-                    self.update_osl(event);
                     let remaining = cur_modifiers & !new_modifiers;
                     self.osm_state = if remaining.into_bits() == 0 {
                         OneShotState::None
@@ -104,6 +110,7 @@ impl<'a> Keyboard<'a> {
     }
 
     pub(crate) async fn process_action_osl(&mut self, layer_num: u8, event: KeyboardEvent) {
+        self.update_osm(event);
         // Update one shot state
         if event.pressed {
             // Any pending expiry deadline belongs to a previous `Single` state
@@ -111,13 +118,12 @@ impl<'a> Keyboard<'a> {
 
             // Deactivate old layer if any
             if let Some(&l) = self.osl_state.value() {
-                self.keymap.deactivate_layer(l);
+                self.process_action_layer_switch(l, false);
             }
 
             // Update layer of one shot
             self.osl_state = match self.osl_state {
-                OneShotState::None => OneShotState::Initial(layer_num),
-                OneShotState::Initial(_) => OneShotState::Initial(layer_num),
+                OneShotState::None | OneShotState::Initial(_) => OneShotState::Initial(layer_num),
                 OneShotState::Single(_) => OneShotState::Single(layer_num),
                 OneShotState::Held(_) => OneShotState::Held(layer_num),
             };
@@ -131,20 +137,24 @@ impl<'a> Keyboard<'a> {
                     // next keypress. Expiry is deadline-driven from `run()`, so the
                     // keyboard task keeps serving other events in the meantime.
                     self.osl_state = OneShotState::Single(l);
-                    self.osl_deadline = Some(Instant::now() + self.keymap.one_shot_timeout());
+                    self.osl_deadline = Some(self.input_time + self.keymap.one_shot_timeout());
                 }
                 OneShotState::Held(layer_num) => {
                     self.osl_state = OneShotState::None;
-                    self.keymap.deactivate_layer(layer_num);
+                    self.process_action_layer_switch(layer_num, event.pressed);
                 }
                 _ => (),
             };
         }
     }
 
-    /// Update OSM state based on the keyboard event.
-    /// Returns `true` if the OSM was consumed (transitioned from Single to None).
-    pub(crate) fn update_osm(&mut self, event: KeyboardEvent) -> bool {
+    /// A consumed quick-release modifier needs a second keyboard report.
+    pub(super) fn update_oneshot(&mut self, event: KeyboardEvent) -> bool {
+        self.update_osl(event);
+        self.update_osm(event)
+    }
+
+    fn update_osm(&mut self, event: KeyboardEvent) -> bool {
         match self.osm_state {
             OneShotState::Initial(m) if event.pressed => {
                 self.osm_state = OneShotState::Held(m);
@@ -156,31 +166,43 @@ impl<'a> Keyboard<'a> {
             OneShotState::Single(_) if event.pressed => {
                 self.osm_state = OneShotState::None;
                 self.osm_deadline = None;
-                true
+                self.keymap.one_shot_modifiers_config().quick_release
             }
             _ => false,
         }
     }
 
-    pub(crate) fn update_osl(&mut self, event: KeyboardEvent) {
+    pub(super) fn update_osl(&mut self, event: KeyboardEvent) {
         match self.osl_state {
             OneShotState::Initial(l) if event.pressed => self.osl_state = OneShotState::Held(l),
-            OneShotState::Single(layer_num) if !event.pressed => {
-                self.osl_deadline = None;
-                self.keymap.deactivate_layer(layer_num);
-                self.osl_state = OneShotState::None;
-            }
+            OneShotState::Single(_) if event.pressed => self.finish_osl(),
             _ => (),
         }
+    }
+
+    pub(super) fn finish_osl(&mut self) {
+        if let OneShotState::Single(layer) = self.osl_state {
+            self.osl_deadline = None;
+            self.osl_state = OneShotState::None;
+            self.process_action_layer_switch(layer, false);
+        }
+    }
+
+    /// The one-shot expiry, unless a key not decided yet may still use the one-shot it was
+    /// pressed under.
+    pub(super) fn one_shot_deadline(&self) -> Option<Instant> {
+        let deadline = [self.osm_deadline, self.osl_deadline].into_iter().flatten().min()?;
+        (!self.held_buffer.blocks_deadline(deadline, self.macro_holds_queue)).then_some(deadline)
     }
 
     /// Fire expired one-shot deadlines: disarm timed-out one-shot modifiers and
     /// deactivate the timed-out one-shot layer. Called from `run()`'s deadline
     /// race; each deadline is re-checked against the current time, so a call
     /// before expiry is a no-op.
-    pub(crate) async fn fire_oneshot_timeout(&mut self) {
-        let now = Instant::now();
-
+    pub(super) async fn fire_oneshot_timeout(&mut self, now: Instant) {
+        if self.one_shot_deadline().is_none_or(|d| d > now) {
+            return;
+        }
         if self.osm_deadline.is_some_and(|d| d <= now) {
             self.osm_deadline = None;
             self.osm_state = OneShotState::None;
@@ -191,12 +213,7 @@ impl<'a> Keyboard<'a> {
         }
 
         if self.osl_deadline.is_some_and(|d| d <= now) {
-            self.osl_deadline = None;
-            // Deactivate the stored layer, not the triggering event's layer
-            if let OneShotState::Single(l) = self.osl_state {
-                self.keymap.deactivate_layer(l);
-            }
-            self.osl_state = OneShotState::None;
+            self.finish_osl();
         }
     }
 }
