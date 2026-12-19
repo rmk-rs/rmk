@@ -34,6 +34,21 @@ impl<'a> Keyboard<'a> {
 
         // Update one shot state
         if event.pressed {
+            if matches!(self.osm_state, OneShotState::Single(_)) {
+                // A key pressed while the one-shot is armed isn't counted; remember
+                // it so its release doesn't consume another key's overlapping bit.
+                if self.osm_armed_sources.push(event.source).is_err() {
+                    error!("OSM armed press buffer overflowed, dropping {:?}", event.source);
+                }
+            } else {
+                let modifier_bits = new_modifiers.into_bits();
+                for (bit, count) in self.osm_modifier_counts.iter_mut().enumerate() {
+                    if modifier_bits & (1 << bit) != 0 {
+                        *count = count.saturating_add(1);
+                    }
+                }
+            }
+
             // Any pending expiry deadline belongs to a previous `Single` state; the
             // matching release re-arms a fresh one if the state stays `Single`.
             self.osm_deadline = None;
@@ -69,24 +84,64 @@ impl<'a> Keyboard<'a> {
                 self.send_keyboard_report_with_resolved_modifiers(true).await;
             }
         } else {
+            // Keys pressed while the one-shot was armed were never counted, so
+            // their release must not decrement another key's overlapping bit.
+            let armed_press =
+                if let Some(index) = self.osm_armed_sources.iter().position(|source| *source == event.source) {
+                    self.osm_armed_sources.remove(index);
+                    true
+                } else {
+                    false
+                };
+
             match self.osm_state {
-                OneShotState::Initial(cur_modifiers) | OneShotState::Single(cur_modifiers) => {
+                OneShotState::Initial(cur_modifiers) => {
+                    if armed_press {
+                        return;
+                    }
+
+                    // Only the released key stops contributing; other held OSMs
+                    // keep their counts for when the one-shot is consumed.
+                    let modifier_bits = new_modifiers.into_bits();
+                    for (bit, count) in self.osm_modifier_counts.iter_mut().enumerate() {
+                        if modifier_bits & (1 << bit) != 0 {
+                            *count = count.saturating_sub(1);
+                        }
+                    }
+
                     // Released before any other key: keep the modifiers armed for the
                     // next keypress. Expiry is deadline-driven from `run()`, so the
                     // keyboard task keeps serving other events in the meantime.
                     self.osm_state = OneShotState::Single(cur_modifiers);
                     self.osm_deadline = Some(Instant::now() + self.keymap.one_shot_timeout());
                 }
+                OneShotState::Single(cur_modifiers) => {
+                    self.osm_state = OneShotState::Single(cur_modifiers);
+                    self.osm_deadline = Some(Instant::now() + self.keymap.one_shot_timeout());
+                }
                 OneShotState::Held(cur_modifiers) => {
                     let was_active = cur_modifiers & new_modifiers == new_modifiers;
 
-                    if !was_active {
+                    if armed_press || !was_active {
                         return;
+                    }
+
+                    let modifier_bits = new_modifiers.into_bits();
+                    for (bit, count) in self.osm_modifier_counts.iter_mut().enumerate() {
+                        if modifier_bits & (1 << bit) != 0 {
+                            *count = count.saturating_sub(1);
+                        }
                     }
 
                     // Release modifier
                     self.update_osl(event);
-                    let remaining = cur_modifiers & !new_modifiers;
+                    let mut held_modifier_bits = 0;
+                    for (bit, count) in self.osm_modifier_counts.iter().enumerate() {
+                        if *count > 0 {
+                            held_modifier_bits |= 1 << bit;
+                        }
+                    }
+                    let remaining = cur_modifiers & ModifierCombination::from_bits(held_modifier_bits);
                     self.osm_state = if remaining.into_bits() == 0 {
                         OneShotState::None
                     } else {
@@ -151,10 +206,23 @@ impl<'a> Keyboard<'a> {
                 false
             }
             // Consume on press so a key rolled over before this one releases doesn't
-            // also see the modifier (resolve_explicit_modifiers only applies `Single`
-            // on the pressed report anyway, so the release report is unaffected).
-            OneShotState::Single(_) if event.pressed => {
-                self.osm_state = OneShotState::None;
+            // also see the modifier. Any OSM key still physically held remains active
+            // as a regular held modifier.
+            OneShotState::Single(cur_modifiers) if event.pressed => {
+                // Consume the armed modifiers, but keep any OSM key that is still
+                // physically held as a regular held modifier.
+                let mut held_modifier_bits = 0;
+                for (bit, count) in self.osm_modifier_counts.iter().enumerate() {
+                    if *count > 0 {
+                        held_modifier_bits |= 1 << bit;
+                    }
+                }
+                let held = cur_modifiers & ModifierCombination::from_bits(held_modifier_bits);
+                self.osm_state = if held.into_bits() == 0 {
+                    OneShotState::None
+                } else {
+                    OneShotState::Held(held)
+                };
                 self.osm_deadline = None;
                 true
             }

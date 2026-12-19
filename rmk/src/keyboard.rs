@@ -112,6 +112,12 @@ pub struct Keyboard<'a> {
     /// Oneshot Modifier state
     osm_state: OneShotState<ModifierCombination>,
 
+    /// Per-bit counts of held OSM keys while the state is `Initial` or `Held`.
+    osm_modifier_counts: [u8; 8],
+
+    /// OSM keys pressed while the one-shot was armed; not part of the counts above.
+    osm_armed_sources: Vec<KeyboardEventSource, HOLD_BUFFER_SIZE>,
+
     /// Expiry deadline while the oneshot modifiers are armed (`Single`)
     osm_deadline: Option<Instant>,
 
@@ -160,6 +166,8 @@ impl<'a> Keyboard<'a> {
             osl_state: OneShotState::default(),
             osl_deadline: None,
             osm_state: OneShotState::default(),
+            osm_modifier_counts: [0; 8],
+            osm_armed_sources: Vec::new(),
             osm_deadline: None,
             #[cfg(feature = "_ble")]
             user_hold: None,
