@@ -57,7 +57,8 @@ impl<'a> Keyboard<'a> {
         if event.pressed {
             let source = event.source;
             let previous = self.held_buffer.find_source(source);
-            let (mut pattern, after_tap) = match previous.map(|k| k.state) {
+            let prev_state = previous.map(|k| k.state);
+            let (pattern, after_tap) = match prev_state {
                 None => (MorsePattern::default(), false),
                 Some(KeyState::Released(p)) => (p, false),
                 Some(KeyState::QuickTap(p) | KeyState::EarlyFired(p)) => (p, true),
@@ -86,13 +87,12 @@ impl<'a> Keyboard<'a> {
                 }
             }
 
-            // An already emitted tap can only continue into hold-after-tap.
-            if after_tap
-                && (Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_hold()) == Action::No
-                    || Self::action_from_pattern(self.keymap, key_action, pattern.followed_by_tap()) != Action::No)
-            {
-                pattern = MorsePattern::default();
-            }
+            // Only an early-fired tap continues into hold-after-tap.
+            let pattern = if matches!(prev_state, Some(KeyState::QuickTap(_))) {
+                MorsePattern::default()
+            } else {
+                pattern
+            };
             self.held_buffer.push(HeldKey::new(
                 source,
                 *key_action,
@@ -150,12 +150,9 @@ impl<'a> Keyboard<'a> {
                 self.released_prior_press = pressed_at;
             }
             KeyState::Held { action, is_tap } => {
-                // A held tap's window for a quick tap or a hold-after-tap starts at its release.
-                if is_tap
-                    && (quick
-                        || Self::action_from_pattern(self.keymap, key_action, TAP.followed_by_hold()) != Action::No)
-                {
-                    k.state = KeyState::EarlyFired(TAP);
+                // A held tap's quick-tap window starts at its release.
+                if is_tap && quick && action != Action::No {
+                    k.state = KeyState::QuickTap(TAP);
                 } else {
                     self.held_buffer.remove_source(event.source);
                 }
@@ -299,6 +296,8 @@ impl<'a> Keyboard<'a> {
             self.morse_deadline(key)
         };
         let mode = Self::tap_hold_mode(self.keymap, &key.action);
+        let hold = pattern.followed_by_hold();
+        let has_hold = pressed && Self::action_from_pattern(self.keymap, &key.action, hold) != Action::No;
         let keys = &self.held_buffer.keys;
         let mut interrupted = false;
         let mut decided = None;
@@ -331,15 +330,15 @@ impl<'a> Keyboard<'a> {
                 interrupted = true;
                 if !pressed {
                     decided = Some(pattern);
-                } else if mode == MorseMode::HoldOnOtherPress && !self.is_unilateral_tap(key, source) {
-                    decided = Some(pattern.followed_by_hold());
+                } else if has_hold && mode == MorseMode::HoldOnOtherPress && !self.is_unilateral_tap(key, source) {
+                    decided = Some(hold);
                 }
             } else if pressed && keys[h + 1..i].iter().any(|p| p.queued_from(source)) {
                 // A key tapped inside the press
                 if self.is_unilateral_tap(key, source) {
                     decided = Some(pattern.followed_by_tap());
-                } else if mode == MorseMode::PermissiveHold {
-                    decided = Some(pattern.followed_by_hold());
+                } else if has_hold && mode == MorseMode::PermissiveHold {
+                    decided = Some(hold);
                 }
             }
             if decided.is_some() {
@@ -361,7 +360,6 @@ impl<'a> Keyboard<'a> {
         let pattern = match decided {
             Some(pattern) => pattern,
             None if pressed => {
-                let hold = pattern.followed_by_hold();
                 if !interrupted
                     && Self::try_predict_final_action(self.keymap, &key.action, hold).is_none()
                     && matches!(key.action, KeyAction::Morse(idx)

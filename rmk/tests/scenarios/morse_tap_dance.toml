@@ -342,12 +342,11 @@ steps = [
 ]
 expect = [["Backspace"], [], ["Backspace"], [], ["A"], []]
 
-# Regression: a tap resolved by flow-tap must still allow a hold-after-tap
-# continuation, so press-and-hold after that tap repeats the tap action
-# (Backspace) instead of resolving as a fresh hold (RShift). Flow-tapped taps
-# leave the same `EarlyFired` breadcrumb the early-fire path does.
+# Flow-tap resolves the press as an independent tap, so press-and-hold after that
+# tap resolves as a fresh hold (RShift) rather than continuing into hold-after-tap;
+# repeat-on-hold after a flow-tap is controlled by `quick_tap_timeout`.
 [[test]]
-name = "flow_tapped_tap_then_hold_after_tap"
+name = "flow_tapped_tap_ends_before_next_hold"
 behavior.morse = {
   enable_flow_tap = true,
   prior_idle_time = "120ms",
@@ -361,7 +360,7 @@ steps = [
   { delay = 150 },
   { tap = { pos = [1, 2], duration = 400 } },
 ]
-expect = [["A"], [], ["Backspace"], [], ["Backspace"], []]
+expect = [["A"], [], ["Backspace"], [], ["RShift"], []]
 
 # (2,13) is TD(0) on layer 1 and F on layer 0. TD(0) is tapped under MO(1)@(3,0),
 # MO(1) is released, and (2,13) is pressed again in the gap: the re-press reads F, so
