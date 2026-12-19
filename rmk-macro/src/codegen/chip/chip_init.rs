@@ -16,7 +16,6 @@ pub(crate) fn expand_chip_init(
     peripheral_id: Option<usize>,
     item_mod: &ItemMod,
 ) -> TokenStream2 {
-    // If there is a function with `#[Overwritten(usb)]`, override the chip initialization
     if let Some((_, items)) = &item_mod.content {
         items
             .iter()
@@ -49,6 +48,11 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
     let chip = &hardware.chip;
     let communication = &hardware.communication;
     let peri_num = hardware.board.get_num_peripheral();
+    let (central_links, peripheral_links) = if peripheral_id.is_some() {
+        (0, quote! { 1 })
+    } else {
+        (peri_num, quote! { ::rmk::ble::NUM_HOST_LINKS })
+    };
     let is_peripheral_not_ble = if peripheral_id.is_some() {
         match &hardware.board {
             BoardConfig::Split(split) => split.connection != rmk_config::SplitConnection::Ble,
@@ -65,9 +69,9 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
         },
         ChipSeries::Nrf52 => {
             let chip_cfg = &hardware.chip_config;
+            let reg1_enabled = chip_cfg.dcdc_reg1;
             let dcdc_config = if chip.chip == "nrf52840" {
-                let reg0_enabled = chip_cfg.dcdc_reg0.unwrap_or(true);
-                let reg1_enabled = chip_cfg.dcdc_reg1.unwrap_or(true);
+                let reg0_enabled = chip_cfg.dcdc_reg0;
                 let (reg0_voltage, reg0_voltage_str) = match chip_cfg.dcdc_reg0_voltage {
                     Some(DcdcReg0Voltage::V1_8) => {
                         (quote! { ::embassy_nrf::config::Reg0Voltage::_1V8 }, "1V8")
@@ -81,7 +85,6 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
                     ::defmt::info!("DCDC config: reg0_voltage={}, reg0={}, reg1={}", #reg0_voltage_str, #reg0_enabled, #reg1_enabled);
                 }
             } else if chip.chip == "nrf52833" {
-                let reg1_enabled = chip_cfg.dcdc_reg1.unwrap_or(true);
                 // No DC/DC switch for REG0 on this part, but its output voltage is the same
                 // UICR.REGOUT0 setting as on the nRF52840. Left untouched unless configured.
                 let reg0_voltage = match chip_cfg.dcdc_reg0_voltage {
@@ -102,13 +105,6 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
                 quote! {}
             };
             let ble_addr = get_ble_addr(hardware, peripheral_id);
-            let central_links = if peripheral_id.is_some() { 0 } else { peri_num };
-            let peripheral_links = if peripheral_id.is_some() {
-                quote! { 1 }
-            } else {
-                quote! { ::rmk::ble::NUM_HOST_LINKS }
-            };
-
             let ble_init = match &communication {
                 // we skip ble_init if peripheral is not ble
                 _ if is_peripheral_not_ble => quote! {},
@@ -201,7 +197,7 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
                     let state = STATE.init(::cyw43::State::new());
                     let (_net_device, bt_device, mut control, runner) = ::cyw43::new_with_bluetooth(state, pwr, spi, fw, btfw, nvram).await;
                     spawner.spawn(cyw43_task(runner).unwrap());
-                    control.init(clm).await;
+                    control.init(clm, ::cyw43::Config::default()).await;
 
                     let ble_controller: ::bt_hci::controller::ExternalController<_, 10> = ::bt_hci::controller::ExternalController::new(bt_device);
                     let ble_addr = #ble_addr;
@@ -236,7 +232,9 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
                 };
                 quote! {
                     #trng_init
-                    let connector = ::esp_radio::ble::controller::BleConnector::new(p.BT, Default::default()).unwrap();
+                    const BLE_CAPACITY: u8 = ::rmk::ble::calculate_esp_ble_capacity(#central_links, #peripheral_links);
+                    let ble_config = ::esp_radio::ble::Config::default().with_max_connections(BLE_CAPACITY.into());
+                    let connector = ::esp_radio::ble::controller::BleConnector::new(p.BT, ble_config).unwrap();
                     let ble_controller: ::bt_hci::controller::ExternalController<_, 64> = ::bt_hci::controller::ExternalController::new(connector);
                     let ble_addr = #ble_addr;
                 }

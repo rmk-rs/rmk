@@ -11,7 +11,6 @@
 //! - `ble_task`: the trouble runner, with the scan handler below;
 //! - [`DongleCentral::run`]: find a keyboard, connect, secure, relay, repeat.
 
-pub(crate) mod event;
 #[cfg(not(feature = "vial"))]
 mod router;
 #[cfg(feature = "vial")]
@@ -27,6 +26,7 @@ use embassy_futures::select::{Either, select, select3};
 use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
+use rmk_types::connection::UsbState;
 #[cfg(not(feature = "vial"))]
 use rmk_types::protocol::rynk::{RYNK_BLE_CHUNK_SIZE, RYNK_INPUT_CHAR_UUID, RYNK_OUTPUT_CHAR_UUID, RYNK_SERVICE_UUID};
 pub use router::DongleRouter;
@@ -37,19 +37,20 @@ use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 #[cfg(feature = "vial")]
 use vial_router as router;
 
-use crate::ble::adv::Adv;
-use crate::ble::profile::{ProfileInfo, ProfileManager};
-use crate::ble::scan::{DONGLE_SCAN_WINDOW, connect, scan_config, start_scan};
-use crate::ble::{CentralCmds, wait_for_stack_started};
-use crate::channel::send_hid_report;
-use crate::core_traits::Runnable;
+use crate::ble_stack::adv::Adv;
+use crate::ble_stack::profile::{ProfileManager, set_stack_bond};
+use crate::ble_stack::scan::{DONGLE_SCAN_WINDOW, connect, scan_config, start_scan};
 #[cfg(feature = "custom_message")]
-use crate::dongle::event::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
-use crate::dongle::event::{DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID, DongleEvent};
+use crate::ble_stack::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
+use crate::ble_stack::{CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID, wait_for_stack_started};
+use crate::core_traits::Runnable;
 use crate::event::{
-    DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent, SubscribableEvent, publish_event,
+    ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent,
+    SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
+use crate::state::{current_led_indicator, current_usb_state, send_hid_report};
+use crate::storage::schema::ProfileInfo;
 use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex};
 
 /// The dongle relays exactly one keyboard.
@@ -71,7 +72,8 @@ type DongleBleResources = HostResources<DefaultPacketPool, DONGLE_CONNECTIONS_MA
 /// - the dongle event service
 type Client<'a, C> = GattClient<'a, C, DefaultPacketPool, 4>;
 
-const BOND_SLOT: u8 = 0;
+/// The dongle's only profile, holding the bond of the keyboard it relays.
+const KEYBOARD_PROFILE: u8 = 0;
 
 /// Which keyboard a connection is to. Decides whether the link pairs or
 /// encrypts, and whether a rejected key means the stored bond is dead.
@@ -186,16 +188,15 @@ where
 {
     async fn run(&mut self) -> ! {
         let controller = self.controller.take().expect("Dongle::run called twice");
-        crate::ble::rng::init(&controller).await;
+        crate::ble_stack::rng::init(&controller).await;
         let mut resources = DongleBleResources::new();
         let stack = trouble_host::new(controller, &mut resources)
             .set_random_address(Address::random(self.address))
             .build();
         let stack = &stack;
         let scan = ScanHandler::new();
-        let mut profile_manager = ProfileManager::new(stack);
-        profile_manager.load_bonded_devices().await;
-        profile_manager.update_stack_bonds();
+        let profile_manager = ProfileManager::new().await;
+        set_stack_bond(stack, profile_manager.bond_info(KEYBOARD_PROFILE).map(|bond| bond.info));
         let mut central = DongleCentral {
             stack,
             scan: &scan,
@@ -205,7 +206,7 @@ where
         };
 
         join3(
-            crate::ble::ble_task(stack.runner(), &scan),
+            crate::ble_stack::ble_task(stack.runner(), &scan),
             central.run(),
             profile_manager.run(),
         )
@@ -220,7 +221,7 @@ struct DongleCentral<'b, 's: 'b, C: Controller + ControllerCmdAsync<LeSetPhy>> {
     stack: &'b Stack<'s, C, DefaultPacketPool>,
     scan: &'b ScanHandler,
     router: &'b DongleRouter,
-    profiles: &'b ProfileManager<'b, 's, C, DefaultPacketPool, 1>,
+    profiles: &'b ProfileManager<1>,
     /// The last state published, so a path that ends where it began says nothing.
     state: Cell<DongleState>,
 }
@@ -239,7 +240,7 @@ where
     async fn run(&mut self) -> ! {
         wait_for_stack_started().await;
 
-        let bonded = self.profiles.bond_info(BOND_SLOT).map(|b| b.info.identity.addr);
+        let bonded = self.profiles.bond_info(KEYBOARD_PROFILE).map(|b| b.info.identity.addr);
         self.scan.bonded_addr.lock(|a| a.set(bonded.map(|addr| addr.addr)));
         // The only chance to pair while a bond exists: one window at boot, so a
         // keyboard the user already set seeking can replace the bonded one.
@@ -251,7 +252,7 @@ where
         }
 
         loop {
-            let bonded = self.profiles.bond_info(BOND_SLOT).map(|b| b.info.identity.addr);
+            let bonded = self.profiles.bond_info(KEYBOARD_PROFILE).map(|b| b.info.identity.addr);
             self.scan.bonded_addr.lock(|a| a.set(bonded.map(|addr| addr.addr)));
 
             if let Some(addr) = bonded {
@@ -294,8 +295,6 @@ where
         match with_timeout(Duration::from_secs(15), connect(&mut central, &config)).await {
             Ok(Ok(conn)) => Some(conn),
             Ok(Err(e)) => {
-                #[cfg(feature = "defmt")]
-                let e = defmt::Debug2Format(&e);
                 debug!("[dongle] connect error: {:?}", e);
                 None
             }
@@ -411,8 +410,9 @@ where
                 // Save the new bond — also when the bonded keyboard cleared its side
                 // and re-paired, otherwise we keep an old key nothing accepts anymore.
                 Ok(ConnectionEvent::PairingComplete { bond: Some(bond), .. }) => {
+                    set_stack_bond(self.stack, Some(bond.clone()));
                     self.profiles.set_bond(ProfileInfo {
-                        slot_num: BOND_SLOT,
+                        profile: KEYBOARD_PROFILE,
                         removed: false,
                         info: bond,
                         cccd_table: heapless::Vec::new(),
@@ -423,7 +423,8 @@ where
                 Ok(ConnectionEvent::PairingFailed(e)) => {
                     warn!("[dongle] pairing failed: {:?}", e);
                     if peer == Peer::Bonded {
-                        self.profiles.clear_bond(BOND_SLOT);
+                        self.profiles.clear_bond(KEYBOARD_PROFILE);
+                        set_stack_bond(self.stack, None);
                     }
                     return false;
                 }
@@ -433,7 +434,8 @@ where
                 Ok(ConnectionEvent::Disconnected { reason }) => {
                     if peer == Peer::Bonded && reason == Status::AUTHENTICATION_FAILURE {
                         warn!("[dongle] bonded keyboard refused our key, dropping the bond");
-                        self.profiles.clear_bond(BOND_SLOT);
+                        self.profiles.clear_bond(KEYBOARD_PROFILE);
+                        set_stack_bond(self.stack, None);
                     }
                     return false;
                 }
@@ -543,13 +545,40 @@ where
             }
         };
 
+        // Like a BLE host, report whether this dongle's host listens through the
+        // HID Control Point: 0 suspends, 1 resumes. A new link starts unsuspended,
+        // so only changes are sent.
+        let host_state_to_keyboard = async {
+            let mut changes = ConnectionStatusChangeEvent::subscriber();
+            let mut last_sent = Some(true);
+            loop {
+                let listening = current_usb_state() == UsbState::Configured;
+                if last_sent != Some(listening)
+                    && client
+                        .write_characteristic_without_response(&chars.hid_control_point, &[listening as u8])
+                        .await
+                        .is_ok()
+                {
+                    last_sent = Some(listening);
+                }
+                changes.next_event().await;
+            }
+        };
+
         let led_to_keyboard = async {
             let mut led_events = LedIndicatorEvent::subscriber();
+            let mut bits = current_led_indicator().into_bits();
+            let mut last_sent = None;
             loop {
-                let event = led_events.next_event().await;
-                let _ = client
-                    .write_characteristic_without_response(&chars.keyboard_output, &[event.0.into_bits()])
-                    .await;
+                if last_sent != Some(bits)
+                    && client
+                        .write_characteristic_without_response(&chars.keyboard_output, &[bits])
+                        .await
+                        .is_ok()
+                {
+                    last_sent = Some(bits);
+                }
+                bits = led_events.next_event().await.0.into_bits();
             }
         };
 
@@ -576,23 +605,35 @@ where
             }
         };
 
-        // Three independent loops, not one combined one: an LED update must not
-        // wait behind a config write, or the other way around.
+        // Independent loops, not one combined one: an LED update must not wait
+        // behind a config write, or the other way around.
         #[cfg(not(feature = "custom_message"))]
-        select3(keyboard_to_host, led_to_keyboard, request_to_keyboard).await;
+        embassy_futures::select::select4(
+            keyboard_to_host,
+            host_state_to_keyboard,
+            led_to_keyboard,
+            request_to_keyboard,
+        )
+        .await;
         #[cfg(feature = "custom_message")]
-        embassy_futures::select::select4(keyboard_to_host, led_to_keyboard, request_to_keyboard, async {
-            let Some(characteristic) = chars.custom_to_keyboard.as_ref() else {
-                return core::future::pending().await;
-            };
-            // The dongle has one link, so everything queued goes out on it.
-            crate::custom_message::forward(None, async |encoded| {
-                client
-                    .write_characteristic_without_response(characteristic, encoded)
-                    .await
-            })
-            .await
-        })
+        embassy_futures::select::select5(
+            keyboard_to_host,
+            host_state_to_keyboard,
+            led_to_keyboard,
+            request_to_keyboard,
+            async {
+                let Some(characteristic) = chars.custom_to_keyboard.as_ref() else {
+                    return core::future::pending().await;
+                };
+                // The dongle has one link, so everything queued goes out on it.
+                crate::custom_message::forward(None, async |encoded| {
+                    client
+                        .write_characteristic_without_response(characteristic, encoded)
+                        .await
+                })
+                .await
+            },
+        )
         .await;
     }
 }
@@ -601,6 +642,8 @@ where
 struct KeyboardCharacteristics {
     keyboard_input: Characteristic<[u8]>,
     keyboard_output: Characteristic<[u8]>,
+    /// HID Control Point: whether the dongle's host is suspended.
+    hid_control_point: Characteristic<[u8]>,
     mouse: Characteristic<[u8]>,
     media: Characteristic<[u8]>,
     system: Characteristic<[u8]>,
@@ -628,12 +671,17 @@ impl KeyboardCharacteristics {
             .await
             .ok()?
             .into_iter();
-        let mut hid = ReportCharacteristics::discover(client, &hid_services.next()?).await?;
+        let hid_service = hid_services.next()?;
+        let mut hid = ReportCharacteristics::discover(client, &hid_service).await?;
         let keyboard_input = hid.take(CompositeReportType::Keyboard as u8, 1)?;
         let keyboard_output = hid.take(CompositeReportType::Keyboard as u8, 2)?;
         let mouse = hid.take(CompositeReportType::Mouse as u8, 1)?;
         let media = hid.take(CompositeReportType::Media as u8, 1)?;
         let system = hid.take(CompositeReportType::System as u8, 1)?;
+        let hid_control_point = client
+            .characteristic_by_uuid::<[u8]>(&hid_service, &Uuid::new_short(0x2a4c))
+            .await
+            .ok()?;
 
         #[cfg(not(feature = "vial"))]
         let (config_input, config_output) = {
@@ -689,6 +737,7 @@ impl KeyboardCharacteristics {
         Some(Self {
             keyboard_input,
             keyboard_output,
+            hid_control_point,
             mouse,
             media,
             system,

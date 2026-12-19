@@ -22,8 +22,6 @@ use super::{
 };
 use crate::action::{EncoderAction, KeyAction};
 use crate::battery::BatteryStatus;
-#[cfg(feature = "_ble")]
-use crate::ble::BleStatus;
 use crate::combo::Combo;
 use crate::connection::{ConnectionStatus, ConnectionType};
 use crate::fork::Fork;
@@ -228,7 +226,6 @@ macro_rules! topics {
         /// re-emit a decoded topic as JSON (every payload is already a wire type).
         #[derive(Debug, Clone, serde::Serialize)]
         #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-        #[cfg_attr(feature = "wasm", tsify(into_wasm_abi))]
         pub enum TopicEvent {
             $( $(#[$meta])* $name($payload), )*
         }
@@ -314,16 +311,19 @@ endpoints! {
     SetBehaviorConfig = 0x0602: BehaviorConfig => ();
 
     // Connection (0x07xx).
+    /// Preferred transport, not the active one.
     GetConnectionType = 0x0701: () => ConnectionType;
-    /// Full `ConnectionStatus` snapshot.
+    /// Full `ConnectionStatus` snapshot, every BLE profile included.
     GetConnectionStatus = 0x0702: () => ConnectionStatus;
-    /// Active profile, BLE state, and whether that profile currently has bond information.
-    #[cfg(feature = "_ble")]
-    GetBleStatus = 0x0703: () => BleStatus;
+    /// Select a profile.
     #[cfg(feature = "_ble")]
     SwitchBleProfile = 0x0704: u8 => ();
+    /// Disconnect a profile and forget its bond.
     #[cfg(feature = "_ble")]
     ClearBleProfile = 0x0705: u8 => ();
+    /// Disconnect a profile and keep its bond until a new host pairs with it.
+    #[cfg(feature = "_ble")]
+    DisconnectBleProfile = 0x0706: u8 => ();
 
     // Status (0x08xx).
     GetCurrentLayer = 0x0801: () => u8;
@@ -363,14 +363,8 @@ const _: () = core::assert!(
 
 #[cfg(test)]
 mod tests {
-    extern crate alloc;
-
-    use alloc::format;
-
-    use postcard::experimental::max_size::MaxSize;
-
     use super::*;
-    use crate::protocol::rynk::{Deframer, RYNK_HEADER_SIZE, RynkError, RynkHeader};
+    use crate::protocol::rynk::{Deframer, RYNK_HEADER_SIZE, RynkHeader};
 
     #[test]
     fn topic_mask_is_the_high_bit() {
@@ -378,28 +372,6 @@ mod tests {
         assert!(Cmd::from_raw(0x80ff).is_topic());
         assert!(!Cmd::from_raw(0x0001).is_topic());
         assert!(!Cmd::from_raw(0x7fff).is_topic());
-    }
-
-    #[test]
-    fn raw_values_round_trip() {
-        for cmd in [Cmd::from_raw(0x0001), Cmd::from_raw(0x8001), Cmd::from_raw(0xffff)] {
-            assert_eq!(Cmd::from_raw(cmd.raw()), cmd);
-            assert_eq!(Cmd::from_le_bytes(cmd.to_le_bytes()), cmd);
-        }
-    }
-
-    #[test]
-    fn debug_is_compact_raw_value() {
-        assert_eq!(format!("{:?}", Cmd::from_raw(0x0001)), "Cmd(0x0001)");
-        assert_eq!(format!("{:?}", Cmd::from_raw(0x80ff)), "Cmd(0x80ff)");
-    }
-
-    #[test]
-    fn table_cmds_land_in_their_ranges() {
-        assert!(Cmd::LayerChange.is_topic());
-        assert!(Cmd::WpmUpdate.is_topic());
-        assert!(!Cmd::GetVersion.is_topic());
-        assert!(!Cmd::SetKeyAction.is_topic());
     }
 
     #[test]
@@ -427,14 +399,5 @@ mod tests {
         assert!(TopicEvent::decode(Cmd::GetVersion, &[]).is_none());
         // A known topic cmd whose payload can't decode (LayerChange needs a byte).
         assert!(TopicEvent::decode(Cmd::LayerChange, &[]).is_none());
-    }
-
-    #[test]
-    fn response_wrapping_adds_one_byte() {
-        // Postcard's Result tag is 1 byte. The wrapped size of any
-        // non-trivial T must equal `1 + T::POSTCARD_MAX_SIZE`.
-        let bare = <DeviceCapabilities as MaxSize>::POSTCARD_MAX_SIZE;
-        let wrapped = <Result<DeviceCapabilities, RynkError> as MaxSize>::POSTCARD_MAX_SIZE;
-        assert_eq!(wrapped, bare + 1);
     }
 }

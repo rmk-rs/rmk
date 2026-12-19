@@ -1,17 +1,17 @@
 //! Add `bind_interrupts!` boilerplate of RMK, including USB or BLE
 //!
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use rmk_config::resolved::Hardware;
 use rmk_config::resolved::hardware::{
-    BoardConfig, ChipSeries, DfuConfig, InputDeviceConfig, UniBodyConfig,
+    BoardConfig, ChipModel, ChipSeries, DfuConfig, InputDeviceConfig, MatrixConfig, MatrixType,
+    Pmw33xxConfig, UniBodyConfig,
 };
 use syn::{ItemFn, ItemMod};
 
-use crate::codegen::display::expand_display_interrupt;
 use crate::codegen::feature::{get_dependency, get_rmk_features, is_feature_enabled};
 use crate::codegen::input_device::iqs5xx::expand_iqs5xx_interrupts;
 use crate::codegen::override_helper::{Overwritten, find_overwritten};
@@ -43,6 +43,7 @@ pub(crate) fn expand_bind_interrupt(
     hardware: &Hardware,
     item_mod: &ItemMod,
     dfu: Option<&DfuConfig>,
+    display_interrupt: &TokenStream2,
 ) -> TokenStream2 {
     // If there is a function marked as the bind_interrupt override, use its body
     if let Some((_, items)) = &item_mod.content {
@@ -59,9 +60,14 @@ pub(crate) fn expand_bind_interrupt(
                 }
                 None
             })
-            .unwrap_or(bind_interrupt_default(hardware, item_mod, dfu))
+            .unwrap_or(bind_interrupt_default(
+                hardware,
+                item_mod,
+                dfu,
+                display_interrupt,
+            ))
     } else {
-        bind_interrupt_default(hardware, item_mod, dfu)
+        bind_interrupt_default(hardware, item_mod, dfu, display_interrupt)
     }
 }
 
@@ -94,11 +100,54 @@ pub(crate) fn expand_external_flash_interrupt(
     })
 }
 
+pub(crate) const CYW43_DMA_CHANNELS: &[&str] = &["DMA_CH0", "DMA_CH1", "DMA_CH2"];
+
+/// Bind each channel in the shared RP2040 DMA interrupt once.
+pub(crate) fn expand_rp2040_dma_interrupt(
+    builtin_channels: &[&str],
+    dfu: Option<&DfuConfig>,
+    pmw33xx: &[Pmw33xxConfig],
+) -> TokenStream2 {
+    let mut channels = builtin_channels.to_vec();
+    if let Some(flash) = dfu.and_then(|dfu| dfu.external_flash.as_ref()) {
+        channels.extend([
+            flash
+                .spi
+                .tx_dma
+                .as_deref()
+                .expect("dfu.external_flash.spi.tx_dma is required for RP2040"),
+            flash
+                .spi
+                .rx_dma
+                .as_deref()
+                .expect("dfu.external_flash.spi.rx_dma is required for RP2040"),
+        ]);
+    }
+    for sensor in pmw33xx {
+        if let (Some(tx), Some(rx)) = (&sensor.spi.tx_dma, &sensor.spi.rx_dma) {
+            channels.extend([tx.as_str(), rx.as_str()]);
+        }
+    }
+    if channels.is_empty() {
+        return TokenStream2::new();
+    }
+
+    let mut seen = BTreeSet::new();
+    let channels = channels
+        .into_iter()
+        .filter(|channel| seen.insert(*channel))
+        .map(|channel| format_ident!("{channel}"));
+    quote! {
+        DMA_IRQ_0 => #(::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#channels>),*;
+    }
+}
+
 /// Expand default `bind_interrupt!` for different chips and nrf-sdc config for nRF52
 pub(crate) fn bind_interrupt_default(
     hardware: &Hardware,
     item_mod: &ItemMod,
     dfu: Option<&DfuConfig>,
+    display_interrupt: &TokenStream2,
 ) -> TokenStream2 {
     let extern_irqs_vec = find_extern_irqs(item_mod);
     let extern_irqs = if extern_irqs_vec.is_empty() {
@@ -112,16 +161,17 @@ pub(crate) fn bind_interrupt_default(
     let chip = &hardware.chip;
     let board = &hardware.board;
     let communication = &hardware.communication;
-
-    let display_config = match board {
-        BoardConfig::UniBody(_) => hardware.display.as_ref(),
-        BoardConfig::Split(split_config) => split_config.central.display.as_ref(),
+    let (matrix, input_devices) = match board {
+        BoardConfig::UniBody(config) => (&config.matrix, Some(&config.input_device)),
+        BoardConfig::Split(config) => {
+            (&config.central.matrix, config.central.input_device.as_ref())
+        }
     };
-    let display_interrupt = if let Some(display_config) = display_config {
-        expand_display_interrupt(&chip.series, display_config)
-    } else {
-        quote! {}
-    };
+    let async_matrix = is_feature_enabled(&get_rmk_features(), "async_matrix");
+    let gpio_interrupts = expand_gpio_interrupts(chip, matrix, input_devices, async_matrix);
+    let pmw33xx_config = input_devices
+        .and_then(|devices| devices.pmw33xx.as_deref())
+        .unwrap_or_default();
 
     // IQS5xx devices on the unibody / central side need an I²C interrupt
     // binding so the async I²C driver can service the bus.
@@ -143,17 +193,6 @@ pub(crate) fn bind_interrupt_default(
 
     match chip.series {
         rmk_config::resolved::hardware::ChipSeries::Stm32 => {
-            // For stm32, bind USB interrupt and EXTI interrupts (if async_matrix is enabled)
-            let rmk_features = get_rmk_features();
-            let async_matrix = is_feature_enabled(&rmk_features, "async_matrix");
-
-            // Generate EXTI interrupt bindings for async_matrix
-            let exti_interrupts = if async_matrix {
-                generate_stm32_exti_interrupts(board)
-            } else {
-                quote! {}
-            };
-
             if let Some(usb_info) = communication.get_usb_info() {
                 let interrupt_name = format_ident!("{}", usb_info.interrupt_name);
                 let peripheral_name = format_ident!("{}", usb_info.peripheral_name);
@@ -161,7 +200,7 @@ pub(crate) fn bind_interrupt_default(
                     use ::embassy_stm32::bind_interrupts;
                     bind_interrupts!(struct Irqs {
                         #interrupt_name => ::embassy_stm32::usb::InterruptHandler<::embassy_stm32::peripherals::#peripheral_name>;
-                        #exti_interrupts
+                        #gpio_interrupts
                         #display_interrupt
                         #extern_irqs
                     });
@@ -170,7 +209,7 @@ pub(crate) fn bind_interrupt_default(
                 quote! {
                     use ::embassy_stm32::bind_interrupts;
                     bind_interrupts!(struct Irqs {
-                        #exti_interrupts
+                        #gpio_interrupts
                         #display_interrupt
                         #extern_irqs
                     });
@@ -190,24 +229,10 @@ pub(crate) fn bind_interrupt_default(
             }
         }
         rmk_config::resolved::hardware::ChipSeries::Nrf52 => {
-            // Extract PMW33xx configuration
-            let pmw33xx_config = match &board {
-                BoardConfig::UniBody(UniBodyConfig { input_device, .. }) => {
-                    input_device.clone().pmw33xx.unwrap_or(Vec::new())
-                }
-                BoardConfig::Split(split_config) => split_config
-                    .central
-                    .input_device
-                    .clone()
-                    .unwrap_or(InputDeviceConfig::default())
-                    .pmw33xx
-                    .unwrap_or(Vec::new()),
-            };
-
             // Generate SPI interrupts for each sensor
             let mut pmw33xx_spi_interrupts = Vec::new();
 
-            for sensor in &pmw33xx_config {
+            for sensor in pmw33xx_config {
                 let instance_ident = format_ident!("{}", &sensor.spi.instance);
 
                 pmw33xx_spi_interrupts.push(quote! {
@@ -235,6 +260,7 @@ pub(crate) fn bind_interrupt_default(
                 return quote! {
                     ::embassy_nrf::bind_interrupts!(struct Irqs {
                         #usb_interrupts
+                        #gpio_interrupts
                         #pmw33xx_spi_interrupts
                         #ext_flash_spi_interrupt
                         #iqs5xx_interrupt
@@ -331,6 +357,7 @@ pub(crate) fn bind_interrupt_default(
                 use ::embassy_nrf::bind_interrupts;
                 bind_interrupts!(struct Irqs {
                     #usb_and_clock_interrupt
+                    #gpio_interrupts
                     RNG => ::embassy_nrf::rng::InterruptHandler<::embassy_nrf::peripherals::RNG>;
                     EGU0_SWI0 => ::nrf_sdc::mpsl::LowPrioInterruptHandler;
                     RADIO => ::nrf_sdc::mpsl::HighPrioInterruptHandler;
@@ -364,39 +391,12 @@ pub(crate) fn bind_interrupt_default(
                 .expect("no usb info for the chip");
             let interrupt_name = format_ident!("{}", usb_info.interrupt_name);
             let peripheral_name = format_ident!("{}", usb_info.peripheral_name);
-            // Pico W's cyw43 SPI needs a third DMA channel (separate rx); bind it only for BLE boards.
-            let dma_ch2 = if communication.ble_enabled() {
-                quote! { , ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH2> }
+            let builtin_channels = if communication.ble_enabled() {
+                CYW43_DMA_CHANNELS
             } else {
-                quote! {}
+                &["DMA_CH0", "DMA_CH1"]
             };
-            // DFU external SPI flash DMA channels
-            let dfu_dma_channels = dfu
-                .and_then(|d| d.external_flash.as_ref())
-                .map(|ext| {
-                    let tx = format_ident!(
-                        "{}",
-                        ext.spi
-                            .tx_dma
-                            .as_ref()
-                            .expect("dfu.external_flash.spi.tx_dma is required for RP2040")
-                    );
-                    let rx = format_ident!(
-                        "{}",
-                        ext.spi
-                            .rx_dma
-                            .as_ref()
-                            .expect("dfu.external_flash.spi.rx_dma is required for RP2040")
-                    );
-                    quote! {
-                        , ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#tx>
-                        , ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::#rx>
-                    }
-                })
-                .unwrap_or_default();
-            let dma_irq_0 = quote! {
-                DMA_IRQ_0 => ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH0>, ::embassy_rp::dma::InterruptHandler<::embassy_rp::peripherals::DMA_CH1> #dma_ch2 #dfu_dma_channels;
-            };
+            let dma_irq_0 = expand_rp2040_dma_interrupt(builtin_channels, dfu, pmw33xx_config);
             // For Pico W, enabled PIO0_IRQ_0 interrupt
             let (pio0_irq_0, ble_task) = if communication.ble_enabled() {
                 (
@@ -419,6 +419,7 @@ pub(crate) fn bind_interrupt_default(
                     #interrupt_name => ::embassy_rp::usb::InterruptHandler<::embassy_rp::peripherals::#peripheral_name>;
                     #dma_irq_0
                     #pio0_irq_0
+                    #gpio_interrupts
                     #iqs5xx_interrupt
                     #display_interrupt
                 });
@@ -429,63 +430,124 @@ pub(crate) fn bind_interrupt_default(
     }
 }
 
-/// Generate STM32 EXTI interrupt bindings based on row pins
-/// STM32 EXTI lines:
-/// - EXTI0 - EXTI4: each has its own interrupt
-/// - EXTI5 - EXTI9: share EXTI9_5 interrupt
-/// - EXTI10 - EXTI15: share EXTI15_10 interrupt
-fn generate_stm32_exti_interrupts(board: &BoardConfig) -> TokenStream2 {
-    // Collect all row pins from the matrix configuration
-    let row_pins: Vec<String> = match board {
-        BoardConfig::UniBody(unibody) => unibody.matrix.row_pins.clone().unwrap_or_default(),
-        BoardConfig::Split(split) => split.central.matrix.row_pins.clone().unwrap_or_default(),
-    };
+/// Bind the per-pin handlers needed by the active matrix and input devices.
+pub(crate) fn expand_gpio_interrupts(
+    chip: &ChipModel,
+    matrix: &MatrixConfig,
+    devices: Option<&InputDeviceConfig>,
+    async_matrix: bool,
+) -> TokenStream2 {
+    if chip.series == ChipSeries::Esp32 {
+        return TokenStream2::new();
+    }
 
-    // Extract pin numbers and determine required EXTI interrupts
-    let mut required_interrupts: HashSet<String> = HashSet::new();
-
-    for pin in &row_pins {
-        if let Some(pin_num_str) = get_pin_num_stm32(pin)
-            && let Ok(pin_num) = pin_num_str.parse::<u8>()
-        {
-            let interrupt_name = match pin_num {
-                0 => "EXTI0",
-                1 => "EXTI1",
-                2 => "EXTI2",
-                3 => "EXTI3",
-                4 => "EXTI4",
-                5..=9 => "EXTI9_5",
-                10..=15 => "EXTI15_10",
-                _ => continue,
-            };
-            required_interrupts.insert(interrupt_name.to_string());
+    let mut pins = BTreeSet::new();
+    if async_matrix {
+        match matrix.matrix_type {
+            MatrixType::Normal => {
+                let inputs = if matrix.row2col {
+                    &matrix.col_pins
+                } else {
+                    &matrix.row_pins
+                };
+                pins.extend(inputs.iter().flatten().map(String::as_str));
+            }
+            MatrixType::DirectPin => {
+                pins.extend(
+                    matrix
+                        .direct_pins
+                        .iter()
+                        .flatten()
+                        .flatten()
+                        .map(String::as_str)
+                        .filter(|pin| *pin != "_" && !pin.eq_ignore_ascii_case("trns")),
+                );
+            }
+        }
+        if let Some(devices) = devices {
+            for encoder in devices.encoder.iter().flatten() {
+                pins.extend([encoder.pin_a.as_str(), encoder.pin_b.as_str()]);
+            }
         }
     }
+    if let Some(devices) = devices
+        && matches!(chip.series, ChipSeries::Nrf52 | ChipSeries::Rp2040)
+    {
+        pins.extend(
+            devices
+                .pmw3610
+                .iter()
+                .flatten()
+                .filter_map(|sensor| sensor.motion.as_deref()),
+        );
+        pins.extend(
+            devices
+                .pmw33xx
+                .iter()
+                .flatten()
+                .filter_map(|sensor| sensor.motion.as_deref()),
+        );
+        pins.extend(
+            devices
+                .iqs5xx
+                .iter()
+                .flatten()
+                .filter_map(|sensor| sensor.rdy.as_deref()),
+        );
+    }
 
-    // Generate interrupt bindings
-    let interrupt_bindings: Vec<TokenStream2> = required_interrupts
-        .iter()
-        .map(|irq_name| {
-            let irq_ident = format_ident!("{}", irq_name);
+    let mut interrupts = BTreeMap::<_, Vec<_>>::new();
+    for pin in pins {
+        let pin_ident = format_ident!("{pin}");
+        let (interrupt, handler) = match chip.series {
+            ChipSeries::Nrf52 => {
+                let interrupt = if chip.chip.starts_with("nrf54") {
+                    if pin.starts_with("P0_") {
+                        "GPIOTE30_0"
+                    } else {
+                        "GPIOTE20_0"
+                    }
+                } else {
+                    "GPIOTE"
+                };
+                (
+                    format_ident!("{interrupt}"),
+                    quote! { ::embassy_nrf::gpio::InterruptHandler<::embassy_nrf::peripherals::#pin_ident> },
+                )
+            }
+            ChipSeries::Rp2040 => (
+                format_ident!("IO_IRQ_BANK0"),
+                quote! { ::embassy_rp::gpio::InterruptHandler<::embassy_rp::peripherals::#pin_ident> },
+            ),
+            ChipSeries::Stm32 => {
+                let line = pin
+                    .get(2..)
+                    .and_then(|number| number.parse::<u8>().ok())
+                    .expect("Invalid STM32 EXTI pin");
+                let interrupt = match line {
+                    0..=4 => format_ident!("EXTI{line}"),
+                    5..=9 => format_ident!("EXTI9_5"),
+                    10..=15 => format_ident!("EXTI15_10"),
+                    _ => panic!("Invalid STM32 EXTI pin {pin}"),
+                };
+                let channel = format_ident!("EXTI{line}");
+                (
+                    interrupt,
+                    quote! { ::embassy_stm32::exti::InterruptHandler<::embassy_stm32::peripherals::#channel> },
+                )
+            }
+            ChipSeries::Esp32 => unreachable!(),
+        };
+        interrupts.entry(interrupt).or_default().push(handler);
+    }
+    interrupts
+        .into_iter()
+        .map(|(interrupt, handlers)| {
             quote! {
-                #irq_ident => ::embassy_stm32::exti::InterruptHandler<::embassy_stm32::interrupt::typelevel::#irq_ident>;
+                #interrupt => #(#handlers),*;
             }
         })
-        .collect();
-
-    quote! {
-        #(#interrupt_bindings)*
-    }
-}
-
-/// Get pin number from pin str.
-/// For example, if the pin str is "PD13", this function will return "13".
-fn get_pin_num_stm32(gpio_name: &str) -> Option<String> {
-    if gpio_name.len() < 3 {
-        None
-    } else {
-        Some(gpio_name[2..].to_string())
-    }
+        .collect()
 }
 
 #[cfg(test)]
@@ -506,7 +568,8 @@ mod tests {
                 add_interrupt!(TEST => TestHandler;);
             }
         );
-        let interrupts = bind_interrupt_default(&hardware, &module, None).to_string();
+        let interrupts =
+            bind_interrupt_default(&hardware, &module, None, &TokenStream2::new()).to_string();
         let init = crate::codegen::chip::chip_init::chip_init_default(&hardware, None).to_string();
         assert!(interrupts.contains("HardwareVbusDetect") || interrupts.contains("vbus_detect"));
         assert!(interrupts.contains("TEST => TestHandler"));
@@ -539,6 +602,7 @@ mod tests {
                 mod keyboard {}
             ),
             None,
+            &TokenStream2::new(),
         )
         .to_string();
         assert!(interrupts.contains("build_sdc"));

@@ -4,21 +4,33 @@ use embedded_io_async::{Read, Write};
 use rmk_types::protocol::vial::{VIA_FIRMWARE_VERSION, VIA_PROTOCOL_VERSION, ViaCommand, ViaKeyboardInfo};
 use vial::process_vial;
 
+use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
 use crate::config::{RmkConfig, VialConfig};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
-use crate::host::via::keycode_convert::{from_via_keycode, to_via_keycode};
 use crate::keymap::KeyMap;
-use crate::{MACRO_MAX_NUM, MACRO_SPACE_SIZE, boot};
+use crate::{MACRO_SPACE_SIZE, MAX_MACROS, boot};
 
-pub(crate) mod keycode_convert;
 mod vial;
+
+/// Operation requested by a VIA custom value command.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VialCustomCommand {
+    Set,
+    Get,
+    Save,
+}
+
+/// A board's synchronous custom value handler.
+///
+/// Buffers contain the report payload after the command byte. Return true
+/// to supply a reply or false to preserve the default unhandled behavior.
+pub type VialCustomHandler = fn(VialCustomCommand, &[u8], &mut [u8]) -> bool;
 
 pub struct VialService<'a> {
     ctx: KeyboardContext<'a>,
     vial_config: VialConfig<'static>,
-    #[cfg(feature = "host_lock")]
-    locker: crate::host::lock::HostLock<'a>,
+    custom_handler: Option<VialCustomHandler>,
 }
 
 impl<'a> VialService<'a> {
@@ -26,18 +38,21 @@ impl<'a> VialService<'a> {
         Self {
             ctx: KeyboardContext::new(keymap),
             vial_config: config.vial_config,
-            // Vial's poll cadence is ~100 ms (`VialCommand::UnlockPoll`).
-            #[cfg(feature = "host_lock")]
-            locker: crate::host::lock::HostLock::new(
-                config.vial_config.unlock_keys,
-                keymap,
-                config.vial_config.insecure,
-                embassy_time::Duration::from_millis(100),
-            ),
+            custom_handler: None,
         }
     }
 
-    async fn process_via_packet(&self, report: &mut ViaReport) {
+    /// Attach a board-specific handler for custom value commands.
+    pub fn with_custom_handler(mut self, handler: VialCustomHandler) -> Self {
+        self.custom_handler = Some(handler);
+        self
+    }
+
+    async fn process_via_packet(
+        &self,
+        report: &mut ViaReport,
+        #[cfg(feature = "host_lock")] locker: &crate::host::lock::HostLock<'_>,
+    ) {
         let command_id = report.output_data[0];
 
         // Caller pre-fills `input_data` from `output_data`, so individual arms
@@ -63,7 +78,7 @@ impl<'a> VialService<'a> {
                             error!("It is not secure to use matrix tester without vial lock");
                         }
                         #[cfg(feature = "host_lock")]
-                        ViaKeyboardInfo::SwitchMatrixState if self.locker.is_unlocked() => {
+                        ViaKeyboardInfo::SwitchMatrixState if locker.is_unlocked() => {
                             let bitmap = &mut report.input_data[2..];
                             self.ctx.read_matrix_state(bitmap);
                             // Vial wants each row's bytes big-endian (QMK matrix_row_t order).
@@ -125,29 +140,31 @@ impl<'a> VialService<'a> {
             ViaCommand::DynamicKeymapReset => {
                 warn!("Dynamic keymap reset -- not supported")
             }
-            ViaCommand::CustomSetValue => {
-                // backlight/rgblight/rgb matrix/led matrix/audio settings here
-                warn!("Custom set value -- not supported")
-            }
-            ViaCommand::CustomGetValue => {
-                // backlight/rgblight/rgb matrix/led matrix/audio settings here
-                warn!("Custom get value -- not supported")
-            }
-            ViaCommand::CustomSave => {
-                // backlight/rgblight/rgb matrix/led matrix/audio settings here
-                warn!("Custom get value -- not supported")
+            ViaCommand::CustomSetValue | ViaCommand::CustomGetValue | ViaCommand::CustomSave => {
+                let operation = match command_id.into() {
+                    ViaCommand::CustomSetValue => VialCustomCommand::Set,
+                    ViaCommand::CustomGetValue => VialCustomCommand::Get,
+                    _ => VialCustomCommand::Save,
+                };
+                if let Some(handler) = self.custom_handler {
+                    let mut reply = report.input_data;
+                    if handler(operation, &report.output_data[1..], &mut reply[1..]) {
+                        report.input_data = reply;
+                        return;
+                    }
+                }
+                warn!("Custom value command not supported");
             }
             ViaCommand::EepromReset => {
                 warn!("Resetting storage..");
                 self.ctx.reset_storage().await;
-                // TODO: Reboot after a eeprom reset?
             }
             ViaCommand::BootloaderJump => {
                 warn!("Bootloader jumping");
                 boot::jump_to_bootloader();
             }
             ViaCommand::DynamicKeymapMacroGetCount => {
-                report.input_data[1] = MACRO_MAX_NUM as u8;
+                report.input_data[1] = MAX_MACROS as u8;
             }
             ViaCommand::DynamicKeymapMacroGetBufferSize => {
                 BigEndian::write_u16(&mut report.input_data[1..3], MACRO_SPACE_SIZE as u16);
@@ -177,10 +194,7 @@ impl<'a> VialService<'a> {
                         .keymap
                         .macros(|m| m.write(offset, &report.output_data[4..4 + size]));
                     #[cfg(feature = "storage")]
-                    if crate::keyboard::macros::persist(self.ctx.keymap, changed)
-                        .await
-                        .is_err()
-                    {
+                    if crate::keymap::macros::persist(self.ctx.keymap, changed).await.is_err() {
                         error!("Failed to save the macros");
                     }
                     #[cfg(not(feature = "storage"))]
@@ -194,10 +208,7 @@ impl<'a> VialService<'a> {
             ViaCommand::DynamicKeymapMacroReset => {
                 let changed = self.ctx.keymap.macros(|m| m.clear());
                 #[cfg(feature = "storage")]
-                if crate::keyboard::macros::persist(self.ctx.keymap, changed)
-                    .await
-                    .is_err()
-                {
+                if crate::keymap::macros::persist(self.ctx.keymap, changed).await.is_err() {
                     error!("Failed to save the macros");
                 }
                 #[cfg(not(feature = "storage"))]
@@ -253,7 +264,7 @@ impl<'a> VialService<'a> {
                     report,
                     &self.vial_config,
                     #[cfg(feature = "host_lock")]
-                    &self.locker,
+                    locker,
                     &self.ctx,
                 )
                 .await
@@ -267,10 +278,15 @@ impl<'a> VialService<'a> {
 }
 
 impl VialService<'_> {
-    /// Drive one Vial session against `rx`/`tx` (32-byte request → 32-byte
-    /// response, processed in place). Returns on any read/write error;
-    /// transport-specific reconnect lives in the caller.
-    pub async fn run_session<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
+    /// Serve 32-byte requests until the connection ends.
+    pub async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
+        #[cfg(feature = "host_lock")]
+        let locker = crate::host::lock::HostLock::new(
+            self.vial_config.unlock_keys,
+            self.ctx.keymap,
+            self.vial_config.insecure,
+            embassy_time::Duration::from_millis(100),
+        );
         let mut buf = [0u8; 32];
         loop {
             if rx.read_exact(&mut buf).await.is_err() {
@@ -280,7 +296,12 @@ impl VialService<'_> {
                 input_data: buf,
                 output_data: buf,
             };
-            self.process_via_packet(&mut report).await;
+            self.process_via_packet(
+                &mut report,
+                #[cfg(feature = "host_lock")]
+                &locker,
+            )
+            .await;
             if tx.write_all(&report.input_data).await.is_err() {
                 return;
             }
@@ -311,10 +332,56 @@ mod tests {
     /// These tests run no storage task, so writes that wait for one would never be
     /// answered; the stand-in answers them.
     fn process(service: &mut VialService, report: &mut ViaReport) {
+        #[cfg(feature = "host_lock")]
+        let locker = crate::host::lock::HostLock::new(
+            service.vial_config.unlock_keys,
+            service.ctx.keymap,
+            service.vial_config.insecure,
+            embassy_time::Duration::from_millis(100),
+        );
         block_on(embassy_futures::select::select(
-            service.process_via_packet(report),
+            service.process_via_packet(
+                report,
+                #[cfg(feature = "host_lock")]
+                &locker,
+            ),
             crate::test_support::drain_flash_channel(),
         ));
+    }
+
+    #[test]
+    fn custom_commands_preserve_default_reply_and_dispatch_to_configured_handler() {
+        fn handle(command: VialCustomCommand, request: &[u8], reply: &mut [u8]) -> bool {
+            reply[0] = match command {
+                VialCustomCommand::Set => 1,
+                VialCustomCommand::Get => 2,
+                VialCustomCommand::Save => 3,
+            };
+            request[0] == 0x40
+        }
+
+        with_service(|service| {
+            let mut request = [0; 32];
+            request[0] = 0x08;
+            request[1] = 0x40;
+            let mut report = ViaReport {
+                input_data: request,
+                output_data: request,
+            };
+            process(service, &mut report);
+            assert_eq!(report.input_data, request);
+            service.custom_handler = Some(handle);
+            for (code, response) in [(0x07, 1), (0x08, 2), (0x09, 3)] {
+                report.output_data[0] = code;
+                report.input_data = report.output_data;
+                process(service, &mut report);
+                assert_eq!(report.input_data[..2], [code, response]);
+            }
+            report.output_data[1] = 0;
+            report.input_data = report.output_data;
+            process(service, &mut report);
+            assert_eq!(report.input_data, report.output_data);
+        });
     }
 
     /// A `DynamicKeymapMacroSetBuffer` (0x0F) report with `offset = 0` and the

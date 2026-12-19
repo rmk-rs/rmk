@@ -9,13 +9,14 @@ use defmt::{info, unwrap};
 use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_nrf::config::{ClockSpeed, Config as NrfConfig, HfclkSource, LfclkSource};
+use embassy_nrf::crypto::rng::Rng;
 use embassy_nrf::gpio::{Input, Level, Output, OutputDrive, Pull};
 use embassy_nrf::mode::Blocking;
 use embassy_nrf::peripherals::{SERIAL22, USBHS};
 use embassy_nrf::spim::{self, Spim};
 use embassy_nrf::usb::vbus_detect::HardwareVbusDetect;
 use embassy_nrf::usb::{self, Driver};
-use embassy_nrf::{bind_interrupts, cracen, pac};
+use embassy_nrf::{bind_interrupts, pac};
 use keymap::{COL, ROW, SIZE};
 use nrf_mpsl::Flash;
 use nrf_sdc::mpsl::MultiprotocolServiceLayer;
@@ -34,9 +35,14 @@ use rmk::usb::UsbTransport;
 use rmk::{KeymapData, initialize_keymap_and_storage, run_all};
 use static_cell::StaticCell;
 
-type RandomSource = cracen::Cracen<'static, Blocking>;
+type RandomSource = Rng<'static, Blocking>;
 
 bind_interrupts!(struct Irqs {
+    GPIOTE20_0 => embassy_nrf::gpio::InterruptHandler<embassy_nrf::peripherals::P1_08>,
+        embassy_nrf::gpio::InterruptHandler<embassy_nrf::peripherals::P1_09>,
+        embassy_nrf::gpio::InterruptHandler<embassy_nrf::peripherals::P1_18>,
+        embassy_nrf::gpio::InterruptHandler<embassy_nrf::peripherals::P1_26>;
+    GPIOTE30_0 => embassy_nrf::gpio::InterruptHandler<embassy_nrf::peripherals::P0_05>;
     USBHS => usb::InterruptHandler<USBHS>;
     VREGUSB => usb::vbus_detect::InterruptHandler;
     SWI00 => nrf_sdc::mpsl::LowPrioInterruptHandler;
@@ -71,6 +77,7 @@ fn build_sdc<'d, const N: usize>(
         .support_dle_peripheral()
         .support_phy_update_peripheral()
         .support_le_2m_phy()
+        .central_count(0)?
         .peripheral_count(rmk::ble::NUM_HOST_LINKS as u8)?
         .buffer_cfg(
             SDC_PACKET_SIZE as u16,
@@ -156,7 +163,7 @@ async fn main(spawner: Spawner) {
         p.PPIB10_CH3,
     );
 
-    let mut rng = cracen::Cracen::new_blocking(p.CRACEN);
+    let mut rng = Rng::new_blocking(p.CRYPTO_RNG);
     let mut sdc_mem = sdc::Mem::<
         {
             rmk::ble::calculate_sdc_memory_size(
@@ -249,15 +256,15 @@ async fn main(spawner: Spawner) {
     let trackball_sdio_mosi = unsafe { trackball_sdio.clone_unchecked() };
     let trackball_spi = Spim::new(
         p.SERIAL22,
-        Irqs,
         p.P1_17,
-        trackball_sdio,
         trackball_sdio_mosi,
+        trackball_sdio,
+        Irqs,
         trackball_spi_config,
     );
 
     let trackball_cs = Output::new(p.P1_15, Level::High, OutputDrive::Standard);
-    let trackball_motion = Some(Input::new(p.P1_18, Pull::Up));
+    let trackball_motion = Some(Input::new_async(p.P1_18, Irqs, Pull::Up));
     let trackball_config = Pmw3610Config {
         res_cpi: 800,
         smart_mode: true,

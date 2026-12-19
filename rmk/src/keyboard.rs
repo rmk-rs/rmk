@@ -1,8 +1,6 @@
 use core::fmt::Debug;
 
 use embassy_futures::yield_now;
-#[cfg(feature = "_ble")]
-use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_deadline};
 use heapless::Vec;
 use rmk_types::action::{Action, KeyAction, KeyboardAction};
@@ -15,127 +13,41 @@ use rmk_types::morse::{MorseMode, MorsePattern, TAP};
 use rmk_types::mouse_button::MouseButtons;
 use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
-use crate::channel::send_hid_report;
+use crate::config::behavior::Combo;
 use crate::core_traits::Runnable;
-#[cfg(all(feature = "split", feature = "_ble"))]
-use crate::event::ClearPeerEvent;
 use crate::event::{
     ActionEvent, KeyboardEvent, KeyboardEventSource, ModifierEvent, SubscribableEvent, publish_event,
     publish_event_async,
 };
 use crate::hid::{KeyboardReport, Report};
-use crate::keyboard::combo::Combo;
+use crate::keyboard::caps_word::CapsWordState;
 use crate::keyboard::fork::ActiveFork;
 use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
-use crate::keyboard::mouse::{MouseAction, MouseState};
+use crate::keyboard::mouse::MouseState;
 use crate::keyboard::oneshot::OneShotState;
 use crate::keymap::KeyMap;
+use crate::keymap::combo::ComboState;
 use crate::sleep::report_activity;
-use crate::{COMBO_MAX_NUM, FORK_MAX_NUM, boot};
+use crate::{MAX_COMBOS, MAX_FORKS, boot};
 
 pub(crate) mod auto_mouse_layer;
+mod caps_word;
 pub mod combo;
 pub(crate) mod fork;
 pub(crate) mod held_buffer;
-pub(crate) mod macros;
 pub(crate) mod morse;
 pub(crate) mod mouse;
 pub(crate) mod oneshot;
+#[cfg(feature = "_ble")]
+pub(crate) mod passkey;
 #[cfg(feature = "steno")]
 pub(crate) mod steno;
+mod user_action;
 
 use crate::keymap::HOLD_BUFFER_SIZE;
-
-// Timestamp of the last key action, the value is the number of seconds since the boot
 #[cfg(feature = "_ble")]
-pub(crate) static LAST_KEY_TIMESTAMP: Signal<crate::RawMutex, u32> = Signal::new();
-
-/// Led states for the keyboard hid report (its value is received by by the light service in a hid report)
-/// LedIndicator type would be nicer, but that does not have const expr constructor
-pub(crate) static LOCK_LED_STATES: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0u8);
-
-/// Read the current host-driven lock LED state as a typed [`LedIndicator`].
-///
-/// Updated by `run_led_reader` whenever the host sends a SET_REPORT for LEDs;
-/// host services read it synchronously instead of subscribing to
-/// [`LedIndicatorEvent`](crate::event::LedIndicatorEvent).
-pub(crate) fn current_led_indicator() -> LedIndicator {
-    LedIndicator::from_bits(LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed))
-}
-
-/// State machine for Caps Word
-#[derive(Debug, Default)]
-enum CapsWordState {
-    /// Caps Word is activated (but may have timed out thus becoming inactive)
-    Activated {
-        /// Time since last key press
-        timer: Instant,
-        /// Whether the current key should be shifted
-        shift_current: bool,
-    },
-    /// Caps Word is deactivated
-    #[default]
-    Deactivated,
-}
-
-impl CapsWordState {
-    /// Caps Word timeout duration
-    const TIMEOUT: Duration = Duration::from_secs(5);
-
-    /// Activate Caps Word
-    fn activate(&mut self) {
-        *self = CapsWordState::Activated {
-            timer: Instant::now(),
-            shift_current: false,
-        };
-    }
-
-    /// Deactivate Caps Word
-    fn deactivate(&mut self) {
-        *self = CapsWordState::Deactivated;
-    }
-
-    /// Toggle Caps Word
-    fn toggle(&mut self) {
-        if self.is_active() {
-            self.deactivate();
-        } else {
-            self.activate();
-        }
-    }
-
-    /// Return whether Caps Word is active (and has not timed out)
-    fn is_active(&self) -> bool {
-        if let CapsWordState::Activated { timer, .. } = self {
-            timer.elapsed() < Self::TIMEOUT
-        } else {
-            false
-        }
-    }
-
-    /// Return whether the current key pressed is to be shifted
-    fn is_shift_current(&self) -> bool {
-        if let CapsWordState::Activated { shift_current, .. } = self {
-            *shift_current
-        } else {
-            false
-        }
-    }
-
-    /// Check whether to shift the given key, and update the state accordingly
-    ///
-    /// Note that this function does not check the CapsWord key itself.
-    fn check(&mut self, key: HidKeyCode) {
-        if let CapsWordState::Activated { timer, shift_current } = self {
-            if key.is_caps_word_continue_key() && timer.elapsed() < Self::TIMEOUT {
-                *timer = Instant::now();
-                *shift_current = key.is_caps_word_shifted_key();
-            } else {
-                self.deactivate();
-            }
-        }
-    }
-}
+use crate::state::LAST_KEY_TIMESTAMP;
+use crate::state::{LOCK_LED_STATES, send_hid_report};
 
 impl Runnable for Keyboard<'_> {
     /// Main keyboard processing task, it receives input devices result, processes keys.
@@ -221,20 +133,17 @@ pub struct Keyboard<'a> {
     macro_due: Instant,
 
     /// The real state before fork activations is stored here
-    fork_states: [Option<ActiveFork>; FORK_MAX_NUM], // chosen replacement key of the currently triggered forks and the related modifier suppression
+    fork_states: [Option<ActiveFork>; MAX_FORKS], // chosen replacement key of the currently triggered forks and the related modifier suppression
     fork_keep_mask: ModifierCombination, // aggregate here the explicit modifiers pressed since the last fork activations
 
     /// Current registered keys, ordered by the press time
     registered: Vec<RegisteredKey, 16>,
 
-    /// Mouse state (report, acceleration, repeat counters, repeat deadlines)
+    /// Held mouse keys and their pending relative motion
     mouse: MouseState,
 
     /// Internal media report buf
     media_report: MediaKeyboardReport,
-
-    /// Internal system control report buf
-    system_control_report: SystemControlReport,
 
     /// Used for temporarily disabling combos
     combo_on: bool,
@@ -245,7 +154,7 @@ pub struct Keyboard<'a> {
 
     /// Passkey entry state for BLE pairing
     #[cfg(feature = "passkey_entry")]
-    passkey_entry_state: crate::ble::passkey::PasskeyEntryState,
+    passkey_entry_state: crate::keyboard::passkey::PasskeyEntryState,
 }
 
 impl<'a> Keyboard<'a> {
@@ -264,19 +173,18 @@ impl<'a> Keyboard<'a> {
             user_hold: None,
             caps_word: CapsWordState::default(),
             macro_due: Instant::from_ticks(0),
-            fork_states: [None; FORK_MAX_NUM],
+            fork_states: [None; MAX_FORKS],
             fork_keep_mask: ModifierCombination::default(),
             held_buffer: HeldBuffer::new(),
             registered: Vec::new(),
             mouse: MouseState::new(),
             media_report: MediaKeyboardReport { usage_id: 0 },
-            system_control_report: SystemControlReport { usage_id: 0 },
             last_key_code: HidKeyCode::No,
             combo_on: true,
             #[cfg(feature = "steno")]
             steno: crate::keyboard::steno::StenoChord::new(),
             #[cfg(feature = "passkey_entry")]
-            passkey_entry_state: crate::ble::passkey::PasskeyEntryState::new(),
+            passkey_entry_state: crate::keyboard::passkey::PasskeyEntryState::new(),
         }
     }
 
@@ -339,7 +247,7 @@ impl<'a> Keyboard<'a> {
         }
         #[cfg(feature = "_ble")]
         self.fire_user_hold().await;
-        self.fire_mouse_repeat().await;
+        self.update_mouse(None).await;
         self.fire_macro().await;
     }
 
@@ -363,12 +271,15 @@ impl<'a> Keyboard<'a> {
                     .held_buffer
                     .remove_if(|k| k.event.source == key.event.source && k.state == KeyState::WaitingCombo)
                 {
-                    self.keymap.with_combos_mut(|combos| {
-                        combos
-                            .iter_mut()
-                            .flatten()
-                            .filter(|combo| !combo.is_triggered() && combo.config.contains(&key.action))
-                            .for_each(Combo::reset);
+                    self.keymap.with_combo_states(|combos, states| {
+                        for i in 0..MAX_COMBOS {
+                            if let Some(Combo(combo)) = &combos[i]
+                                && !states[i].is_triggered
+                                && combo.contains(&key.action)
+                            {
+                                states[i] = ComboState::default();
+                            }
+                        }
                     });
                     self.process_key_action(&key.action, key.event, key.press_time).await;
                 }
@@ -397,6 +308,8 @@ impl<'a> Keyboard<'a> {
 
         // Report activity for sleep management
         report_activity();
+        #[cfg(feature = "_ble")]
+        LAST_KEY_TIMESTAMP.sender().send(Instant::now().as_secs() as u32);
 
         if let KeyboardEventSource::KeyCode(keycode) = event.source {
             self.process_key_action_normal(Action::Key(KeyCode::Hid(keycode)), event)
@@ -722,7 +635,7 @@ impl<'a> Keyboard<'a> {
 
         if check_held_buffer {
             // First, sort by press time
-            self.held_buffer.keys.sort_unstable_by_key(|k| k.press_time);
+            self.held_buffer.sort_by_press_time();
 
             // Check all unresolved held keys, calculate their decision one-by-one
             for held_key in self
@@ -851,9 +764,6 @@ impl<'a> Keyboard<'a> {
             self.send_keyboard_report_with_resolved_modifiers(true).await;
         }
 
-        #[cfg(feature = "_ble")]
-        LAST_KEY_TIMESTAMP.signal(Instant::now().as_secs() as u32);
-
         if !key_action.is_morse() {
             match key_action {
                 KeyAction::No | KeyAction::Transparent => (),
@@ -900,14 +810,14 @@ impl<'a> Keyboard<'a> {
             // "explicit modifiers" includes the effect of one-shot modifiers, held modifiers keys only
             modifiers: self.resolve_explicit_modifiers(event.pressed),
             leds: LedIndicator::from_bits(LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed)),
-            mouse: MouseButtons::from_bits(self.mouse.report.buttons),
+            mouse: MouseButtons::from_bits(self.mouse.buttons),
         };
         let layer_bit = 1u32.checked_shl(self.keymap.pressed_layer(event.source).into());
 
         let fork_states = &self.fork_states;
         let fork_keep_mask = &mut self.fork_keep_mask;
         let (replacement, chain_starter, combined_suppress) = self.keymap.with_forks(|forks| {
-            let mut triggered_forks = [false; FORK_MAX_NUM]; // used to avoid loops
+            let mut triggered_forks = [false; MAX_FORKS]; // used to avoid loops
             let mut chain_starter: Option<usize> = None;
             let mut combined_suppress = ModifierCombination::default();
             let mut replacement = *key_action;
@@ -1027,13 +937,12 @@ impl<'a> Keyboard<'a> {
     /// - `event`: The keyboard event. When pressing (interrupting), trigger any delayed combo.
     ///   When releasing, only trigger combos that contain the key_action.
     async fn trigger_delayed_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent) {
-        let delayed = self.keymap.with_combos(|combos| {
-            combos
-                .iter()
-                .enumerate()
-                .filter_map(|(i, c)| {
-                    let c = c.as_ref()?;
-                    (c.is_pending() && (event.pressed || c.config.contains(key_action))).then_some((c.size(), i))
+        let delayed = self.keymap.with_combo_states(|combos, states| {
+            (0..MAX_COMBOS)
+                .filter_map(|i| {
+                    let Combo(c) = combos[i].as_ref()?;
+                    let relevant = event.pressed || c.contains(key_action) && states[i].member(event.source).is_some();
+                    (states[i].is_pending(c) && relevant).then_some((c.size(), i))
                 })
                 .max_by_key(|&(size, _)| size)
                 .map(|(_, i)| i)
@@ -1043,70 +952,47 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Fire the combo `idx`:
-    /// - drop the chord keys from the held buffer
-    /// - reset the combos it shadows
-    /// - dispatch its output
+    /// Fire the combo, consuming its captured presses and clearing shadowed combos.
     async fn fire_combo(&mut self, idx: usize, at: Instant) {
-        let Some((output, chord)) = self
-            .keymap
-            .with_combos_mut(|combos| combos[idx].as_mut().map(|c| (c.trigger(), c.config.actions.clone())))
-        else {
+        let Some(output) = self.keymap.with_combo_states(|combos, states| {
+            let Combo(chord) = combos.get(idx)?.as_ref()?;
+            let state = &mut states[idx];
+            state.is_triggered = true;
+            self.held_buffer
+                .keys
+                .retain(|key| key.state != KeyState::WaitingCombo || state.member(key.event.source).is_none());
+
+            debug!("[Combo] {:?} triggered", chord.output);
+            for (combo, state) in combos.iter().zip(states) {
+                if let Some(Combo(c)) = combo
+                    && state.is_pending(c)
+                    && c.actions.iter().any(|action| chord.contains(action))
+                {
+                    info!("Resetting shadowed combo: {:?}", c);
+                    *state = ComboState::default();
+                }
+            }
+            Some(chord.output)
+        }) else {
             return;
         };
-        debug!("[Combo] {:?} triggered", output);
-        self.held_buffer
-            .keys
-            .retain(|item| item.state != KeyState::WaitingCombo || !chord.contains(&item.action));
-        self.reset_shadowed_combos(&chord);
         self.process_key_action(&output, KeyboardEvent::combo(idx as u8, true), at)
             .await;
-    }
-
-    // Reset combos shadowed by a just-triggered combo: any *other* combo that is
-    // fully pressed but not yet triggered and shares at least one key with the
-    // triggered combo.
-    fn reset_shadowed_combos(&mut self, triggered_actions: &[KeyAction]) {
-        self.keymap.with_combos_mut(|combos| {
-            combos.iter_mut().filter_map(|c| c.as_mut()).for_each(|c| {
-                if c.is_pending() && c.config.actions.iter().any(|a| triggered_actions.contains(a)) {
-                    info!("Resetting shadowed combo: {:?}", c,);
-                    c.reset();
-                }
-            });
-        });
     }
 
     /// Handle combos before the key is processed, returns `true` if the key
     /// should still be processed as a normal key.
     async fn process_combo(&mut self, key_action: &KeyAction, event: KeyboardEvent, event_time: Instant) -> bool {
-        let current_layer = self.keymap.get_activated_layer();
+        let current_layer = self.keymap.active_layer();
+        let can_match = |state: &ComboState, layer: Option<u8>| {
+            !state.is_triggered && (!event.pressed || layer.is_none_or(|layer| layer == current_layer))
+        };
 
-        // First, when releasing a key, check whether there's untriggered combo, if so, triggerer it first
+        // Fire any delayed combo that owns this release before releasing its member.
         if !event.pressed {
             self.trigger_delayed_combo(key_action, event).await;
         }
 
-        // If this is a re-press of a key belonging to an already-triggered combo
-        // (the user released one chord key and pressed it again while the other
-        // is still down), reassert its bit in the combo state and swallow the
-        // press: its release is consumed by the combo below, so dispatching the
-        // press would leave the key stuck on the host.
-        if event.pressed {
-            let reasserted = self.keymap.with_combos_mut(|combos| {
-                let mut any = false;
-                for combo in combos.iter_mut().filter_map(|c| c.as_mut()) {
-                    if combo.reassert_if_triggered(key_action) {
-                        any = true;
-                    }
-                }
-                any
-            });
-            if reasserted {
-                debug!("[Combo] re-press of triggered-combo key swallowed: {:?}", key_action);
-                return false;
-            }
-        }
         // Combo idle cooldown: skip combo recording if within idle window
         // Equivalent to ZMK's require-prior-idle-ms. Key still dispatches normally.
         let skip_combo = event.pressed
@@ -1115,30 +1001,25 @@ impl<'a> Keyboard<'a> {
                 .combo_prior_idle_time()
                 .is_some_and(|idle_time| self.last_press_time.elapsed() < idle_time);
 
-        let max_size_of_updated_combo = if skip_combo {
-            None
+        let max_size_of_updated_combo = if !event.pressed || skip_combo {
+            0
         } else {
-            self.keymap.with_combos_mut(|combos| {
-                combos
-                    .iter_mut()
-                    .filter_map(|c| c.as_mut())
-                    .map(|c| {
-                        if c.update(key_action, event, current_layer) {
-                            info!("Updated combo: {:?}", c);
-                            c.size()
-                        } else {
-                            0
-                        }
-                    })
-                    .max()
+            self.keymap.with_combo_states(|combos, states| {
+                let mut max_size = 0;
+                for (combo, state) in combos.iter().zip(states) {
+                    if let Some(Combo(c)) = combo
+                        && can_match(state, c.layer)
+                        && state.press(c, key_action, event.source)
+                    {
+                        info!("Updated combo: {:?}", c);
+                        max_size = max_size.max(c.size());
+                    }
+                }
+                max_size
             })
         };
 
-        if event.pressed
-            && let Some(max_size) = max_size_of_updated_combo
-            && max_size > 0
-        {
-            // If the max_size > 0, there's at least one combo is updated
+        if max_size_of_updated_combo > 0 {
             self.held_buffer.push(HeldKey::new(
                 event,
                 *key_action,
@@ -1148,17 +1029,18 @@ impl<'a> Keyboard<'a> {
             ));
 
             // Only one combo is updated, and triggered
-            let triggered = self.keymap.with_combos(|combos| {
-                combos
-                    .iter()
-                    .position(|c| c.as_ref().is_some_and(|c| c.is_pending() && c.size() == max_size))
+            let triggered = self.keymap.with_combo_states(|combos, states| {
+                (0..MAX_COMBOS).find(|&i| {
+                    combos[i]
+                        .as_ref()
+                        .is_some_and(|Combo(c)| states[i].is_pending(c) && c.size() == max_size_of_updated_combo)
+                })
             });
             if let Some(idx) = triggered {
                 self.fire_combo(idx, event_time).await;
             }
             false
         } else {
-            // No combo is updated, dispatch combos
             if !event.pressed {
                 info!("Releasing keys in combo: {:?} {:?}", event, key_action);
 
@@ -1166,21 +1048,17 @@ impl<'a> Keyboard<'a> {
                 // (e.g. `M+,` and `,+.` both sharing Comma), so collect every combo
                 // output that unwinds — not just the first — otherwise the others
                 // stay stuck on the host.
-                let mut combo_outputs: Vec<(u8, KeyAction), COMBO_MAX_NUM> = Vec::new();
+                let mut combo_outputs: Vec<(u8, KeyAction), MAX_COMBOS> = Vec::new();
                 let mut releasing_triggered_combo = false;
 
-                self.keymap.with_combos_mut(|combos| {
-                    for (i, combo) in combos.iter_mut().enumerate() {
-                        let Some(combo) = combo else { continue };
-                        if combo.config.contains(key_action) {
-                            // Releasing a combo key in triggered combo
-                            releasing_triggered_combo |= combo.is_triggered();
-                            info!("[Combo] releasing: {:?}", combo);
-
-                            // Release the combo key, check whether the combo is fully released
-                            if combo.update_released(key_action) {
-                                debug!("[Combo] {:?} is released", combo.config.output);
-                                let _ = combo_outputs.push((i as u8, combo.config.output));
+                self.keymap.with_combo_states(|combos, states| {
+                    for i in 0..MAX_COMBOS {
+                        let Some(Combo(combo)) = &combos[i] else { continue };
+                        if let Some(release_output) = states[i].release(event.source) {
+                            releasing_triggered_combo = true;
+                            if release_output {
+                                debug!("[Combo] {:?} is released", combo.output);
+                                let _ = combo_outputs.push((i as u8, combo.output));
                             }
                         }
                     }
@@ -1198,8 +1076,24 @@ impl<'a> Keyboard<'a> {
                 }
             }
 
-            // When no key is updated(the combo is interruptted), or a key is released,
-            self.dispatch_combos(key_action, event).await;
+            let releases_buffered_key = !event.pressed
+                && self
+                    .held_buffer
+                    .keys
+                    .iter()
+                    .any(|key| key.event.source == event.source && key.state == KeyState::WaitingCombo);
+            // A second source for the same action can pass through while the first waits.
+            let duplicate = !releases_buffered_key
+                && self.keymap.with_combo_states(|combos, states| {
+                    combos.iter().zip(states).any(|(combo, state)| {
+                        let Some(Combo(c)) = combo else { return false };
+                        can_match(state, c.layer)
+                            && matches!(state.source_for(c, key_action), Some(owner) if owner != event.source)
+                    })
+                });
+            if !duplicate {
+                self.dispatch_combos(key_action, event).await;
+            }
             true
         }
     }
@@ -1226,12 +1120,12 @@ impl<'a> Keyboard<'a> {
         }
 
         // Keep triggered combos intact so their releases can still be matched.
-        self.keymap.with_combos_mut(|combos| {
-            combos
-                .iter_mut()
-                .filter_map(|combo| combo.as_mut())
-                .filter(|combo| !combo.is_triggered())
-                .for_each(Combo::reset);
+        self.keymap.with_combo_states(|_, states| {
+            for state in states {
+                if !state.is_triggered {
+                    *state = ComboState::default();
+                }
+            }
         });
     }
 
@@ -1298,7 +1192,7 @@ impl<'a> Keyboard<'a> {
                 // Persist only if the layer was valid (set_default_layer rejects out-of-range)
                 #[cfg(feature = "storage")]
                 if event.pressed && self.keymap.get_default_layer() == layer_num {
-                    crate::storage::store_unchecked(crate::storage::StorageItem::DefaultLayer(layer_num)).await;
+                    crate::storage::store_unchecked(crate::storage::schema::StorageItem::DefaultLayer(layer_num)).await;
                 }
             }
             Action::Modifier(modifiers) => {
@@ -1352,7 +1246,7 @@ impl<'a> Keyboard<'a> {
                 self.keymap.update_fn_layer_state();
             }
             #[cfg(feature = "steno")]
-            Action::Steno(key) => crate::channel::try_send_hid_report(self.steno.on_event(key, event.pressed)),
+            Action::Steno(key) => crate::state::try_send_hid_report(self.steno.on_event(key, event.pressed)),
             _ => warn!("Action variant not supported: {:?}", action),
         }
     }
@@ -1444,7 +1338,8 @@ impl<'a> Keyboard<'a> {
     async fn process_hid_keycode(&mut self, key: HidKeyCode, mods: ModifierCombination, event: KeyboardEvent) {
         #[cfg(feature = "passkey_entry")]
         if self.passkey_entry_state.is_active() {
-            use crate::ble::passkey::{PASSKEY_RESPONSE, PasskeyAction};
+            use crate::channel::PASSKEY_RESPONSE;
+            use crate::keyboard::passkey::PasskeyAction;
 
             // In passkey mode: capture on release only (prevents Enter release leaking)
             if !event.pressed {
@@ -1580,7 +1475,7 @@ impl<'a> Keyboard<'a> {
         } else if let Some(system_control) = key.process_as_system_control() {
             self.process_action_system_control(system_control, event).await;
         } else if key.is_mouse_key() {
-            self.process_action_mouse(key, event).await;
+            self.update_mouse(Some((key, event))).await;
         } else {
             self.process_hid_keycode(key, mods, event).await;
         }
@@ -1617,123 +1512,23 @@ impl<'a> Keyboard<'a> {
 
     /// Process system control action. System control keys are keys in system page, such as power key.
     async fn process_action_system_control(&mut self, key: SystemControlKey, event: KeyboardEvent) {
-        if event.pressed {
-            self.system_control_report.usage_id = key as u8;
-            self.send_system_control_report().await;
-        } else {
-            self.system_control_report.usage_id = 0;
-            self.send_system_control_report().await;
-        }
+        self.send_report(Report::SystemControlReport(SystemControlReport {
+            usage_id: if event.pressed { key as u8 } else { 0 },
+        }))
+        .await;
+        yield_now().await;
     }
 
-    /// Process mouse key action with acceleration support.
-    async fn process_action_mouse(&mut self, key: HidKeyCode, event: KeyboardEvent) {
-        let action = {
-            let config = self.keymap.mouse_key_config();
-            self.mouse.process(key, event.pressed, &config)
-        };
-
-        // Sync button state to keymap for conditional layer / fork consumers
-        self.keymap.set_mouse_buttons(self.mouse.report.buttons);
-
-        if let MouseAction::SendReport = action {
-            self.send_mouse_report().await;
-        }
-    }
-
-    /// Fire pending mouse repeats: recalculate movement with acceleration,
-    /// send the report, and schedule the next repeat.
-    async fn fire_mouse_repeat(&mut self) {
-        let report = {
-            let config = self.keymap.mouse_key_config();
-            self.mouse.fire_repeats(&config)
-        };
-
-        if let Some(report) = report {
-            self.keymap.set_mouse_buttons(self.mouse.report.buttons);
+    /// Process a mouse key event, or fire any repeats due at the timer wakeup.
+    async fn update_mouse(&mut self, event: Option<(HidKeyCode, KeyboardEvent)>) {
+        let now = Instant::now();
+        let config = self.keymap.mouse_key_config();
+        if let Some(report) = self.mouse.update(event, now, config) {
+            if event.is_some() {
+                self.keymap.set_mouse_buttons(report.buttons);
+            }
             self.send_report(Report::MouseReport(report)).await;
             yield_now().await;
-        }
-    }
-
-    async fn process_user(&mut self, id: u8, event: KeyboardEvent) {
-        debug!("Processing user key id: {:?}, event: {:?}", id, event);
-
-        #[cfg(feature = "_ble")]
-        {
-            use crate::NUM_BLE_PROFILE;
-            use crate::ble::profile::BleProfileAction;
-            use crate::channel::BLE_PROFILE_CHANNEL;
-            if event.pressed {
-                // Start the 5s hold gesture for any user key. `fire_user_hold` decides
-                // which ids actually do something, so the id list lives in one place.
-                self.user_hold = Some((Instant::now() + Duration::from_secs(5), id));
-            } else {
-                // A tap sends press and release back to back, so cancel what the press started.
-                self.user_hold = None;
-                // Other user keys are processed when released.
-                if id < NUM_BLE_PROFILE as u8 {
-                    info!("Switch to profile: {}", id);
-                    BLE_PROFILE_CHANNEL.send(BleProfileAction::Switch(id)).await;
-                } else if id == NUM_BLE_PROFILE as u8 {
-                    // Next profile
-                    BLE_PROFILE_CHANNEL.send(BleProfileAction::Next).await;
-                } else if id == NUM_BLE_PROFILE as u8 + 1 {
-                    // Previous profile
-                    BLE_PROFILE_CHANNEL.send(BleProfileAction::Previous).await;
-                } else if id == NUM_BLE_PROFILE as u8 + 2 {
-                    // Clear bond on current profile
-                    BLE_PROFILE_CHANNEL.send(BleProfileAction::ClearBond).await;
-                } else if id == NUM_BLE_PROFILE as u8 + 3 {
-                    // Toggle preferred transport (USB <-> BLE);
-                    // only meaningful when both transports exist in this build.
-                    #[cfg(not(feature = "_no_usb"))]
-                    crate::state::toggle_preferred().await;
-                }
-                // Switch to the dongle slot.
-                #[cfg(feature = "dongle")]
-                if id == NUM_BLE_PROFILE as u8 + 5 {
-                    info!("Switch to dongle profile");
-                    BLE_PROFILE_CHANNEL
-                        .send(BleProfileAction::Switch(crate::ble::profile::DONGLE_PROFILE))
-                        .await;
-                }
-            }
-        }
-    }
-
-    /// Run the gesture of a User key held for the full 5s; ids without one do nothing.
-    /// Getting here means no key event arrived meanwhile, because any event cancels
-    /// the hold.
-    #[cfg(feature = "_ble")]
-    async fn fire_user_hold(&mut self) {
-        use crate::NUM_BLE_PROFILE;
-        use crate::ble::profile::BleProfileAction;
-        use crate::channel::BLE_PROFILE_CHANNEL;
-
-        let Some((_, id)) = self.user_hold.take_if(|(at, _)| *at <= Instant::now()) else {
-            return;
-        };
-
-        // Tapping a bond slot switches to it; holding it forgets the bond, switches, then re-pairs.
-        if id < NUM_BLE_PROFILE as u8 {
-            info!("Profile key held: clearing bond on profile {}", id);
-            BLE_PROFILE_CHANNEL.send(BleProfileAction::ClearSlot(id)).await;
-            BLE_PROFILE_CHANNEL.send(BleProfileAction::Switch(id)).await;
-        }
-        #[cfg(feature = "split")]
-        if id == NUM_BLE_PROFILE as u8 + 4 {
-            info!("Clear peer");
-            publish_event(ClearPeerEvent);
-        }
-        #[cfg(feature = "dongle")]
-        if id == NUM_BLE_PROFILE as u8 + 5 {
-            use crate::ble::profile::DONGLE_PROFILE;
-            info!("Dongle key held: clearing dongle bond, seeking a dongle");
-            BLE_PROFILE_CHANNEL
-                .send(BleProfileAction::ClearSlot(DONGLE_PROFILE))
-                .await;
-            BLE_PROFILE_CHANNEL.send(BleProfileAction::Switch(DONGLE_PROFILE)).await;
         }
     }
 
@@ -1823,25 +1618,10 @@ impl<'a> Keyboard<'a> {
         yield_now().await;
     }
 
-    /// Send system control report if needed
-    pub(crate) async fn send_system_control_report(&mut self) {
-        self.send_report(Report::SystemControlReport(self.system_control_report))
-            .await;
-        self.system_control_report.usage_id = 0;
-        yield_now().await;
-    }
-
     /// Send media report if needed
     pub(crate) async fn send_media_report(&mut self) {
         self.send_report(Report::MediaKeyboardReport(self.media_report)).await;
         self.media_report.usage_id = 0;
-        yield_now().await;
-    }
-
-    /// Send mouse report. Rate is implicitly bounded by the repeat interval
-    /// for movement/wheel, but button events are sent immediately.
-    pub(crate) async fn send_mouse_report(&mut self) {
-        self.send_report(Report::MouseReport(self.mouse.get_report())).await;
         yield_now().await;
     }
 
@@ -1975,745 +1755,4 @@ pub enum HeldKeyDecision {
 }
 
 #[cfg(test)]
-mod test {
-
-    use embassy_time::Duration;
-    use rmk_types::action::{KeyAction, TouchAction, TouchGesture};
-    use rmk_types::fork::Fork;
-    use rmk_types::modifier::ModifierCombination;
-    use rmk_types::morse::{MorseMode, MorseProfile};
-
-    use super::*;
-    use crate::config::{BehaviorConfig, ForksConfig, PositionalConfig};
-    use crate::event::{KeyPos, KeyboardEvent, KeyboardEventSource, TouchPos};
-    use crate::test_support::test_block_on as block_on;
-    use crate::{a, k, layer, mo, th, thp};
-
-    #[rustfmt::skip]
-    pub const fn get_keymap() -> [[[KeyAction; 14]; 5]; 2] {
-        [
-            layer!([
-                [k!(Grave), k!(Kc1), k!(Kc2), k!(Kc3), k!(Kc4), k!(Kc5), k!(Kc6), k!(Kc7), k!(Kc8), k!(Kc9), k!(Kc0), k!(Minus), k!(Equal), k!(Backspace)],
-                [k!(Tab), k!(Q), k!(W), k!(E), k!(R), k!(T), k!(Y), k!(U), k!(I), k!(O), k!(P), k!(LeftBracket), k!(RightBracket), k!(Backslash)],
-                [k!(Escape), thp!(A, LShift, 0), th!(S, LGui), k!(D), k!(F), k!(G), k!(H), k!(J), k!(K), k!(L), k!(Semicolon), k!(Quote), a!(No), k!(Enter)],
-                [k!(LShift), k!(Z), k!(X), k!(C), k!(V), k!(B), k!(N), k!(M), k!(Comma), k!(Dot), k!(Slash), a!(No), a!(No), k!(RShift)],
-                [k!(LCtrl), k!(LGui), k!(LAlt), a!(No), a!(No), k!(Space), a!(No), a!(No), a!(No), mo!(1), k!(RAlt), a!(No), k!(RGui), k!(RCtrl)]
-            ]),
-            layer!([
-                [k!(Grave), k!(F1), k!(F2), k!(F3), k!(F4), k!(F5), k!(F6), k!(F7), k!(F8), k!(F9), k!(F10), k!(F11), k!(F12), k!(Delete)],
-                [a!(No), a!(Transparent), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No)],
-                [k!(CapsLock), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No)],
-                [a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), k!(Up)],
-                [a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), a!(No), k!(Left), a!(No), k!(Down), k!(Right)]
-            ]),
-        ]
-    }
-
-    fn create_test_keyboard_with_config(mut config: BehaviorConfig) -> Keyboard<'static> {
-        // `get_keymap`'s tap-hold at (row 2, col 1) references profile index 0.
-        // Populate it unless the caller supplied its own table.
-        if config.morse.profiles.is_empty() {
-            let _ = config.morse.profiles.push(MorseProfile::new(
-                Some(true),
-                Some(MorseMode::PermissiveHold),
-                None,
-                None,
-            ));
-        }
-        // Box::leak is acceptable in tests: nextest runs each #[test] in its own process,
-        // so the leaked memory is reclaimed when the process exits.
-        let behavior_config: &'static mut BehaviorConfig = Box::leak(Box::new(config));
-        let per_key_config: &'static PositionalConfig<5, 14> = Box::leak(Box::new(PositionalConfig::default()));
-        let data = Box::leak(Box::new(crate::keymap::KeymapData::new(get_keymap())));
-        let keymap = block_on(KeyMap::new(data, behavior_config, per_key_config));
-        let keymap_ref = Box::leak(Box::new(keymap));
-
-        Keyboard::new(keymap_ref)
-    }
-
-    fn create_test_keyboard() -> Keyboard<'static> {
-        create_test_keyboard_with_config(BehaviorConfig::default())
-    }
-
-    async fn force_timeout_first_hold(keyboard: &mut Keyboard<'static>) {
-        let key = keyboard.next_buffered_key().unwrap();
-        embassy_time::Timer::at(key.timeout_time).await;
-        keyboard.fire_buffered_key_timeout(key).await;
-    }
-
-    fn create_test_keyboard_with_forks(fork1: Fork, fork2: Fork) -> Keyboard<'static> {
-        let mut cfg = ForksConfig::default();
-        let _ = cfg.forks.push(fork1);
-        let _ = cfg.forks.push(fork2);
-        create_test_keyboard_with_config(BehaviorConfig {
-            fork: cfg,
-            ..BehaviorConfig::default()
-        })
-    }
-
-    /// A test keyboard with one touchpad, whose actions per layer come from `touch_map`.
-    fn create_test_keyboard_with_touch(touch_map: [[TouchAction; 1]; 2]) -> Keyboard<'static> {
-        let mut config = BehaviorConfig::default();
-        // `get_keymap`'s tap-hold at (row 2, col 1) references profile index 0.
-        let _ = config.morse.profiles.push(MorseProfile::new(
-            Some(true),
-            Some(MorseMode::PermissiveHold),
-            None,
-            None,
-        ));
-        let behavior_config: &'static mut BehaviorConfig = Box::leak(Box::new(config));
-        let per_key_config: &'static PositionalConfig<5, 14> = Box::leak(Box::new(PositionalConfig::default()));
-        let data = Box::leak(Box::new(
-            crate::keymap::KeymapData::new(get_keymap()).with_touch(touch_map),
-        ));
-        let keymap = Box::leak(Box::new(block_on(KeyMap::new(data, behavior_config, per_key_config))));
-        Keyboard::new(keymap)
-    }
-
-    /// A press or release of touchpad 0's tap.
-    fn tap(pressed: bool) -> KeyboardEvent {
-        KeyboardEvent {
-            pressed,
-            source: KeyboardEventSource::Touch(TouchPos {
-                id: 0,
-                gesture: TouchGesture::Tap,
-            }),
-        }
-    }
-
-    #[test]
-    fn touch_gesture_runs_its_action_on_the_active_layer() {
-        let main = async {
-            let mut keyboard = create_test_keyboard_with_touch([
-                [TouchAction::new().with(TouchGesture::Tap, k!(B))],
-                [TouchAction::new().with(TouchGesture::Tap, k!(C))],
-            ]);
-
-            keyboard.process_inner(tap(true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::B);
-            keyboard.process_inner(tap(false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-
-            // A tap started on layer 0 releases its layer 0 action after layer 1 turns on.
-            keyboard.process_inner(tap(true)).await;
-            keyboard.process_inner(KeyboardEvent::key(4, 9, true)).await;
-            keyboard.process_inner(tap(false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-
-            // With layer 1 on, the tap runs layer 1's action.
-            keyboard.process_inner(tap(true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::C);
-            keyboard.process_inner(tap(false)).await;
-            keyboard.process_inner(KeyboardEvent::key(4, 9, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-        };
-        block_on(main);
-    }
-
-    #[test]
-    fn a_transparent_touch_gesture_takes_the_action_below() {
-        let main = async {
-            let mut keyboard = create_test_keyboard_with_touch([
-                [TouchAction::new().with(TouchGesture::Tap, k!(B))],
-                [TouchAction::transparent()],
-            ]);
-
-            keyboard.process_inner(KeyboardEvent::key(4, 9, true)).await;
-            keyboard.process_inner(tap(true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::B);
-            keyboard.process_inner(tap(false)).await;
-            keyboard.process_inner(KeyboardEvent::key(4, 9, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-        };
-        block_on(main);
-    }
-
-    #[test]
-    fn direct_keycodes_bypass_keymap_combos_and_forks() {
-        block_on(async {
-            let mut behavior = BehaviorConfig::default();
-            behavior.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new(
-                [k!(Right), k!(Up)],
-                k!(Escape),
-                None,
-            )));
-            behavior
-                .fork
-                .forks
-                .push(Fork {
-                    trigger: k!(Right),
-                    positive_output: k!(B),
-                    negative_output: k!(C),
-                    ..Fork::default()
-                })
-                .unwrap();
-            let mut keyboard = create_test_keyboard_with_config(behavior);
-            keyboard.keymap.activate_layer(1);
-            keyboard
-                .process_inner(KeyboardEvent::virtual_key(HidKeyCode::Right as u8, true))
-                .await;
-            keyboard
-                .process_inner(KeyboardEvent::virtual_key(HidKeyCode::Right as u8, false))
-                .await;
-            assert!(keyboard.registered.is_empty());
-            keyboard
-                .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, true))
-                .await;
-            keyboard
-                .process_inner(KeyboardEvent::keycode(HidKeyCode::Up, true))
-                .await;
-            assert_eq!(&keyboard.held_keycodes()[..2], &[HidKeyCode::Right, HidKeyCode::Up]);
-            assert!(keyboard.held_buffer.is_empty());
-            assert!(keyboard.fork_states.iter().all(Option::is_none));
-            keyboard
-                .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, false))
-                .await;
-            keyboard
-                .process_inner(KeyboardEvent::keycode(HidKeyCode::Up, false))
-                .await;
-            assert!(keyboard.registered.is_empty());
-        });
-    }
-
-    #[test]
-    fn repeated_direct_presses_do_not_release_physical_keys() {
-        block_on(async {
-            let mut keyboard = create_test_keyboard();
-            for keycode in [HidKeyCode::Right, HidKeyCode::LShift] {
-                keyboard.keymap.set_action_at(
-                    KeyboardEventSource::key_pos(0, 0),
-                    0,
-                    KeyAction::Single(Action::Key(KeyCode::Hid(keycode))),
-                );
-                keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-                keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-                keyboard.process_inner(KeyboardEvent::keycode(keycode, true)).await;
-                keyboard.process_inner(KeyboardEvent::keycode(keycode, true)).await;
-                assert_eq!(keyboard.registered.len(), 2);
-                keyboard.process_inner(KeyboardEvent::keycode(keycode, false)).await;
-                assert_eq!(keyboard.registered.len(), 1);
-                assert_eq!(keyboard.registered[0].source, KeyboardEventSource::key_pos(0, 0));
-                keyboard.process_inner(KeyboardEvent::keycode(keycode, false)).await;
-                assert_eq!(keyboard.registered.len(), 1);
-                keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
-                assert!(keyboard.registered.is_empty());
-            }
-        });
-    }
-
-    #[cfg(not(feature = "_no_usb"))]
-    #[test]
-    fn direct_keycodes_use_normal_oneshot_and_consumer_execution() {
-        use rmk_types::connection::UsbState;
-        use rmk_types::keycode::ConsumerKey;
-
-        use crate::channel::USB_REPORT_CHANNEL;
-
-        block_on(async {
-            let mut keyboard = create_test_keyboard();
-            crate::state::set_usb_state(UsbState::Configured);
-            USB_REPORT_CHANNEL.clear();
-            keyboard.osm_state = OneShotState::Single(ModifierCombination::new().with_left_shift(true));
-            keyboard
-                .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, true))
-                .await;
-            let Report::KeyboardReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
-                panic!()
-            };
-            assert_eq!(report.modifier, 2);
-            assert_eq!(report.keycodes[0], HidKeyCode::Right as u8);
-            assert!(matches!(keyboard.osm_state, OneShotState::None));
-            keyboard
-                .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, false))
-                .await;
-            let Report::KeyboardReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
-                panic!()
-            };
-            assert_eq!(report.modifier, 0);
-            assert_eq!(report.keycodes, [0; 6]);
-
-            keyboard
-                .process_inner(KeyboardEvent::keycode(HidKeyCode::AudioVolUp, true))
-                .await;
-            let Report::MediaKeyboardReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
-                panic!()
-            };
-            assert_eq!({ report.usage_id }, u16::from(ConsumerKey::VolumeIncrement));
-            keyboard
-                .process_inner(KeyboardEvent::keycode(HidKeyCode::AudioVolUp, false))
-                .await;
-            let Report::MediaKeyboardReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
-                panic!()
-            };
-            assert_eq!({ report.usage_id }, 0);
-        });
-    }
-
-    #[test]
-    fn test_register_key() {
-        let main = async {
-            let mut keyboard = create_test_keyboard();
-            keyboard.register_key(
-                HidKeyCode::A,
-                ModifierCombination::new(),
-                KeyboardEvent::key(2, 1, true),
-            );
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::A);
-        };
-        block_on(main);
-    }
-
-    #[test]
-    fn test_basic_key_press_release() {
-        let main = async {
-            let mut keyboard = create_test_keyboard();
-
-            // Press A key
-            keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Grave); // A key's HID code is 0x04
-
-            // Release A key
-            keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-        };
-        block_on(main);
-    }
-
-    #[test]
-    fn test_modifier_key() {
-        let main = async {
-            let mut keyboard = create_test_keyboard();
-
-            // Press Shift key
-            keyboard.register_key(
-                HidKeyCode::LShift,
-                ModifierCombination::new(),
-                KeyboardEvent::key(3, 0, true),
-            );
-            assert_eq!(
-                keyboard.held_modifiers(),
-                ModifierCombination::new().with_left_shift(true)
-            ); // Left Shift's modifier bit is 0x02
-
-            // Release Shift key
-            keyboard.unregister_key(
-                HidKeyCode::LShift,
-                ModifierCombination::new(),
-                KeyboardEvent::key(3, 0, false),
-            );
-            assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
-        };
-        block_on(main);
-    }
-
-    #[test]
-    fn test_multiple_keys() {
-        let main = async {
-            let mut keyboard = create_test_keyboard();
-
-            keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-            assert!(keyboard.held_keycodes().contains(&HidKeyCode::Grave));
-
-            keyboard.process_inner(KeyboardEvent::key(1, 0, true)).await;
-            assert!(
-                keyboard.held_keycodes().contains(&HidKeyCode::Grave)
-                    && keyboard.held_keycodes().contains(&HidKeyCode::Tab)
-            );
-
-            keyboard.process_inner(KeyboardEvent::key(1, 0, false)).await;
-            assert!(
-                keyboard.held_keycodes().contains(&HidKeyCode::Grave)
-                    && !keyboard.held_keycodes().contains(&HidKeyCode::Tab)
-            );
-
-            keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
-            assert!(!keyboard.held_keycodes().contains(&HidKeyCode::Grave));
-            assert!(keyboard.held_keycodes().iter().all(|&k| k == HidKeyCode::No));
-        };
-
-        block_on(main);
-    }
-
-    #[test]
-    fn test_repeat_key_single() {
-        let main = async {
-            let mut keyboard = create_test_keyboard();
-            keyboard.keymap.set_action_at(
-                KeyboardEventSource::Key(KeyPos { row: 0, col: 0 }),
-                0,
-                KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::Again))),
-            );
-
-            // first press ever of the Again issues KeyCode:No
-            keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No); // A key's HID code is 0x04
-
-            // Press A key
-            keyboard.process_inner(KeyboardEvent::key(2, 0, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Escape); // A key's HID code is 0x04
-
-            // Release A key
-            keyboard.process_inner(KeyboardEvent::key(2, 0, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-
-            // after another key is pressed, that key is repeated
-            keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Escape); // A key's HID code is 0x04
-
-            // releasing the repeat key
-            keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No); // A key's HID code is 0x04
-
-            // Press S key
-            keyboard.process_inner(KeyboardEvent::key(1, 2, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::W); // A key's HID code is 0x04
-
-            // after another key is pressed, that key is repeated
-            keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::W); // A key's HID code is 0x04
-        };
-        block_on(main);
-    }
-
-    #[test]
-    fn test_repeat_key_th() {
-        let main = async {
-            let mut keyboard = create_test_keyboard();
-            keyboard.keymap.set_action_at(
-                KeyboardEventSource::Key(KeyPos { row: 0, col: 0 }),
-                0,
-                KeyAction::TapHold(
-                    Action::Key(KeyCode::Hid(HidKeyCode::F)),
-                    Action::Key(KeyCode::Hid(HidKeyCode::Again)),
-                    Default::default(),
-                ),
-            );
-            keyboard.keymap.set_action_at(
-                KeyboardEventSource::Key(KeyPos { row: 2, col: 1 }),
-                0,
-                KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::A))),
-            );
-            keyboard.keymap.set_action_at(
-                KeyboardEventSource::Key(KeyPos { row: 2, col: 2 }),
-                0,
-                KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::S))),
-            );
-
-            // Press down F
-            // first press ever of the Again issues KeyCode:No
-            keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-            keyboard.send_keyboard_report_with_resolved_modifiers(true).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-            // Release F
-            keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
-
-            // Press A key
-            keyboard.process_inner(KeyboardEvent::key(2, 1, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::A);
-
-            // Release A key
-            keyboard.process_inner(KeyboardEvent::key(2, 1, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-
-            // Release F
-            keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
-
-            // Here release event should make again into hold
-
-            // Skip ahead 200ms of virtual time.
-            embassy_time::MockDriver::get().advance(Duration::from_millis(200));
-            // after another key is pressed, that key is repeated
-            keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-            force_timeout_first_hold(&mut keyboard).await;
-
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::A);
-
-            // releasing the repeat key
-            keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-
-            // Press S key
-            keyboard.process_inner(KeyboardEvent::key(2, 2, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::S);
-
-            // after another key is pressed, that key is repeated
-            keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::S);
-        };
-        block_on(main);
-    }
-
-    #[test]
-    fn test_key_action_transparent() {
-        let main = async {
-            let mut keyboard = create_test_keyboard();
-
-            // Activate layer 1
-            keyboard.process_action_layer_switch(1, KeyboardEvent::key(0, 0, true));
-
-            // Press Transparent key (Q on lower layer)
-            keyboard.process_inner(KeyboardEvent::key(1, 1, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Q); // Q key's HID code is 0x14
-
-            // Release Transparent key
-            keyboard.process_inner(KeyboardEvent::key(1, 1, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-        };
-        block_on(main);
-    }
-
-    #[test]
-    fn test_key_action_no() {
-        let main = async {
-            let mut keyboard = create_test_keyboard();
-
-            // Press No key
-            keyboard.process_inner(KeyboardEvent::key(4, 3, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-
-            // Release No key
-            keyboard.process_inner(KeyboardEvent::key(4, 3, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-        };
-        block_on(main);
-    }
-
-    #[test]
-    fn test_fork_with_held_modifier() {
-        let main = async {
-            //{ trigger = "Dot", negative_output = "Dot", positive_output = "WM(Semicolon, LShift)", match_any = "LShift|RShift" },
-            let fork1 = Fork {
-                trigger: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::Dot))),
-                negative_output: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::Dot))),
-                positive_output: KeyAction::Single(Action::KeyWithModifier(
-                    HidKeyCode::Semicolon,
-                    ModifierCombination::default().with_left_shift(true),
-                )),
-                match_any: StateBits {
-                    modifiers: ModifierCombination::default()
-                        .with_left_shift(true)
-                        .with_right_shift(true),
-                    leds: LedIndicator::default(),
-                    mouse: MouseButtons::default(),
-                },
-                match_none: StateBits::default(),
-                kept_modifiers: ModifierCombination::default(),
-                bindable: false,
-                layers: u32::MAX,
-            };
-
-            //{ trigger = "Comma", negative_output = "Comma", positive_output = "Semicolon", match_any = "LShift|RShift" },
-            let fork2 = Fork {
-                trigger: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::Comma))),
-                negative_output: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::Comma))),
-                positive_output: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::Semicolon))),
-                match_any: StateBits {
-                    modifiers: ModifierCombination::default()
-                        .with_left_shift(true)
-                        .with_right_shift(true),
-                    leds: LedIndicator::default(),
-                    mouse: MouseButtons::default(),
-                },
-                match_none: StateBits::default(),
-                kept_modifiers: ModifierCombination::default(),
-                bindable: false,
-                layers: u32::MAX,
-            };
-
-            let mut keyboard = create_test_keyboard_with_forks(fork1, fork2);
-
-            // Press Dot key, by itself it should emit '.'
-            keyboard.process_inner(KeyboardEvent::key(3, 9, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Dot);
-
-            // Release Dot key
-            keyboard.process_inner(KeyboardEvent::key(3, 9, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-
-            // Press LShift key
-            keyboard.process_inner(KeyboardEvent::key(3, 0, true)).await;
-
-            // Press Dot key, with shift it should emit ':'
-            keyboard.process_inner(KeyboardEvent::key(3, 9, true)).await;
-            assert_eq!(
-                keyboard.resolve_modifiers(true),
-                ModifierCombination::new().with_left_shift(true)
-            );
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Semicolon);
-
-            //Release Dot key
-            keyboard.process_inner(KeyboardEvent::key(3, 9, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-            assert_eq!(
-                keyboard.resolve_modifiers(false),
-                ModifierCombination::new().with_left_shift(true)
-            );
-
-            // Release LShift key
-            keyboard.process_inner(KeyboardEvent::key(3, 0, false)).await;
-            assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
-            assert_eq!(keyboard.resolve_modifiers(false), ModifierCombination::new());
-
-            // Press Comma key, by itself it should emit ','
-            keyboard.process_inner(KeyboardEvent::key(3, 8, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Comma);
-
-            // Release Dot key
-            keyboard.process_inner(KeyboardEvent::key(3, 8, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-
-            // Press LShift key
-            keyboard.process_inner(KeyboardEvent::key(3, 0, true)).await;
-
-            // Press Comma key, with shift it should emit ';' (shift is suppressed)
-            keyboard.process_inner(KeyboardEvent::key(3, 8, true)).await;
-            assert_eq!(keyboard.resolve_modifiers(true), ModifierCombination::new());
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Semicolon);
-
-            // Release Comma key, shift is still held
-            keyboard.process_inner(KeyboardEvent::key(3, 8, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-            assert_eq!(
-                keyboard.resolve_modifiers(false),
-                ModifierCombination::new().with_left_shift(true)
-            );
-
-            // Release LShift key
-            keyboard.process_inner(KeyboardEvent::key(3, 0, false)).await;
-            assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
-            assert_eq!(keyboard.resolve_modifiers(false), ModifierCombination::new());
-        };
-
-        block_on(main);
-    }
-    #[test]
-    fn test_fork_with_held_mouse_button() {
-        let main = async {
-            //{ trigger = "Z", negative_output = "MouseBtn5", positive_output = "C", match_any = "LCtrl|RCtrl|LShift|RShift", kept_modifiers="LShift|RShift" },
-            let fork1 = Fork {
-                trigger: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::Z))),
-                negative_output: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::MouseBtn5))),
-                positive_output: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::C))),
-                match_any: StateBits {
-                    modifiers: ModifierCombination::default()
-                        .with_left_ctrl(true)
-                        .with_right_ctrl(true)
-                        .with_left_shift(true)
-                        .with_right_shift(true),
-                    leds: LedIndicator::default(),
-                    mouse: MouseButtons::default(),
-                },
-                match_none: StateBits::default(),
-                kept_modifiers: ModifierCombination::default()
-                    .with_left_shift(true)
-                    .with_right_shift(true),
-                bindable: false,
-                layers: u32::MAX,
-            };
-
-            //{ trigger = "A", negative_output = "S", positive_output = "D", match_any = "MouseBtn5" },
-            let fork2 = Fork {
-                trigger: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::A))),
-                negative_output: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::S))),
-                positive_output: KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::D))),
-                match_any: StateBits {
-                    modifiers: ModifierCombination::default(),
-                    leds: LedIndicator::default(),
-                    mouse: MouseButtons::default().with_button5(true),
-                },
-                match_none: StateBits::default(),
-                kept_modifiers: ModifierCombination::default(),
-                bindable: false,
-                layers: u32::MAX,
-            };
-
-            let mut keyboard = create_test_keyboard_with_forks(fork1, fork2);
-
-            // disable th on a
-            keyboard.keymap.set_action_at(
-                KeyboardEventSource::Key(KeyPos { row: 2, col: 1 }),
-                0,
-                KeyAction::Single(Action::Key(KeyCode::Hid(HidKeyCode::A))),
-            );
-
-            // Press Z key, by itself it should emit 'MouseBtn5'
-            keyboard.process_inner(KeyboardEvent::key(3, 1, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-            assert_eq!(keyboard.mouse.report.buttons, 1u8 << 4); // MouseBtn5
-
-            // Release Z key
-            keyboard.process_inner(KeyboardEvent::key(3, 1, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-            assert_eq!(keyboard.mouse.report.buttons, 0);
-
-            // Press LCtrl key
-            keyboard.process_inner(KeyboardEvent::key(4, 0, true)).await;
-            // Press LShift key
-            keyboard.process_inner(KeyboardEvent::key(3, 0, true)).await;
-            assert_eq!(
-                keyboard.resolve_modifiers(true),
-                ModifierCombination::new().with_left_ctrl(true).with_left_shift(true)
-            );
-
-            // Press 'Z' key, with Ctrl it should emit 'C', with suppressed ctrl, but kept shift
-            keyboard.process_inner(KeyboardEvent::key(3, 1, true)).await;
-            assert_eq!(
-                keyboard.resolve_modifiers(true),
-                ModifierCombination::new().with_left_shift(true)
-            );
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::C);
-            assert_eq!(keyboard.mouse.report.buttons, 0);
-
-            // Release 'Z' key, suppression of ctrl is removed
-            keyboard.process_inner(KeyboardEvent::key(3, 1, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-            assert_eq!(
-                keyboard.resolve_modifiers(false),
-                ModifierCombination::new().with_left_ctrl(true).with_left_shift(true)
-            );
-
-            // Release LCtrl key
-            keyboard.process_inner(KeyboardEvent::key(4, 0, false)).await;
-            assert_eq!(
-                keyboard.resolve_modifiers(false),
-                ModifierCombination::new().with_left_shift(true)
-            );
-
-            // Release LShift key
-            keyboard.process_inner(KeyboardEvent::key(3, 0, false)).await;
-            assert_eq!(keyboard.resolve_modifiers(false), ModifierCombination::new());
-
-            // Press 'A' key, by itself it should emit 'S'
-            keyboard.process_inner(KeyboardEvent::key(2, 1, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::S);
-
-            // Release 'A' key
-            keyboard.process_inner(KeyboardEvent::key(2, 1, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-            assert_eq!(keyboard.resolve_modifiers(false), ModifierCombination::new());
-            assert_eq!(keyboard.mouse.report.buttons, 0);
-
-            // Skip ahead 200ms of virtual time.
-            embassy_time::MockDriver::get().advance(Duration::from_millis(200));
-
-            // Press Z key, by itself it should emit 'MouseBtn5'
-            keyboard.process_inner(KeyboardEvent::key(3, 1, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-            assert_eq!(keyboard.mouse.report.buttons, 1u8 << 4); // MouseBtn5 //this fails, but ok in debug - why?
-
-            // Press 'A' key, with 'MouseBtn5' it should emit 'D'
-            keyboard.process_inner(KeyboardEvent::key(2, 1, true)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::D);
-
-            // Release Z (MouseBtn1) key, 'D' is still held
-            keyboard.process_inner(KeyboardEvent::key(3, 1, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::D);
-
-            // Release 'A' key -> releases 'D'
-            keyboard.process_inner(KeyboardEvent::key(2, 1, false)).await;
-            assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-        };
-
-        block_on(main);
-    }
-}
+mod test;

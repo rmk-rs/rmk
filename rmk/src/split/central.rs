@@ -6,6 +6,8 @@ pub use crate::split::dfu::UpdatePolicy;
 
 /// Run the manager task of one serial split peripheral.
 ///
+/// `matrix_config` describes the peripheral's matrix size and its position in the central's keymap.
+///
 /// BLE split peripherals are managed inside the BLE transport — pass one
 /// [`PeripheralMatrixConfig`](crate::split::PeripheralMatrixConfig) per
 /// peripheral to `BleTransport::new`.
@@ -16,12 +18,20 @@ pub async fn run_peripheral_manager<S: Read + Write>(
     matrix_config: crate::split::PeripheralMatrixConfig,
     #[cfg(feature = "dfu_split")] policy: crate::split::dfu::UpdatePolicy,
 ) {
-    crate::split::serial::run_serial_peripheral_manager(
+    use super::driver::PeripheralManager;
+    use super::serial::SerialSplitDriver;
+
+    let split_serial_driver: SerialSplitDriver<S> = SerialSplitDriver::new(receiver);
+    let peripheral_manager = PeripheralManager::new(
+        split_serial_driver,
         id,
-        receiver,
         matrix_config,
         #[cfg(feature = "dfu_split")]
         policy,
-    )
-    .await;
+    );
+    info!("Running peripheral manager {}", id);
+
+    // A wired peripheral is connected for as long as its manager runs.
+    crate::state::set_peripheral_connected(id, true);
+    peripheral_manager.run().await;
 }

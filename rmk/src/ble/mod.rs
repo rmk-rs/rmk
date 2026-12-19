@@ -1,66 +1,61 @@
-#[cfg(not(feature = "ext_adv"))]
-use bt_hci::cmd::le::LeSetScanParams;
+use core::pin::{Pin, pin};
+
 #[cfg(feature = "subrating")]
 use bt_hci::cmd::le::LeSubrateRequest;
-#[cfg(feature = "ext_adv")]
-use bt_hci::cmd::le::{
-    LeClearAdvSets, LeExtCreateConn, LeReadNumberOfSupportedAdvSets, LeSetAdvSetRandomAddr, LeSetExtAdvData,
-    LeSetExtAdvParams, LeSetExtScanParams, LeSetExtScanResponseData,
-};
-use bt_hci::cmd::le::{LeRand, LeReadLocalSupportedFeatures, LeSetPhy};
+use bt_hci::cmd::le::{LeRand, LeReadLocalSupportedFeatures, LeReadPhy, LeSetPhy};
 use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
-use bt_hci::param::Error as HciError;
-use embassy_futures::join::{join3, join4};
-use embassy_futures::select::{Either, Either3, select, select3};
 #[cfg(feature = "split")]
+use embassy_futures::join::join3;
+use embassy_futures::join::{join, join5};
+use embassy_futures::select::{Either, Either3, select, select_slice, select3};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
-#[cfg(feature = "split")]
 use embassy_sync::channel::Channel;
-use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
+use heapless::LinearMap;
 use rmk_types::ble::BleState;
 use rmk_types::connection::ConnectionType;
-use rmk_types::led_indicator::LedIndicator;
 use trouble_host::prelude::*;
+use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
-use crate::ble::adv::{Adv, advertise};
 use crate::ble::battery_service::BleBatteryServer;
-#[cfg(feature = "split")]
-use crate::ble::battery_service::BlePeripheralBatteryServer;
-use crate::ble::ble_server::{BleHidServer, Server};
-use crate::ble::device_info::{PnPID, VidSource};
+use crate::ble::ble_server::{HidConnection, Server};
+use crate::ble::gatt::gatt_events_task;
 #[cfg(feature = "host")]
-use crate::ble::host::{HOST_WRITE_BUFFER_SIZE, HostGattHandler, HostWriteOutcome};
+use crate::ble::host::{HOST_WRITE_BUFFER_SIZE, HostConnection};
 use crate::ble::led::BleLedReader;
-#[cfg(feature = "passkey_entry")]
-use crate::ble::passkey::{PasskeyInputState, next_gatt_event};
-use crate::ble::profile::{BOND_SLOTS, ProfileInfo, ProfileManager};
-use crate::channel::{BLE_REPORT_CHANNEL, LED_SIGNAL};
+#[cfg(not(feature = "split"))]
+use crate::ble_stack::NoopHandler;
+use crate::ble_stack::adv::{Adv, advertise};
+use crate::ble_stack::profile::{ProfileManager, set_stack_bond};
+pub use crate::ble_stack::{CentralCmds, ExtAdvCmds};
+use crate::ble_stack::{array_from_fn, ble_task, rng, update_ble_phy, update_conn_params};
+#[cfg(feature = "dongle")]
+use crate::channel::DONGLE_PROFILE;
+use crate::channel::{BLE_PROFILE_CHANNEL, BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::config::{BleBatteryConfig, DeviceConfig, RmkConfig};
 use crate::core_traits::Runnable;
 use crate::event::SubscribableEvent;
-use crate::hid::{HidWriterTrait, run_led_reader};
+use crate::hid::Report;
 use crate::sleep::{report_activity, request_sleep};
 #[cfg(feature = "split")]
 use crate::split::PeripheralMatrixConfig;
 #[cfg(feature = "split")]
-use crate::split::ble::central::{run_peripheral_session, scan_and_connect_peripherals};
-use crate::state::set_ble_state;
+use crate::split::ble::central::{run_peripheral_sessions, scan_and_connect_peripherals};
+use crate::state::{run_led_reader, set_ble_state, wait_for_connection_status};
+use crate::{TOTAL_BLE_PROFILES, poll_separately};
 
-pub(crate) mod adv;
-pub(crate) mod battery_service;
+mod battery_service;
 pub(crate) mod ble_server;
-pub(crate) mod device_info;
+mod device_info;
+#[cfg(feature = "dongle")]
+mod dongle_event;
+#[cfg(test)]
+mod fake_hci;
+mod gatt;
 #[cfg(feature = "host")]
 pub(crate) mod host;
 pub(crate) mod led;
-#[cfg(all(feature = "_nrf_ble", target_arch = "arm", target_os = "none"))]
-mod p256;
 pub mod passkey;
-pub(crate) mod profile;
-pub(crate) mod rng;
-#[cfg(any(feature = "split", feature = "dongle"))]
-pub(crate) mod scan;
 
 #[cfg(all(feature = "subrating", feature = "_no_subrating"))]
 compile_error!("You may not enable feature `subrating` on unsupported platforms!");
@@ -68,66 +63,59 @@ compile_error!("You may not enable feature `subrating` on unsupported platforms!
 #[cfg(all(feature = "pico_w_ble", feature = "ext_adv"))]
 compile_error!("Pico W does not support extended HCI advertising commands");
 
-/// Additional HCI commands required for extended advertising.
+/// Simultaneous host and dongle connections, set by `[ble] max_connections`.
 #[doc(hidden)]
-#[cfg(feature = "ext_adv")]
-pub trait ExtAdvCmds:
-    for<'t> ControllerCmdSync<LeSetExtAdvData<'t>>
-    + ControllerCmdSync<LeClearAdvSets>
-    + ControllerCmdSync<LeSetExtAdvParams>
-    + ControllerCmdSync<LeSetAdvSetRandomAddr>
-    + ControllerCmdSync<LeReadNumberOfSupportedAdvSets>
-    + for<'t> ControllerCmdSync<LeSetExtScanResponseData<'t>>
-{
-}
-
-#[cfg(feature = "ext_adv")]
-impl<T> ExtAdvCmds for T where
-    T: for<'t> ControllerCmdSync<LeSetExtAdvData<'t>>
-        + ControllerCmdSync<LeClearAdvSets>
-        + ControllerCmdSync<LeSetExtAdvParams>
-        + ControllerCmdSync<LeSetAdvSetRandomAddr>
-        + ControllerCmdSync<LeReadNumberOfSupportedAdvSets>
-        + for<'t> ControllerCmdSync<LeSetExtScanResponseData<'t>>
-{
-}
-
-#[cfg(not(feature = "ext_adv"))]
-#[doc(hidden)]
-pub trait ExtAdvCmds {}
-
-#[cfg(not(feature = "ext_adv"))]
-impl<T> ExtAdvCmds for T {}
-
-/// Additional HCI commands required for central scanning and connecting.
-#[doc(hidden)]
-#[cfg(feature = "ext_adv")]
-pub trait CentralCmds: ControllerCmdSync<LeSetExtScanParams> + ControllerCmdAsync<LeExtCreateConn> {}
-
-#[cfg(feature = "ext_adv")]
-impl<T> CentralCmds for T where T: ControllerCmdSync<LeSetExtScanParams> + ControllerCmdAsync<LeExtCreateConn> {}
-
-#[cfg(not(feature = "ext_adv"))]
-#[doc(hidden)]
-pub trait CentralCmds: ControllerCmdSync<LeSetScanParams> {}
-
-#[cfg(not(feature = "ext_adv"))]
-impl<T: ControllerCmdSync<LeSetScanParams>> CentralCmds for T {}
+pub const NUM_HOST_LINKS: usize = crate::NUM_HOST_LINKS;
 
 /// Max number of connections of a keyboard's BLE stack; a dongle sizes its
 /// own — see [`crate::dongle::Dongle`].
-const CONNECTIONS_MAX: usize = crate::SPLIT_PERIPHERALS_NUM + NUM_HOST_LINKS;
-
-/// Host connections supported by the keyboard runtime.
 #[doc(hidden)]
-pub const NUM_HOST_LINKS: usize = 1;
-
+pub const CONNECTIONS_MAX: usize = crate::NUM_SPLIT_PERIPHERALS + NUM_HOST_LINKS;
+// Fixed ATT/SMP/signalling channels do not consume dynamic L2CAP slots.
+const L2CAP_CHANNELS_MAX: usize = 0;
+// Custom messages share the GATT write dispatcher with the host protocol.
+const GATT_WRITE_BUFFER_SIZE: usize = {
+    #[cfg(feature = "host")]
+    let size = HOST_WRITE_BUFFER_SIZE;
+    #[cfg(not(feature = "host"))]
+    let size = 32;
+    #[cfg(all(feature = "dongle", feature = "custom_message"))]
+    let size = {
+        let custom =
+            <crate::custom_message::CustomMessage as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE;
+        if custom > size { custom } else { size }
+    };
+    size
+};
 /// Default SDC Link Layer TX/RX packet size, in bytes.
 pub const SDC_PACKET_SIZE: usize = 251;
 /// Default number of SDC TX packet buffers per connection.
 pub const SDC_TX_BUFFERS: u8 = 3;
 /// Default number of SDC RX packet buffers per connection.
 pub const SDC_RX_BUFFERS: u8 = 3;
+
+/// Calculate ESP BLE controller capacity for central and peripheral links.
+#[doc(hidden)]
+#[cfg(feature = "_esp_ble")]
+pub const fn calculate_esp_ble_capacity(central_links: usize, peripheral_links: usize) -> u8 {
+    let mut capacity = central_links + peripheral_links;
+    let limit = if cfg!(any(feature = "esp32c3_ble", feature = "esp32s3_ble")) {
+        // C3/S3 share activity slots between connections, scanning, and advertising.
+        capacity += (central_links > 0) as usize + (peripheral_links > 0) as usize;
+        10
+    } else if cfg!(feature = "esp32s31_ble") {
+        10
+    } else if cfg!(feature = "esp32h2_ble") {
+        35
+    } else {
+        70
+    };
+    assert!(
+        capacity > 0 && capacity <= limit,
+        "BLE controller capacity is outside the chip's limits"
+    );
+    capacity as u8
+}
 
 /// Calculate SDC memory using the same packet size and buffer counts as the controller.
 #[doc(hidden)]
@@ -157,23 +145,18 @@ pub const fn calculate_sdc_memory_size(
     (links + advertising + scanning + subrating + filter_accept_list + 7) & !7
 }
 
-// Fixed ATT/SMP/signalling channels do not consume dynamic L2CAP slots.
-const L2CAP_CHANNELS_MAX: usize = 0;
-
-// Custom messages share the GATT write dispatcher with the host protocol.
-const GATT_WRITE_BUFFER_SIZE: usize = {
-    #[cfg(feature = "host")]
-    let size = HOST_WRITE_BUFFER_SIZE;
-    #[cfg(not(feature = "host"))]
-    let size = 32;
-    #[cfg(all(feature = "dongle", feature = "custom_message"))]
-    let size = {
-        let custom =
-            <crate::custom_message::CustomMessage as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE;
-        if custom > size { custom } else { size }
-    };
-    size
-};
+// Not inlined, so `trouble_host::new`'s by-value temporaries leave the stack before the BLE tasks are polled.
+// TODO: Remove this after `trouble_host` makes `new` never inlined.
+#[inline(never)]
+fn build_ble_stack<'a, C: Controller>(
+    controller: C,
+    resources: &'a mut HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX, 1, TOTAL_BLE_PROFILES>,
+    address: [u8; 6],
+) -> Stack<'a, C, DefaultPacketPool> {
+    trouble_host::new(controller, resources)
+        .set_random_address(Address::random(address))
+        .build()
+}
 
 /// BLE transport. Owns the whole BLE stack.
 ///
@@ -190,10 +173,10 @@ where
     controller: Option<C>,
     address: [u8; 6],
     device_config: DeviceConfig<'static>,
-    config: BleBatteryConfig,
+    battery_config: BleBatteryConfig,
     /// One matrix region per split peripheral.
     #[cfg(feature = "split")]
-    peripheral_matrices: [PeripheralMatrixConfig; crate::SPLIT_PERIPHERALS_NUM],
+    peripheral_matrices: [PeripheralMatrixConfig; crate::NUM_SPLIT_PERIPHERALS],
     #[cfg(feature = "host")]
     host_service: Option<&'a crate::host::HostService<'a>>,
     // Keeps `'a` in the type's parameter list across all feature configurations.
@@ -209,13 +192,13 @@ where
         controller: C,
         address: [u8; 6],
         rmk_config: RmkConfig<'static>,
-        #[cfg(feature = "split")] peripheral_matrices: [PeripheralMatrixConfig; crate::SPLIT_PERIPHERALS_NUM],
+        #[cfg(feature = "split")] peripheral_matrices: [PeripheralMatrixConfig; crate::NUM_SPLIT_PERIPHERALS],
     ) -> Self {
         Self {
             controller: Some(controller),
             address,
             device_config: rmk_config.device_config,
-            config: rmk_config.ble_battery_config,
+            battery_config: rmk_config.ble_battery_config,
             #[cfg(feature = "split")]
             peripheral_matrices,
             #[cfg(feature = "host")]
@@ -235,266 +218,341 @@ where
     }
 }
 
-#[cfg(not(feature = "split"))]
-impl<'a, C> Runnable for BleTransport<'a, C>
+impl<
+    'a,
+    #[cfg(not(feature = "split"))] C,
+    #[cfg(all(feature = "split", not(feature = "subrating")))] C: CentralCmds,
+    #[cfg(feature = "subrating")] C: CentralCmds + ControllerCmdAsync<LeSubrateRequest>,
+> Runnable for BleTransport<'a, C>
 where
     C: Controller
         + ExtAdvCmds
         + ControllerCmdAsync<LeSetPhy>
+        + ControllerCmdSync<LeReadPhy>
         + ControllerCmdSync<LeReadLocalSupportedFeatures>
         + ControllerCmdSync<LeRand>,
 {
     async fn run(&mut self) -> ! {
-        // Load the preferred connection from storage
-        let preferred = crate::state::load_preferred_connection().await;
-        crate::state::set_preferred_connection(preferred);
-
         let controller = self.controller.take().expect("BleTransport::run called twice");
         rng::init(&controller).await;
-        // Exactly one link — the host.
-        let mut resources: HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX, 1, BOND_SLOTS> =
-            HostResources::new();
-        let stack = trouble_host::new(controller, &mut resources)
-            .set_random_address(Address::random(self.address))
-            .build();
-        run_ble_keyboard(
+
+        let mut resources = HostResources::new();
+        let stack = build_ble_stack(controller, &mut resources, self.address);
+        let keyboard = pin!(run_ble_keyboard(
             &stack,
+            self.address,
             &self.device_config,
-            &self.config,
+            &self.battery_config,
             #[cfg(feature = "host")]
             self.host_service,
-        )
-        .await
+        ));
+
+        #[cfg(not(feature = "split"))]
+        {
+            keyboard.await
+        }
+        #[cfg(feature = "split")]
+        {
+            // Sessions receive a connection per slot and send the slot ID back for reconnection.
+            let conn_channels = core::array::from_fn(|_| Channel::new());
+            let ended = Channel::new();
+            let sessions = pin!(run_peripheral_sessions(
+                &conn_channels,
+                &ended,
+                &stack,
+                &self.peripheral_matrices
+            ));
+
+            join3(
+                poll_separately(keyboard),
+                poll_separately(sessions),
+                scan_and_connect_peripherals(&stack, &conn_channels, &ended),
+            )
+            .await;
+            unreachable!("BleTransport sub-tasks must run forever")
+        }
     }
 }
 
-#[cfg(feature = "split")]
-impl<
-    'a,
-    #[cfg(not(feature = "subrating"))] C: Controller
-        + CentralCmds
-        + ExtAdvCmds
-        + ControllerCmdAsync<LeSetPhy>
-        + ControllerCmdSync<LeReadLocalSupportedFeatures>
-        + ControllerCmdSync<LeRand>,
-    #[cfg(feature = "subrating")] C: Controller
-        + CentralCmds
-        + ExtAdvCmds
-        + ControllerCmdAsync<LeSetPhy>
-        + ControllerCmdSync<LeReadLocalSupportedFeatures>
-        + ControllerCmdSync<LeRand>
-        + ControllerCmdAsync<LeSubrateRequest>,
-> Runnable for BleTransport<'a, C>
-{
-    async fn run(&mut self) -> ! {
-        // Load the preferred connection from storage
-        let preferred = crate::state::load_preferred_connection().await;
-        crate::state::set_preferred_connection(preferred);
-
-        let controller = self.controller.take().expect("BleTransport::run called twice");
-        rng::init(&controller).await;
-
-        let mut resources: HostResources<DefaultPacketPool, CONNECTIONS_MAX, L2CAP_CHANNELS_MAX, 1, BOND_SLOTS> =
-            HostResources::new();
-        let stack = trouble_host::new(controller, &mut resources)
-            .set_random_address(Address::random(self.address))
-            .build();
-
-        // The connect peripherals task hands each established connection to its
-        // session task, and a session task reports back when its session ends.
-        let conn_channels: [Channel<NoopRawMutex, Connection<'_, DefaultPacketPool>, 1>; crate::SPLIT_PERIPHERALS_NUM] =
-            core::array::from_fn(|_| Channel::new());
-        let ended: Channel<NoopRawMutex, usize, { crate::SPLIT_PERIPHERALS_NUM }> = Channel::new();
-
-        let sessions =
-            embassy_futures::join::join_array(core::array::from_fn::<_, { crate::SPLIT_PERIPHERALS_NUM }, _>(|i| {
-                run_peripheral_session(i, &conn_channels[i], &ended, &stack, self.peripheral_matrices[i])
-            }));
-        join3(
-            run_ble_keyboard(
-                &stack,
-                &self.device_config,
-                &self.config,
-                #[cfg(feature = "host")]
-                self.host_service,
-            ),
-            sessions,
-            scan_and_connect_peripherals(&stack, &conn_channels, &ended),
-        )
-        .await;
-        unreachable!("BleTransport sub-tasks must run forever")
+/// Restore the persisted preferred connection at startup, falling back to `Ble`
+/// when USB is disabled or `Usb` otherwise.
+async fn restore_preferred_connection() {
+    if let Ok(Some(crate::storage::schema::StorageValue::ConnectionType(c))) =
+        crate::storage::read(crate::storage::schema::StorageKey::ConnectionType).await
+    {
+        crate::state::set_preferred_connection(c);
+        return;
     }
+    let default = if cfg!(feature = "_no_usb") {
+        ConnectionType::Ble
+    } else {
+        ConnectionType::Usb
+    };
+    crate::state::set_preferred_connection(default);
 }
 
 /// Owns the GATT server and the profile manager, and advertises→connects→
-/// serves forever, joined with the stack runner and the sleep manager.
+/// serves forever alongside the stack runner.
 async fn run_ble_keyboard<
     #[cfg(feature = "host")] 'r,
-    C: Controller + ExtAdvCmds + ControllerCmdAsync<LeSetPhy> + ControllerCmdSync<LeReadLocalSupportedFeatures>,
+    C: Controller
+        + ExtAdvCmds
+        + ControllerCmdAsync<LeSetPhy>
+        + ControllerCmdSync<LeReadPhy>
+        + ControllerCmdSync<LeReadLocalSupportedFeatures>,
 >(
     stack: &Stack<'_, C, DefaultPacketPool>,
+    address: [u8; 6],
     device_config: &DeviceConfig<'static>,
-    config: &BleBatteryConfig,
+    battery_config: &BleBatteryConfig,
     #[cfg(feature = "host")] host_service: Option<&'r crate::host::HostService<'r>>,
 ) -> ! {
     let product_name = device_config.product_name;
 
     info!("Starting advertising and GATT service");
-    let server = Server::new_with_config(GapConfig::Peripheral(PeripheralConfig {
-        name: product_name,
-        appearance: &appearance::human_interface_device::KEYBOARD,
-    }))
-    .unwrap();
-
-    server
-        .set(
-            &server.device_config_service.pnp_id,
-            &PnPID {
-                vid_source: VidSource::UsbIF,
-                vendor_id: device_config.vid,
-                product_id: device_config.pid,
-                product_version: 0x0001,
-            },
-        )
-        .unwrap();
-    server
-        .set(
-            &server.device_config_service.serial_number,
-            &device_config.serial_number,
-        )
-        .unwrap();
-    server
-        .set(
-            &server.device_config_service.manufacturer_name,
-            &heapless::String::try_from(device_config.manufacturer).expect("manufacturer is too long for BLE"),
-        )
-        .unwrap();
-    let server = &server;
+    let Ok(server) = &Server::new_keyboard(product_name) else {
+        panic!("product name is too long for BLE");
+    };
+    server.configure(device_config);
 
     if crate::ble::passkey::passkey_entry_enabled() {
         stack.set_io_capabilities(IoCapabilities::KeyboardOnly);
     }
-    let mut profile_manager: ProfileManager<_, _, BOND_SLOTS> = ProfileManager::new(stack);
-    // Load the bonded devices from storage
-    profile_manager.load_bonded_devices().await;
-    profile_manager.update_stack_bonds();
+
+    // Restore the persisted state from storage
+    restore_preferred_connection().await;
+    let profile_manager: ProfileManager<TOTAL_BLE_PROFILES> = ProfileManager::new().await;
 
     let mut peripheral = stack.peripheral();
     let runner = stack.runner();
 
-    let connection_loop = async {
-        // Deadline at which the current advertising session stops; `None` until
-        // the first advertise below sets it.
-        let mut adv_deadline: Option<Instant> = None;
+    // When a connection is ended, the worker sends `completed` signal to `connection_loop` where the u8 indicates the profile number,
+    // then `connection_loop` determines whether to start advertising again.
+    let accepted_connections: Channel<NoopRawMutex, (GattConnection<'_, '_, DefaultPacketPool>, u8), 1> =
+        Channel::new();
+    let completed: Channel<NoopRawMutex, u8, NUM_HOST_LINKS> = Channel::new();
+    let mut workers = array_from_fn::<_, NUM_HOST_LINKS>(|_| async {
         loop {
-            // On the dongle slot, advertise directed to the bonded dongle or
-            // as a seeking broadcast; on the normal profiles, plain HID.
-            #[cfg(feature = "dongle")]
-            let adv = if crate::state::current_profile() == crate::ble::profile::DONGLE_PROFILE {
-                match profile_manager.bond_info(crate::ble::profile::DONGLE_PROFILE) {
-                    Some(info) => Adv::Directed(info.info.identity.addr),
-                    None => Adv::DongleSeeking,
+            let (conn, profile_id) = accepted_connections.receive().await;
+            let session = serve_keyboard_connection(
+                server,
+                &conn,
+                stack,
+                profile_id,
+                &profile_manager,
+                battery_config,
+                #[cfg(feature = "host")]
+                host_service,
+            );
+            poll_separately(pin!(session)).await;
+            drop(conn);
+            completed.send(profile_id).await;
+        }
+    });
+    // Pinned in place: `pin!` would build the array in a poll-frame temporary and copy it.
+    // SAFETY: shadowed, so the array is never moved again.
+    let workers = unsafe { Pin::new_unchecked(&mut workers) };
+
+    // The connection loop advertises and connects to a host, then handles the connection to workers via `accepted_connections` channel.
+    let connection_loop = async {
+        // Keep host and dongle handles until their GATT workers finish.
+        let mut host_connections = LinearMap::<u8, Connection<'_, DefaultPacketPool>, NUM_HOST_LINKS>::new();
+        // How long a profile keeps advertising before it sleeps, and how much of
+        // that is fast when a host should connect soon: a bonded host reconnecting,
+        // or a new host pairing with a profile that waits for one.
+        const ADV_PERIOD: Duration = Duration::from_secs(300);
+        const FAST_ADV: Duration = Duration::from_secs(30);
+        // Start of the current advertising period; `None` while asleep until input.
+        let mut adv_start = Some(Instant::now());
+        // Let USB detection run before the first advertisement.
+        Timer::after_millis(10).await;
+
+        loop {
+            let profile_id = crate::state::current_profile();
+            let name = server.profile_name(profile_id);
+            let local_address = cfg!(feature = "ext_adv")
+                .then(|| BdAddr::new(crate::ble_stack::profile::profile_address(address, profile_id)));
+            let bond = profile_manager.bond_info(profile_id);
+
+            let advertise_and_connect = async {
+                // Advertise only while this profile has no link and a worker is free.
+                if host_connections.contains_key(&profile_id) || host_connections.len() == NUM_HOST_LINKS {
+                    return core::future::pending().await;
                 }
-            } else {
-                Adv::Host { name: product_name }
+
+                let start = match adv_start {
+                    Some(start) => start,
+                    None => {
+                        let mut keys = crate::event::KeyboardEvent::subscriber();
+                        let mut pointing = crate::event::PointingEvent::subscriber();
+                        let _ = select(keys.next_message_pure(), pointing.next_message_pure()).await;
+                        report_activity();
+                        *adv_start.insert(Instant::now())
+                    }
+                };
+
+                let fast_until = start + FAST_ADV;
+                let adv = match &bond {
+                    #[cfg(feature = "dongle")]
+                    Some(bond) if profile_id == DONGLE_PROFILE => Adv::Directed(bond.info.identity.addr),
+                    #[cfg(feature = "dongle")]
+                    None if profile_id == DONGLE_PROFILE => Adv::DongleSeeking,
+                    bond => Adv::Host {
+                        name: name.first().map_or(product_name, |name| name.as_str()),
+                        fast: (bond.is_some() || profile_manager.is_pairing(profile_id)) && Instant::now() < fast_until,
+                    },
+                };
+                // Fast advertising stops early, so it restarts at the slow interval.
+                let stop = match adv {
+                    Adv::Host { fast: true, .. } => fast_until,
+                    _ => start + ADV_PERIOD,
+                };
+                set_stack_bond(stack, bond.as_ref().map(|bond| bond.info.clone()));
+                set_ble_state(profile_id, BleState::Advertising);
+                advertise(
+                    &mut peripheral,
+                    &server.server,
+                    adv,
+                    local_address,
+                    stop.saturating_duration_since(Instant::now()),
+                )
+                .await
             };
-            #[cfg(not(feature = "dongle"))]
-            let adv = Adv::Host { name: product_name };
 
-            // Wait for 10ms to ensure the USB is checked
-            Timer::after_millis(10).await;
-            info!("[adv] advertising");
-            set_ble_state(BleState::Advertising);
-
-            // Advertise only for the time left in this session, so rejected
-            // reconnects can't push the timeout out indefinitely.
-            let now = Instant::now();
-            let deadline = *adv_deadline.get_or_insert(now + Duration::from_secs(300));
-            let timeout = deadline.saturating_duration_since(now);
-
-            match select(
-                advertise(&mut peripheral, &server.server, adv, None, timeout),
-                profile_manager.update_profile(),
+            // Consume queued wake input before a profile action can cancel the connection flow.
+            let gatt_conn = match select3(
+                advertise_and_connect,
+                BLE_PROFILE_CHANNEL.receive(),
+                completed.receive(),
             )
             .await
             {
-                Either::First(Ok(conn)) => {
-                    info!("[adv] connection established");
-                    if let Err(e) = conn.raw().set_bondable(true) {
-                        error!("Set bondable error: {:?}", e);
-                    }
-                    // Do NOT emit BleState::Connected here. gatt_events_task emits
-                    // Connected when it sees GattConnectionEvent::Encrypted.
-                    let profile = crate::state::current_profile();
-                    // Check the bond info after the connection is just created.
-                    if let Some(bond) = profile_manager.bond_info(profile)
-                        && !bond.info.identity.match_identity(&conn.raw().peer_identity())
-                    {
-                        warn!("[ble] connected peer doesn't match the active profile, disconnecting");
-                        disconnect(&conn).await;
-                        continue;
-                    }
-                    // When connecting to BLE host, check the connected peer is not a dongle.
-                    #[cfg(feature = "dongle")]
-                    if profile != crate::ble::profile::DONGLE_PROFILE
-                        && profile_manager.is_bonded_dongle(&conn.raw().peer_identity())
-                    {
-                        warn!("[ble] the bonded dongle connected on a host BLE profile, disconnecting");
-                        disconnect(&conn).await;
-                        continue;
-                    }
-                    if let Either::Second(()) = select(
-                        serve_keyboard_connection(
-                            server,
-                            &conn,
-                            stack,
-                            profile,
-                            &profile_manager,
-                            config,
-                            #[cfg(feature = "host")]
-                            host_service,
-                        ),
-                        profile_manager.update_profile(),
-                    )
-                    .await
-                    {
-                        // When the profile changes, manually disconnect from the current host
-                        disconnect(&conn).await;
-                    }
+                Either3::First(Ok(gatt_conn)) => gatt_conn,
+                // Only fast advertising ended; the advertising period continues.
+                Either3::First(Err(BleHostError::BleHost(Error::Timeout)))
+                    if adv_start.is_some_and(|start| Instant::now() < start + ADV_PERIOD) =>
+                {
+                    continue;
                 }
-                Either::First(Err(BleHostError::BleHost(Error::Timeout))) => {
-                    warn!("Advertising timeout, sleep and wait for any key");
-                    set_ble_state(BleState::Inactive);
-
+                Either3::First(Err(BleHostError::BleHost(Error::Timeout))) => {
+                    profile_manager.set_pairing(None);
+                    adv_start = None;
+                    set_ble_state(profile_id, BleState::Inactive);
                     request_sleep();
-
-                    // Wake on key or pointing activity after the advertising
-                    // timeout. Subscribed here, not up front: a permanently
-                    // idle subscriber stalls `publish_event_async` once the
-                    // channel fills, and its backlog would satisfy this wait
-                    // instantly with a stale event.
-                    let mut key_wake = crate::event::KeyboardEvent::subscriber();
-                    let mut pointing_wake = crate::event::PointingEvent::subscriber();
-                    let _ = select(key_wake.next_message_pure(), pointing_wake.next_message_pure()).await;
-
-                    report_activity();
+                    continue;
                 }
-                Either::First(Err(e)) => {
-                    #[cfg(feature = "defmt")]
-                    let e = defmt::Debug2Format(&e);
+                Either3::First(Err(e)) => {
+                    set_ble_state(profile_id, BleState::Inactive);
                     error!("Advertise error: {:?}", e);
                     Timer::after_millis(200).await;
+                    continue;
                 }
-                Either::Second(()) => {}
+                Either3::Second(action) => {
+                    use crate::channel::BleProfileAction::{ClearBond, Disconnect, Next, Previous, Switch};
+
+                    let last_host = crate::NUM_BLE_PROFILES.saturating_sub(1) as u8;
+                    let target = match action {
+                        Switch(target) | Disconnect(target) => target,
+                        ClearBond(target) => target.unwrap_or(profile_id),
+                        Next if profile_id < last_host => profile_id + 1,
+                        Next => 0,
+                        Previous => profile_id.checked_sub(1).unwrap_or(last_host),
+                    };
+                    if matches!(action, Disconnect(_) | ClearBond(_)) {
+                        if target == profile_id {
+                            // The selected profile waits for a new host.
+                            profile_manager.set_pairing(Some(target));
+                            set_ble_state(target, BleState::Inactive);
+                            report_activity();
+                            adv_start = Some(Instant::now());
+                        }
+                        if let Some(conn) = host_connections.get(&target) {
+                            conn.disconnect();
+                        }
+                        if matches!(action, ClearBond(_)) {
+                            profile_manager.clear_bond(target);
+                        }
+                        continue;
+                    }
+                    if target == profile_id {
+                        // Selecting the profile again brings back the bond that re-pairing hid.
+                        profile_manager.set_pairing(None);
+                        continue;
+                    }
+                    // End re-pairing before a switch leaves this profile's status behind.
+                    profile_manager.set_pairing(None);
+                    report_activity();
+                    adv_start = Some(Instant::now());
+                    // Keep a paired link unless the target profile needs its slot.
+                    let keep_connected = (host_connections.contains_key(&target)
+                        || host_connections.len() < NUM_HOST_LINKS)
+                        && host_connections.get(&profile_id).is_some_and(|conn| {
+                            conn.security_level().is_ok_and(|level| level.encrypted())
+                                && profile_manager
+                                    .bond_info(profile_id)
+                                    .is_some_and(|bond| bond.info.identity.match_identity(&conn.peer_identity()))
+                        });
+                    if !keep_connected {
+                        set_ble_state(profile_id, BleState::Inactive);
+                        if let Some(conn) = host_connections.get(&profile_id) {
+                            conn.disconnect();
+                        }
+                    }
+                    profile_manager.switch_profile(target);
+                    continue;
+                }
+                Either3::Third(ended) => {
+                    host_connections.remove(&ended);
+                    if ended == profile_id && crate::state::current_ble_status().state == BleState::Connected {
+                        adv_start = Some(Instant::now());
+                    }
+                    set_ble_state(ended, BleState::Inactive);
+                    continue;
+                }
             };
 
-            // Starts a fresh advertising session.
-            adv_deadline = None;
-
-            // Skip the Inactive transition if we never moved off Advertising
-            if crate::state::current_ble_status().state != BleState::Advertising {
-                set_ble_state(BleState::Inactive);
+            let conn = gatt_conn.raw();
+            let peer = conn.peer_identity();
+            let own_host = bond
+                .as_ref()
+                .is_some_and(|bond| bond.info.identity.match_identity(&peer));
+            // A replaced advertisement can still deliver a late connection.
+            #[cfg(feature = "ext_adv")]
+            if conn.local_address() != local_address {
+                warn!("[ble] late connection belongs to another profile");
+                disconnect(&gatt_conn).await;
+                continue;
             }
+            #[cfg(feature = "dongle")]
+            if profile_id == DONGLE_PROFILE && bond.is_some() && !own_host {
+                warn!("[ble] peer does not match its dongle profile");
+                disconnect(&gatt_conn).await;
+                continue;
+            }
+            // Without `ext_adv` every profile shares one address, so a host bonded to another
+            // profile reconnects here on its own.
+            #[cfg(not(feature = "ext_adv"))]
+            if !own_host && profile_manager.is_bonded(&peer) {
+                warn!("[ble] peer is bonded to another profile");
+                disconnect(&gatt_conn).await;
+                continue;
+            }
+            if let Err(e) = conn.set_bondable(true) {
+                error!("Set bondable error: {:?}", e);
+                continue;
+            }
+            if let Some(bond) = bond {
+                if own_host {
+                    match ClientAttTableView::try_from_raw(&bond.cccd_table) {
+                        Ok(view) => server.set_client_att_table(conn, &view),
+                        Err(e) => warn!("Invalid stored CCCD table: {:?}", e),
+                    }
+                } else if let Err(e) = stack.remove_bond_information(bond.info.identity) {
+                    warn!("Remove previous peer from BLE stack: {:?}", e);
+                }
+            }
+            let _ = host_connections.insert(profile_id, conn.clone());
+            accepted_connections.send((gatt_conn, profile_id)).await;
         }
     };
 
@@ -503,343 +561,17 @@ async fn run_ble_keyboard<
     #[cfg(not(feature = "split"))]
     let event_handler = NoopHandler;
 
-    join3(ble_task(runner, &event_handler), connection_loop, profile_manager.run()).await;
+    let mut ble_led_reader = BleLedReader;
+    join5(
+        ble_task(runner, &event_handler),
+        connection_loop,
+        // Apply pending measurements before workers answer GATT requests in the same poll.
+        select(server.batteries.update_values(server.table()), select_slice(workers)),
+        run_led_reader(&mut ble_led_reader, ConnectionType::Ble),
+        profile_manager.run(),
+    )
+    .await;
     unreachable!("BleTransport sub-tasks must run forever")
-}
-
-/// NoopHandler is used on the device which never scans,
-/// such as a split peripheral or a normal keyboard.
-pub(crate) struct NoopHandler;
-
-impl EventHandler for NoopHandler {}
-
-/// Latched by [`ble_task`] on its first poll, so the roles that drive the same
-/// stack know the runner is about to pump it.
-static STACK_STARTED: Signal<crate::RawMutex, ()> = Signal::new();
-
-/// Wait until [`ble_task`] is up, plus a grace period. Polled because the
-/// one-shot latch has multiple waiters.
-pub(crate) async fn wait_for_stack_started() {
-    while !STACK_STARTED.signaled() {
-        Timer::after_millis(500).await;
-    }
-    Timer::after_millis(500).await;
-}
-
-/// This is a background task that is required to run forever alongside any other BLE tasks.
-pub(crate) async fn ble_task<C: Controller, P: PacketPool, E: EventHandler>(mut runner: Runner<'_, C, P>, handler: &E) {
-    STACK_STARTED.signal(());
-    if let Err(e) = runner.run_with_handler(handler).await {
-        error!("[ble_task] runner stopped, rebooting: {:?}", e);
-        Timer::after_millis(100).await;
-        crate::boot::reboot_keyboard();
-    }
-}
-
-/// Stream Events until the connection closes.
-///
-/// This function will handle the GATT events and process them.
-/// This is how we interact with read and write requests.
-async fn gatt_events_task<C: Controller + ControllerCmdAsync<LeSetPhy>>(
-    server: &Server<'_>,
-    conn: &GattConnection<'_, '_, DefaultPacketPool>,
-    profile: u8,
-    profiles: &ProfileManager<'_, '_, C, DefaultPacketPool, BOND_SLOTS>,
-) -> Result<(), Error> {
-    let level = &server.battery_service.level;
-    #[cfg(feature = "split")]
-    let peripheral_levels = &server.peripheral_battery_services.levels;
-    let output_keyboard = &server.hid_service.output_keyboard;
-    let hid_control_point = &server.hid_service.hid_control_point;
-    let input_keyboard = &server.hid_service.input_keyboard;
-    let mouse = &server.hid_service.mouse_report;
-    let media = &server.hid_service.media_report;
-    let system_control = &server.hid_service.system_report;
-
-    #[cfg(feature = "passkey_entry")]
-    let mut passkey_state = PasskeyInputState::new();
-
-    #[cfg(feature = "host")]
-    let mut host_gatt_handler = HostGattHandler::new(server);
-
-    loop {
-        #[cfg(feature = "passkey_entry")]
-        let Some(event) = next_gatt_event(conn, &mut passkey_state).await else {
-            continue;
-        };
-        #[cfg(not(feature = "passkey_entry"))]
-        let event = conn.next().await;
-
-        match event {
-            GattConnectionEvent::Disconnected { reason } => {
-                #[cfg(feature = "passkey_entry")]
-                passkey_state.clear();
-                info!("[gatt] disconnected: {:?}", reason);
-                break;
-            }
-            GattConnectionEvent::PairingComplete { security_level, bond } => {
-                #[cfg(feature = "passkey_entry")]
-                passkey_state.clear();
-                info!("[gatt] pairing complete: {:?}", security_level);
-                if let Some(bond_info) = bond {
-                    let cccd_table = server
-                        .get_client_att_table(conn.raw())
-                        .and_then(|t| heapless::Vec::from_slice(t.raw()).ok())
-                        .unwrap_or_default();
-                    profiles.set_bond(ProfileInfo {
-                        slot_num: profile,
-                        info: bond_info,
-                        removed: false,
-                        cccd_table,
-                    });
-                }
-            }
-            GattConnectionEvent::PairingFailed(err) => {
-                #[cfg(feature = "passkey_entry")]
-                passkey_state.clear();
-                error!("[gatt] pairing error: {:?}", err);
-            }
-            GattConnectionEvent::Encrypted { security_level, .. } => {
-                info!("[gatt] encrypted: {:?}", security_level);
-                set_ble_state(BleState::Connected);
-            }
-            GattConnectionEvent::PhyUpdateFailed { .. } | GattConnectionEvent::ConnectionParamsUpdateFailed { .. } => {
-                warn!("[gatt] link parameter update failed");
-            }
-            GattConnectionEvent::Gatt { event: gatt_event } => {
-                let mut cccd_updated = false;
-                let result = match &gatt_event {
-                    GattEvent::Read(event) => {
-                        debug!("Read GATT Event: {:?}", event.handle());
-                        if conn.raw().security_level()?.encrypted() {
-                            server.refresh_battery_level(event.handle());
-                            None
-                        } else {
-                            Some(AttErrorCode::INSUFFICIENT_ENCRYPTION)
-                        }
-                    }
-                    GattEvent::Write(event) => {
-                        #[cfg(all(feature = "dongle", feature = "custom_message"))]
-                        let is_custom_message = event.handle() == server.dongle_event_service.custom_to_keyboard.handle;
-                        #[cfg(not(all(feature = "dongle", feature = "custom_message")))]
-                        let is_custom_message = false;
-                        let encrypted = conn.raw().security_level()?.encrypted();
-
-                        // trouble-host 0.7 exposes written bytes via a closure; copy them out
-                        // once so the dispatch below (which awaits) can use them freely.
-                        let mut data_buf = [0u8; GATT_WRITE_BUFFER_SIZE];
-                        let data_len = event.with_data(|_, data| {
-                            let n = data.len().min(data_buf.len());
-                            data_buf[..n].copy_from_slice(&data[..n]);
-                            data.len()
-                        });
-                        let data = &data_buf[..data_len.min(data_buf.len())];
-                        let mut control_point_write = false;
-
-                        if event.handle() == output_keyboard.handle {
-                            if data_len == 1 {
-                                let led_indicator = LedIndicator::from_bits(data[0]);
-                                debug!("Got keyboard state: {:?}", led_indicator);
-                                LED_SIGNAL.signal(led_indicator);
-                            } else {
-                                warn!("Wrong keyboard state data: {:?}", data);
-                            }
-                        } else if event.handle() == input_keyboard.cccd_handle.expect("No CCCD for input keyboard")
-                            || event.handle() == mouse.cccd_handle.expect("No CCCD for mouse report")
-                            || event.handle() == media.cccd_handle.expect("No CCCD for media report")
-                            || event.handle() == system_control.cccd_handle.expect("No CCCD for system report")
-                            || event.handle() == level.cccd_handle.expect("No CCCD for battery level")
-                            || {
-                                #[cfg(feature = "split")]
-                                {
-                                    peripheral_levels.iter().any(|level| {
-                                        event.handle()
-                                            == level.cccd_handle.expect("No CCCD for peripheral battery level")
-                                    })
-                                }
-                                #[cfg(not(feature = "split"))]
-                                {
-                                    false
-                                }
-                            }
-                        {
-                            cccd_updated = true;
-                        } else if event.handle() == hid_control_point.handle {
-                            control_point_write = true;
-                        } else if is_custom_message {
-                            #[cfg(all(feature = "dongle", feature = "custom_message"))]
-                            match postcard::from_bytes::<crate::custom_message::CustomMessage>(data) {
-                                Ok(message) => match message.target {
-                                    #[cfg(feature = "split")]
-                                    crate::custom_message::CustomMessageTarget::Peripherals => {
-                                        crate::custom_message::send(message)
-                                    }
-                                    crate::custom_message::CustomMessageTarget::Central => {
-                                        crate::event::publish_event(message)
-                                    }
-                                    _ => (),
-                                },
-                                Err(_) => warn!("[ble] undecodable custom message dropped"),
-                            }
-                        } else {
-                            #[cfg(feature = "host")]
-                            match host_gatt_handler.handle_write(event.handle(), data, encrypted).await {
-                                HostWriteOutcome::Handled => {}
-                                HostWriteOutcome::CccdUpdated => cccd_updated = true,
-                                HostWriteOutcome::ControlPoint => control_point_write = true,
-                                HostWriteOutcome::Unhandled => {
-                                    debug!("Write GATT Event to Unknown: {:?}", event.handle())
-                                }
-                            }
-                            #[cfg(not(feature = "host"))]
-                            debug!("Write GATT Event to Unknown: {:?}", event.handle());
-                        }
-
-                        if control_point_write {
-                            info!("Write GATT Event to Control Point: {:?}", event.handle());
-                            // Forward an HID Control Point write to sleep management.
-                            // HID Class spec opcodes for the HID Control Point characteristic:
-                            //   - 0: HID_CTRL_SUSPEND
-                            //   - 1: HID_CTRL_EXIT_SUSPEND
-                            if data_len == 1 {
-                                match data[0] {
-                                    0 => request_sleep(),
-                                    1 => report_activity(),
-                                    _ => {}
-                                }
-                            }
-                        }
-
-                        if encrypted {
-                            None
-                        } else {
-                            Some(AttErrorCode::INSUFFICIENT_ENCRYPTION)
-                        }
-                    }
-                    GattEvent::Other(_) => None,
-                    GattEvent::NotAllowed(_) => None,
-                };
-
-                // This step is also performed at drop(), but writing it explicitly is necessary
-                // in order to ensure reply is sent.
-                let result = if let Some(code) = result {
-                    gatt_event.reject(code)
-                } else {
-                    gatt_event.accept()
-                };
-                // Update CCCD table after processing the event
-                if cccd_updated {
-                    // When macOS wakes up from sleep mode, it won't send EXIT SUSPEND command
-                    // So we need to monitor the sleep state by using CCCD write event
-                    report_activity();
-
-                    if let Some(table) = server.get_client_att_table(conn.raw())
-                        && let Ok(bytes) = heapless::Vec::from_slice(table.raw())
-                    {
-                        profiles.update_profile_cccd_table(profile, bytes);
-                    }
-                }
-                match result {
-                    Ok(reply) => reply.send().await,
-                    Err(e) => warn!("[gatt] error sending response: {:?}", e),
-                }
-            }
-            GattConnectionEvent::PhyUpdated { tx_phy, rx_phy } => {
-                info!("[gatt] PhyUpdated: {:?}, {:?}", tx_phy, rx_phy)
-            }
-            GattConnectionEvent::ConnectionParamsUpdated {
-                conn_interval,
-                peripheral_latency,
-                supervision_timeout,
-            } => {
-                info!(
-                    "[gatt] ConnectionParamsUpdated: {:?}ms, {:?}, {:?}ms",
-                    conn_interval.as_millis(),
-                    peripheral_latency,
-                    supervision_timeout.as_millis()
-                );
-            }
-            GattConnectionEvent::RequestConnectionParams(req) => info!(
-                "[gatt] RequestConnectionParams: interval: ({:?}, {:?})ms, {:?}, {:?}ms",
-                req.params().min_connection_interval.as_millis(),
-                req.params().max_connection_interval.as_millis(),
-                req.params().max_latency,
-                req.params().supervision_timeout.as_millis(),
-            ),
-            GattConnectionEvent::DataLengthUpdated {
-                max_tx_octets,
-                max_tx_time,
-                max_rx_octets,
-                max_rx_time,
-            } => {
-                info!(
-                    "[gatt] DataLengthUpdated: tx/rx octets: ({:?}, {:?}), tx/rx time: ({:?}, {:?})",
-                    max_tx_octets, max_rx_octets, max_tx_time, max_rx_time
-                );
-            }
-            GattConnectionEvent::FrameSpaceUpdated {
-                frame_space,
-                initiator,
-                phys,
-                spacing_types,
-            } => {
-                info!(
-                    "[gatt] FrameSpaceUpdated: {:?}, {:?}, {:?}, {:?}",
-                    frame_space, initiator, phys, spacing_types
-                );
-            }
-            GattConnectionEvent::ConnectionRateChanged {
-                conn_interval,
-                subrate_factor,
-                peripheral_latency,
-                continuation_number,
-                supervision_timeout,
-            } => {
-                info!(
-                    "[gatt] ConnectionRateChanged: {:?}ms, {:?}, {:?}, {:?}, {:?}ms",
-                    conn_interval.as_millis(),
-                    subrate_factor,
-                    peripheral_latency,
-                    continuation_number,
-                    supervision_timeout.as_millis()
-                );
-            }
-            GattConnectionEvent::SubratingParamsUpdated {
-                subrate_factor,
-                peripheral_latency,
-                continuation_number,
-                supervision_timeout,
-            } => {
-                info!(
-                    "[gatt] SubratingParamsUpdated: {:?}, {:?}, {:?}, {:?}ms",
-                    subrate_factor,
-                    peripheral_latency,
-                    continuation_number,
-                    supervision_timeout.as_millis()
-                );
-            }
-            GattConnectionEvent::PassKeyDisplay(pass_key) => info!("[gatt] PassKeyDisplay: {:?}", pass_key),
-            GattConnectionEvent::PassKeyConfirm(pass_key) => info!("[gatt] PassKeyConfirm: {:?}", pass_key),
-            GattConnectionEvent::PassKeyInput => {
-                #[cfg(feature = "passkey_entry")]
-                if crate::PASSKEY_ENTRY_ENABLED {
-                    info!("[gatt] PassKeyInput: entering passkey entry mode");
-                    passkey_state.begin();
-                } else {
-                    warn!("[gatt] PassKeyInput: disabled in config, cancelling pairing, this shouldn't happen");
-                    if let Err(e) = conn.raw().pass_key_cancel() {
-                        error!("[gatt] pass_key_cancel error: {:?}", e);
-                    }
-                }
-                #[cfg(not(feature = "passkey_entry"))]
-                warn!("[gatt] PassKeyInput event, should not happen")
-            }
-            GattConnectionEvent::BondLost => warn!("[gatt] BondLost"),
-            GattConnectionEvent::OobRequest => warn!("[gatt] OobRequest"),
-        }
-    }
-    info!("[gatt] task finished");
-    Ok(())
 }
 
 /// Drop the link and wait for it to actually go down.
@@ -852,14 +584,9 @@ async fn disconnect(conn: &GattConnection<'_, '_, DefaultPacketPool>) {
 }
 
 /// Set keyboard <-> host connection parameters
-pub(crate) async fn set_conn_params<
-    'a,
-    'b,
-    C: Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>,
-    P: PacketPool,
->(
-    stack: &Stack<'_, C, P>,
-    conn: &GattConnection<'a, 'b, P>,
+async fn set_conn_params(
+    stack: &Stack<'_, impl Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>, DefaultPacketPool>,
+    conn: &GattConnection<'_, '_, DefaultPacketPool>,
 ) {
     let requests = [
         // The first request is what Apple devices accept:
@@ -886,51 +613,34 @@ pub(crate) async fn set_conn_params<
         )
         .await;
     }
-
-    // Wait forever. This is because we want the conn params setting can be interrupted when the connection is lost.
-    // So this task shouldn't quit after setting the conn params.
-    core::future::pending::<()>().await;
 }
 
-/// Serve one host keyboard connection.
+/// Serve one host connection until its GATT Disconnected event.
 async fn serve_keyboard_connection<
-    'a,
-    'b,
-    #[cfg(feature = "host")] 'r,
-    C: Controller + ControllerCmdAsync<LeSetPhy> + ControllerCmdSync<LeReadLocalSupportedFeatures>,
+    C: Controller
+        + ControllerCmdAsync<LeSetPhy>
+        + ControllerCmdSync<LeReadPhy>
+        + ControllerCmdSync<LeReadLocalSupportedFeatures>,
 >(
-    server: &'b Server<'_>,
-    conn: &GattConnection<'a, 'b, DefaultPacketPool>,
+    server: &Server<'_>,
+    conn: &GattConnection<'_, '_, DefaultPacketPool>,
     stack: &Stack<'_, C, DefaultPacketPool>,
-    profile: u8,
-    profiles: &ProfileManager<'_, '_, C, DefaultPacketPool, BOND_SLOTS>,
-    config: &BleBatteryConfig,
-    #[cfg(feature = "host")] host_service: Option<&'r crate::host::HostService<'r>>,
+    profile_id: u8,
+    profile_manager: &ProfileManager<TOTAL_BLE_PROFILES>,
+    battery_config: &BleBatteryConfig,
+    #[cfg(feature = "host")] host_service: Option<&crate::host::HostService<'_>>,
 ) {
-    let mut ble_hid_server = BleHidServer::new(server, conn);
-    let mut ble_led_reader = BleLedReader;
-    let mut ble_battery_server = config.enabled.then(|| BleBatteryServer::new(server, conn));
-    #[cfg(feature = "split")]
-    let mut ble_peripheral_battery_server = crate::SPLIT_BATTERY_PERIPHERAL_IDS
-        .first()
-        .map(|_| BlePeripheralBatteryServer::new(server, conn));
-
-    // CCCD lookup uses cached bond info to avoid a cancellable flash read while
-    // this future is racing other arms of an outer `select`.
-    if let Some(bond_info) = profiles.bond_info(profile)
-        && bond_info.info.identity.match_identity(&conn.raw().peer_identity())
-    {
-        info!("Loading CCCD table: {:?}", bond_info.cccd_table);
-        match ClientAttTableView::try_from_raw(&bond_info.cccd_table) {
-            Ok(view) => server.set_client_att_table(conn.raw(), &view),
-            Err(e) => warn!("Invalid stored CCCD table: {:?}", e),
-        }
-    }
+    let hid = &HidConnection {
+        service: &server.hid_service,
+        conn,
+        leds: Default::default(),
+    };
+    let mut ble_battery_server = battery_config.enabled.then(|| BleBatteryServer::new(server, conn));
 
     // `use_1m_phy` exists for legacy host adapters that cannot do 2M.
     // Always use 2M for the dongle link.
     #[cfg(feature = "dongle")]
-    let dongle_link = profile == crate::ble::profile::DONGLE_PROFILE;
+    let dongle_link = profile_id == crate::channel::DONGLE_PROFILE;
     #[cfg(not(feature = "dongle"))]
     let dongle_link = false;
     let host_phy = if !dongle_link && (!crate::BLE_USE_2M_PHY || cfg!(feature = "use_1m_phy")) {
@@ -938,254 +648,80 @@ async fn serve_keyboard_connection<
     } else {
         PhyKind::Le2M
     };
-    update_ble_phy(stack, conn.raw(), host_phy).await;
-
     #[cfg(not(feature = "split"))]
     let battery_task = ble_battery_server.run();
     #[cfg(feature = "split")]
-    let battery_task = embassy_futures::join::join(ble_battery_server.run(), ble_peripheral_battery_server.run());
+    let battery_task = join(ble_battery_server.run(), server.batteries.notify_peripherals(conn));
 
-    let communication_task = async {
-        if let Either3::First(e) = select3(
-            gatt_events_task(server, conn, profile, profiles),
-            set_conn_params(stack, conn),
-            battery_task,
-        )
-        .await
-        {
-            error!("[gatt_events_task] end: {:?}", e)
-        }
+    // A PHY request sent while the link is still being set up races the controller's own
+    // link-layer setup, so wait until the connection reports itself ready.
+    let phy_task = async {
+        wait_for_connection_status(|s| s.ble[profile_id as usize].state == BleState::Connected).await;
+        update_ble_phy(stack, conn.raw(), host_phy).await;
     };
 
     let writer_task = async {
         loop {
-            let report = BLE_REPORT_CHANNEL.receive().await;
-            if let Err(e) = ble_hid_server.write_report(&report).await {
-                error!("Failed to send report: {:?}", e);
+            wait_for_connection_status(|s| s.selected == profile_id).await;
+            // The host sends lock LEDs only when they change. Restore its state on selection.
+            LED_SIGNAL.signal(hid.leds.get());
+            // One wait spans every report of this selection, so a report costs no subscriber.
+            let mut deselected = pin!(wait_for_connection_status(|s| s.selected != profile_id));
+            while let Either::Second(report) = select(deselected.as_mut(), BLE_REPORT_CHANNEL.receive()).await {
+                if let Err(e) = hid.write_report(&report).await {
+                    error!("Failed to send report: {:?}", e);
+                }
+            }
+            for report in [
+                Report::KeyboardReport(Default::default()),
+                Report::MouseReport(Default::default()),
+                Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0 }),
+                Report::SystemControlReport(SystemControlReport { usage_id: 0 }),
+                #[cfg(feature = "steno")]
+                Report::StenoReport(Default::default()),
+            ] {
+                let _ = hid.write_report(&report).await;
             }
         }
     };
-
-    let led_task = run_led_reader(&mut ble_led_reader, ConnectionType::Ble);
 
     #[cfg(feature = "host")]
-    let host_task = async {
-        if let Some(service) = host_service {
-            // Restart after a session-fatal TX error so Rynk survives the rest
-            // of the connection.
+    let protocol = host_service.map(|service| (HostConnection::new(server), service));
+    let host_sessions = async {
+        #[cfg(feature = "host")]
+        if let Some((host, service)) = &protocol {
+            // A session-fatal TX error restarts the protocol on the same connection.
             loop {
-                HostGattHandler::run(server, conn, service).await;
+                host.run(conn, service).await;
             }
-        } else {
-            core::future::pending::<()>().await;
         }
     };
-    #[cfg(not(feature = "host"))]
-    let host_task = core::future::pending::<()>();
-
-    // When dongle feature is enabled, send `DongleEvent` to the dongle.
-    #[cfg(feature = "dongle")]
-    let dongle_event_task = async {
-        if !dongle_link {
-            core::future::pending::<()>().await;
+    let dongle_events = async {
+        #[cfg(feature = "dongle")]
+        if dongle_link {
+            crate::ble::dongle_event::run(server, conn).await;
         }
-        crate::dongle::event::run(server, conn).await;
     };
-    #[cfg(not(feature = "dongle"))]
-    let dongle_event_task = core::future::pending::<()>();
 
-    let inner = join4(writer_task, led_task, host_task, dongle_event_task);
-    select(communication_task, inner).await;
-}
-
-// Set the connection PHY.
-pub(crate) async fn update_ble_phy<P: PacketPool>(
-    stack: &Stack<'_, impl Controller + ControllerCmdAsync<LeSetPhy>, P>,
-    conn: &Connection<'_, P>,
-    phy: PhyKind,
-) {
-    // Retry 10 times
-    for _ in 0..10 {
-        match conn.set_phy(stack, phy).await {
-            Err(BleHostError::BleHost(Error::Hci(error))) => {
-                // A connection runs one link-layer control procedure at a time, and
-                // a fresh one is still running its own.
-                if error == HciError::CONTROLLER_BUSY || error == HciError::DIFFERENT_TRANSACTION_COLLISION {
-                    info!("[update_ble_phy] controller busy, retrying: {:?}", error);
-                    embassy_time::Timer::after_millis(100).await;
-                    continue;
-                }
-                error!("[update_ble_phy] HCI error: {:?}", error);
-            }
-            Err(e) => {
-                #[cfg(feature = "defmt")]
-                let e = defmt::Debug2Format(&e);
-                error!("[update_ble_phy] error: {:?}", e);
-            }
-            Ok(_) => {
-                info!("[update_ble_phy] PHY updated");
-            }
-        }
-        return;
-    }
-    warn!("[update_ble_phy] controller stayed busy, giving up");
-}
-
-/// Update the connection parameters.
-///
-/// Returns whether the request reached the controller, so callers that mirror
-/// the parameters in their own state don't record params that never landed.
-pub(crate) async fn update_conn_params<
-    'a,
-    'b,
-    C: Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>,
-    P: PacketPool,
->(
-    stack: &Stack<'a, C, P>,
-    conn: &Connection<'b, P>,
-    params: &RequestedConnParams,
-) -> bool {
-    // Retry 10 times
-    for _ in 0..10 {
-        match conn.update_connection_params(stack, params).await {
-            Err(BleHostError::BleHost(Error::Hci(error))) => {
-                // A connection runs one link-layer control procedure at a time, and
-                // a fresh one is still running its own.
-                if error == HciError::CONTROLLER_BUSY || error == HciError::DIFFERENT_TRANSACTION_COLLISION {
-                    info!("[update_conn_params] controller busy, retrying: {:?}", error);
-                    embassy_time::Timer::after_millis(100).await;
-                    continue;
-                }
-                error!("[update_conn_params] HCI error: {:?}", error);
-                return false;
-            }
-            Err(e) => {
-                #[cfg(feature = "defmt")]
-                let e = defmt::Debug2Format(&e);
-                error!("[update_conn_params] BLE host error: {:?}", e);
-                return false;
-            }
-            Ok(_) => return true,
-        }
-    }
-    warn!("[update_conn_params] controller stayed busy, giving up");
-    false
+    select(
+        gatt_events_task(
+            server,
+            hid,
+            profile_id,
+            profile_manager,
+            #[cfg(feature = "host")]
+            protocol.as_ref().map(|(host, _)| host),
+        ),
+        join5(
+            host_sessions,
+            set_conn_params(stack, conn),
+            join(phy_task, battery_task),
+            writer_task,
+            dongle_events,
+        ),
+    )
+    .await;
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::{Mutex, OnceLock};
-
-    use embassy_futures::join::join;
-    use embassy_futures::select::select;
-    use embassy_time::Timer;
-    use rmk_types::ble::{BleState, BleStatus};
-
-    use crate::event::{Axis, AxisEvent, AxisValType, KeyboardEvent, PointingEvent, SubscribableEvent, publish_event};
-    use crate::state::{current_ble_status, set_ble_profile, set_ble_state};
-    use crate::test_support::test_block_on as block_on;
-
-    #[cfg(all(feature = "dongle", feature = "custom_message"))]
-    #[test]
-    fn custom_messages_survive_gatt_write_staging() {
-        use postcard::experimental::max_size::MaxSize;
-
-        use crate::custom_message::{CustomMessage, CustomMessageTarget};
-
-        for target in [CustomMessageTarget::Central, CustomMessageTarget::Peripherals] {
-            for len in [0, 30, 31, crate::CUSTOM_MESSAGE_MAX_SIZE]
-                .into_iter()
-                .filter(|len| *len <= crate::CUSTOM_MESSAGE_MAX_SIZE)
-            {
-                let payload = vec![0xA5; len];
-                let message = CustomMessage::new(&payload, target).unwrap();
-                let mut wire = [0; CustomMessage::POSTCARD_MAX_SIZE];
-                let encoded = postcard::to_slice(&message, &mut wire).unwrap();
-                let mut staged = [0; super::GATT_WRITE_BUFFER_SIZE];
-                let copied = encoded.len().min(staged.len());
-                staged[..copied].copy_from_slice(&encoded[..copied]);
-                let decoded = postcard::from_bytes::<CustomMessage>(&staged[..copied])
-                    .expect("a valid custom message must survive GATT write staging");
-                assert_eq!(decoded.data.as_slice(), payload);
-                assert_eq!(decoded.target, target);
-            }
-        }
-    }
-
-    fn ble_status_test_lock() -> &'static Mutex<()> {
-        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-        LOCK.get_or_init(|| Mutex::new(()))
-    }
-
-    #[test]
-    fn set_ble_state_preserves_current_profile() {
-        let _guard = ble_status_test_lock().lock().unwrap();
-
-        set_ble_profile(2, true);
-        set_ble_state(BleState::Advertising);
-
-        assert_eq!(
-            current_ble_status(),
-            BleStatus {
-                profile: 2,
-                state: BleState::Advertising,
-                bonded: true,
-            }
-        );
-    }
-
-    #[test]
-    fn set_ble_profile_resets_state_when_profile_changes() {
-        let _guard = ble_status_test_lock().lock().unwrap();
-
-        set_ble_profile(1, false);
-        set_ble_state(BleState::Connected);
-        set_ble_profile(3, true);
-
-        assert_eq!(
-            current_ble_status(),
-            BleStatus {
-                profile: 3,
-                state: BleState::Inactive,
-                bonded: true,
-            }
-        );
-    }
-
-    #[test]
-    fn wake_activity_includes_pointing_events() {
-        let _guard = ble_status_test_lock().lock().unwrap();
-
-        block_on(async {
-            let wake = async {
-                let mut key_wake = KeyboardEvent::subscriber();
-                let mut pointing_wake = PointingEvent::subscriber();
-                let _ = select(key_wake.next_message_pure(), pointing_wake.next_message_pure()).await;
-            };
-            join(wake, async {
-                Timer::after_millis(1).await;
-                publish_event(PointingEvent {
-                    device_id: 0,
-                    axes: [
-                        AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis: Axis::X,
-                            value: 1,
-                        },
-                        AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis: Axis::Y,
-                            value: 0,
-                        },
-                        AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis: Axis::Z,
-                            value: 0,
-                        },
-                    ],
-                })
-            })
-            .await;
-        });
-    }
-}
+mod tests;

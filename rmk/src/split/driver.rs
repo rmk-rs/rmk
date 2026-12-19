@@ -1,21 +1,12 @@
 //! The abstracted driver layer of the split keyboard.
 //!
-use core::cell::Cell;
-
 use embassy_futures::select::{Either, select};
-use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use futures::FutureExt;
-use rmk_types::battery::BatteryStatus;
-#[cfg(feature = "rynk")]
-use rmk_types::protocol::rynk::PeripheralStatus;
 
 use super::{PeripheralMatrixConfig, SplitMessage};
 #[cfg(feature = "dfu_split")]
 use crate::event::DfuCmdEvent;
-use crate::event::{
-    BatteryStatusEvent, KeyboardEvent, KeyboardEventSource, PeripheralBatteryEvent, PeripheralConnectedEvent,
-    SubscribableEvent, publish_event, publish_event_async,
-};
+use crate::event::{KeyboardEvent, KeyboardEventSource, SubscribableEvent, publish_event, publish_event_async};
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -36,114 +27,6 @@ pub(crate) trait SplitReader {
 /// Split message writer to other split devices
 pub(crate) trait SplitWriter {
     async fn write(&mut self, message: &SplitMessage) -> Result<usize, SplitDriverError>;
-}
-
-/// Live per-peripheral status. Latched here in the transport-agnostic split
-/// layer so host services can read a current snapshot at any time, even when
-/// no host session was active when the change happened. Peripherals without
-/// battery reporting stay `Unavailable`.
-#[derive(Copy, Clone, PartialEq, Eq)]
-struct PeripheralSlot {
-    connected: bool,
-    battery: BatteryStatus,
-}
-
-static PERIPHERAL_SLOTS: BlockingMutex<crate::RawMutex, Cell<[PeripheralSlot; crate::SPLIT_PERIPHERALS_NUM]>> =
-    BlockingMutex::new(Cell::new(
-        [PeripheralSlot {
-            connected: false,
-            battery: BatteryStatus::Unavailable,
-        }; crate::SPLIT_PERIPHERALS_NUM],
-    ));
-
-/// Read-modify-write peripheral `id`'s slot. Returns `false` when `id` is out
-/// of range or the slot didn't change, so callers skip publishing.
-fn update_slot(id: usize, f: impl FnOnce(&mut PeripheralSlot)) -> bool {
-    PERIPHERAL_SLOTS.lock(|slots| {
-        let mut all = slots.get();
-        let Some(slot) = all.get_mut(id) else {
-            return false;
-        };
-        let prev = *slot;
-        f(slot);
-        if *slot == prev {
-            return false;
-        }
-        slots.set(all);
-        true
-    })
-}
-
-/// Latch peripheral `id`'s connected state and broadcast the change.
-pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
-    if update_slot(id, |s| s.connected = connected) {
-        publish_event(PeripheralConnectedEvent { id, connected });
-    }
-}
-
-/// Latch peripheral `id`'s battery status and broadcast the change.
-pub(crate) fn set_peripheral_battery(id: usize, battery: BatteryStatus) {
-    if update_slot(id, |s| s.battery = battery) {
-        publish_event(PeripheralBatteryEvent {
-            id,
-            state: BatteryStatusEvent(battery),
-        });
-    }
-}
-
-/// Latest battery status reported by peripheral `id`.
-pub(crate) fn current_peripheral_battery_status(id: usize) -> Option<BatteryStatus> {
-    PERIPHERAL_SLOTS.lock(|slots| slots.get().get(id).map(|slot| slot.battery))
-}
-
-/// Latest snapshot for peripheral `id`, or `None` when `id` is out of range.
-#[cfg(feature = "rynk")]
-pub(crate) fn current_peripheral_status(id: usize) -> Option<PeripheralStatus> {
-    PERIPHERAL_SLOTS.lock(|slots| {
-        slots.get().get(id).map(|s| PeripheralStatus {
-            connected: s.connected,
-            battery: s.battery,
-        })
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use rmk_types::battery::ChargeState;
-
-    use super::{current_peripheral_battery_status, set_peripheral_battery};
-    use crate::event::{PeripheralBatteryEvent, SubscribableEvent};
-    use crate::split::SplitMessage;
-
-    #[test]
-    fn caches_latest_peripheral_battery_status() {
-        let mut subscriber = PeripheralBatteryEvent::subscriber();
-        let status = rmk_types::battery::BatteryStatus::Available {
-            charge_state: ChargeState::Discharging,
-            level: Some(73),
-        };
-
-        set_peripheral_battery(0, status);
-
-        assert_eq!(current_peripheral_battery_status(0), Some(status));
-        assert_eq!(current_peripheral_battery_status(crate::SPLIT_PERIPHERALS_NUM), None);
-        let event = subscriber.try_next_message_pure().unwrap();
-        assert_eq!(event.id, 0);
-        assert_eq!(event.state.0, status);
-    }
-
-    // Battery reporting must remain available on serial and other non-BLE split links.
-    #[test]
-    fn battery_status_round_trips_through_split_message() {
-        let status = rmk_types::battery::BatteryStatus::Available {
-            charge_state: ChargeState::Charging,
-            level: None,
-        };
-        let mut buffer = [0; crate::split::SPLIT_MESSAGE_MAX_SIZE];
-        let encoded = postcard::to_slice(&SplitMessage::BatteryStatus(status.into()), &mut buffer).unwrap();
-        let decoded: SplitMessage = postcard::from_bytes(encoded).unwrap();
-        assert!(matches!(decoded, SplitMessage::BatteryStatus(event) if event.0 == status));
-    }
 }
 
 /// PeripheralManager runs on the central and manages communication with one split peripheral.
@@ -224,7 +107,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         // Send the current state when the session starts.
         for message in [
             SplitMessage::ConnectionStatus(crate::state::current_connection_status()),
-            SplitMessage::KeyboardIndicator(crate::keyboard::current_led_indicator().into_bits()),
+            SplitMessage::KeyboardIndicator(crate::state::current_led_indicator().into_bits()),
             SplitMessage::SleepState(crate::state::current_sleep_state()),
         ] {
             if self.send(&message).await.is_err() {
@@ -245,7 +128,8 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                     with_feature("_ble"): _ = clear_peer_sub.next_event().fuse() => {
                         #[cfg(feature = "storage")]
                         {
-                            use {crate::split::ble::PeerAddress, crate::storage::{StorageItem, store_unchecked}};
+                            use crate::storage::schema::{PeerAddress, StorageItem};
+                            use crate::storage::store_unchecked;
                             store_unchecked(StorageItem::PeerAddress(PeerAddress::new(self.id as u8, false, [0; 6]))).await;
                         }
                         SplitMessage::ClearPeer
@@ -312,7 +196,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
             },
             // Non-key events are drop-on-full to keep the split read loop responsive.
             SplitMessage::Pointing(e) => publish_event(e),
-            SplitMessage::BatteryStatus(state) => set_peripheral_battery(self.id, state.0),
+            SplitMessage::BatteryStatus(state) => crate::state::set_peripheral_battery(self.id, state.0),
             #[cfg(feature = "dfu_split")]
             SplitMessage::FirmwareHashResponse(hash) => {
                 info!("dfu_split: stale hash response ({:#x}) in event loop", hash);
@@ -327,5 +211,44 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
             }
             _ => warn!("{:?} should not come from peripheral", split_message),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rmk_types::battery::ChargeState;
+
+    use crate::event::{PeripheralBatteryEvent, SubscribableEvent};
+    use crate::split::SplitMessage;
+    use crate::state::{current_peripheral_battery_status, set_peripheral_battery};
+
+    #[test]
+    fn caches_latest_peripheral_battery_status() {
+        let mut subscriber = PeripheralBatteryEvent::subscriber();
+        let status = rmk_types::battery::BatteryStatus::Available {
+            charge_state: ChargeState::Discharging,
+            level: Some(73),
+        };
+
+        set_peripheral_battery(0, status);
+
+        assert_eq!(current_peripheral_battery_status(0), Some(status));
+        assert_eq!(current_peripheral_battery_status(crate::NUM_SPLIT_PERIPHERALS), None);
+        let event = subscriber.try_next_message_pure().unwrap();
+        assert_eq!(event.id, 0);
+        assert_eq!(event.state.0, status);
+    }
+
+    // Battery reporting must remain available on serial and other non-BLE split links.
+    #[test]
+    fn battery_status_round_trips_through_split_message() {
+        let status = rmk_types::battery::BatteryStatus::Available {
+            charge_state: ChargeState::Charging,
+            level: None,
+        };
+        let mut buffer = [0; crate::split::SPLIT_MESSAGE_MAX_SIZE];
+        let encoded = postcard::to_slice(&SplitMessage::BatteryStatus(status.into()), &mut buffer).unwrap();
+        let decoded: SplitMessage = postcard::from_bytes(encoded).unwrap();
+        assert!(matches!(decoded, SplitMessage::BatteryStatus(event) if event.0 == status));
     }
 }

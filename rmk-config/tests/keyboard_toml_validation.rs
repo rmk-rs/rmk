@@ -93,6 +93,61 @@ fn all_use_config_examples_resolve() {
 }
 
 #[test]
+fn optional_sections_preserve_storage_presence_and_boolean_overrides() {
+    let keyboard = MINIMAL_KEYBOARD_TOML.replace("[keyboard]", "[keyboard]\nusb_enable = true");
+    for (sections, defmt_log, storage) in [
+        ("", true, None),
+        ("[dependency]\n[storage]", true, Some((false, false))),
+        ("[storage]\nenabled = false", true, None),
+        (
+            "[dependency]\ndefmt_log = false\n[storage]\nclear_storage = true\nclear_layout = true",
+            false,
+            Some((true, true)),
+        ),
+    ] {
+        let config: KeyboardTomlConfig = toml::from_str(&format!("{keyboard}\n{sections}")).unwrap();
+        let hardware = config.hardware().unwrap();
+        assert_eq!(hardware.dependency.defmt_log, defmt_log, "{sections}");
+        assert_eq!(
+            hardware.storage.map(|s| (s.clear_storage, s.clear_layout)),
+            storage,
+            "{sections}"
+        );
+    }
+}
+
+#[test]
+fn dcdc_defaults_follow_the_board_preset_and_user_overrides() {
+    for (model, settings, expected) in [
+        ("board = 'nice!nano_v2'", "", (true, true)),
+        ("chip = 'nrf52840'", "", (false, false)),
+        ("chip = 'nrf52840'", "[chip.nrf52840]\ndcdc_reg1 = true", (false, true)),
+    ] {
+        let keyboard = MINIMAL_KEYBOARD_TOML.replace("chip = \"rp2040\"", model);
+        let path = write_temp_keyboard_toml("dcdc-defaults", &format!("{keyboard}\n{settings}"));
+        let config = KeyboardTomlConfig::new_from_toml_path(&path);
+        std::fs::remove_file(path).unwrap();
+        let chip = config.hardware().unwrap().chip_config;
+        assert_eq!((chip.dcdc_reg0, chip.dcdc_reg1), expected, "{model} {settings}");
+    }
+}
+
+#[test]
+fn direct_pin_polarity_defaults_to_active_low_in_rust_and_toml() {
+    let matrix: rmk_config::MatrixConfig =
+        toml::from_str("matrix_type = 'direct_pin'\ndirect_pins = [['PIN_0']]").unwrap();
+    assert!(matrix.direct_pin_low_active);
+    assert!(rmk_config::MatrixConfig::default().direct_pin_low_active);
+}
+
+#[test]
+fn optional_flags_preserve_required_ble_and_pin_fields() {
+    assert!(toml::from_str::<rmk_config::BleConfig>("use_2m_phy = false").is_err());
+    assert!(toml::from_str::<rmk_config::EncoderConfig>("pin_a = 'PIN_0'").is_err());
+    assert!(toml::from_str::<rmk_config::SerialConfig>("instance = 'PIO0'\ntx_pin = 'PIN_0'").is_err());
+}
+
+#[test]
 fn host_unlock_keys_reject_too_many_entries() {
     let path = write_temp_keyboard_toml(
         "host-unlock-too-many",
@@ -214,6 +269,7 @@ cols = 2
 
 [split]
 connection = "ble"
+central_side = "right"
 
 [split.central]
 rows = 1
@@ -251,6 +307,10 @@ col_pins = ["P0_03"]
         assert_eq!(peripheral.battery_adc_pin.as_deref(), Some("vddh"));
         let constants = config.build_constants(&["split", "_ble"]).unwrap();
         assert_eq!(constants.split_battery_peripheral_ids, [0]);
+        assert_eq!(
+            constants.paired_battery_central_side,
+            Some(rmk_config::SplitSide::Right)
+        );
     }
 }
 
@@ -625,5 +685,22 @@ fn incomplete_or_ambiguous_battery_tables_are_rejected() {
         );
         assert!(KeyboardTomlConfig::new_from_toml_path(&path).hardware().is_err());
         std::fs::remove_file(path).ok();
+    }
+}
+
+#[test]
+fn layout_hand_aliases_resolve_keymap_and_geometry() {
+    for (aliases, hand) in [("L LH Left", 'L'), ("R RH Right", 'R'), ("* Bilateral", '*')] {
+        for alias in aliases.split_whitespace() {
+            for name in [alias.to_string(), alias.to_lowercase(), alias.to_uppercase()] {
+                let config: KeyboardTomlConfig = toml::from_str(&format!(
+                    "{MINIMAL_KEYBOARD_TOML}\nmap = \"(0,0,{name},@2u)\"\n[keymap]\nlayers = 1"
+                ))
+                .unwrap();
+                let keymap = config.keymap().unwrap_or_else(|e| panic!("{name}: {e}"));
+                assert_eq!(keymap.key_info[0][0].hand, hand, "{name}");
+                assert!(!config.layout().unwrap().blob.is_empty(), "{name}");
+            }
+        }
     }
 }

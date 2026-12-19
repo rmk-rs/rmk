@@ -66,7 +66,7 @@ You can call `rmk::sleep::report_activity()` explicitly to wake the keyboard or 
 
 ### BLE behavior
 
-On BLE keyboards, sleep also holds battery level reports and on a split central switches the peripheral links to slower connection parameters. The BLE host's HID suspend and exit-suspend commands request sleep and wake the keyboard through the same manager.
+On BLE keyboards, sleep also holds battery level reports and on a split central switches the peripheral links to slower connection parameters. The BLE host's HID suspend and exit-suspend commands request sleep and wake the keyboard through the same manager. A dongle sends the same commands when its computer suspends or resumes.
 
 A sleeping split central keeps its radio idle rather than scanning, so a peripheral link that drops gets a single reconnect attempt. If that attempt fails, the central keeps the peripheral's address: press a key on the central half while the peripheral is still advertising (about five minutes) and the halves relink instead of rediscovering each other. After that the peripheral stops advertising too, so it takes a key press on each half to bring the link back.
 

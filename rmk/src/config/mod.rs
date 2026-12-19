@@ -1,4 +1,4 @@
-mod behavior;
+pub(crate) mod behavior;
 #[cfg(feature = "_ble")]
 mod ble_battery;
 mod device;
@@ -6,6 +6,8 @@ mod device;
 mod lock;
 mod positional;
 mod storage;
+#[cfg(feature = "vial")]
+pub(crate) mod via_keycode;
 mod vial;
 
 pub use behavior::{
@@ -19,7 +21,7 @@ pub use device::rp2040_serial_number;
 pub use device::{DeviceConfig, SerialNumberInput, build_serial_number};
 #[cfg(feature = "rynk")]
 pub use lock::LockConfig;
-pub use positional::{Hand, PositionalConfig};
+pub use positional::PositionalConfig;
 pub use storage::StorageConfig;
 pub use vial::VialConfig;
 

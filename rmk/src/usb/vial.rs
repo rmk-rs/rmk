@@ -1,13 +1,12 @@
 //! Vial over USB HID (32-byte IN/OUT reports).
 
 use embassy_usb::Builder;
-use embassy_usb::class::hid::{HidReader, HidWriter};
+use embassy_usb::class::hid::device::{HidReader, HidWriter};
 use embassy_usb::driver::Driver;
 use embedded_io_async::{ErrorType, Read, Write};
 
 use crate::hid::ViaReport;
 use crate::host::transport::HostTransportError;
-use crate::host::via::VialService;
 use crate::usb::add_usb_reader_writer;
 
 /// Reader/writer halves of the Vial USB transport (32-byte HID reports).
@@ -20,19 +19,6 @@ pub(crate) fn build_host_usb<D: Driver<'static>>(
 ) -> (HostUsbReader<D>, HostUsbWriter<D>) {
     let rw = add_usb_reader_writer!(builder, ViaReport, 32, 32, 32);
     rw.split()
-}
-
-impl super::HostSession for VialService<'_> {
-    async fn serve<R: Read, W: Write>(&self, rx: &mut R, tx: &mut W) {
-        self.run_session(rx, tx).await
-    }
-}
-
-#[cfg(feature = "dongle")]
-impl super::HostSession for crate::dongle::DongleRouter {
-    async fn serve<R: Read, W: Write>(&self, rx: &mut R, tx: &mut W) {
-        self.run_session(rx, tx).await
-    }
 }
 
 /// Vial session loop.

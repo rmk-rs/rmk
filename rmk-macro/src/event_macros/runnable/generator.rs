@@ -74,20 +74,20 @@ pub fn generate_runnable(
     if input_device_config.is_none() && processor_config.is_some() {
         return wrap_runnable(if has_deadline && has_polling {
             quote! {
-                ::rmk::processor::DeadlineProcessor::polling_deadline_loop(self).await
+                ::rmk::core_traits::DeadlineProcessor::polling_deadline_loop(self).await
             }
         } else if has_deadline {
             quote! {
-                ::rmk::processor::DeadlineProcessor::deadline_loop(self).await
+                ::rmk::core_traits::DeadlineProcessor::deadline_loop(self).await
             }
         } else if has_polling {
             quote! {
-                use ::rmk::processor::PollingProcessor;
+                use ::rmk::core_traits::PollingProcessor;
                 self.polling_loop().await
             }
         } else {
             quote! {
-                use ::rmk::processor::Processor;
+                use ::rmk::core_traits::Processor;
                 self.process_loop().await
             }
         });
@@ -126,7 +126,7 @@ pub fn generate_runnable(
     ];
     let mut match_arms = vec![
         quote! { #enum_name::Input(event) => { publish_event_async(event).await; } },
-        quote! { #enum_name::Processor(event) => { <Self as ::rmk::processor::Processor>::process(self, event).await; } },
+        quote! { #enum_name::Processor(event) => { <Self as ::rmk::core_traits::Processor>::process(self, event).await; } },
     ];
     let timer_variant = has_polling.then(|| quote! { Timer, });
     let timer_init = processor_config.poll_interval_ms.map(|interval_ms| {
@@ -139,7 +139,7 @@ pub fn generate_runnable(
     if has_polling {
         select_arms.insert(0, quote! { _ = ticker.next().fuse() => #enum_name::Timer });
         match_arms.push(quote! {
-            #enum_name::Timer => { <Self as ::rmk::processor::PollingProcessor>::update(self).await; }
+            #enum_name::Timer => { <Self as ::rmk::core_traits::PollingProcessor>::update(self).await; }
         });
     }
     wrap_runnable(quote! {
@@ -152,7 +152,7 @@ pub fn generate_runnable(
             Processor(#proc_type),
             #timer_variant
         }
-        let mut proc_sub = <Self as ::rmk::processor::Processor>::subscriber();
+        let mut proc_sub = <Self as ::rmk::core_traits::Processor>::subscriber();
         #timer_init
         loop {
             let select_result = { ::rmk::futures::select_biased! { #(#select_arms),* } };

@@ -208,6 +208,27 @@ For simple keycodes with shift active you can use `SHIFTED(key)` in your [layout
 | `Assistant`        | `asst`                       | Open OS Assistant (Cortana / Google Assistant / Siri) |
 | `MissionControl`   | `mission_control`, `mctl`    | macOS Mission Control                                 |
 | `Launchpad`        | `lpad`                       | macOS Launchpad                                       |
+| `AcRedo`           | `ac_redo`                    | Redo / Repeat (consumer page AC Redo/Repeat)           |
+| `SnapShot`         | `snap_shot`                  | Snapshot (consumer page)                              |
+| `MediaPlay`        | `media_play`                 | Media Play                                           |
+| `MediaPause`       | `media_pause`                | Media Pause                                          |
+| `MediaRandomPlay`  | `media_random_play`          | Media Random Play / Shuffle                          |
+| `MediaRepeat`      | `media_repeat`               | Media Playback Repeat                                |
+| `MediaStopEject`   | `media_stop_eject`           | Media Stop / Eject                                   |
+| `ScreenLock`       | `screen_lock`                | Lock Screen / Launch Screensaver                     |
+| `AcNew`            | `ac_new`                     | New (consumer page AC New)                           |
+| `AcOpen`           | `ac_open`                    | Open (consumer page AC Open)                         |
+| `AcClose`          | `ac_close`                   | Close (consumer page AC Close)                       |
+| `AcExit`           | `ac_exit`                    | Exit (consumer page AC Exit)                         |
+| `AcSave`           | `ac_save`                    | Save (consumer page AC Save)                         |
+| `AcPrint`          | `ac_print`                   | Print (consumer page AC Print)                       |
+| `AcProperties`     | `ac_properties`              | Properties (consumer page AC Properties)             |
+| `AcUndo`           | `ac_undo`                    | Undo (consumer page AC Undo)                         |
+| `AcCopy`           | `ac_copy`                    | Copy (consumer page AC Copy)                         |
+| `AcCut`            | `ac_cut`                     | Cut (consumer page AC Cut)                           |
+| `AcPaste`          | `ac_paste`                   | Paste (consumer page AC Paste)                       |
+| `AcFind`           | `ac_find`                    | Find (consumer page AC Find)                         |
+| `NextKeyboardLayoutSelect` | `next_keyboard_layout_select` | Next Keyboard Layout Select / Apple Globe       |
 
 ## System & keyboard-page keys
 
@@ -283,9 +304,11 @@ For simple keycodes with shift active you can use `SHIFTED(key)` in your [layout
 | `MouseWheelDown`  | `mouse_wheel_down`, `ms_whld`                                            | Mouse wheel down           |
 | `MouseWheelLeft`  | `mouse_wheel_left`, `ms_whll`                                            | Mouse wheel left           |
 | `MouseWheelRight` | `mouse_wheel_right`, `ms_whlr`                                           | Mouse wheel right          |
-| `MouseAccel0`     | `mouse_accel_0`, `mouseacceleration0`, `mouse_acceleration_0`, `ms_acl0` | Mouse acceleration level 0 |
-| `MouseAccel1`     | `mouse_accel_1`, `mouseacceleration1`, `mouse_acceleration_1`, `ms_acl1` | Mouse acceleration level 1 |
-| `MouseAccel2`     | `mouse_accel_2`, `mouseacceleration2`, `mouse_acceleration_2`, `ms_acl2` | Mouse acceleration level 2 |
+| `MouseAccel0`     | `mouse_accel_0`, `mouseacceleration0`, `mouse_acceleration_0`, `ms_acl0` | Hold for slow movement or scrolling |
+| `MouseAccel1`     | `mouse_accel_1`, `mouseacceleration1`, `mouse_acceleration_1`, `ms_acl1` | Hold for medium movement or normal scrolling |
+| `MouseAccel2`     | `mouse_accel_2`, `mouseacceleration2`, `mouse_acceleration_2`, `ms_acl2` | Hold to sprint or scroll faster |
+
+See [mouse keys](../behavior#mouse-keys) for the speed of each level.
 
 ## Keyboard control keys
 

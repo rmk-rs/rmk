@@ -157,17 +157,11 @@ fn closest_name_with_distance<'a>(
 }
 
 pub(crate) fn expand_profile(profile: &MorseProfile) -> proc_macro2::TokenStream {
-    let mode = if let Some(enable) = profile.permissive_hold
-        && enable
-    {
+    let mode = if profile.permissive_hold {
         quote! { ::core::option::Option::Some(rmk::types::morse::MorseMode::PermissiveHold) }
-    } else if let Some(enable) = profile.hold_on_other_press
-        && enable
-    {
+    } else if profile.hold_on_other_press {
         quote! { ::core::option::Option::Some(rmk::types::morse::MorseMode::HoldOnOtherPress) }
-    } else if let Some(enable) = profile.normal_mode
-        && enable
-    {
+    } else if profile.normal_mode {
         quote! { ::core::option::Option::Some(rmk::types::morse::MorseMode::Normal) }
     } else {
         quote! { ::core::option::Option::None }
@@ -669,9 +663,9 @@ mod tests {
         MorseProfile {
             enable_flow_tap,
             unilateral_tap: Some(true),
-            permissive_hold: None,
-            hold_on_other_press: None,
-            normal_mode: Some(true),
+            permissive_hold: false,
+            hold_on_other_press: false,
+            normal_mode: true,
             hold_timeout_ms: Some(250),
             gap_timeout_ms: Some(250),
             quick_tap_timeout_ms: None,

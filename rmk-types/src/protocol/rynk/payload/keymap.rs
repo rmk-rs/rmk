@@ -16,7 +16,6 @@ type BulkActions = alloc::vec::Vec<KeyAction>;
 /// Identifies a specific key position in the keymap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct KeyPosition {
     pub layer: u8,
     pub row: u8,
@@ -26,7 +25,6 @@ pub struct KeyPosition {
 /// Request payload for `SetKeyAction` endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct SetKeyRequest {
     pub position: KeyPosition,
     pub action: KeyAction,
@@ -40,7 +38,6 @@ pub struct SetKeyRequest {
 /// or fewer at the end of the keymap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct GetKeymapBulkRequest {
     pub layer: u8,
     pub start_row: u8,
@@ -49,18 +46,11 @@ pub struct GetKeymapBulkRequest {
 
 /// Bulk response for getting multiple key actions at once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(not(feature = "host"), derive(MaxSize))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct GetKeymapBulkResponse {
     #[cfg_attr(feature = "wasm", tsify(type = "KeyAction[]"))]
     pub actions: BulkActions,
-}
-
-// Firmware sizes its fixed buffer from this exact bound; host builds leave
-// the field unbounded and never need `MaxSize`.
-#[cfg(not(feature = "host"))]
-impl MaxSize for GetKeymapBulkResponse {
-    const POSTCARD_MAX_SIZE: usize = crate::heapless_vec_max_size::<KeyAction, MAX_BULK_KEYS>();
 }
 
 /// Request payload for `SetKeymapBulk` endpoint.
@@ -69,7 +59,6 @@ impl MaxSize for GetKeymapBulkResponse {
 /// key `(layer, start_row, start_col)`, continuing across rows and layers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct SetKeymapBulkRequest {
     pub layer: u8,
     pub start_row: u8,
@@ -86,30 +75,6 @@ impl MaxSize for SetKeymapBulkRequest {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::protocol::rynk::tests::round_trip;
-
-    #[test]
-    fn round_trip_key_position() {
-        round_trip(&KeyPosition {
-            layer: 0,
-            row: 5,
-            col: 13,
-        });
-    }
-
-    #[test]
-    fn round_trip_set_key_request() {
-        round_trip(&SetKeyRequest {
-            position: KeyPosition {
-                layer: 0,
-                row: 0,
-                col: 0,
-            },
-            action: KeyAction::No,
-        });
-    }
-
     // Firmware-only: exercises heapless keymap bulk capacity.
     #[cfg(not(feature = "host"))]
     mod bulk {

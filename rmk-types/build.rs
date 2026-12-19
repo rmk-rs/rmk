@@ -2,7 +2,7 @@ use std::path::Path;
 use std::{env, fs};
 
 use rmk_config::resolved::BuildConstants;
-use rmk_config::{KeyboardTomlConfig, protocol_limits};
+use rmk_config::{KeyboardTomlConfig, SplitSide, protocol_limits};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -51,29 +51,25 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
     let mut lines = Vec::new();
 
     // Direct constants
-    lines.push(format!(
-        "pub const MOUSE_KEY_INTERVAL: u16 = {};",
-        bc.mouse_key_interval
-    ));
-    lines.push(format!(
-        "pub const MOUSE_WHEEL_INTERVAL: u16 = {};",
-        bc.mouse_wheel_interval
-    ));
-    lines.push(format!("pub const COMBO_MAX_NUM: usize = {};", bc.combo_max_num));
-    lines.push(format!("pub const COMBO_MAX_LENGTH: usize = {};", bc.combo_max_length));
-    lines.push(format!("pub const MACRO_MAX_NUM: usize = {};", bc.macro_max_num));
+    lines.push(format!("pub const MAX_COMBOS: usize = {};", bc.max_combos));
+    lines.push(format!("pub const MAX_COMBO_KEYS: usize = {};", bc.max_combo_keys));
+    lines.push(format!("pub const MAX_MACROS: usize = {};", bc.max_macros));
     lines.push(format!(
         "pub const MACRO_CHUNK_SIZE: usize = {};",
         rmk_config::MACRO_CHUNK_SIZE
     ));
     if env::var("CARGO_FEATURE_CUSTOM_MESSAGE").is_ok() {
         lines.push(format!(
-            "pub const CUSTOM_MESSAGE_MAX_SIZE: usize = {};",
-            bc.custom_message_max_size
+            "pub const MAX_CUSTOM_MESSAGE_SIZE: usize = {};",
+            bc.max_custom_message_size
         ));
     }
-    lines.push(format!("pub const FORK_MAX_NUM: usize = {};", bc.fork_max_num));
+    lines.push(format!("pub const MAX_FORKS: usize = {};", bc.max_forks));
     lines.push(format!("pub const DEBOUNCE_THRESHOLD: u16 = {};", bc.debounce_time));
+    lines.push(format!(
+        "pub const MATRIX_SCAN_INTERVAL_US: u32 = {};",
+        bc.matrix_scan_interval_us
+    ));
     lines.push(format!(
         "pub const REPORT_CHANNEL_SIZE: usize = {};",
         bc.report_channel_size
@@ -87,39 +83,55 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
         bc.flash_channel_size
     ));
     lines.push(format!(
-        "pub const SPLIT_PERIPHERALS_NUM: usize = {};",
-        bc.split_peripherals_num
+        "pub const NUM_SPLIT_PERIPHERALS: usize = {};",
+        bc.num_split_peripherals
     ));
+    let peripheral_ids = bc
+        .split_battery_peripheral_ids
+        .iter()
+        .map(|id| format!("Peripheral({id})"));
+    let battery_ids: Vec<String> = match bc.paired_battery_central_side {
+        Some(SplitSide::Left) => vec!["Left".into(), "Right".into()],
+        Some(SplitSide::Right) => vec!["Right".into(), "Left".into()],
+        None => std::iter::once("Central".into()).chain(peripheral_ids).collect(),
+    };
+    let battery_names =
+        std::iter::once(&bc.central_battery_user_description).chain(&bc.split_battery_peripheral_user_descriptions);
     lines.push(format!(
-        "pub const CENTRAL_BATTERY_USER_DESCRIPTION: &str = {:?};",
-        bc.central_battery_user_description
-    ));
-    lines.push(format!(
-        "pub const SPLIT_BATTERY_PERIPHERALS_NUM: usize = {};",
+        "pub const NUM_SPLIT_BATTERY_PERIPHERALS: usize = {};\n\
+         pub const BATTERY_BLE_DESCRIPTIONS: [(BleBatteryId, &str); 1 + NUM_SPLIT_BATTERY_PERIPHERALS] = [",
         bc.split_battery_peripheral_ids.len()
     ));
+    for (id, name) in battery_ids.into_iter().zip(battery_names) {
+        lines.push(format!("    (BleBatteryId::{id}, {name:?}),"));
+    }
+    lines.push("];".into());
     lines.push(format!(
-        "pub const SPLIT_BATTERY_PERIPHERAL_IDS: [usize; SPLIT_BATTERY_PERIPHERALS_NUM] = {:?};",
+        "pub const SPLIT_BATTERY_PERIPHERAL_IDS: [usize; NUM_SPLIT_BATTERY_PERIPHERALS] = {:?};",
         bc.split_battery_peripheral_ids
     ));
-    lines.push(format!(
-        "pub const SPLIT_BATTERY_PERIPHERAL_USER_DESCRIPTIONS: [&str; SPLIT_BATTERY_PERIPHERALS_NUM] = {:?};",
-        bc.split_battery_peripheral_user_descriptions
-    ));
-    lines.push(format!("pub const NUM_BLE_PROFILE: usize = {};", bc.ble_profiles_num));
+    lines.push(format!("pub const NUM_BLE_PROFILES: usize = {};", bc.num_ble_profiles));
     lines.push(format!("pub const BLE_USE_2M_PHY: bool = {};", bc.ble_use_2m_phy));
+    lines.push(format!(
+        "pub const BLE_PROFILE_NAME_SUFFIX: bool = {};",
+        bc.ble_profile_name_suffix
+    ));
     lines.push(format!(
         "pub const SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS: u32 = {};",
         bc.split_central_sleep_timeout_seconds
     ));
-    lines.push(format!("pub const MORSE_MAX_NUM: usize = {};", bc.morse_max_num));
+    lines.push(format!("pub const MAX_MORSES: usize = {};", bc.max_morses));
     lines.push(format!(
-        "pub const MORSE_PROFILE_MAX_NUM: usize = {};",
-        bc.morse_profile_max_num
+        "pub const MAX_MORSE_PROFILES: usize = {};",
+        bc.max_morse_profiles
     ));
     lines.push(format!(
-        "pub const AUTO_MOUSE_LAYER_MAX_NUM: usize = {};",
-        bc.auto_mouse_layer_max_num
+        "pub const MAX_AUTO_MOUSE_LAYERS: usize = {};",
+        bc.max_auto_mouse_layers
+    ));
+    lines.push(format!(
+        "pub const KEY_GROUP_POOL_SIZE: usize = {};",
+        bc.key_group_pool_size
     ));
     lines.push(format!(
         "pub const MAX_PATTERNS_PER_KEY: usize = {};",
@@ -128,6 +140,15 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
 
     // Host uses protocol ceilings; firmware uses keyboard.toml/default capacities.
     let is_host = env::var("CARGO_FEATURE_HOST").is_ok();
+
+    // A host takes every u8 profile index, so it decodes the profile list of any firmware.
+    let total_ble_profiles = if is_host {
+        u8::MAX as usize + 1
+    } else {
+        bc.total_ble_profiles
+    };
+    lines.push(format!("pub const TOTAL_BLE_PROFILES: usize = {total_ble_profiles};"));
+    lines.push(format!("pub const NUM_HOST_LINKS: usize = {};", bc.num_host_links));
 
     // Protocol ceilings — always emitted so rmk-types source code can reference them.
     lines.push(format!(
@@ -157,11 +178,19 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
             "pub const MACRO_SPACE_SIZE: usize = {};",
             protocol_limits::MAX_MACRO_SPACE_SIZE
         ));
+        lines.push(format!(
+            "pub const KEY_GROUP_ITEMS: usize = {};",
+            protocol_limits::MAX_KEY_GROUP_ITEMS
+        ));
     } else {
         // Firmware: per-item constants from keyboard.toml / defaults.
-        lines.push(format!("pub const COMBO_SIZE: usize = {};", bc.combo_max_length));
+        lines.push(format!("pub const COMBO_SIZE: usize = {};", bc.max_combo_keys));
         lines.push(format!("pub const MORSE_SIZE: usize = {};", bc.max_patterns_per_key));
         lines.push(format!("pub const MACRO_SPACE_SIZE: usize = {};", bc.macro_space_size));
+        lines.push(format!(
+            "pub const KEY_GROUP_ITEMS: usize = {};",
+            bc.max_key_group_items
+        ));
         // Firmware Vec sizes must not exceed protocol ceilings (rynk builds only).
         if env::var("CARGO_FEATURE_RYNK").is_ok() {
             lines.push("const _: () = assert!(COMBO_SIZE <= MAX_COMBO_SIZE, \"firmware COMBO_SIZE exceeds protocol ceiling MAX_COMBO_SIZE\");".to_string());

@@ -4,7 +4,6 @@ version = "0.4.0"
 edition = "2024"
 authors = ["Haobo Gu <haobogu@outlook.com>"]
 description = "Common types in RMK"
-homepage = "https://github.com/rmk-rs/rmk"
 repository = "https://github.com/rmk-rs/rmk"
 license = "MIT OR Apache-2.0"
 resolver = "2"
@@ -16,7 +15,7 @@ defmt = ["dep:defmt", "postcard/defmt", "heapless/defmt"]
 _codegen = []
 # Enable RMK's Rynk protocol
 rynk = ["dep:cobs"]
-# Enable custom message and emit CUSTOM_MESSAGE_MAX_SIZE.
+# Enable custom message and emit MAX_CUSTOM_MESSAGE_SIZE.
 custom_message = []
 # Host tool
 host = ["rynk", "_ble", "split", "steno", "serde/alloc"]
@@ -25,6 +24,7 @@ host = ["rynk", "_ble", "split", "steno", "serde/alloc"]
 wasm = ["dep:tsify", "dep:wasm-bindgen", "dep:serde-wasm-bindgen", "host"]
 # Build-time only features: forwarded from rmk to control constant generation in build.rs.
 _ble = []
+_ext_adv = []
 dongle = []
 split = []
 display = []
@@ -43,7 +43,7 @@ defmt = { version = "1", optional = true }
 
 cobs = { version = "0.3", default-features = false, optional = true }
 heapless = { version = "0.9", default-features = false, features = ["serde"] }
-postcard = { version = "1", default-features = false, features = ["experimental-derive"] }
+postcard = { version = "1", default-features = false, features = ["experimental-derive", "heapless-v0_9"] }
 serde = { version = "1", default-features = false, features = ["derive"] }
 strum = { version = "0.28", default-features = false, features = ["derive"] }
 

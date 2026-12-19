@@ -72,23 +72,26 @@ pub(crate) fn expand_serial_init(chip: &ChipModel, serial: Vec<SerialConfig>) ->
                     }
                     i if i.starts_with("PIO") => {
                         let uart_irq = format_ident!("{}_IRQ_0", s.instance);
+                        let drive_rx_high = s.pio_uart_drive_rx_high;
                         let instance_init = if s.rx_pin.eq(&s.tx_pin) {
                             quote! {
-                                let #uart_name = ::rmk::split::rp::uart::BufferedUart::new_half_duplex(
+                                let #uart_name = ::rmk::split::rp::uart::BufferedUart::new_half_duplex_with_rx_drive(
                                     p.#uart_instance,
                                     p.#rx_pin,
                                     #rx_buf_name,
+                                    #drive_rx_high,
                                     #irq_name,
                                 );
                             }
                         } else {
                             quote! {
-                                let #uart_name = ::rmk::split::rp::uart::BufferedUart::new_full_duplex(
+                                let #uart_name = ::rmk::split::rp::uart::BufferedUart::new_full_duplex_with_rx_drive(
                                     p.#uart_instance,
                                     p.#tx_pin,
                                     p.#rx_pin,
                                     #tx_buf_name,
                                     #rx_buf_name,
+                                    #drive_rx_high,
                                     #irq_name,
                                 );
                             }
@@ -111,4 +114,28 @@ pub(crate) fn expand_serial_init(chip: &ChipModel, serial: Vec<SerialConfig>) ->
         });
     });
     uart_initializers
+}
+
+#[cfg(all(test, feature = "_simulator"))]
+#[test]
+fn pio_uart_rx_drive() {
+    for rx in ["PIN_0", "PIN_1"] {
+        for (setting, drive) in [
+            ("", true),
+            ("pio_uart_drive_rx_high = true", true),
+            ("pio_uart_drive_rx_high = false", false),
+        ] {
+            let serial = toml::from_str(&format!(
+                "instance = 'PIO0'\ntx_pin = 'PIN_0'\nrx_pin = '{rx}'\n{setting}"
+            ))
+            .unwrap();
+            let generated = expand_serial_init(&ChipModel::default(), vec![serial]).to_string();
+            let expected = if rx == "PIN_0" {
+                quote!(new_half_duplex_with_rx_drive(p.PIO0, p.PIN_0, rx_buf0, #drive, IrqsUart0,))
+            } else {
+                quote!(new_full_duplex_with_rx_drive(p.PIO0, p.PIN_0, p.PIN_1, tx_buf0, rx_buf0, #drive, IrqsUart0,))
+            };
+            assert!(generated.contains(&expected.to_string()), "{generated}");
+        }
+    }
 }

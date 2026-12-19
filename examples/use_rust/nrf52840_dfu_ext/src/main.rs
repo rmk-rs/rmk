@@ -37,13 +37,12 @@ bind_interrupts!(struct Irqs {
     TWISPI0 => spim::InterruptHandler<peripherals::TWISPI0>;
 });
 
-type ExternalFlash = W25qNorFlash<spim::Spim<'static>, Output<'static>>;
+type ExternalFlash = W25qNorFlash<spim::Spim<'static, embassy_nrf::mode::Async>, Output<'static>>;
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     info!("RMK DFU ext start!");
     let mut config = embassy_nrf::config::Config::default();
-    config.gpiote_interrupt_priority = embassy_nrf::interrupt::Priority::P3;
     config.time_interrupt_priority = embassy_nrf::interrupt::Priority::P3;
     embassy_nrf::interrupt::USBD.set_priority(embassy_nrf::interrupt::Priority::P2);
     embassy_nrf::interrupt::CLOCK_POWER.set_priority(embassy_nrf::interrupt::Priority::P2);
@@ -60,7 +59,7 @@ async fn main(_spawner: Spawner) {
     // External DFU flash via SPIM0 (TWISPI0) — nRF SPIM is natively async.
     let mut dfu_spi_cfg = spim::Config::default();
     dfu_spi_cfg.frequency = spim::Frequency::M8;
-    let dfu_spi = spim::Spim::new(p.TWISPI0, Irqs, p.P0_17, p.P0_20, p.P0_22, dfu_spi_cfg);
+    let dfu_spi = spim::Spim::new(p.TWISPI0, p.P0_17, p.P0_22, p.P0_20, Irqs, dfu_spi_cfg);
     let dfu_cs = Output::new(p.P0_24, Level::High, OutputDrive::Standard);
 
     let ext_flash = ExternalFlash::new(dfu_spi, dfu_cs, 8 * 1024 * 1024);

@@ -1,39 +1,38 @@
 //! Exposed channels which can be used to share data across devices & processors
 
-use core::future::poll_fn;
+#[cfg(feature = "_ble")]
+use core::sync::atomic::{AtomicBool, Ordering};
 
-use embassy_sync::channel::{Channel, TrySendError};
+use embassy_sync::channel::Channel;
 #[cfg(feature = "_ble")]
 use embassy_sync::signal::Signal;
 pub use embassy_sync::{blocking_mutex, channel, pubsub, zerocopy_channel};
 use rmk_types::connection::ConnectionType;
-use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 #[cfg(feature = "_ble")]
-use {crate::ble::profile::BleProfileAction, rmk_types::led_indicator::LedIndicator};
+use rmk_types::led_indicator::LedIndicator;
+use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
-#[cfg(all(feature = "vial", feature = "_ble"))]
-use crate::VIAL_CHANNEL_SIZE;
 #[cfg(feature = "steno")]
 use crate::hid::StenoReport;
 use crate::hid::{KeyboardReport, MouseReport, Report};
 use crate::{REPORT_CHANNEL_SIZE, RawMutex};
 
-type ReportChannel = Channel<RawMutex, Report, REPORT_CHANNEL_SIZE>;
+pub(crate) type ReportChannel = Channel<RawMutex, Report, REPORT_CHANNEL_SIZE>;
 
 /// Signal for LED indicator, used in BLE keyboards only since BLE receiving is not async
 #[cfg(feature = "_ble")]
 pub(crate) static LED_SIGNAL: Signal<RawMutex, LedIndicator> = Signal::new();
 
-/// Drained by the USB HID writer task. Routed through `send_hid_report`
+/// Drained by the USB HID writer task. Routed through `crate::state::send_hid_report`
 /// from the keyboard task and ad-hoc producers (e.g. steno chord output).
 #[cfg(not(feature = "_no_usb"))]
 pub static USB_REPORT_CHANNEL: ReportChannel = Channel::new();
 
-/// Drained by the BLE HID writer task. Routed through `send_hid_report`.
+/// Drained by the BLE HID writer task. Routed through `crate::state::send_hid_report`.
 #[cfg(feature = "_ble")]
 pub static BLE_REPORT_CHANNEL: ReportChannel = Channel::new();
 
-fn report_channel(transport: ConnectionType) -> Option<&'static ReportChannel> {
+pub(crate) fn report_channel(transport: ConnectionType) -> Option<&'static ReportChannel> {
     match transport {
         #[cfg(not(feature = "_no_usb"))]
         ConnectionType::Usb => Some(&USB_REPORT_CHANNEL),
@@ -41,39 +40,6 @@ fn report_channel(transport: ConnectionType) -> Option<&'static ReportChannel> {
         ConnectionType::Ble => Some(&BLE_REPORT_CHANNEL),
         #[allow(unreachable_patterns)]
         _ => None,
-    }
-}
-
-fn active_report_channel() -> Option<(ConnectionType, &'static ReportChannel)> {
-    let transport = crate::state::active_transport()?;
-    report_channel(transport).map(|ch| (transport, ch))
-}
-
-/// Reports generated while no transport is selected are dropped on the floor.
-pub(crate) async fn send_hid_report(mut report: Report) {
-    let Some((transport, ch)) = active_report_channel() else {
-        return;
-    };
-
-    loop {
-        match ch.try_send(report) {
-            Ok(()) => return,
-            Err(TrySendError::Full(r)) => report = r,
-        }
-
-        poll_fn(|cx| ch.poll_ready_to_send(cx)).await;
-        if crate::state::active_transport() != Some(transport) {
-            return;
-        }
-    }
-}
-
-/// Never waits for queue space, so a steno send cannot stall the keyboard
-/// task. A dropped report can lose or merge a stroke on the host; the next
-/// report still restates every held key because steno reports are absolute.
-pub(crate) fn try_send_hid_report(report: Report) {
-    if let Some((_, ch)) = active_report_channel() {
-        let _ = ch.try_send(report);
     }
 }
 
@@ -96,14 +62,75 @@ pub(crate) fn clear_and_release_report_channel(transport: ConnectionType) {
     }
 }
 
+/// The dongle's dedicated profile, numbered after the host profiles so pairing a
+/// dongle never touches a host bond. Selected only via the `SwitchToDongle` key,
+/// never by profile cycling.
+#[cfg(all(feature = "_ble", feature = "dongle"))]
+pub(crate) const DONGLE_PROFILE: u8 = crate::NUM_BLE_PROFILES as u8;
+
+/// A profile command from the keyboard or host.
+#[cfg(feature = "_ble")]
+#[derive(Debug)]
+pub(crate) enum BleProfileAction {
+    Switch(u8),
+    /// Disconnect a profile. The selected profile then waits for a new host and keeps its bond until one pairs.
+    Disconnect(u8),
+    Previous,
+    Next,
+    /// Clear a profile's bond without selecting it. None means clearing the current profile.
+    ClearBond(Option<u8>),
+}
+
 #[cfg(feature = "_ble")]
 pub(crate) static BLE_PROFILE_CHANNEL: Channel<RawMutex, BleProfileAction, 1> = Channel::new();
 
-/// Vial RX from BLE GATT `output_data` writes — one 32-byte chunk per write.
-/// Pushed by `gatt_events_task`, drained by [`crate::ble::host::HostGattHandler::run`].
-#[cfg(all(feature = "vial", feature = "_ble"))]
-pub(crate) static VIAL_BLE_RX_CHANNEL: Channel<RawMutex, [u8; 32], VIAL_CHANNEL_SIZE> = Channel::new();
+/// Global flag indicating BLE passkey entry mode is active.
+/// Set when `PassKeyInput` event arrives, cleared on submit/cancel/timeout.
+#[cfg(feature = "_ble")]
+pub static PASSKEY_ENTRY_MODE: AtomicBool = AtomicBool::new(false);
 
-/// Rynk RX from the BLE `output_data` writes. The 512 B ring is ~2× one MTU's maximal payload.
-#[cfg(all(feature = "rynk", feature = "_ble"))]
-pub(crate) static RYNK_BLE_RX_PIPE: embassy_sync::pipe::Pipe<RawMutex, 512> = embassy_sync::pipe::Pipe::new();
+/// Signal carrying the passkey result from the keyboard task back to the GATT task.
+/// `Some(passkey)` = submit, `None` = cancel.
+#[cfg(feature = "_ble")]
+pub static PASSKEY_RESPONSE: Signal<RawMutex, Option<u32>> = Signal::new();
+
+/// Start a new passkey entry session.
+///
+/// Resets the response signal before enabling passkey mode so an immediate
+/// keyboard response cannot be dropped by a late reset.
+#[cfg(feature = "_ble")]
+pub fn begin_passkey_entry_session() {
+    PASSKEY_RESPONSE.reset();
+    PASSKEY_ENTRY_MODE.store(true, Ordering::Release);
+}
+
+/// End the current passkey entry session.
+#[cfg(feature = "_ble")]
+pub fn end_passkey_entry_session() {
+    PASSKEY_ENTRY_MODE.store(false, Ordering::Release);
+}
+
+/// Drop guard that clears passkey mode whenever the surrounding task exits.
+#[cfg(feature = "_ble")]
+pub struct PasskeyCleanupGuard;
+
+#[cfg(feature = "_ble")]
+impl Default for PasskeyCleanupGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(feature = "_ble")]
+impl PasskeyCleanupGuard {
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+#[cfg(feature = "_ble")]
+impl Drop for PasskeyCleanupGuard {
+    fn drop(&mut self) {
+        end_passkey_entry_session();
+    }
+}

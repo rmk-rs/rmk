@@ -3,7 +3,7 @@
 use embassy_time::{Duration, Timer};
 use trouble_host::prelude::*;
 
-use crate::ble::CentralCmds;
+use super::CentralCmds;
 
 /// Split central: the radio is shared with the host link and the peripheral
 /// connections, so it can spare only 30ms of every 100ms.

@@ -7,6 +7,7 @@ use rmk_types::protocol::rynk::{GetComboBulkRequest, RynkError, RynkMessage, Set
 use super::super::RynkService;
 use super::bulk::{bulk_page, take_bulk, take_element};
 use super::{Handle, HandleBulk};
+use crate::config::behavior::Combo;
 
 impl Handle<GetCombo> for RynkService<'_> {
     async fn handle(&self, idx: u8) -> Result<ComboConfig, RynkError> {
@@ -17,8 +18,7 @@ impl Handle<GetCombo> for RynkService<'_> {
             }
             Ok(combos[idx as usize]
                 .as_ref()
-                .map(|c| c.config.clone())
-                .unwrap_or_else(ComboConfig::empty))
+                .map_or_else(ComboConfig::empty, |Combo(c)| c.clone()))
         })
     }
 }
@@ -41,12 +41,7 @@ impl HandleBulk<GetComboBulk> for RynkService<'_> {
         // out-of-range `start_index` yields an empty page.
         self.ctx.with_combos(|combos| {
             let page = bulk_page(req.start_index as usize, cap, combos.len())?;
-            msg.encode_bulk(page.map(|i| {
-                combos[i]
-                    .as_ref()
-                    .map(|c| c.config.clone())
-                    .unwrap_or_else(ComboConfig::empty)
-            }))
+            msg.encode_bulk(page.map(|i| combos[i].as_ref().map_or_else(ComboConfig::empty, |Combo(c)| c.clone())))
         })
     }
 }

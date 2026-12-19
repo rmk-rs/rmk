@@ -2,14 +2,45 @@ use std::collections::HashMap;
 
 /// Resolved behavioral configuration.
 pub struct Behavior {
+    pub mouse_key: Option<MouseKey>,
     pub tri_layer: Option<[u8; 3]>,
     pub one_shot_timeout_ms: Option<u64>,
-    pub one_shot_modifiers: Option<OneShot>,
+    pub one_shot_modifiers: OneShot,
     pub combos: Option<Combos>,
     pub macros: Option<Macros>,
     pub forks: Option<Forks>,
     pub morse: Option<Morse>,
     pub auto_mouse_layer: Vec<AutoMouseLayer>,
+}
+
+/// Per-keyboard overrides. Omitted fields inherit the firmware's mouse-key defaults.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MouseKey {
+    pub initial_speed: Option<u16>,
+    pub max_speed: Option<u16>,
+    #[serde(default, rename = "acceleration_time", deserialize_with = "mouse_acceleration_time")]
+    pub acceleration_time_ms: Option<u16>,
+    pub scroll_speed: Option<u16>,
+}
+
+fn mouse_acceleration_time<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<u16>, D::Error> {
+    let ms = <crate::DurationMillis as serde::Deserialize>::deserialize(de)?.0;
+    u16::try_from(ms)
+        .map(Some)
+        .map_err(|_| serde::de::Error::custom("behavior.mouse_key.acceleration_time must be at most 65535ms"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyGroupItem {
+    Action(String),
+    Pos { row: u8, col: u8 },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeyGroup {
+    pub builtins: Vec<&'static str>,
+    pub items: Vec<KeyGroupItem>,
 }
 
 pub struct AutoMouseLayer {
@@ -18,8 +49,36 @@ pub struct AutoMouseLayer {
     pub timeout_ms: u64,
     pub threshold: u16,
     pub deactivate_on_key: bool,
-    pub extra_mouse_keys: Vec<String>,
+    pub deactivate_except: KeyGroup,
     pub reset_timeout_on_key: bool,
+}
+
+/// Maps a case-insensitive built-in group name to its `BuiltinKeyGroup` constant.
+fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
+    match s.trim().to_ascii_lowercase().as_str() {
+        "alpha" => Some("ALPHA"),
+        "number" => Some("NUMBER"),
+        "symbol" => Some("SYMBOL"),
+        "navigation" => Some("NAVIGATION"),
+        "modifier" => Some("MODIFIER"),
+        "media" => Some("MEDIA"),
+        "mouse" => Some("MOUSE"),
+        "left_hand" | "lefthand" => Some("LEFT_HAND"),
+        "right_hand" | "righthand" => Some("RIGHT_HAND"),
+        _ => None,
+    }
+}
+
+/// Parses a matrix coordinate formatted as `(row, col)`.
+fn parse_key_pos(s: &str) -> Option<(u8, u8)> {
+    let inner = s.trim().strip_prefix('(')?.strip_suffix(')')?;
+    let (row_s, col_s) = inner.split_once(',')?;
+    if col_s.contains(',') {
+        return None;
+    }
+    let row = row_s.trim().parse::<u8>().ok()?;
+    let col = col_s.trim().parse::<u8>().ok()?;
+    Some((row, col))
 }
 
 /// Default idle timeout (in milliseconds) for [`AutoMouseLayer`] when not specified in `keyboard.toml`.
@@ -28,13 +87,10 @@ pub const DEFAULT_AUTO_MOUSE_LAYER_TIMEOUT_MS: u64 = 500;
 /// Default motion threshold for [`AutoMouseLayer`] when not specified.
 pub const DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD: u16 = 1;
 
-/// Fallback for `auto_mouse_layer_max_num` when no `keyboard.toml` is loaded.
-pub const DEFAULT_AUTO_MOUSE_LAYER_MAX_NUM: usize = 2;
+/// Fallback for `max_auto_mouse_layers` when no `keyboard.toml` is loaded.
+pub const DEFAULT_MAX_AUTO_MOUSE_LAYERS: usize = 2;
 
-pub struct OneShot {
-    pub activate_on_keypress: Option<bool>,
-    pub quick_release: Option<bool>,
-}
+pub type OneShot = crate::OneShotModifiersConfig;
 
 pub struct Combos {
     pub combos: Vec<Combo>,
@@ -94,9 +150,9 @@ pub struct Morse {
 pub struct MorseProfile {
     pub enable_flow_tap: Option<bool>,
     pub unilateral_tap: Option<bool>,
-    pub permissive_hold: Option<bool>,
-    pub hold_on_other_press: Option<bool>,
-    pub normal_mode: Option<bool>,
+    pub permissive_hold: bool,
+    pub hold_on_other_press: bool,
+    pub normal_mode: bool,
     pub hold_timeout_ms: Option<u64>,
     pub gap_timeout_ms: Option<u64>,
     pub quick_tap_timeout_ms: Option<u64>,
@@ -126,11 +182,6 @@ impl crate::KeyboardTomlConfig {
         let tri_layer = toml_behavior.tri_layer.map(|t| [t.upper, t.lower, t.adjust]);
 
         let one_shot_timeout_ms = toml_behavior.one_shot.and_then(|o| o.timeout.map(|t| t.0));
-
-        let one_shot_modifiers = toml_behavior.one_shot_modifiers.map(|o| OneShot {
-            activate_on_keypress: o.activate_on_keypress,
-            quick_release: o.quick_release,
-        });
 
         let combos = toml_behavior.combo.map(|c| Combos {
             combos: c
@@ -171,7 +222,7 @@ impl crate::KeyboardTomlConfig {
                         match_any: fork.match_any.clone(),
                         match_none: fork.match_none.clone(),
                         kept_modifiers: fork.kept_modifiers.clone(),
-                        bindable: fork.bindable.unwrap_or(false),
+                        bindable: fork.bindable,
                         layers,
                     })
                 })
@@ -192,7 +243,7 @@ impl crate::KeyboardTomlConfig {
             // Seeded rather than left `None` so the switch is stored and read
             // back over Rynk like the profile's other fields.
             let default_profile = MorseProfile {
-                enable_flow_tap: Some(m.enable_flow_tap.unwrap_or(false)),
+                enable_flow_tap: Some(m.enable_flow_tap),
                 unilateral_tap: m.unilateral_tap,
                 permissive_hold: m.permissive_hold,
                 hold_on_other_press: m.hold_on_other_press,
@@ -227,7 +278,7 @@ impl crate::KeyboardTomlConfig {
                 .collect();
 
             Morse {
-                enable_flow_tap: m.enable_flow_tap.unwrap_or(false),
+                enable_flow_tap: m.enable_flow_tap,
                 prior_idle_time_ms: m.prior_idle_time.map(|t| t.0).unwrap_or(120),
                 default_profile,
                 profiles,
@@ -238,34 +289,87 @@ impl crate::KeyboardTomlConfig {
         // Named profiles are interned into the fixed-capacity morse profile
         // table; overflowing it would silently drop profiles at runtime.
         if let Some(m) = &morse
-            && m.profiles.len() > self.rmk.morse_profile_max_num
+            && m.profiles.len() > self.rmk.max_morse_profiles
         {
             return Err(format!(
-                "behavior.morse.profiles defines {} profiles, but `[rmk] morse_profile_max_num` is {}. Raise it in keyboard.toml",
+                "behavior.morse.profiles defines {} profiles, but `[rmk] max_morse_profiles` is {}. Raise it in keyboard.toml",
                 m.profiles.len(),
-                self.rmk.morse_profile_max_num
+                self.rmk.max_morse_profiles
             ));
         }
 
-        let auto_mouse_layer = toml_behavior
-            .auto_mouse_layer
-            .unwrap_or_default()
-            .into_iter()
-            .map(|a| AutoMouseLayer {
+        let mut pool_used = 0usize;
+        let mut auto_mouse_layer = Vec::new();
+        for a in toml_behavior.auto_mouse_layer.unwrap_or_default() {
+            let deactivate_except = match a.deactivate_except {
+                None => KeyGroup {
+                    builtins: vec!["MOUSE"],
+                    items: Vec::new(),
+                },
+                Some(raw_items) => {
+                    let mut builtins = Vec::new();
+                    let mut items = Vec::new();
+                    for raw in raw_items {
+                        if let Some(const_name) = parse_builtin_key_group(&raw) {
+                            if !builtins.contains(&const_name) {
+                                builtins.push(const_name);
+                            }
+                        } else if raw.trim().starts_with('(') {
+                            let Some((row, col)) = parse_key_pos(&raw) else {
+                                return Err(format!(
+                                    "keyboard.toml: invalid matrix position `{raw}` in [[behavior.auto_mouse_layer]].deactivate_except (expected `(row, col)`)"
+                                ));
+                            };
+                            if let Some(layout) = &self.layout
+                                && (row >= layout.rows || col >= layout.cols)
+                            {
+                                return Err(format!(
+                                    "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except position ({row}, {col}) is outside the {}x{} matrix",
+                                    layout.rows, layout.cols
+                                ));
+                            }
+                            items.push(KeyGroupItem::Pos { row, col });
+                        } else {
+                            items.push(KeyGroupItem::Action(raw));
+                        }
+                    }
+                    if items.len() > self.rmk.max_key_group_items {
+                        return Err(format!(
+                            "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except has {} custom items, exceeding [rmk] max_key_group_items ({})",
+                            items.len(),
+                            self.rmk.max_key_group_items
+                        ));
+                    }
+                    // A non-empty group also takes one terminator entry in the shared pool.
+                    if !items.is_empty() {
+                        pool_used += items.len() + 1;
+                    }
+                    KeyGroup { builtins, items }
+                }
+            };
+            auto_mouse_layer.push(AutoMouseLayer {
                 device_id: a.device_id,
                 target_layer: a.target_layer,
                 timeout_ms: a.timeout.map(|t| t.0).unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_TIMEOUT_MS),
                 threshold: a.threshold.unwrap_or(DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD),
-                deactivate_on_key: a.deactivate_on_key.unwrap_or(false),
-                extra_mouse_keys: a.extra_mouse_keys.unwrap_or_default(),
-                reset_timeout_on_key: a.reset_timeout_on_key.unwrap_or(false),
-            })
-            .collect();
+                deactivate_on_key: a.deactivate_on_key,
+                deactivate_except,
+                reset_timeout_on_key: a.reset_timeout_on_key,
+            });
+        }
+        if let Some(pool_size) = self.rmk.key_group_pool_size
+            && pool_used > pool_size
+        {
+            return Err(format!(
+                "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
+            ));
+        }
 
         Ok(Behavior {
+            mouse_key: toml_behavior.mouse_key,
             tri_layer,
             one_shot_timeout_ms,
-            one_shot_modifiers,
+            one_shot_modifiers: toml_behavior.one_shot_modifiers,
             combos,
             macros,
             forks,
@@ -306,7 +410,29 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
+    use super::{KeyGroup, KeyGroupItem, parse_builtin_key_group, parse_key_pos};
     use crate::{BehaviorConfig, KeyboardTomlConfig};
+
+    #[test]
+    fn mouse_key_time_uses_duration_syntax_and_fits_the_firmware_type() {
+        let config: KeyboardTomlConfig = toml::from_str("[behavior.mouse_key]\nacceleration_time = '1s'").unwrap();
+        let mouse = config.behavior().unwrap().mouse_key.unwrap();
+        assert_eq!(mouse.acceleration_time_ms, Some(1000));
+        assert_eq!(mouse.max_speed, None);
+        for field in [
+            "acceleration_time = '66s'",
+            "acceleration_time = '18446744073709552s'",
+            "initial_speed = -1",
+            "max_speed = 1.5",
+            "move_delta = 5",
+        ] {
+            assert!(
+                toml::from_str::<KeyboardTomlConfig>(&format!("[behavior.mouse_key]\n{field}")).is_err(),
+                "{field}"
+            );
+        }
+        assert!(toml::from_str::<KeyboardTomlConfig>("[rmk]\nmouse_key_interval = 20").is_err());
+    }
 
     #[test]
     fn morse_profile_enable_flow_tap_resolves_as_override() {
@@ -352,10 +478,10 @@ hold_timeout = "200ms"
     }
 
     #[test]
-    fn morse_profiles_overflowing_morse_profile_max_num_is_an_error() {
+    fn morse_profiles_overflowing_max_morse_profiles_is_an_error() {
         let toml = r#"
 [rmk]
-morse_profile_max_num = 1
+max_morse_profiles = 1
 
 [layout]
 rows = 1
@@ -390,7 +516,7 @@ hold_timeout = "300ms"
             Ok(_) => panic!("expected the profile-overflow error"),
             Err(e) => e,
         };
-        assert!(err.contains("morse_profile_max_num"), "unexpected error: {err}");
+        assert!(err.contains("max_morse_profiles"), "unexpected error: {err}");
     }
 
     /// A two-layer keyboard with the given `forks = [...]` list.
@@ -477,8 +603,109 @@ keys = "A"
         assert!(err.contains("trigger list"), "unexpected error: {err}");
 
         let mut config = config_with_forks(r#"forks = [{ trigger = ["A", "B"], match_any = "LShift" }]"#);
-        config.rmk.fork_max_num = 1;
+        config.rmk.max_forks = 1;
         let err = config.behavior().err().unwrap();
-        assert!(err.contains("fork_max_num"), "unexpected error: {err}");
+        assert!(err.contains("max_forks"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn key_group_helpers_parse_builtins_and_positions() {
+        assert_eq!(parse_builtin_key_group("Alpha"), Some("ALPHA"));
+        assert_eq!(parse_builtin_key_group("left_hand"), Some("LEFT_HAND"));
+        assert_eq!(parse_builtin_key_group("RightHand"), Some("RIGHT_HAND"));
+        assert_eq!(parse_builtin_key_group("navigation"), Some("NAVIGATION"));
+        assert_eq!(parse_builtin_key_group("A"), None);
+
+        assert_eq!(parse_key_pos("(3, 2)"), Some((3, 2)));
+        assert_eq!(parse_key_pos("( 0 , 15 )"), Some((0, 15)));
+        assert_eq!(parse_key_pos("(3, 2, 1)"), None);
+        assert_eq!(parse_key_pos("(256, 0)"), None);
+        assert_eq!(parse_key_pos("A"), None);
+    }
+
+    #[test]
+    fn auto_mouse_layer_deactivate_except_accepts_key_group_items_and_defaults() {
+        let toml = r#"
+[rmk]
+max_auto_mouse_layers = 3
+
+[keymap]
+layers = 3
+
+[layout]
+rows = 4
+cols = 4
+map = "(0,0)"
+
+[event.action]
+channel_size = 16
+pubs = 1
+subs = 1
+
+[[behavior.auto_mouse_layer]]
+device_id = 1
+target_layer = 1
+deactivate_on_key = true
+deactivate_except = ["Mouse", "LeftHand", "LCtrl", "MO(2)", "(3, 2)"]
+
+[[behavior.auto_mouse_layer]]
+device_id = 2
+target_layer = 2
+deactivate_on_key = true
+
+[[behavior.auto_mouse_layer]]
+target_layer = 2
+deactivate_on_key = true
+deactivate_except = []
+"#;
+        let config: KeyboardTomlConfig = toml::from_str(toml).unwrap();
+        let entries = config.behavior().unwrap().auto_mouse_layer;
+        assert_eq!(entries.len(), 3);
+        assert!(entries[0].deactivate_on_key);
+        assert_eq!(
+            entries[0].deactivate_except,
+            KeyGroup {
+                builtins: vec!["MOUSE", "LEFT_HAND"],
+                items: vec![
+                    KeyGroupItem::Action("LCtrl".into()),
+                    KeyGroupItem::Action("MO(2)".into()),
+                    KeyGroupItem::Pos { row: 3, col: 2 },
+                ],
+            }
+        );
+        assert_eq!(
+            entries[1].deactivate_except,
+            KeyGroup {
+                builtins: vec!["MOUSE"],
+                items: vec![],
+            }
+        );
+        assert_eq!(entries[2].deactivate_except, KeyGroup::default());
+    }
+
+    #[test]
+    fn auto_mouse_layer_rejects_out_of_bounds_key_pos() {
+        let toml = "[keymap]\nlayers = 2\n[layout]\nrows = 2\ncols = 2\nmap = \"(0,0)\"\n[event.action]\nchannel_size = 16\npubs = 1\nsubs = 1\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\ndeactivate_except = [\"(5, 0)\"]\n";
+        let err = toml::from_str::<KeyboardTomlConfig>(toml)
+            .unwrap()
+            .behavior()
+            .err()
+            .unwrap();
+        assert!(err.contains("outside the 2x2 matrix"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn auto_mouse_layer_rejects_groups_exceeding_the_key_group_pool() {
+        let toml = |pool: usize| {
+            format!(
+                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
+            )
+        };
+        // Two custom items plus the terminator need three entries.
+        let config: KeyboardTomlConfig = toml::from_str(&toml(3)).unwrap();
+        assert!(config.behavior().is_ok());
+        let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
+        let err = config.behavior().err().unwrap();
+        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
     }
 }

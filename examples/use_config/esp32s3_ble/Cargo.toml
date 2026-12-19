@@ -3,7 +3,6 @@ name = "rmk-esp32s3"
 version = "0.2.0"
 authors = ["Haobo Gu <haobogu@outlook.com>"]
 description = "Keyboard firmware written in Rust"
-homepage = "https://github.com/rmk-rs/rmk"
 repository = "https://github.com/rmk-rs/rmk"
 readme = "../../README.md"
 edition = "2024"
@@ -30,7 +29,7 @@ esp-backtrace = { version = "0.20", features = [
     "println",
 ] }
 esp-bootloader-esp-idf = { version = "0.6", features = ["esp32s3", "log-04"] }
-esp-hal = { version = "1.2.2", features = ["esp32s3", "unstable"] }
+esp-hal = { version = "1.2.3", features = ["esp32s3", "unstable"] }
 esp-println = { version = "0.18", features = ["esp32s3", "log-04"] }
 esp-radio = { version = "1.0.0-beta.1", features = ["esp32s3", "unstable", "ble"] }
 esp-rtos = { version = "0.4", features = ["esp32s3", "esp-radio", "embassy"] }
@@ -41,7 +40,6 @@ bt-hci = { version = "0.11" }
 [build-dependencies]
 cc = "1.2.9"
 const-gen = "1.6"
-embuild = "0.33"
 json = "0.12"
 xz2 = "0.1.7"
 
@@ -66,3 +64,18 @@ overflow-checks = false
 # https://github.com/espressif/llvm-project/issues/134
 [profile.release.package.embassy-crypto-rustcrypto]
 opt-level = "s"
+
+# Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
+
+[patch.crates-io]
+# ESP HAL still uses embassy-usb-driver 0.2 for native USB.
+# Embassy USB and the time driver must resolve from the same revision.
+embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
+embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
+embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
+embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
+embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
+embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
+embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
+embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }
+embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "deabd2f440033e98bfabfb7812950a4899fff4f1" }

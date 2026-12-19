@@ -1,8 +1,18 @@
+pub(crate) mod combo;
+#[cfg(any(feature = "host", test))]
+pub(crate) mod key_groups;
+pub(crate) mod macros;
+#[cfg(all(feature = "storage", feature = "host"))]
+mod storage;
+
 use core::cell::RefCell;
 
 use embassy_time::Duration;
-use rmk_types::action::{EncoderAction, KeyAction, TouchAction, TouchGesture};
+use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
+#[cfg(feature = "host")]
+use rmk_types::key_group::KeyGroupItem;
+use rmk_types::key_position::Hand;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
@@ -10,13 +20,70 @@ use {
     embedded_storage_async::nor_flash::NorFlash,
 };
 
-use crate::config::{BehaviorConfig, Hand, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
-use crate::event::{KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
-use crate::input_device::rotary_encoder::Direction;
-use crate::keyboard::combo::Combo;
-use crate::keyboard::macros::Macros;
+use self::combo::ComboState;
+#[cfg(feature = "host")]
+use self::key_groups::{KeyGroupHandle, KeyGroupPool};
+use self::macros::Macros;
+use crate::config::behavior::Combo;
+use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
+use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
+
+/// Recording the matrix pressed state for host unlock and matrix queries.
 #[cfg(feature = "host_lock")]
-use crate::matrix::MatrixState;
+pub struct MatrixState {
+    // 30 bytes is the limit by Vial and 240 keys is enough for most keyboards
+    state: [u8; 30],
+    row: usize,
+    col: usize,
+    row_len: usize,
+}
+
+#[cfg(feature = "host_lock")]
+impl MatrixState {
+    pub fn new(row: usize, col: usize) -> Self {
+        let row_len = col.div_ceil(8);
+        assert!(row * row_len <= 30, "Matrix too large for MatrixState");
+        Self {
+            state: [0; 30],
+            row,
+            col,
+            row_len,
+        }
+    }
+
+    pub fn update(&mut self, event: &KeyboardEvent) {
+        use rmk_types::key_position::KeyPos;
+        if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
+            if row as usize >= self.row || col as usize >= self.col {
+                warn!("Matrix read out of bounds");
+                return;
+            }
+            let pressed = event.pressed;
+            let index = row as usize * self.row_len * 8 + col as usize;
+            let byte_index = index / 8;
+            let bit_index = index % 8;
+            self.state[byte_index] = self.state[byte_index] & !(1 << bit_index) | ((pressed as u8) << bit_index);
+        }
+    }
+
+    /// Copy the bitmap out in natural row-major order (bit 0 = col 0,
+    /// low byte first within a row) — the Rynk `MatrixState` wire order.
+    pub fn read_all(&self, target: &mut [u8]) {
+        let n = (self.row * self.row_len).min(target.len());
+        target[..n].copy_from_slice(&self.state[..n]);
+    }
+
+    pub fn read(&self, row: u8, col: u8) -> bool {
+        if row as usize >= self.row || col as usize >= self.col {
+            warn!("Matrix read out of bounds");
+            return false;
+        }
+        let index = row as usize * self.row_len * 8 + col as usize;
+        let byte_index = index / 8;
+        let bit_index = index % 8;
+        self.state[byte_index] & (1 << bit_index) != 0
+    }
+}
 
 pub(crate) const HOLD_BUFFER_SIZE: usize = 16;
 
@@ -44,12 +111,21 @@ pub struct KeymapData<
     touch_layer_cache: [[u8; TouchGesture::COUNT]; NUM_TOUCHPAD],
     /// VIA/Vial layout options; persisted via `LayoutOption`
     pub(crate) layout_option: u32,
-    /// The macro buffer, see [`crate::keyboard::macros`].
+    /// The macro buffer, see [`crate::keymap::macros`].
     #[cfg(feature = "host")]
     pub(crate) macros: [u8; crate::MACRO_SPACE_SIZE],
     /// Whether flash holds the buffer; otherwise it is seeded from the defaults.
     #[cfg(feature = "host")]
     pub(crate) macros_stored: bool,
+    /// Shared pool of custom key group items across all features.
+    #[cfg(feature = "host")]
+    pub(crate) key_group_pool: [Option<KeyGroupItem>; crate::KEY_GROUP_POOL_SIZE],
+    /// Runtime `deactivate_except` handles for each auto-mouse layer entry.
+    #[cfg(feature = "host")]
+    pub(crate) auto_mouse_deactivate_except: [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
+    /// Whether each auto-mouse entry was restored from flash; otherwise seeded from defaults.
+    #[cfg(feature = "host")]
+    pub(crate) auto_mouse_stored: [bool; crate::MAX_AUTO_MOUSE_LAYERS],
 }
 
 impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize> KeymapData<ROW, COL, NUM_LAYER, 0> {
@@ -80,6 +156,12 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             macros: [0; crate::MACRO_SPACE_SIZE],
             #[cfg(feature = "host")]
             macros_stored: false,
+            #[cfg(feature = "host")]
+            key_group_pool: [None; crate::KEY_GROUP_POOL_SIZE],
+            #[cfg(feature = "host")]
+            auto_mouse_deactivate_except: [KeyGroupHandle::EMPTY; crate::MAX_AUTO_MOUSE_LAYERS],
+            #[cfg(feature = "host")]
+            auto_mouse_stored: [false; crate::MAX_AUTO_MOUSE_LAYERS],
         }
     }
 }
@@ -105,6 +187,12 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             macros: self.macros,
             #[cfg(feature = "host")]
             macros_stored: self.macros_stored,
+            #[cfg(feature = "host")]
+            key_group_pool: self.key_group_pool,
+            #[cfg(feature = "host")]
+            auto_mouse_deactivate_except: self.auto_mouse_deactivate_except,
+            #[cfg(feature = "host")]
+            auto_mouse_stored: self.auto_mouse_stored,
         }
     }
 }
@@ -132,8 +220,8 @@ struct KeyMapInner<'a> {
     num_touchpad: usize,
     /// Flat layer data: num_layer * row * col
     layers: &'a mut [KeyAction],
-    /// Flat encoder data: num_layer * num_encoder (None if no encoders)
-    encoders: Option<&'a mut [EncoderAction]>,
+    /// Flat encoder data: num_layer * num_encoder
+    encoders: &'a mut [EncoderAction],
     /// Flat touchpad data: num_layer * num_touchpad
     touchpads: &'a mut [TouchAction],
     /// Per-layer activation state
@@ -146,6 +234,8 @@ struct KeyMapInner<'a> {
     touch_layer_cache: &'a mut [u8],
     /// Behavior configuration
     behavior: &'a mut BehaviorConfig,
+    /// Press state of each combo slot in `behavior.combo.combos`, by index
+    combo_states: [ComboState; crate::MAX_COMBOS],
     /// Hand info: row * col (read-only)
     hand: &'a [Hand],
     /// Mouse button state
@@ -153,6 +243,10 @@ struct KeyMapInner<'a> {
     /// VIA/Vial layout options; persisted via `LayoutOption`
     layout_option: u32,
     macros: Macros<'a>,
+    #[cfg(feature = "host")]
+    key_groups: KeyGroupPool<'a>,
+    #[cfg(feature = "host")]
+    auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,
@@ -230,11 +324,9 @@ impl KeyMapInner<'_> {
                 self.layers[self.layer_index(layer_num, row, col)]
             }
             KeyboardEventSource::RotaryEncoder(encoder_pos) => {
-                if let Some(encoders) = &self.encoders
-                    && encoder_pos.direction != Direction::None
-                {
+                if encoder_pos.direction != Direction::None {
                     let idx = self.encoder_index(layer_num, encoder_pos.id as usize);
-                    if let Some(encoder_action) = encoders.get(idx) {
+                    if let Some(encoder_action) = self.encoders.get(idx) {
                         return match encoder_pos.direction {
                             Direction::Clockwise => encoder_action.clockwise,
                             Direction::CounterClockwise => encoder_action.counter_clockwise,
@@ -272,9 +364,7 @@ impl KeyMapInner<'_> {
             }
             KeyboardEventSource::RotaryEncoder(encoder_pos) => {
                 let idx = self.encoder_index(layer_num, encoder_pos.id as usize);
-                if let Some(encoders) = &mut self.encoders
-                    && let Some(encoder_action) = encoders.get_mut(idx)
-                {
+                if let Some(encoder_action) = self.encoders.get_mut(idx) {
                     match encoder_pos.direction {
                         Direction::Clockwise => encoder_action.clockwise = action,
                         Direction::CounterClockwise => encoder_action.counter_clockwise = action,
@@ -304,9 +394,6 @@ impl KeyMapInner<'_> {
                 }
                 self.replace_layer_cache(event.source, layer_idx as u8);
                 return action;
-            }
-            if layer_idx as u8 == self.behavior.default_layer {
-                break;
             }
         }
 
@@ -421,11 +508,7 @@ impl<'a> KeyMap<'a> {
         positional_config: &'a PositionalConfig<ROW, COL>,
     ) -> Self {
         let layers = data.keymap.as_mut_slice().as_flattened_mut().as_flattened_mut();
-        let encoders = if NUM_ENCODER > 0 {
-            Some(data.encoder_map.as_mut_slice().as_flattened_mut())
-        } else {
-            None
-        };
+        let encoders = data.encoder_map.as_mut_slice().as_flattened_mut();
         let layer_state = &mut data.layer_state;
         let layer_cache = data.layer_cache.as_mut_slice().as_flattened_mut();
         let encoder_layer_cache = data.encoder_layer_cache.as_mut_slice().as_flattened_mut();
@@ -436,6 +519,21 @@ impl<'a> KeyMap<'a> {
         let macros = Macros::new(behavior.keyboard_macros, &mut data.macros, data.macros_stored);
         #[cfg(not(feature = "host"))]
         let macros = Macros::new(behavior.keyboard_macros, &mut [], false);
+        #[cfg(feature = "host")]
+        let (key_groups, auto_mouse_deactivate_except) = {
+            let mut pool = KeyGroupPool::new(&mut data.key_group_pool);
+            for ((slot, &stored), cfg) in data
+                .auto_mouse_deactivate_except
+                .iter_mut()
+                .zip(data.auto_mouse_stored.iter())
+                .zip(behavior.auto_mouse_layer.iter())
+            {
+                if !stored {
+                    *slot = pool.store(cfg.deactivate_except);
+                }
+            }
+            (pool, &mut data.auto_mouse_deactivate_except)
+        };
 
         KeyMap {
             inner: RefCell::new(KeyMapInner {
@@ -452,10 +550,15 @@ impl<'a> KeyMap<'a> {
                 encoder_layer_cache,
                 touch_layer_cache,
                 behavior,
+                combo_states: [ComboState::default(); crate::MAX_COMBOS],
                 hand,
                 mouse_buttons: 0,
                 layout_option: data.layout_option,
                 macros,
+                #[cfg(feature = "host")]
+                key_groups,
+                #[cfg(feature = "host")]
+                auto_mouse_deactivate_except,
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
             }),
@@ -500,10 +603,13 @@ impl<'a> KeyMap<'a> {
         if let Some(storage) = storage {
             if storage.clear_layout {
                 debug!("`clear_layout` is set, rewriting the items the compiled-in layout owns.");
-                storage.write_layout(data, behavior).await;
-            } else if storage.read_layout(data, behavior).await.is_err() {
+                crate::poll_separately(core::pin::pin!(data.write_to_storage(storage, behavior))).await;
+            } else if crate::poll_separately(core::pin::pin!(data.read_from_storage(storage, behavior)))
+                .await
+                .is_err()
+            {
                 error!("Failed to read from storage, clearing...");
-                storage.flash.erase_all().await.ok();
+                storage.erase_all().await;
                 reboot_keyboard();
             }
         }
@@ -608,10 +714,71 @@ impl<'a> KeyMap<'a> {
         inner.update_tri_layer();
     }
 
-    pub(crate) fn auto_mouse_layer_configs(
+    pub(crate) fn with_auto_mouse_layers<R>(&self, f: impl FnOnce(&[crate::config::AutoMouseLayerConfig]) -> R) -> R {
+        f(&self.inner.borrow().behavior.auto_mouse_layer)
+    }
+
+    pub(crate) fn matches_auto_mouse_deactivate_except(
         &self,
-    ) -> heapless::Vec<crate::config::AutoMouseLayerConfig, { crate::AUTO_MOUSE_LAYER_MAX_NUM }> {
-        self.inner.borrow().behavior.auto_mouse_layer.clone()
+        idx: usize,
+        action: Action,
+        source: KeyboardEventSource,
+    ) -> bool {
+        let inner = self.inner.borrow();
+        let (pos, hand) = match source {
+            KeyboardEventSource::Key(p) => {
+                let i = inner.cache_index(p.row as usize, p.col as usize);
+                let hand = inner.hand.get(i).copied().unwrap_or(Hand::Unknown);
+                (Some(p), hand)
+            }
+            _ => (None, Hand::Unknown),
+        };
+        #[cfg(feature = "host")]
+        {
+            inner
+                .key_groups
+                .matches(inner.auto_mouse_deactivate_except[idx], Some(action), pos, hand)
+        }
+        #[cfg(not(feature = "host"))]
+        {
+            inner.behavior.auto_mouse_layer[idx]
+                .deactivate_except
+                .matches(Some(action), pos, hand)
+        }
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn get_auto_mouse_layer(&self, idx: usize) -> Option<crate::config::behavior::AutoMouseLayer> {
+        let inner = self.inner.borrow();
+        let cfg = inner.behavior.auto_mouse_layer.get(idx)?;
+        let deactivate_except = inner.key_groups.read(inner.auto_mouse_deactivate_except[idx]);
+        Some(crate::config::behavior::AutoMouseLayer::from_config(
+            cfg,
+            deactivate_except,
+        ))
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn set_auto_mouse_layer(&self, idx: usize, entry: &crate::config::behavior::AutoMouseLayer) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        let Some(slot) = inner.behavior.auto_mouse_layer.get_mut(idx) else {
+            return false;
+        };
+        if !inner
+            .key_groups
+            .update(&mut inner.auto_mouse_deactivate_except[idx], &entry.deactivate_except)
+        {
+            return false;
+        }
+        let old_layer = slot.target_layer;
+        entry.update(slot);
+        // The auto-mouse task releases the configured `target_layer`, so it would never release the old one.
+        // Deactivating it publishes the `LayerChangeEvent` that clears the task's hold.
+        if old_layer != entry.target_layer && inner.layer_state.get(old_layer as usize) == Some(&true) {
+            inner.deactivate_layer(old_layer);
+        }
+        true
     }
 
     /// Whether `layer_num` is set in the layer mask.
@@ -626,10 +793,6 @@ impl<'a> KeyMap<'a> {
 
     pub(crate) fn num_layer(&self) -> usize {
         self.inner.borrow().num_layer
-    }
-
-    pub(crate) fn get_activated_layer(&self) -> u8 {
-        self.inner.borrow().get_activated_layer()
     }
 
     pub(crate) fn get_default_layer(&self) -> u8 {
@@ -651,7 +814,7 @@ impl<'a> KeyMap<'a> {
     /// The behavior config as one storage item; taken after a RAM change so the
     /// next writer's snapshot includes it.
     #[cfg(feature = "storage")]
-    pub(crate) fn behavior_snapshot(&self) -> crate::storage::BehaviorConfig {
+    pub(crate) fn behavior_snapshot(&self) -> crate::storage::schema::BehaviorConfig {
         (&*self.inner.borrow().behavior).into()
     }
 
@@ -709,18 +872,16 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().behavior.morse.default_profile
     }
 
-    /// Resolve a per-key morse profile by its table index: the table entry if
-    /// present, otherwise the user-configured default profile. Fields left
-    /// `None` by the resolved profile are still filled in per-field by the
-    /// callers (default profile, then hardcoded fallbacks).
-    pub(crate) fn morse_profile(&self, idx: u8) -> MorseProfile {
+    /// The profile set on a tap-hold or morse key itself, if it has one.
+    /// Fields it leaves unset come from the default profile.
+    pub(crate) fn key_morse_profile(&self, key_action: &KeyAction) -> Option<MorseProfile> {
         let inner = self.inner.borrow();
         let morse = &inner.behavior.morse;
-        morse
-            .profiles
-            .get(idx as usize)
-            .copied()
-            .unwrap_or(morse.default_profile)
+        match key_action {
+            KeyAction::TapHold(_, _, idx) => morse.profiles.get(*idx as usize).copied(),
+            KeyAction::Morse(idx) => morse.morses.get(*idx as usize).map(|morse| morse.profile),
+            _ => None,
+        }
     }
 
     pub(crate) fn mouse_key_config(&self) -> MouseKeyConfig {
@@ -777,14 +938,31 @@ impl<'a> KeyMap<'a> {
         f(&mut inner.behavior.fork.forks)
     }
 
-    pub(crate) fn with_combos<R>(&self, f: impl FnOnce(&[Option<Combo>]) -> R) -> R {
+    pub(crate) fn with_combos<R>(&self, f: impl FnOnce(&[Option<Combo>; crate::MAX_COMBOS]) -> R) -> R {
         let inner = self.inner.borrow();
         f(&inner.behavior.combo.combos)
     }
 
-    pub(crate) fn with_combos_mut<R>(&self, f: impl FnOnce(&mut [Option<Combo>]) -> R) -> R {
+    /// Combo slots paired by index with their press state.
+    pub(crate) fn with_combo_states<R>(
+        &self,
+        f: impl FnOnce(&[Option<Combo>; crate::MAX_COMBOS], &mut [ComboState; crate::MAX_COMBOS]) -> R,
+    ) -> R {
         let mut inner = self.inner.borrow_mut();
-        f(&mut inner.behavior.combo.combos)
+        let inner = &mut *inner;
+        f(&inner.behavior.combo.combos, &mut inner.combo_states)
+    }
+
+    /// Replace combo slot `idx` and clear its press state, so the new combo doesn't
+    /// inherit keys held for the old one. Returns `false` if `idx` is out of range.
+    pub(crate) fn set_combo(&self, idx: usize, combo: Option<Combo>) -> bool {
+        if idx >= crate::MAX_COMBOS {
+            return false;
+        }
+        let mut inner = self.inner.borrow_mut();
+        inner.behavior.combo.combos[idx] = combo;
+        inner.combo_states[idx] = ComboState::default();
+        true
     }
 
     pub(crate) fn macros<R>(&self, f: impl FnOnce(&mut Macros<'a>) -> R) -> R {
@@ -814,36 +992,25 @@ impl<'a> KeyMap<'a> {
 
     pub(crate) fn get_encoder_action(&self, layer: usize, id: usize) -> Option<EncoderAction> {
         let inner = self.inner.borrow();
-        inner.encoders.as_ref().and_then(|encoders| {
-            let idx = inner.encoder_index(layer, id);
-            encoders.get(idx).copied()
-        })
-    }
-
-    pub(crate) fn set_encoder_clockwise(&self, layer: usize, id: usize, action: KeyAction) -> Option<EncoderAction> {
-        let mut inner = self.inner.borrow_mut();
         let idx = inner.encoder_index(layer, id);
-        if let Some(encoders) = &mut inner.encoders
-            && let Some(encoder_action) = encoders.get_mut(idx)
-        {
-            encoder_action.clockwise = action;
-            return Some(*encoder_action);
-        }
-        None
+        inner.encoders.get(idx).copied()
     }
 
-    pub(crate) fn set_encoder_counter_clockwise(
+    pub(crate) fn set_encoder_direction(
         &self,
         layer: usize,
         id: usize,
+        clockwise: bool,
         action: KeyAction,
     ) -> Option<EncoderAction> {
         let mut inner = self.inner.borrow_mut();
         let idx = inner.encoder_index(layer, id);
-        if let Some(encoders) = &mut inner.encoders
-            && let Some(encoder_action) = encoders.get_mut(idx)
-        {
-            encoder_action.counter_clockwise = action;
+        if let Some(encoder_action) = inner.encoders.get_mut(idx) {
+            if clockwise {
+                encoder_action.clockwise = action;
+            } else {
+                encoder_action.counter_clockwise = action;
+            }
             return Some(*encoder_action);
         }
         None
@@ -854,9 +1021,7 @@ impl<'a> KeyMap<'a> {
     pub(crate) fn set_encoder(&self, layer: usize, id: usize, action: EncoderAction) -> bool {
         let mut inner = self.inner.borrow_mut();
         let idx = inner.encoder_index(layer, id);
-        if let Some(encoders) = &mut inner.encoders
-            && let Some(slot) = encoders.get_mut(idx)
-        {
+        if let Some(slot) = inner.encoders.get_mut(idx) {
             *slot = action;
             return true;
         }
@@ -916,6 +1081,41 @@ mod test {
         assert!(!(self_activated && !keymap.is_layer_active(2)));
         keymap.deactivate_layer_if_active(2);
         assert!(self_activated && !keymap.is_layer_active(2));
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn set_auto_mouse_layer_updates_options_and_releases_old_layer() {
+        use embassy_time::Duration;
+        use rmk_types::key_group::KeyGroup;
+
+        use crate::config::behavior::AutoMouseLayer;
+        use crate::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig};
+        use crate::keymap::{KeyMap, KeymapData};
+
+        let mut data = KeymapData::<1, 1, 4>::new([[[k!(A)]], [[k!(B)]], [[k!(C)]], [[k!(D)]]]);
+        let mut behavior = BehaviorConfig::default();
+        behavior
+            .auto_mouse_layer
+            .push(AutoMouseLayerConfig::new(None, 1, Duration::from_millis(500), 1))
+            .unwrap();
+        let positional = PositionalConfig::<1, 1>::default();
+        let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
+
+        let mut flagged = keymap.get_auto_mouse_layer(0).unwrap();
+        flagged.reset_timeout_on_key = true;
+        assert!(keymap.set_auto_mouse_layer(0, &flagged));
+        assert!(keymap.get_auto_mouse_layer(0).unwrap().reset_timeout_on_key);
+
+        // Moving the entry to another layer while its layer is on turns the old layer off.
+        assert!(keymap.activate_layer_if_inactive(1));
+        let moved = AutoMouseLayer {
+            target_layer: 2,
+            deactivate_except: KeyGroup::mouse().clone(),
+            ..flagged
+        };
+        assert!(keymap.set_auto_mouse_layer(0, &moved));
+        assert!(!keymap.is_layer_active(1));
     }
 
     #[test]

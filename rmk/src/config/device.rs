@@ -7,6 +7,8 @@ pub struct DeviceConfig<'a> {
     pub vid: u16,
     /// USB product ID.
     pub pid: u16,
+    /// Packed BCD version for USB `bcdDevice` and the BLE PnP ID product version.
+    pub bcd_version: u16,
     /// Manufacturer name.
     pub manufacturer: &'a str,
     /// Product name.
@@ -94,7 +96,7 @@ pub fn build_serial_number(input: impl SerialNumberInput) -> heapless::String<DE
 pub fn rp2040_serial_number(
     flash: embassy_rp::Peri<'_, embassy_rp::peripherals::FLASH>,
 ) -> heapless::String<DEVICE_INFO_STRING_MAX_LEN> {
-    let mut flash = embassy_rp::flash::Flash::<_, embassy_rp::flash::Blocking, 0>::new_blocking(flash);
+    let mut flash = embassy_rp::flash::Flash::<embassy_rp::mode::Blocking, 0>::new_blocking(flash);
     // Flash chips answer the Winbond UID command with 8 bytes, except Zetta's 16.
     let len = if matches!(flash.blocking_jedec_id(), Ok(0xba6015)) {
         16
@@ -114,12 +116,13 @@ impl Default for DeviceConfig<'_> {
     fn default() -> Self {
         #[cfg(all(feature = "_nrf", target_os = "none"))]
         let serial_number = {
+            let ficr = embassy_nrf::pac::FICR;
             #[cfg(any(feature = "nrf54l15", feature = "nrf54lm20"))]
-            let id = embassy_nrf::pac::FICR.deviceaddr(1).read();
-            #[cfg(not(any(feature = "nrf54l15", feature = "nrf54lm20")))]
-            let id = embassy_nrf::pac::FICR.deviceid(1).read();
-            // Keep the 24 bits used by existing nRF device IDs.
-            build_serial_number(&id.to_be_bytes()[..3])
+            let ficr = ficr.info();
+
+            let low = u64::from(ficr.deviceid(0).read());
+            let high = u64::from(ficr.deviceid(1).read());
+            build_serial_number(&((high << 32) | low).to_be_bytes())
         };
         // Skip the vendor prefix shared by Espressif chips.
         #[cfg(all(feature = "_esp", target_os = "none"))]
@@ -129,6 +132,7 @@ impl Default for DeviceConfig<'_> {
         Self {
             vid: 0x4c4b,
             pid: 0x4643,
+            bcd_version: 0x0010,
             manufacturer: "RMK",
             product_name: "RMK Keyboard",
             serial_number,

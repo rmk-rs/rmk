@@ -1,10 +1,10 @@
 use rmk_macro::processor;
 
-use crate::channel::send_hid_report;
 use crate::event::PointingEvent;
 use crate::hid::{MouseReport, Report};
 use crate::input_device::pointing::ALL_POINTING_DEVICES;
 use crate::keymap::KeyMap;
+use crate::state::send_hid_report;
 
 #[processor(subscribe = [PointingEvent])]
 pub struct JoystickProcessor<'a, const N: usize> {
@@ -66,17 +66,19 @@ impl<'a, const N: usize> JoystickProcessor<'a, N> {
         }
 
         debug!("JoystickProcessor::generate_report: report = {:?}", report);
-        // map to mouse
-        let buttons = self.keymap.mouse_buttons();
-        let mouse_report = MouseReport {
-            buttons,
-            x: report[0],
-            y: report[1],
+        let (x, y) = (report[0], report[1]);
+        if x == 0 && y == 0 {
+            return;
+        }
+
+        crate::sleep::report_activity();
+        send_hid_report(Report::MouseReport(MouseReport {
+            buttons: self.keymap.mouse_buttons(),
+            x,
+            y,
             wheel: 0,
             pan: 0,
-        };
-
-        // Send mouse report directly
-        send_hid_report(Report::MouseReport(mouse_report)).await;
+        }))
+        .await;
     }
 }

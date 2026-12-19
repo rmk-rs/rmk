@@ -2,9 +2,8 @@ use core::num::NonZeroU16;
 
 use embassy_time::Instant;
 
-use super::{DebounceState, DebouncerTrait};
+use super::{DebounceState, DebouncerTrait, KeyState};
 use crate::DEBOUNCE_THRESHOLD;
-use crate::matrix::KeyState;
 
 /// Tracks the debounce state of a single key.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -47,7 +46,7 @@ impl<const ROW: usize, const COL: usize> DebouncerTrait<ROW, COL> for DefaultDeb
     ) -> DebounceState {
         let counter = &mut self.counters[col_idx][row_idx];
 
-        // If the current physical key_active state matches the registered key_state,
+        // If the current physical key_active state matches the registered state,
         // the key is stable, no debouncing is needed.
         if key_state.pressed == key_active {
             *counter = DebounceCounter::Idle;

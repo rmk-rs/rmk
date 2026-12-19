@@ -12,7 +12,6 @@ use crate::morse::MorseProfile;
 /// Protocol version advertised during the connection handshake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct ProtocolVersion {
     pub major: u8,
     pub minor: u8,
@@ -20,8 +19,8 @@ pub struct ProtocolVersion {
 
 impl ProtocolVersion {
     /// Current protocol version for this firmware release.
-    /// Now the protocol is still being developed, so the version is v0.2
-    pub const CURRENT: Self = Self { major: 0, minor: 2 };
+    /// Before 1.0, a minor version change may reshape messages.
+    pub const CURRENT: Self = Self { major: 0, minor: 3 };
 }
 
 /// Device capabilities discovered during the connection handshake.
@@ -30,7 +29,6 @@ impl ProtocolVersion {
 /// feature set, and protocol limits.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct DeviceCapabilities {
     // -- Layout --
     pub num_layers: u8,
@@ -49,7 +47,7 @@ pub struct DeviceCapabilities {
     /// Whether `SetMacro` persists; a firmware without storage serves its
     /// compiled-in macros read-only.
     pub macros_writable: bool,
-    pub max_morse: u8,
+    pub max_morses: u8,
     pub max_patterns_per_key: u8,
     pub max_forks: u8,
 
@@ -61,7 +59,13 @@ pub struct DeviceCapabilities {
     pub is_split: bool,
     pub num_split_peripherals: u8,
     pub ble_enabled: bool,
+    /// Host profiles, indexed from 0; excludes the dongle profile.
     pub num_ble_profiles: u8,
+    /// Maximum simultaneous BLE host and dongle connections.
+    /// Excludes USB and split peripheral links; zero when BLE is unavailable.
+    pub max_connections: u8,
+    /// Index of the dongle profile; `None` without dongle support.
+    pub dongle_profile: Option<u8>,
 
     // -- Protocol limits --
     pub max_payload_size: u16,
@@ -78,7 +82,6 @@ pub struct DeviceCapabilities {
 /// version-specific behavior off the library release, not the user's app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct FirmwareVersion {
     pub major: u8,
     pub minor: u8,
@@ -89,37 +92,21 @@ pub struct FirmwareVersion {
 ///
 /// Complements [`DeviceCapabilities`]: capabilities answer "what can you do"
 /// for feature gating, identity answers "which device is this".
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct DeviceInfo {
     pub rmk_version: FirmwareVersion,
     pub vendor_id: u16,
     pub product_id: u16,
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub manufacturer: String<DEVICE_INFO_STRING_MAX_LEN>,
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub product_name: String<DEVICE_INFO_STRING_MAX_LEN>,
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub serial_number: String<DEVICE_INFO_STRING_MAX_LEN>,
-}
-
-impl MaxSize for DeviceInfo {
-    // A str encodes as varint length + UTF-8 bytes — the same wire shape as
-    // `Vec<u8, N>`, so the Vec bound covers each string field.
-    const POSTCARD_MAX_SIZE: usize = FirmwareVersion::POSTCARD_MAX_SIZE
-        + 2 * u16::POSTCARD_MAX_SIZE
-        + 3 * crate::heapless_vec_max_size::<u8, DEVICE_INFO_STRING_MAX_LEN>();
 }
 
 /// Current lock/unlock state of this Rynk session, returned by `GetLockStatus`
 /// and `UnlockPoll`. The `Lock` endpoint returns `()`.
-///
-/// Loses `Copy` and derived `MaxSize` (both forbidden by the `heapless::Vec`
-/// field): handlers return it by value, and the bound is hand-written below.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct LockStatus {
     pub locked: bool,
     /// An unlock attempt is armed (host is polling; window not yet lapsed).
@@ -129,21 +116,12 @@ pub struct LockStatus {
     pub remaining_keys: u8,
     /// The challenge itself: physical `(row, col)` the user must hold. Empty
     /// while `locked` ⇒ permanently locked (no `unlock_keys` configured).
-    #[cfg_attr(feature = "wasm", tsify(type = "[number, number][]"))]
     pub key_positions: Vec<(u8, u8), 4>,
-}
-
-// `#[derive(MaxSize)]` doesn't support `heapless::Vec` (see `crate` root), so
-// hand-write the bound: two bools + one u8 + the key-position vec.
-impl MaxSize for LockStatus {
-    const POSTCARD_MAX_SIZE: usize =
-        2 * bool::POSTCARD_MAX_SIZE + u8::POSTCARD_MAX_SIZE + crate::heapless_vec_max_size::<(u8, u8), 4>();
 }
 
 /// Storage reset mode for the `StorageReset` endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub enum StorageResetMode {
     /// Reset all stored data — including keymap and BLE bonds.
     Full,
@@ -154,7 +132,6 @@ pub enum StorageResetMode {
 /// Protocol-facing behavior configuration (global timing settings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct BehaviorConfig {
     pub combo_timeout_ms: u16,
     pub oneshot_timeout_ms: u16,
@@ -193,7 +170,7 @@ mod tests {
             max_macros: 32,
             macro_space_size: 256,
             macros_writable: true,
-            max_morse: 8,
+            max_morses: 8,
             max_patterns_per_key: 8,
             max_forks: 4,
             storage_enabled: true,
@@ -202,6 +179,8 @@ mod tests {
             num_split_peripherals: 0,
             ble_enabled: true,
             num_ble_profiles: 4,
+            max_connections: 4,
+            dongle_profile: Some(4),
             max_payload_size: 256,
             max_bulk_keys: 32,
             max_bulk_items: 8,
@@ -217,7 +196,7 @@ mod tests {
             max_macros: 0,
             macro_space_size: 0,
             macros_writable: false,
-            max_morse: 0,
+            max_morses: 0,
             max_patterns_per_key: 0,
             max_forks: 0,
             storage_enabled: false,
@@ -226,6 +205,8 @@ mod tests {
             num_split_peripherals: 0,
             ble_enabled: false,
             num_ble_profiles: 0,
+            max_connections: 0,
+            dongle_profile: None,
             max_payload_size: 0,
             max_bulk_keys: 0,
             max_bulk_items: 0,

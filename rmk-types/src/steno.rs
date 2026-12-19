@@ -30,7 +30,6 @@ pub const PLOVER_HID_REPORT_ID: u8 = 0x50;
 #[cfg_attr(feature = "_codegen", derive(strum::VariantNames))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[repr(u8)]
 pub enum StenoKey {
     // Standard Ward-Stone-Ireland keys (chart indices 0-22)

@@ -1,32 +1,8 @@
 use embedded_io_async::{Read, Write};
 
 use super::driver::SplitDriverError;
-use crate::split::driver::{PeripheralManager, SplitReader, SplitWriter, set_peripheral_connected};
+use crate::split::driver::{SplitReader, SplitWriter};
 use crate::split::{SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
-
-/// Run a split peripheral manager over an asynchronous serial port.
-///
-/// `matrix_config` describes the peripheral's matrix size and its position in the central's keymap.
-pub(crate) async fn run_serial_peripheral_manager<S: Read + Write>(
-    id: usize,
-    receiver: S,
-    matrix_config: crate::split::PeripheralMatrixConfig,
-    #[cfg(feature = "dfu_split")] policy: crate::split::dfu::UpdatePolicy,
-) {
-    let split_serial_driver: SerialSplitDriver<S> = SerialSplitDriver::new(receiver);
-    let peripheral_manager = PeripheralManager::new(
-        split_serial_driver,
-        id,
-        matrix_config,
-        #[cfg(feature = "dfu_split")]
-        policy,
-    );
-    info!("Running peripheral manager {}", id);
-
-    // A wired peripheral is connected for as long as its manager runs.
-    set_peripheral_connected(id, true);
-    peripheral_manager.run().await;
-}
 
 /// Serial driver for BOTH split central and peripheral
 pub(crate) struct SerialSplitDriver<S> {
@@ -191,7 +167,7 @@ mod tests {
     fn two_bundled_messages_do_not_trigger_extra_read() {
         let status = rmk_types::connection::ConnectionStatus::new();
         let mut bundled = encode(&SplitMessage::LedState(true));
-        bundled.extend_from_slice(&encode(&SplitMessage::ConnectionStatus(status)));
+        bundled.extend_from_slice(&encode(&SplitMessage::ConnectionStatus(status.clone())));
 
         let fake = FakeSerial::new([bundled]);
         let mut drv = SerialSplitDriver::new(fake);
@@ -216,7 +192,7 @@ mod tests {
     fn trailing_partial_message_is_carried_over() {
         let status = rmk_types::connection::ConnectionStatus::new();
         let full1 = encode(&SplitMessage::LedState(true));
-        let full2 = encode(&SplitMessage::ConnectionStatus(status));
+        let full2 = encode(&SplitMessage::ConnectionStatus(status.clone()));
         let (prefix, suffix) = full2.split_at(full2.len() / 2);
 
         let mut first_chunk = full1;

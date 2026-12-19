@@ -224,6 +224,13 @@ forks = [
   { trigger = "Dot", negative_output = "Dot", positive_output = "WM(Semicolon, LShift)", match_any = "LShift|RShift" }
 ]
 
+[behavior.mouse_key]
+# Cursor speeds in HID counts/second, ramp duration, and wheel units/second
+initial_speed = 0
+max_speed = 600
+acceleration_time = "200ms"
+scroll_speed = 10
+
 # Auto mouse layer: activate a layer on pointing-device motion, see the Behavior documentation page.
 # Note the double brackets [[ ]], one entry per pointing device id
 [[behavior.auto_mouse_layer]]
@@ -235,10 +242,10 @@ target_layer = 3
 timeout = "600ms"
 # Minimum absolute X/Y delta counted as motion, defaults to 1
 threshold = 2
-# Deactivate the layer on any non-mouse key press; requires [event.action] subs >= 1
+# Deactivate the layer on any key press outside deactivate_except
 deactivate_on_key = false
-# Keys that don't deactivate the layer when deactivate_on_key is set
-extra_mouse_keys = ["LCtrl", "LShift"]
+# Key group spared from deactivation when deactivate_on_key is set, defaults to ["Mouse"]
+deactivate_except = ["Mouse", "LCtrl", "LShift"]
 # Non-deactivating key presses push the timeout forward
 reset_timeout_on_key = false
 
@@ -372,30 +379,27 @@ adc_divider_total = 2806
 
 # RMK internal configuration
 [rmk]
-# Mouse key interval (ms) - controls mouse movement speed
-mouse_key_interval = 20
-# Mouse wheel interval (ms) - controls scrolling speed
-mouse_wheel_interval = 80
 # Maximum number of combos keyboard can store
-combo_max_num = 8
+max_combos = 8
 # Maximum number of keys pressed simultaneously in a combo
-combo_max_length = 4
+max_combo_keys = 4
 # Maximum number of forks for conditional key actions
-fork_max_num = 8
+max_forks = 8
 # Maximum number of morse keys keyboard can store (max 255)
 # (Each morse key is a programmable multi-tap/hold key)
-morse_max_num = 8
+max_morses = 8
 # Capacity of the named morse profile table ([behavior.morse.profiles], max 255)
-morse_profile_max_num = 16
+max_morse_profiles = 16
 # Maximum number of patterns a morse key can handle (min 4, max 32; raised automatically to fit the
 # largest configured morse key)
 max_patterns_per_key = 32
 # Maximum number of macros
-macro_max_num = 32
+max_macros = 32
 # Bytes of macro memory shared by all macros (a multiple of 32, max 8192)
 macro_space_size = 256
 # Default debounce time in ms
 debounce_time = 20
+matrix_scan_interval_us = 100
 # Report channel size
 report_channel_size = 16
 # Vial channel size
@@ -403,9 +407,9 @@ vial_channel_size = 4
 # Flash channel size
 flash_channel_size = 4
 # The number of the split peripherals
-split_peripherals_num = 0
+num_split_peripherals = 0
 # The number of available BLE profiles
-ble_profiles_num = 3
+num_ble_profiles = 3
 # BLE Split Central sleep timeout in seconds (0 = disabled)
 split_central_sleep_timeout_seconds = 0
 # Rynk RX/TX buffer size in bytes. 488 bytes = 2*BLE maximum packet size
@@ -415,7 +419,7 @@ rynk_buffer_size = 488
 dongle_pairing_window_secs = 30
 # Maximum number of [[behavior.auto_mouse_layer]] entries.
 # Auto-derived from the number of configured entries when unset
-# auto_mouse_layer_max_num = 2
+# max_auto_mouse_layers = 2
 
 # Event channel configuration.
 # Tune the pub/sub channel of a single event type with [event.<name>], where

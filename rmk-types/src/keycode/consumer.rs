@@ -12,7 +12,6 @@ use super::hid::HidKeyCode;
 #[cfg_attr(feature = "_codegen", derive(strum::EnumIter))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub enum ConsumerKey {
     No,
     // 15.5 Display Controls
@@ -72,6 +71,7 @@ pub enum ConsumerKey {
     NextKeyboardLayoutSelect,
     DesktopShowAllWindows,
     AcSoftKeyLeft,
+    Redo,
 }
 
 impl From<u16> for ConsumerKey {
@@ -126,6 +126,7 @@ impl From<u16> for ConsumerKey {
             0x226 => Self::Stop,
             0x227 => Self::Refresh,
             0x22A => Self::Bookmarks,
+            0x279 => Self::Redo,
             0x29D => Self::NextKeyboardLayoutSelect,
             0x29F => Self::DesktopShowAllWindows,
             0x2A0 => Self::AcSoftKeyLeft,
@@ -186,6 +187,7 @@ impl From<ConsumerKey> for u16 {
             ConsumerKey::Stop => 0x226,
             ConsumerKey::Refresh => 0x227,
             ConsumerKey::Bookmarks => 0x22A,
+            ConsumerKey::Redo => 0x279,
             ConsumerKey::NextKeyboardLayoutSelect => 0x29D,
             ConsumerKey::DesktopShowAllWindows => 0x29F,
             ConsumerKey::AcSoftKeyLeft => 0x2A0,
@@ -230,6 +232,27 @@ impl ConsumerKey {
             ConsumerKey::Assistant => Some(HidKeyCode::Assistant),
             ConsumerKey::DesktopShowAllWindows => Some(HidKeyCode::MissionControl),
             ConsumerKey::AcSoftKeyLeft => Some(HidKeyCode::Launchpad),
+            ConsumerKey::Redo => Some(HidKeyCode::AcRedo),
+            ConsumerKey::SnapShot => Some(HidKeyCode::SnapShot),
+            ConsumerKey::Play => Some(HidKeyCode::MediaPlay),
+            ConsumerKey::Pause => Some(HidKeyCode::MediaPause),
+            ConsumerKey::RandomPlay => Some(HidKeyCode::MediaRandomPlay),
+            ConsumerKey::Repeat => Some(HidKeyCode::MediaRepeat),
+            ConsumerKey::StopEject => Some(HidKeyCode::MediaStopEject),
+            ConsumerKey::Lock => Some(HidKeyCode::ScreenLock),
+            ConsumerKey::New => Some(HidKeyCode::AcNew),
+            ConsumerKey::Open => Some(HidKeyCode::AcOpen),
+            ConsumerKey::Close => Some(HidKeyCode::AcClose),
+            ConsumerKey::Exit => Some(HidKeyCode::AcExit),
+            ConsumerKey::Save => Some(HidKeyCode::AcSave),
+            ConsumerKey::Print => Some(HidKeyCode::AcPrint),
+            ConsumerKey::Properties => Some(HidKeyCode::AcProperties),
+            ConsumerKey::Undo => Some(HidKeyCode::AcUndo),
+            ConsumerKey::Copy => Some(HidKeyCode::AcCopy),
+            ConsumerKey::Cut => Some(HidKeyCode::AcCut),
+            ConsumerKey::Paste => Some(HidKeyCode::AcPaste),
+            ConsumerKey::Find => Some(HidKeyCode::AcFind),
+            ConsumerKey::NextKeyboardLayoutSelect => Some(HidKeyCode::NextKeyboardLayoutSelect),
             _ => None,
         }
     }

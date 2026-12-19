@@ -1,6 +1,6 @@
 use serde::Deserialize;
 
-use crate::{DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS, MIN_PASSKEY_ENTRY_TIMEOUT_SECS};
+use crate::{DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS, MIN_PASSKEY_ENTRY_TIMEOUT_SECS, SplitSide};
 
 const SUBSCRIBER_DEFAULT_CONFIG: &str = include_str!("../default_config/subscriber_default.toml");
 
@@ -31,29 +31,38 @@ fn default_sub_count() -> usize {
 
 /// Compile-time constants emitted as `pub const` items by `rmk-types/build.rs`.
 pub struct BuildConstants {
-    pub custom_message_max_size: usize,
-    pub combo_max_num: usize,
-    pub combo_max_length: usize,
-    pub fork_max_num: usize,
-    pub morse_max_num: usize,
-    pub morse_profile_max_num: usize,
+    pub max_custom_message_size: usize,
+    pub max_combos: usize,
+    pub max_combo_keys: usize,
+    pub max_forks: usize,
+    pub max_morses: usize,
+    pub max_morse_profiles: usize,
     pub max_patterns_per_key: usize,
-    pub macro_max_num: usize,
+    pub max_macros: usize,
     pub macro_space_size: usize,
     pub debounce_time: u16,
-    pub mouse_key_interval: u16,
-    pub mouse_wheel_interval: u16,
+    pub matrix_scan_interval_us: u32,
     pub report_channel_size: usize,
     pub vial_channel_size: usize,
     pub flash_channel_size: usize,
-    pub split_peripherals_num: usize,
+    pub num_split_peripherals: usize,
+    /// Side of the central when both halves expose standard left/right batteries.
+    pub paired_battery_central_side: Option<SplitSide>,
     pub central_battery_user_description: String,
     pub split_battery_peripheral_ids: Vec<usize>,
     pub split_battery_peripheral_user_descriptions: Vec<String>,
-    pub ble_profiles_num: usize,
+    /// Host profiles, set by `[rmk] num_ble_profiles`.
+    pub num_ble_profiles: usize,
+    /// Host profiles plus the dongle profile.
+    pub total_ble_profiles: usize,
+    /// Simultaneous BLE host and dongle connections: 0 without BLE.
+    pub num_host_links: usize,
     pub ble_use_2m_phy: bool,
+    pub ble_profile_name_suffix: bool,
     pub split_central_sleep_timeout_seconds: u32,
-    pub auto_mouse_layer_max_num: usize,
+    pub max_auto_mouse_layers: usize,
+    pub max_key_group_items: usize,
+    pub key_group_pool_size: usize,
     /// Rynk RX/TX buffer size (bytes).
     pub rynk_buffer_size: usize,
     pub dongle_pairing_window_secs: u32,
@@ -100,16 +109,14 @@ impl crate::KeyboardTomlConfig {
     pub fn build_constants(&self, active_features: &[&str]) -> Result<BuildConstants, String> {
         let rmk = &self.rmk;
 
-        // Fix split_peripherals_num: when split feature is enabled, ensure at least 1
-        let split_peripherals_num = if active_features.contains(&"split") && rmk.split_peripherals_num < 1 {
+        // Fix num_split_peripherals: when split feature is enabled, ensure at least 1
+        let num_split_peripherals = if active_features.contains(&"split") && rmk.num_split_peripherals < 1 {
             1
         } else {
-            rmk.split_peripherals_num
+            rmk.num_split_peripherals
         };
-        let central_battery_user_description = self
-            .resolve_battery_config(None)?
-            .battery_user_description
-            .unwrap_or_else(|| "Central".into());
+        let central_battery = self.resolve_battery_config(None)?;
+        let mut pair_side = None;
         let mut split_battery_peripheral_ids = Vec::new();
         let mut split_battery_peripheral_user_descriptions = Vec::new();
         if active_features.contains(&"split")
@@ -126,16 +133,109 @@ impl crate::KeyboardTomlConfig {
                     );
                 }
             }
+            pair_side = split.central_side.filter(|_| {
+                split.peripheral.len() == 1
+                    && !split_battery_peripheral_ids.is_empty()
+                    && central_battery.battery_adc_pin.is_some()
+            });
         }
+        let total_ble_profiles = rmk.num_ble_profiles + usize::from(active_features.contains(&"dongle"));
+        if total_ble_profiles == 0 && active_features.contains(&"_ble") {
+            return Err("BLE requires at least one BLE profile; set num_ble_profiles > 0 or enable dongle".to_string());
+        }
+        let ble = self.ble.clone().unwrap_or_default();
+        let ble_profile_name_suffix = ble.profile_name_suffix;
+        let num_host_links = if active_features.contains(&"_ble") {
+            if ble_profile_name_suffix && !active_features.contains(&"_ext_adv") {
+                return Err("keyboard.toml: [ble] profile_name_suffix requires the `ext_adv` feature".to_string());
+            }
+            let links = ble.max_connections.unwrap_or(1);
+            if links == 0 || links > total_ble_profiles {
+                return Err(format!(
+                    "keyboard.toml: [ble.max_connections] must be between 1 and the {total_ble_profiles} BLE profiles, got {links}"
+                ));
+            }
+            // Only extended advertising gives each profile an address, and so a link, of its own.
+            if links > 1 && !active_features.contains(&"_ext_adv") {
+                return Err("keyboard.toml: [ble.max_connections] above 1 requires the `ext_adv` feature".to_string());
+            }
+            links
+        } else {
+            0
+        };
+
+        let mut event_config = self.event.clone();
+        if num_host_links > 0 {
+            // One subscriber maintains the GATT values; each link has its own notification task.
+            let battery_subscribers = 1 + num_host_links;
+            event_config.battery_status.subs += battery_subscribers;
+            if !split_battery_peripheral_ids.is_empty() {
+                event_config.peripheral_battery.subs += battery_subscribers;
+            }
+            // Both the HID writer and the PHY task wait for connection status.
+            event_config.connection_status_change.subs += 2 * num_host_links;
+        }
+        // host/rynk/topics.rs: each host link opens its own Rynk session.
+        if active_features.contains(&"rynk") {
+            for event in [
+                &mut event_config.battery_status,
+                &mut event_config.layer_change,
+                &mut event_config.wpm_update,
+                &mut event_config.connection_status_change,
+                &mut event_config.sleep_state,
+                &mut event_config.led_indicator,
+            ] {
+                event.subs += num_host_links;
+            }
+        }
+
+        // Each PointingDevice subscribes to the sleep state. Devices built by
+        // hand in Rust are declared under `[event.sleep_state]` instead.
+        event_config.sleep_state.subs += self.pointing_device_count();
+
+        // The central runs a processor for each joystick on the keyboard.
+        let unibody = self.input_device.as_ref().filter(|_| self.split.is_none());
+        let split_boards = self
+            .split
+            .iter()
+            .flat_map(|split| core::iter::once(&split.central).chain(&split.peripheral));
+        event_config.pointing.subs += unibody
+            .into_iter()
+            .chain(split_boards.filter_map(|board| board.input_device.as_ref()))
+            .filter_map(|input| input.joystick.as_ref())
+            .map(Vec::len)
+            .sum::<usize>();
+
+        // Every link subscribes to the outgoing queue, so a central needs one
+        // slot per split peripheral on top of its link toward the dongle.
+        if active_features.contains(&"custom_message") && active_features.contains(&"split") {
+            event_config.custom_message_out.subs += num_split_peripherals;
+        }
+
+        // Dynamically size dfu_cmd subscribers: 1 (central) + N (peripherals).
+        // The base count of 1 covers the central; each peripheral adds one.
+        if active_features.contains(&"dfu_split") {
+            event_config.dfu_cmd.subs += num_split_peripherals;
+            event_config.dfu_cmd.pubs += 1; // Split-Loop as second publisher (USB-Proxy is first)
+        }
+
+        let max_auto_mouse_layers = rmk
+            .max_auto_mouse_layers
+            .unwrap_or(crate::resolved::behavior::DEFAULT_MAX_AUTO_MOUSE_LAYERS);
+        if max_auto_mouse_layers > 0 {
+            // AutoMouseLayerRunner subscribes to ActionEvent unconditionally when active.
+            event_config.action.subs += 1;
+        }
+
         // Build event channels
         macro_rules! event_channels {
             ($($field:ident),* $(,)?) => {
                 vec![$(
                     EventChannel {
                         name: stringify!($field).to_string(),
-                        channel_size: self.event.$field.channel_size,
-                        pubs: self.event.$field.pubs,
-                        subs: self.event.$field.subs,
+                        channel_size: event_config.$field.channel_size,
+                        pubs: event_config.$field.pubs,
+                        subs: event_config.$field.subs,
                     },
                 )*]
             };
@@ -170,41 +270,6 @@ impl crate::KeyboardTomlConfig {
         // Declarations live in subscriber_default.toml.
         apply_feature_subscriber_bumps(&mut events, active_features);
 
-        // Each PointingDevice subscribes to the sleep state. Devices built by
-        // hand in Rust are declared under `[event.sleep_state]` instead.
-        let pointing_devices = self.pointing_device_count();
-        if pointing_devices > 0
-            && let Some(event) = events.iter_mut().find(|event| event.name == "sleep_state")
-        {
-            event.subs += pointing_devices;
-        }
-
-        // Every link subscribes to the outgoing queue, so a central needs one
-        // slot per split peripheral on top of its link toward the dongle.
-        if active_features.contains(&"custom_message")
-            && active_features.contains(&"split")
-            && let Some(event) = events.iter_mut().find(|event| event.name == "custom_message_out")
-        {
-            event.subs += split_peripherals_num;
-        }
-
-        // Dynamically size dfu_cmd subscribers: 1 (central) + N (peripherals).
-        // The base count of 1 covers the central; each peripheral adds one.
-        if active_features.contains(&"dfu_split")
-            && let Some(event) = events.iter_mut().find(|e| e.name == "dfu_cmd")
-        {
-            event.subs += split_peripherals_num;
-            event.pubs += 1; // Split-Loop as second publisher (USB-Proxy is first)
-        }
-
-        if !split_battery_peripheral_ids.is_empty()
-            && active_features.contains(&"split")
-            && active_features.contains(&"_ble")
-            && let Some(event) = events.iter_mut().find(|event| event.name == "peripheral_battery")
-        {
-            event.subs += 1;
-        }
-
         // Only validate passkey settings when the build will emit passkey constants.
         let passkey = if active_features.contains(&"passkey_entry") {
             self.ble.as_ref().map(resolve_passkey_enabled).transpose()?
@@ -214,10 +279,10 @@ impl crate::KeyboardTomlConfig {
 
         // Validate that config values do not exceed protocol ceilings.
         use crate::protocol_limits;
-        if rmk.combo_max_length > protocol_limits::MAX_COMBO_SIZE {
+        if rmk.max_combo_keys > protocol_limits::MAX_COMBO_SIZE {
             return Err(format!(
-                "combo_max_length ({}) exceeds protocol ceiling MAX_COMBO_SIZE ({})",
-                rmk.combo_max_length,
+                "max_combo_keys ({}) exceeds protocol ceiling MAX_COMBO_SIZE ({})",
+                rmk.max_combo_keys,
                 protocol_limits::MAX_COMBO_SIZE
             ));
         }
@@ -235,59 +300,65 @@ impl crate::KeyboardTomlConfig {
                 protocol_limits::MAX_MACRO_SPACE_SIZE
             ));
         }
-        let auto_mouse_layer_max_num = rmk
-            .auto_mouse_layer_max_num
-            .unwrap_or(crate::resolved::behavior::DEFAULT_AUTO_MOUSE_LAYER_MAX_NUM);
-        if let Some(entries) = self.behavior.as_ref().and_then(|b| b.auto_mouse_layer.as_ref()) {
-            if entries.len() > auto_mouse_layer_max_num {
-                return Err(format!(
-                    "number of [[behavior.auto_mouse_layer]] entries ({}) exceeds auto_mouse_layer_max_num ({})",
-                    entries.len(),
-                    auto_mouse_layer_max_num
-                ));
-            }
-            let uses_action_event = entries
-                .iter()
-                .any(|e| e.deactivate_on_key == Some(true) || e.reset_timeout_on_key == Some(true));
-            if uses_action_event && events.iter().any(|e| e.name == "action" && e.subs == 0) {
-                return Err(
-                    "[[behavior.auto_mouse_layer]].deactivate_on_key / reset_timeout_on_key require [event.action] subs to be at least 1".to_string(),
-                );
-            }
+        if rmk.max_key_group_items > protocol_limits::MAX_KEY_GROUP_ITEMS {
+            return Err(format!(
+                "max_key_group_items ({}) exceeds protocol ceiling MAX_KEY_GROUP_ITEMS ({})",
+                rmk.max_key_group_items,
+                protocol_limits::MAX_KEY_GROUP_ITEMS
+            ));
+        }
+        if let Some(entries) = self.behavior.as_ref().and_then(|b| b.auto_mouse_layer.as_ref())
+            && entries.len() > max_auto_mouse_layers
+        {
+            return Err(format!(
+                "number of [[behavior.auto_mouse_layer]] entries ({}) exceeds max_auto_mouse_layers ({})",
+                entries.len(),
+                max_auto_mouse_layers
+            ));
         }
 
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound
-        // covers (morse_max_num and split_peripherals_num can also be auto-raised past 255).
-        validate_u8_capability("morse_max_num", rmk.morse_max_num)?;
-        validate_u8_capability("split_peripherals_num", split_peripherals_num)?;
-        validate_u8_capability("ble_profiles_num", rmk.ble_profiles_num)?;
-        validate_u8_capability("macro_max_num", rmk.macro_max_num)?;
+        // covers (max_morses and num_split_peripherals can also be auto-raised past 255).
+        validate_u8_capability("max_morses", rmk.max_morses)?;
+        validate_u8_capability("num_split_peripherals", num_split_peripherals)?;
+        validate_u8_capability("num_ble_profiles", rmk.num_ble_profiles)?;
+        validate_u8_capability("max_connections", num_host_links)?;
+        validate_u8_capability("max_macros", rmk.max_macros)?;
         validate_u16_capability("macro_space_size", rmk.macro_space_size)?;
         validate_u16_capability("rynk_buffer_size", rmk.rynk_buffer_size)?;
         Ok(BuildConstants {
-            custom_message_max_size: rmk.custom_message_max_size,
-            combo_max_num: rmk.combo_max_num,
-            combo_max_length: rmk.combo_max_length,
-            fork_max_num: rmk.fork_max_num,
-            morse_max_num: rmk.morse_max_num,
-            morse_profile_max_num: rmk.morse_profile_max_num,
+            max_custom_message_size: rmk.max_custom_message_size,
+            max_combos: rmk.max_combos,
+            max_combo_keys: rmk.max_combo_keys,
+            max_forks: rmk.max_forks,
+            max_morses: rmk.max_morses,
+            max_morse_profiles: rmk.max_morse_profiles,
             max_patterns_per_key: rmk.max_patterns_per_key,
-            macro_max_num: rmk.macro_max_num,
+            max_macros: rmk.max_macros,
             macro_space_size: rmk.macro_space_size,
             debounce_time: rmk.debounce_time,
-            mouse_key_interval: rmk.mouse_key_interval,
-            mouse_wheel_interval: rmk.mouse_wheel_interval,
+            matrix_scan_interval_us: rmk.matrix_scan_interval_us,
             report_channel_size: rmk.report_channel_size,
             vial_channel_size: rmk.vial_channel_size,
             flash_channel_size: rmk.flash_channel_size,
-            split_peripherals_num,
-            central_battery_user_description,
+            num_split_peripherals,
+            paired_battery_central_side: pair_side,
+            central_battery_user_description: central_battery
+                .battery_user_description
+                .unwrap_or_else(|| "Central".into()),
             split_battery_peripheral_ids,
             split_battery_peripheral_user_descriptions,
-            ble_profiles_num: rmk.ble_profiles_num,
-            ble_use_2m_phy: self.ble.as_ref().and_then(|ble| ble.use_2m_phy).unwrap_or(true),
+            num_ble_profiles: rmk.num_ble_profiles,
+            total_ble_profiles,
+            num_host_links,
+            ble_use_2m_phy: ble.use_2m_phy,
+            ble_profile_name_suffix,
             split_central_sleep_timeout_seconds: rmk.split_central_sleep_timeout_seconds,
-            auto_mouse_layer_max_num,
+            max_auto_mouse_layers,
+            max_key_group_items: rmk.max_key_group_items,
+            key_group_pool_size: rmk
+                .key_group_pool_size
+                .unwrap_or(max_auto_mouse_layers * (rmk.max_key_group_items + 1)),
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
             events,
@@ -339,7 +410,6 @@ fn apply_feature_subscriber_bumps(events: &mut [EventChannel], active_features: 
 }
 
 fn resolve_passkey_enabled(ble: &crate::BleConfig) -> Result<Passkey, String> {
-    let enabled = ble.passkey_entry.unwrap_or(false);
     let timeout_secs = ble.passkey_entry_timeout.unwrap_or(DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS);
     if timeout_secs < MIN_PASSKEY_ENTRY_TIMEOUT_SECS {
         return Err(format!(
@@ -347,7 +417,10 @@ fn resolve_passkey_enabled(ble: &crate::BleConfig) -> Result<Passkey, String> {
             MIN_PASSKEY_ENTRY_TIMEOUT_SECS, timeout_secs
         ));
     }
-    Ok(Passkey { enabled, timeout_secs })
+    Ok(Passkey {
+        enabled: ble.passkey_entry,
+        timeout_secs,
+    })
 }
 
 #[cfg(test)]
@@ -356,7 +429,7 @@ mod tests {
     use crate::battery::BatteryTomlConfig;
     use crate::{
         BleConfig, DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS, KeyboardTomlConfig, MIN_PASSKEY_ENTRY_TIMEOUT_SECS,
-        SplitBoardConfig, SplitConfig,
+        SplitBoardConfig, SplitConfig, SplitSide,
     };
 
     #[test]
@@ -368,11 +441,10 @@ mod tests {
             (vec!["split"], 2),
             (vec!["rynk"], 2),
             (vec!["split", "rynk"], 3),
-            (vec!["split", "rynk", "_ble"], 5),
+            (vec!["split", "rynk", "_ble"], 6),
         ] {
             let constants = config.build_constants(&features).unwrap();
-            let event = constants.events.iter().find(|e| e.name == "battery_status").unwrap();
-            assert_eq!(event.subs, expected, "features: {features:?}");
+            assert_eq!(subscriber_count(&constants, "battery_status"), expected, "{features:?}");
         }
     }
 
@@ -380,29 +452,14 @@ mod tests {
     fn reserves_led_subscribers_for_display_split_and_dual_rynk_sessions() {
         let config: KeyboardTomlConfig = toml::from_str("").unwrap();
         let constants = config.build_constants(&["display", "split", "rynk", "_ble"]).unwrap();
-        let led_indicator = constants
-            .events
-            .iter()
-            .find(|event| event.name == "led_indicator")
-            .unwrap();
-
         // Three indicator processors, the display, two split peripherals, and USB/BLE Rynk sessions.
-        assert_eq!(led_indicator.subs, 8);
+        assert_eq!(subscriber_count(&constants, "led_indicator"), 8);
     }
 
     #[test]
     fn dongle_display_reserves_the_dongle_state_subscriber() {
         let config: KeyboardTomlConfig = toml::from_str("").unwrap();
-        let subs = |features: &[&str]| {
-            config
-                .build_constants(features)
-                .unwrap()
-                .events
-                .into_iter()
-                .find(|event| event.name == "dongle_state")
-                .unwrap()
-                .subs
-        };
+        let subs = |features: &[&str]| subscriber_count(&config.build_constants(features).unwrap(), "dongle_state");
 
         // Nobody listens on a screenless dongle, so publishing there is a no-op.
         assert_eq!(subs(&["dongle", "_ble", "storage"]), 0);
@@ -412,16 +469,7 @@ mod tests {
     #[test]
     fn each_configured_pointing_device_reserves_a_sleep_state_subscriber() {
         use crate::{InputDeviceConfig, Pmw3610Config};
-        let subs = |config: &KeyboardTomlConfig| {
-            config
-                .build_constants(&[])
-                .unwrap()
-                .events
-                .into_iter()
-                .find(|event| event.name == "sleep_state")
-                .unwrap()
-                .subs
-        };
+        let subs = |config: &KeyboardTomlConfig| subscriber_count(&config.build_constants(&[]).unwrap(), "sleep_state");
         let sensors = |n: usize| {
             Some(InputDeviceConfig {
                 pmw3610: Some(vec![Pmw3610Config::default(); n]),
@@ -449,155 +497,163 @@ mod tests {
         assert_eq!(subs(&config), base + 2);
     }
 
-    #[test]
-    fn configless_split_has_no_battery_peripheral_ids() {
-        let config: KeyboardTomlConfig = toml::from_str("").unwrap();
-
-        let constants = config.build_constants(&["split", "_ble"]).unwrap();
-
-        assert!(constants.split_battery_peripheral_ids.is_empty());
-        assert!(constants.split_battery_peripheral_user_descriptions.is_empty());
+    fn split_keyboard(central: SplitBoardConfig, peripheral: Vec<SplitBoardConfig>) -> KeyboardTomlConfig {
+        let mut config = parse("");
+        config.split = Some(SplitConfig {
+            central,
+            peripheral,
+            ..Default::default()
+        });
+        config.auto_calculate_parameters();
+        config
     }
 
-    #[test]
-    fn split_ble_reserves_peripheral_battery_subscriber_only_with_battery_ids() {
-        let mut config: KeyboardTomlConfig = toml::from_str("").unwrap();
-        config.split = Some(SplitConfig {
-            peripheral: vec![SplitBoardConfig {
-                battery: Some(BatteryTomlConfig {
-                    battery_adc_pin: Some("P0_02".to_string()),
-                    ..Default::default()
-                }),
+    fn board_with_battery(adc_pin: Option<&str>, description: Option<&str>) -> SplitBoardConfig {
+        SplitBoardConfig {
+            battery: Some(BatteryTomlConfig {
+                battery_adc_pin: adc_pin.map(str::to_owned),
+                battery_user_description: description.map(str::to_owned),
                 ..Default::default()
-            }],
+            }),
             ..Default::default()
-        });
-        config.auto_calculate_parameters();
+        }
+    }
 
-        let base = config.build_constants(&[]).unwrap();
-        let split_ble = config.build_constants(&["split", "_ble"]).unwrap();
-        let subs = |constants: &BuildConstants| {
-            constants
-                .events
-                .iter()
-                .find(|event| event.name == "peripheral_battery")
-                .unwrap()
-                .subs
-        };
-
-        assert_eq!(subs(&split_ble), subs(&base) + 1);
+    fn subscriber_count(constants: &BuildConstants, name: &str) -> usize {
+        constants.events.iter().find(|event| event.name == name).unwrap().subs
     }
 
     #[test]
-    fn resolves_split_battery_peripheral_ids() {
+    fn unmeasured_peripherals_reserve_no_battery_ids_names_or_subscribers() {
+        let unibody = parse("");
+        let split = split_keyboard(Default::default(), vec![SplitBoardConfig::default()]);
+        for (case, config, features) in [
+            ("unibody", &unibody, &["_ble"][..]),
+            ("split without a table", &unibody, &["split", "_ble"]),
+            ("peripheral without ADC", &split, &["split", "_ble"]),
+        ] {
+            let base = config.build_constants(&[]).unwrap();
+            let ble = config.build_constants(features).unwrap();
+            assert!(ble.split_battery_peripheral_ids.is_empty(), "{case}");
+            assert!(ble.split_battery_peripheral_user_descriptions.is_empty(), "{case}");
+            assert_eq!(
+                subscriber_count(&ble, "peripheral_battery"),
+                subscriber_count(&base, "peripheral_battery"),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn ble_battery_subscribers_cover_the_server_and_each_host_link() {
+        let mut config = split_keyboard(Default::default(), vec![board_with_battery(Some("P0_02"), None)]);
+        config.rmk.num_ble_profiles = 5;
+        config.event.battery_status.subs = 2;
+        config.event.peripheral_battery.subs = 3;
+
+        let cases: &[(&[&str], Option<usize>, usize, usize)] = &[
+            (&[], None, 3, 3),
+            (&["_ble"], None, 5, 3),
+            (&["_ble", "_ext_adv"], Some(5), 9, 3),
+            (&["split", "_ble"], None, 6, 5),
+            (&["split", "_ble", "_ext_adv"], Some(5), 10, 9),
+            (&["split", "_ble", "_ext_adv", "dongle"], Some(6), 12, 10),
+        ];
+        for &(features, max_connections, battery_status_subs, peripheral_battery_subs) in cases {
+            config.ble = Some(BleConfig {
+                max_connections,
+                ..Default::default()
+            });
+            let constants = config.build_constants(features).unwrap();
+            for (name, expected) in [
+                ("battery_status", battery_status_subs),
+                ("peripheral_battery", peripheral_battery_subs),
+            ] {
+                assert_eq!(subscriber_count(&constants, name), expected, "{features:?}: {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_host_link_reserves_both_of_its_connection_status_waits() {
         let mut config: KeyboardTomlConfig = toml::from_str("").unwrap();
-        config.split = Some(SplitConfig {
-            peripheral: vec![
-                SplitBoardConfig {
-                    battery: Some(BatteryTomlConfig {
-                        battery_adc_pin: Some("P0_02".to_string()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-                SplitBoardConfig::default(),
-                SplitBoardConfig {
-                    battery: Some(BatteryTomlConfig {
-                        battery_adc_pin: Some("P0_04".to_string()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        });
-        config.auto_calculate_parameters();
-
-        let constants = config.build_constants(&["split", "_ble"]).unwrap();
-
-        assert_eq!(constants.split_battery_peripheral_ids, [0, 2]);
+        config.rmk.num_ble_profiles = 3;
+        for (features, max_connections, expected) in [
+            (&[][..], None, 1),
+            (&["_ble"], None, 3),
+            (&["_ble", "_ext_adv"], Some(3), 7),
+        ] {
+            config.ble = Some(BleConfig {
+                max_connections,
+                ..Default::default()
+            });
+            let constants = config.build_constants(features).unwrap();
+            assert_eq!(
+                subscriber_count(&constants, "connection_status_change"),
+                expected,
+                "{features:?}"
+            );
+        }
     }
 
     #[test]
-    fn split_with_battery_ids_uses_zero_based_peripheral_ids() {
+    fn max_connections_fit_the_profiles_and_need_extended_advertising() {
         let mut config: KeyboardTomlConfig = toml::from_str("").unwrap();
-        config.split = Some(SplitConfig {
-            peripheral: vec![
-                SplitBoardConfig::default(),
-                SplitBoardConfig {
-                    battery: Some(BatteryTomlConfig {
-                        battery_adc_pin: Some("P0_02".to_string()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            ],
-            ..Default::default()
-        });
-        config.auto_calculate_parameters();
-
-        let constants = config.build_constants(&["split"]).unwrap();
-
-        assert_eq!(constants.split_battery_peripheral_ids, [1]);
-        assert_eq!(constants.split_battery_peripheral_user_descriptions, ["Peripheral 1"]);
+        config.rmk.num_ble_profiles = 2;
+        assert_eq!(config.build_constants(&["_ble", "_ext_adv"]).unwrap().num_host_links, 1);
+        for (max_connections, features, links) in [
+            (0, &["_ble", "_ext_adv"][..], None),
+            (2, &["_ble"], None),
+            (2, &["_ble", "_ext_adv"], Some(2)),
+            (3, &["_ble", "_ext_adv"], None),
+            (3, &["_ble", "_ext_adv", "dongle"], Some(3)),
+        ] {
+            config.ble = Some(BleConfig {
+                max_connections: Some(max_connections),
+                ..Default::default()
+            });
+            let resolved = config
+                .build_constants(features)
+                .ok()
+                .map(|constants| constants.num_host_links);
+            assert_eq!(resolved, links, "{max_connections} links with {features:?}");
+        }
     }
 
     #[test]
-    fn split_without_battery_ids_does_not_reserve_peripheral_battery_subscriber() {
-        let mut config: KeyboardTomlConfig = toml::from_str("").unwrap();
-        config.split = Some(SplitConfig {
-            peripheral: vec![SplitBoardConfig::default()],
-            ..Default::default()
-        });
-        config.auto_calculate_parameters();
-
-        let base = config.build_constants(&[]).unwrap();
-        let split_ble = config.build_constants(&["split", "_ble"]).unwrap();
-        let subs = |constants: &BuildConstants| {
-            constants
-                .events
-                .iter()
-                .find(|event| event.name == "peripheral_battery")
-                .unwrap()
-                .subs
+    fn only_an_explicit_measured_pair_has_standard_left_right_batteries() {
+        let board = |col_offset| SplitBoardConfig {
+            rows: 1,
+            cols: 1,
+            col_offset,
+            ..board_with_battery(Some("vddh"), None)
         };
-
-        assert_eq!(subs(&split_ble), subs(&base));
-    }
-
-    #[test]
-    fn non_split_does_not_reserve_peripheral_battery_subscriber() {
-        let config: KeyboardTomlConfig = toml::from_str("").unwrap();
-
-        let base = config.build_constants(&[]).unwrap();
-        let ble = config.build_constants(&["_ble"]).unwrap();
-        let subs = |constants: &BuildConstants| {
-            constants
-                .events
-                .iter()
-                .find(|event| event.name == "peripheral_battery")
-                .unwrap()
-                .subs
-        };
-
-        assert!(ble.split_battery_peripheral_ids.is_empty());
-        assert_eq!(subs(&ble), subs(&base));
+        let left = Some(SplitSide::Left);
+        let right = Some(SplitSide::Right);
+        let sparse = vec![board(1), Default::default(), board(3)];
+        for (central_side, central, peripheral, paired_side, ids) in [
+            (None, board(0), vec![board(1)], None, &[0][..]),
+            (left, board(0), vec![board(1)], left, &[0]),
+            (right, board(0), vec![board(1)], right, &[0]),
+            (left, board(0), vec![Default::default()], None, &[]),
+            (left, Default::default(), vec![board(1)], None, &[0]),
+            (left, board(0), vec![Default::default(), board(2)], None, &[1]),
+            (left, board(0), sparse, None, &[0, 2]),
+        ] {
+            let mut config = split_keyboard(central, peripheral);
+            config.split.as_mut().unwrap().central_side = central_side;
+            let constants = config.build_constants(&["split", "_ble"]).unwrap();
+            assert_eq!(constants.paired_battery_central_side, paired_side);
+            assert_eq!(constants.split_battery_peripheral_ids, ids);
+            assert_eq!(constants.central_battery_user_description, "Central");
+            let names: Vec<_> = ids.iter().map(|id| format!("Peripheral {id}")).collect();
+            assert_eq!(constants.split_battery_peripheral_user_descriptions, names);
+        }
     }
 
     #[test]
     fn rejects_peripheral_battery_user_description_without_adc_pin() {
-        let mut config: KeyboardTomlConfig = toml::from_str("").unwrap();
-        config.split = Some(SplitConfig {
-            peripheral: vec![SplitBoardConfig {
-                battery: Some(BatteryTomlConfig {
-                    battery_user_description: Some("Right".to_string()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }],
-            ..Default::default()
-        });
-
+        let config = split_keyboard(Default::default(), vec![board_with_battery(None, Some("Right"))]);
         assert!(config.build_constants(&[]).is_ok());
 
         let err = match config.build_constants(&["split"]) {
@@ -613,36 +669,13 @@ mod tests {
 
     #[test]
     fn resolves_custom_battery_user_descriptions() {
-        let mut config: KeyboardTomlConfig = toml::from_str("").unwrap();
-        config.split = Some(SplitConfig {
-            central: SplitBoardConfig {
-                battery: Some(BatteryTomlConfig {
-                    battery_user_description: Some("Left".to_string()),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            peripheral: vec![
-                SplitBoardConfig {
-                    battery: Some(BatteryTomlConfig {
-                        battery_adc_pin: Some("P0_02".to_string()),
-                        battery_user_description: Some("Right".to_string()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-                SplitBoardConfig {
-                    battery: Some(BatteryTomlConfig {
-                        battery_adc_pin: Some("P0_04".to_string()),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
+        let config = split_keyboard(
+            board_with_battery(None, Some("Left")),
+            vec![
+                board_with_battery(Some("P0_02"), Some("Right")),
+                board_with_battery(Some("P0_04"), None),
             ],
-            ..Default::default()
-        });
-        config.auto_calculate_parameters();
-
+        );
         let constants = config.build_constants(&["split", "_ble"]).unwrap();
 
         assert_eq!(constants.central_battery_user_description, "Left");
@@ -682,40 +715,59 @@ mod tests {
         assert_eq!(passkey.timeout_secs, DEFAULT_PASSKEY_ENTRY_TIMEOUT_SECS);
     }
 
+    #[test]
+    fn ble_flags_resolve_for_absent_partial_and_explicit_config() {
+        for (section, use_2m_phy, passkey) in [
+            ("", true, None),
+            ("[ble]\nenabled = true", true, Some(false)),
+            (
+                "[ble]\nenabled = true\nuse_2m_phy = false\npasskey_entry = true",
+                false,
+                Some(true),
+            ),
+        ] {
+            let constants = parse(section).build_constants(&["passkey_entry"]).unwrap();
+            assert_eq!(constants.ble_use_2m_phy, use_2m_phy, "{section}");
+            assert_eq!(constants.passkey.map(|p| p.enabled), passkey, "{section}");
+        }
+    }
+
     fn parse(toml: &str) -> crate::KeyboardTomlConfig {
         toml::from_str(toml).expect("Failed to parse keyboard config")
     }
 
     #[test]
-    fn auto_mouse_layer_max_num_explicitly_too_small_is_rejected() {
-        let toml = "[rmk]\nauto_mouse_layer_max_num = 0\n\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n";
+    fn max_auto_mouse_layers_explicitly_too_small_is_rejected() {
+        let toml = "[rmk]\nmax_auto_mouse_layers = 0\n\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n";
         let err = match parse(toml).build_constants(&[]) {
-            Ok(_) => panic!("expected auto_mouse_layer_max_num validation failure"),
+            Ok(_) => panic!("expected max_auto_mouse_layers validation failure"),
             Err(err) => err,
         };
-        assert!(err.contains("auto_mouse_layer_max_num"));
+        assert!(err.contains("max_auto_mouse_layers"));
     }
 
     #[test]
     fn auto_mouse_layer_within_capacity_is_accepted() {
-        let toml = "[rmk]\nauto_mouse_layer_max_num = 1\n\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\nextra_mouse_keys = [\"LCtrl\"]\n";
+        let toml = "[rmk]\nmax_auto_mouse_layers = 1\n\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"LCtrl\"]\n";
         assert!(parse(toml).build_constants(&[]).is_ok());
     }
 
     #[test]
-    fn deactivate_on_key_without_action_subs_is_rejected() {
-        let toml = "[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\n";
-        let err = match parse(toml).build_constants(&[]) {
-            Ok(_) => panic!("expected action subs validation failure"),
-            Err(err) => err,
-        };
-        assert!(err.contains("[event.action]"));
-    }
+    fn auto_mouse_layer_reserves_action_subscriber_slot() {
+        let disabled = parse("[rmk]\nmax_auto_mouse_layers = 0\n")
+            .build_constants(&[])
+            .unwrap();
+        assert_eq!(subscriber_count(&disabled, "action"), 0);
 
-    #[test]
-    fn deactivate_on_key_with_action_subs_set_is_accepted() {
-        let toml = "[event.action]\nchannel_size = 16\npubs = 1\nsubs = 1\n\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_on_key = true\n";
-        assert!(parse(toml).build_constants(&[]).is_ok());
+        let enabled = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
+            .build_constants(&[])
+            .unwrap();
+        assert_eq!(subscriber_count(&enabled, "action"), 1);
+
+        let with_dongle = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
+            .build_constants(&["dongle"])
+            .unwrap();
+        assert_eq!(subscriber_count(&with_dongle, "action"), 2);
     }
 
     #[test]
@@ -726,12 +778,10 @@ mod tests {
         let base = parse("").build_constants(&[]).unwrap();
         let ble = parse("").build_constants(&["_ble"]).unwrap();
 
-        let subs =
-            |constants: &BuildConstants, event: &str| constants.events.iter().find(|e| e.name == event).unwrap().subs;
         for event in ["keyboard", "pointing"] {
             assert_eq!(
-                subs(&ble, event),
-                subs(&base, event) + 1,
+                subscriber_count(&ble, event),
+                subscriber_count(&base, event) + 1,
                 "{event} needs a wake subscriber slot under _ble"
             );
         }
@@ -739,10 +789,10 @@ mod tests {
 
     #[test]
     fn validates_capability_wire_widths() {
-        assert!(validate_u8_capability("ble_profiles_num", 255).is_ok());
+        assert!(validate_u8_capability("num_ble_profiles", 255).is_ok());
         assert_eq!(
-            validate_u8_capability("ble_profiles_num", 256),
-            Err("ble_profiles_num (256) exceeds the u8 host capability field (max 255)".to_string())
+            validate_u8_capability("num_ble_profiles", 256),
+            Err("num_ble_profiles (256) exceeds the u8 host capability field (max 255)".to_string())
         );
 
         assert!(validate_u16_capability("rynk_buffer_size", 65535).is_ok());

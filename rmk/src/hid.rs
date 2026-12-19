@@ -1,19 +1,13 @@
 /// Traits and types for HID message reporting and listening.
 use core::future::Future;
-use core::sync::atomic::Ordering;
 
-use embassy_usb::class::hid::ReadError;
+use embassy_usb::class::hid::device::ReadError;
 use embassy_usb::driver::EndpointError;
-use rmk_types::connection::ConnectionType;
-use rmk_types::led_indicator::LedIndicator;
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::RYNK_HID_REPORT_SIZE;
 use serde::Serialize;
 use usbd_hid::descriptor::generator_prelude::*;
 use usbd_hid::descriptor::{AsInputReport, BufferOverflow, MediaKeyboardReport, SystemControlReport};
-
-use crate::event::{LedIndicatorEvent, publish_event};
-use crate::keyboard::LOCK_LED_STATES;
 
 /// KeyboardReport describes a report and its companion descriptor that can be
 /// used to send keyboard button presses to a host and receive the status of the
@@ -408,15 +402,13 @@ mod ble_report_map_tests {
 
     use super::BleCompositeReport;
 
-    /// Pins the report map: `ble_server::HidService` hardcodes its length, and
-    /// the report ids must match `CompositeReportType`.
+    /// Pins the report map: the report ids must match `CompositeReportType`.
     #[test]
     fn ble_report_map_matches_service_definition() {
         let desc = BleCompositeReport::desc();
         fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
             haystack.windows(needle.len()).position(|w| w == needle)
         }
-        assert_eq!(desc.len(), 177, "update HidService's report_map size on change");
         let keyboard = find(desc, &[0x09, 0x06]).expect("missing Usage Keyboard");
         for report_id in 1u8..=4 {
             let id = find(desc, &[0x85, report_id]).unwrap_or_else(|| panic!("missing ReportID {report_id}"));
@@ -483,27 +475,4 @@ pub trait HidReaderTrait {
 
     /// Read HID report from the host
     fn read_report(&mut self) -> impl Future<Output = Result<Self::ReportType, HidError>>;
-}
-
-/// Drain LED indicator OUT reports from `reader` and republish them as
-/// [`LedIndicatorEvent`]s whenever `kind` is the active output transport.
-pub(crate) async fn run_led_reader<R: HidReaderTrait<ReportType = LedIndicator>>(
-    reader: &mut R,
-    kind: ConnectionType,
-) -> ! {
-    loop {
-        match reader.read_report().await {
-            Ok(led_indicator) => {
-                info!("Got led indicator");
-                if crate::state::active_transport() == Some(kind) {
-                    LOCK_LED_STATES.store(led_indicator.into_bits(), Ordering::Relaxed);
-                    publish_event(LedIndicatorEvent::new(led_indicator));
-                }
-            }
-            Err(e) => {
-                debug!("Read HID LED indicator error: {:?}", e);
-                embassy_time::Timer::after_millis(1000).await;
-            }
-        }
-    }
 }

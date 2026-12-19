@@ -67,6 +67,9 @@ pub(crate) use rmk_types::constants::*;
 // This mod MUST go first, so that the others see its macros.
 pub(crate) mod fmt;
 
+#[cfg(feature = "defmt")]
+#[doc(hidden)]
+pub use defmt as __defmt;
 pub use embassy_futures;
 #[cfg(not(any(cortex_m)))]
 pub use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as RawMutex;
@@ -81,6 +84,9 @@ pub use heapless;
 pub use keyboard::auto_mouse_layer::AutoMouseLayerRunner;
 use keymap::KeyMap;
 pub use keymap::KeymapData;
+#[cfg(feature = "log")]
+#[doc(hidden)]
+pub use log as __log;
 pub use rmk_macro as macros;
 // Spells a macro's text as `MacroOp::Char`s: `text!("hi")`.
 pub use rmk_macro::text;
@@ -92,46 +98,61 @@ use {embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash, storage::Stor
 
 use crate::config::PositionalConfig;
 
-#[cfg(feature = "_ble")]
-pub mod ble;
+// ============================================================================
+// The Base — Pure Contracts, Bus & Runtime Services
+// ============================================================================
 pub mod boot;
 pub mod channel;
 pub mod config;
 pub mod core_traits;
-#[cfg(feature = "dfu_split")]
-pub mod crc32;
-#[cfg(feature = "custom_message")]
-pub mod custom_message;
-pub mod debounce;
-#[cfg(feature = "_dfu")]
-pub mod dfu;
-#[cfg(feature = "display")]
-pub mod display;
-#[cfg(feature = "dongle")]
-pub mod dongle;
-pub mod driver;
 pub mod event;
-pub mod helper_macro;
 pub mod hid;
-#[cfg(feature = "host")]
-pub mod host;
-pub mod input_device;
-pub mod keyboard;
-pub mod keymap;
-pub mod layout_macro;
-pub mod light;
-pub mod matrix;
-pub mod processor;
-pub mod sleep;
-#[cfg(feature = "split")]
-pub mod split;
 pub mod state;
 #[cfg(feature = "storage")]
 pub mod storage;
-#[cfg(not(feature = "_no_usb"))]
-pub mod usb;
+
+// ============================================================================
+// The Core — Hardware- & Transport-Free Keyboard Engine
+// ============================================================================
+pub mod keyboard;
+pub mod keymap;
+pub mod sleep;
+
+// ============================================================================
+// Plug-in Adapters — Hardware I/O, Transports & Protocols
+// ============================================================================
+pub mod debounce;
+#[cfg(feature = "display")]
+pub mod display;
+pub mod driver;
+pub mod input_device;
+pub mod matrix;
+pub mod processor;
 #[cfg(feature = "watchdog")]
 pub mod watchdog;
+
+#[cfg(feature = "_ble")]
+pub mod ble;
+#[cfg(feature = "_ble")]
+pub(crate) mod ble_stack;
+#[cfg(not(feature = "_no_usb"))]
+pub mod usb;
+
+#[cfg(any(test, feature = "dfu_split"))]
+pub mod crc32;
+#[cfg(feature = "custom_message")]
+pub mod custom_message;
+#[cfg(feature = "_dfu")]
+pub mod dfu;
+#[cfg(feature = "dongle")]
+pub mod dongle;
+#[cfg(feature = "host")]
+pub mod host;
+#[cfg(feature = "split")]
+pub mod split;
+
+pub mod helper_macro;
+pub mod layout_macro;
 
 // Test-only helpers for `#[cfg(test)]` modules under `src/` and for the
 // simulator harness in `tests/integration/simulator`; never part of a firmware
@@ -139,6 +160,22 @@ pub mod watchdog;
 #[cfg(any(test, feature = "std"))]
 #[doc(hidden)]
 pub mod test_support;
+
+/// Await `future` through a poll that is never inlined, so its temporaries live in their
+/// own stack frame instead of the caller's, which stays on the stack under every later poll.
+pub(crate) fn poll_separately<F: core::future::Future>(
+    mut future: core::pin::Pin<&mut F>,
+) -> impl core::future::Future<Output = F::Output> {
+    #[inline(never)]
+    fn poll<F: core::future::Future>(
+        future: core::pin::Pin<&mut F>,
+        cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<F::Output> {
+        future.poll(cx)
+    }
+
+    core::future::poll_fn(move |cx| poll(future.as_mut(), cx))
+}
 
 pub async fn initialize_keymap<
     'a,

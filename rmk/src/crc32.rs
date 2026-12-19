@@ -28,13 +28,21 @@ const CRC32_TABLE: [u32; 256] = {
 /// # Example
 ///
 /// ```rust
+/// use rmk::crc32::Crc32;
+///
 /// let mut c = Crc32::new();
 /// c.update(b"hello ");
 /// c.update(b"world");
-/// assert_eq!(c.finalize(), 0x0B4C_4A99);
+/// assert_eq!(c.finalize(), 0x0D4A_1185);
 /// ```
 pub struct Crc32 {
     state: u32,
+}
+
+impl Default for Crc32 {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Crc32 {
@@ -61,9 +69,12 @@ impl Crc32 {
 ///
 /// Equivalent to:
 /// ```rust
+/// use rmk::crc32::{Crc32, crc32};
+///
+/// let data = b"hello world";
 /// let mut c = Crc32::new();
 /// c.update(data);
-/// c.finalize()
+/// assert_eq!(c.finalize(), crc32(data));
 /// ```
 pub fn crc32(data: &[u8]) -> u32 {
     let mut c = Crc32::new();
@@ -91,7 +102,7 @@ mod tests {
         let data = b"The quick brown fox jumps over the lazy dog";
         assert_eq!(crc32(data), 0x414F_A339);
 
-        let mut c = Crc32::new();
+        let mut c = Crc32::default();
         c.update(b"The quick brown ");
         c.update(b"fox jumps over ");
         c.update(b"the lazy dog");

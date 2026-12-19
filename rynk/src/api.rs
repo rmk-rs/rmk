@@ -14,7 +14,6 @@ use postcard::experimental::max_size::MaxSize;
 use postcard::experimental::serialized_size;
 use rmk_types::action::{EncoderAction, KeyAction};
 use rmk_types::battery::BatteryStatus;
-use rmk_types::ble::BleStatus;
 use rmk_types::combo::Combo;
 use rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rmk_types::fork::Fork;
@@ -24,18 +23,16 @@ use rmk_types::morse::Morse;
 use rmk_types::protocol::rynk::{
     BehaviorConfig, Cmd, DeviceCapabilities, DeviceInfo, GetComboBulkRequest, GetComboBulkResponse, GetEncoderRequest,
     GetKeymapBulkRequest, GetKeymapBulkResponse, GetMorseBulkRequest, GetMorseBulkResponse, KeyPosition, LockStatus,
-    MatrixState, PeripheralStatus, ProtocolVersion, SetComboBulkRequest, SetComboRequest, SetEncoderRequest,
+    MatrixState, PeripheralStatus, ProtocolVersion, RynkError, SetComboBulkRequest, SetComboRequest, SetEncoderRequest,
     SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest, SetMorseBulkRequest, SetMorseRequest,
     StorageResetMode, command,
 };
 #[cfg(feature = "alloc")]
-use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, RynkError, max_wire_size};
+use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, max_wire_size};
 #[cfg(feature = "alloc")]
 use serde::Serialize;
 
-#[cfg(feature = "alloc")]
-use crate::driver::MAX_IN_FLIGHT;
-use crate::driver::{Client, RynkHostError};
+use crate::driver::{Client, MAX_IN_FLIGHT, RynkHostError};
 #[cfg(feature = "alloc")]
 use crate::layout::LayoutInfo;
 
@@ -84,13 +81,13 @@ impl Client {
     /// Reboot the device. The firmware resets before it can reply, so `Ok(())` only
     /// means the request was queued — keep the driver running long enough to write it.
     pub async fn reboot(&self) -> Result<(), RynkHostError> {
-        self.send_no_reply::<command::Reboot>(&()).await
+        self.send::<command::Reboot>(None, &()).await
     }
 
     /// Jump to the bootloader (DFU mode). No reply, exactly like
     /// [`reboot`](Self::reboot).
     pub async fn bootloader_jump(&self) -> Result<(), RynkHostError> {
-        self.send_no_reply::<command::BootloaderJump>(&()).await
+        self.send::<command::BootloaderJump>(None, &()).await
     }
 
     /// Reset persistent storage. Requires [`DeviceCapabilities::storage_enabled`]:
@@ -297,7 +294,14 @@ impl Client {
     /// Read macro `index` whole: its ops in order, empty for an unset slot. An
     /// index at or past [`DeviceCapabilities::max_macros`] fails with `RynkError::Invalid`.
     pub async fn get_macro(&self, index: u8) -> Result<Macro, RynkHostError> {
-        self.request::<command::GetMacro>(&index).await
+        // Other requests can temporarily leave too little space for a whole macro.
+        let mut retries = MAX_IN_FLIGHT - 1;
+        loop {
+            match self.request::<command::GetMacro>(&index).await {
+                Err(RynkHostError::Rejected(RynkError::Busy)) if retries > 0 => retries -= 1,
+                result => return result,
+            }
+        }
     }
 
     /// Replace macro `index` with `ops`. A macro past
@@ -363,38 +367,41 @@ impl Client {
         self.request::<command::GetLedIndicator>(&()).await
     }
 
-    /// Read the active connection type (USB / BLE).
+    /// Read the preferred transport (USB / BLE), not the active one. For the active transport,
+    /// call [`ConnectionStatus::decide_active`] on [`get_connection_status`](Self::get_connection_status).
     pub async fn get_connection_type(&self) -> Result<ConnectionType, RynkHostError> {
         self.request::<command::GetConnectionType>(&()).await
     }
 
-    /// Read the full connection status. This is the same payload the
-    /// `ConnectionChange` topic pushes; use it to catch up after a missed
-    /// push.
+    /// Read the full connection status, every BLE profile included. This is the same
+    /// payload the `ConnectionChange` topic pushes; use it to catch up after a missed push.
     pub async fn get_connection_status(&self) -> Result<ConnectionStatus, RynkHostError> {
         self.request::<command::GetConnectionStatus>(&()).await
     }
 
-    /// Read BLE status (active profile, connection state, and bond presence). Requires
-    /// [`DeviceCapabilities::ble_enabled`]; nothing is sent otherwise.
-    pub async fn get_ble_status(&self) -> Result<BleStatus, RynkHostError> {
-        self.require_ble(Cmd::GetBleStatus)?;
-        self.request::<command::GetBleStatus>(&()).await
-    }
-
-    /// Switch to a BLE profile by slot. Requires [`DeviceCapabilities::ble_enabled`];
-    /// nothing is sent otherwise.
+    /// Queue a switch to a host or dongle profile. The switch can disconnect the requesting
+    /// BLE host before it receives the reply. Requires [`DeviceCapabilities::ble_enabled`].
     pub async fn switch_ble_profile(&self, slot: u8) -> Result<(), RynkHostError> {
         self.require_ble(Cmd::SwitchBleProfile)?;
         self.request::<command::SwitchBleProfile>(&slot).await
     }
 
-    /// Clear (unbond) a BLE profile by slot. Clearing the currently connected profile
-    /// drops that connection. Requires [`DeviceCapabilities::ble_enabled`]; nothing is
-    /// sent otherwise.
+    /// Queue disconnecting `slot` and forgetting its bond; requires an unlocked connection.
+    /// The reply confirms the queue, not the flash write, and may never reach a host on that slot.
+    /// A selected slot then advertises for a new host; any other slot stays offline until selected.
+    /// Requires [`DeviceCapabilities::ble_enabled`].
     pub async fn clear_ble_profile(&self, slot: u8) -> Result<(), RynkHostError> {
         self.require_ble(Cmd::ClearBleProfile)?;
         self.request::<command::ClearBleProfile>(&slot).await
+    }
+
+    /// Queue disconnecting `slot` and keep its bond; requires an unlocked connection.
+    /// The reply may never reach a host on that slot.
+    /// A selected slot then advertises for a new host, which replaces the bond if it pairs; any other
+    /// slot stays offline until selected. Requires [`DeviceCapabilities::ble_enabled`].
+    pub async fn disconnect_ble_profile(&self, slot: u8) -> Result<(), RynkHostError> {
+        self.require_ble(Cmd::DisconnectBleProfile)?;
+        self.request::<command::DisconnectBleProfile>(&slot).await
     }
 }
 
@@ -429,7 +436,7 @@ impl Client {
 
     /// Read every morse slot with concurrent paged reads. A short page ends the read early.
     pub async fn read_all_morses(&self) -> Result<Vec<Morse>, RynkHostError> {
-        let total = self.capabilities.max_morse as usize;
+        let total = self.capabilities.max_morses as usize;
         self.read_all(total, self.capabilities.max_bulk_items.into(), async |c, start| {
             c.get_morse_bulk(start as u8).await.map(|r| r.configs)
         })

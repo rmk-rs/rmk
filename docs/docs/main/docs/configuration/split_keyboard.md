@@ -62,7 +62,7 @@ col_pins = ["P0_30"]
 
 Note that each board's region (`rows`/`cols` plus `row_offset`/`col_offset`) must not overlap another board's region in the whole keyboard's matrix — overlapping regions are rejected at build time.
 
-Each split board can also define battery ADC settings (`battery_adc_pin`, `adc_divider_measured`, `adc_divider_total`); see [Split battery ADC configuration](./wireless.md#split-battery-adc-configuration).
+Each board can configure its [battery ADC](./wireless.md#split-battery-adc-configuration). For [left/right BLE battery reporting](./wireless.md#peripheral-battery-reporting-over-ble-gatt) on a measured pair, set `central_side = "left"` or `"right"` in `[split]`.
 
 ## Split keyboard matrix configuration
 
@@ -177,7 +177,7 @@ col_offset = 2
 [split.peripheral.dfu]
 ```
 
-The empty `[split.peripheral.dfu]` above disables all DFU behaviour for the peripheral (no external flash, no LED); use `[split.peripheral.dfu.external_flash]` to give the peripheral its own external flash instead. A peripheral without a `dfu` section simply uses the global `[dfu]`.
+The empty `[split.peripheral.dfu]` above uses an internal DFU partition for the peripheral, with no external flash or DFU LED; use `[split.peripheral.dfu.external_flash]` to give the peripheral its own external flash instead. A peripheral without a `dfu` section simply uses the global `[dfu]`.
 
 See `examples/use_config/rp2040_dfu_split_dfu_ext` for a complete example (central with external flash DFU, peripheral with internal DFU).
 
@@ -188,14 +188,14 @@ When using the Rust API without `[[split.peripheral]]` entries in `keyboard.toml
 
 ```toml
 [rmk]
-split_peripherals_num = 2
+num_split_peripherals = 2
 ```
 
-`split_peripherals_num` only sets the number of peripherals used for split build-time sizing. It does not enable peripheral battery reporting. To use the Peripheral Battery Service from the Rust API, declare `battery_adc_pin` for the relevant peripheral in the same `keyboard.toml`, for example:
+`num_split_peripherals` only sets the number of peripherals used for split build-time sizing. It does not enable peripheral battery reporting. To use the Peripheral Battery Service from the Rust API, declare `battery_adc_pin` for the relevant peripheral in the same `keyboard.toml`, for example:
 
 ```toml
 [rmk]
-split_peripherals_num = 2
+num_split_peripherals = 2
 
 [[split.peripheral]]
 battery_adc_pin = "P0_02"

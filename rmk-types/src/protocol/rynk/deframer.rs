@@ -21,6 +21,8 @@ pub struct Deframer {
     consumed: usize,
     /// Valid bytes in the caller buffer.
     filled: usize,
+    /// Frontier already scanned for a `0x00` delimiter (`consumed <= scanned <= filled`).
+    scanned: usize,
     /// Draining an oversized frame: drop everything up to its closing delimiter.
     discarding: bool,
 }
@@ -30,6 +32,7 @@ impl Deframer {
         Self {
             consumed: 0,
             filled: 0,
+            scanned: 0,
             discarding: false,
         }
     }
@@ -39,6 +42,7 @@ impl Deframer {
         if self.consumed > 0 {
             buf.copy_within(self.consumed..self.filled, 0);
             self.filled -= self.consumed;
+            self.scanned -= self.consumed;
             self.consumed = 0;
         }
         &mut buf[self.filled..]
@@ -64,6 +68,7 @@ impl Deframer {
         buf.copy_within(self.consumed..self.filled, buf.len() - len);
         self.consumed = 0;
         self.filled = 0;
+        self.scanned = 0;
         len
     }
 
@@ -73,6 +78,7 @@ impl Deframer {
         buf.copy_within(buf.len() - parked.., 0);
         self.consumed = 0;
         self.filled = parked;
+        self.scanned = 0;
     }
 
     /// Decode the next logical frame to `buf[..len]` and return `len`, or return
@@ -80,7 +86,7 @@ impl Deframer {
     /// skipped to the next `0x00` delimiter.
     pub fn next(&mut self, buf: &mut [u8]) -> Option<usize> {
         loop {
-            let Some(i) = buf[self.consumed..self.filled].iter().position(|&b| b == 0) else {
+            let Some(i) = buf[self.scanned..self.filled].iter().position(|&b| b == 0) else {
                 // A frame filling the whole buffer can never complete: drop it and
                 // drain to its delimiter. While draining, bytes are dead on arrival.
                 // With a consumed prefix the caller's `tail()` compacts instead.
@@ -88,10 +94,12 @@ impl Deframer {
                     self.discarding = true;
                     self.consumed = self.filled;
                 }
+                self.scanned = self.filled;
                 return None;
             };
-            let (start, delim) = (self.consumed, self.consumed + i);
+            let (start, delim) = (self.consumed, self.scanned + i);
             self.consumed = delim + 1;
+            self.scanned = self.consumed;
             if self.discarding {
                 // The drained frame's delimiter: back in sync.
                 self.discarding = false;
