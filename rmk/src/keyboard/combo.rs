@@ -1,4 +1,6 @@
 use embassy_time::Instant;
+use rmk_types::action::Action;
+use rmk_types::keycode::KeyCode;
 
 use crate::MAX_COMBOS;
 pub use crate::config::behavior::Combo;
@@ -61,37 +63,13 @@ impl Keyboard<'_> {
         };
         let source = KeyboardEventSource::Combo(idx as u8);
         self.held_buffer
-            .push(HeldKey::new(source, output, KeyState::queued(true), at, order));
+            .push(HeldKey::new(source, output, KeyState::Queued(true), at, order));
     }
 
     /// Match an input on its arrival layer. Returns true when the combo handler took the input.
-    pub(super) fn process_combo(&mut self, mut key: HeldKey) -> bool {
-        let KeyState::Queued { pressed, combo } = key.state else {
-            unreachable!()
-        };
+    pub(super) fn process_combo(&mut self, mut key: HeldKey, pressed: bool) -> bool {
         let source = key.source;
-        let layer = combo.unwrap_or_else(|| self.keymap.active_layer());
-        let idle = self.keymap.combo_prior_idle_time();
-        // Wait for older presses in the idle interval, keeping their releases in order too.
-        let keys = &self.held_buffer.keys;
-        if combo.is_none()
-            && !keys.is_full()
-            && let Some(gap) = idle
-        {
-            let wait = keys.iter().any(|k| match k.state {
-                KeyState::Queued { pressed: true, .. } if pressed => key.time.saturating_duration_since(k.time) < gap,
-                KeyState::Queued { combo: Some(_), .. } => k.source == source,
-                _ => false,
-            });
-            if wait {
-                key.state = KeyState::Queued {
-                    pressed,
-                    combo: Some(layer),
-                };
-                self.held_buffer.push(key);
-                return true;
-            }
-        }
+        let layer = self.keymap.active_layer();
         if !pressed {
             self.trigger_delayed_combo(Some(source));
             if self.release_triggered_combos(source, key.time) {
@@ -100,8 +78,22 @@ impl Keyboard<'_> {
         }
 
         let can_start = pressed
-            && (key.time < self.last_press_decided
-                || idle.is_none_or(|gap| key.time.saturating_duration_since(self.last_press_time) >= gap));
+            && self.keymap.combo_prior_idle_time().is_none_or(|gap| {
+                let last_press = self
+                    .held_buffer
+                    .keys
+                    .iter()
+                    .filter(|k| {
+                        k.state == KeyState::Queued(true)
+                            && matches!(
+                                k.action.to_action(),
+                                Action::Key(KeyCode::Hid(c)) | Action::KeyWithModifier(c, _) if c.is_simple_key()
+                            )
+                    })
+                    .map(|k| k.time)
+                    .fold(self.last_press_time, Instant::max);
+                key.time.saturating_duration_since(last_press) >= gap
+            });
         let (size, triggered, duplicate) = self.keymap.with_combo_states(|combos, states| {
             let mut longest = 0;
             let mut triggered = None;
@@ -145,13 +137,6 @@ impl Keyboard<'_> {
                 self.trigger_delayed_combo(None);
             }
             self.dispatch_combos(None);
-        }
-        // Unmatched deferred input still waits its turn behind older events.
-        if combo.is_some() {
-            key.state = KeyState::queued(pressed);
-            key.reread_layer = pressed;
-            self.held_buffer.push(key);
-            return true;
         }
         false
     }
@@ -201,7 +186,7 @@ impl Keyboard<'_> {
         }
         for key in &mut self.held_buffer.keys {
             if key.state == KeyState::WaitingCombo && expired.is_none_or(|k| k.source == key.source) {
-                key.state = KeyState::queued(true);
+                key.state = KeyState::Queued(true);
             }
         }
         self.keymap.with_combo_states(|combos, states| {

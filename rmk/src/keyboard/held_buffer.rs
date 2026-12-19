@@ -55,7 +55,7 @@ impl HeldBuffer {
     pub(super) fn blocks_deadline(&self, deadline: Instant, paused: bool) -> bool {
         self.keys.iter().any(|k| match k.state {
             KeyState::WaitingCombo => k.time < deadline,
-            KeyState::Queued { .. } => paused && k.time < deadline,
+            KeyState::Queued(_) => paused && k.time < deadline,
             state => state.is_undecided(),
         })
     }
@@ -83,8 +83,8 @@ impl HeldBuffer {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
-    /// The press-time layer is kept only while combo matching awaits earlier input.
-    Queued { pressed: bool, combo: Option<u8> },
+    /// Queued press or release waiting for its turn in press order.
+    Queued(bool),
 
     /// A combo candidate that still needs its partners.
     WaitingCombo,
@@ -114,12 +114,8 @@ pub enum KeyState {
 }
 
 impl KeyState {
-    pub(super) fn queued(pressed: bool) -> Self {
-        Self::Queued { pressed, combo: None }
-    }
-
     pub(super) fn is_pending(self) -> bool {
-        matches!(self, Self::Queued { .. } | Self::WaitingCombo)
+        matches!(self, Self::Queued(_) | Self::WaitingCombo)
     }
 
     pub(super) fn is_undecided(self) -> bool {
@@ -161,7 +157,7 @@ impl HeldKey {
     }
 
     pub(super) fn input(event: KeyboardEvent, action: KeyAction, at: Instant) -> Self {
-        Self::new(event.source, action, KeyState::queued(event.pressed), at, u8::MAX)
+        Self::new(event.source, action, KeyState::Queued(event.pressed), at, u8::MAX)
     }
 
     /// Sort key ordering entries by `time`, then `order` within the same tick.
@@ -170,6 +166,6 @@ impl HeldKey {
     }
 
     pub(super) fn queued_from(&self, source: KeyboardEventSource) -> bool {
-        matches!(self.state, KeyState::Queued { .. }) && self.source == source
+        matches!(self.state, KeyState::Queued(_)) && self.source == source
     }
 }

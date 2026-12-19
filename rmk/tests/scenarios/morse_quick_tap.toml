@@ -368,12 +368,12 @@ steps = [
 expect = [["B"], [], ["B"], []]
 
 # (3,6) is MT(B, LShift, p1) on layer 1, reached through MO(1)@(3,0). Re-pressed
-# on layer 0, it follows p0 (normal mode), not the p1 of its earlier tap.
+# on layer 0, it follows p0 (permissive hold, no quick tap), not p1 or the default.
 [[test]]
 name = "re_press_on_another_layer_uses_that_layers_profile"
-behavior.morse.profiles = { p0 = { normal_mode = true }, p1 = { quick_tap_timeout = "200ms" } }
+behavior.morse = { hold_on_other_press = false, profiles = { p0 = { permissive_hold = true }, p1 = { normal_mode = true, quick_tap_timeout = "200ms" } } }
 steps = [
   { press = [3, 0] }, { tap = { pos = [3, 6], duration = 20 } }, { release = [3, 0] },
   { press = [3, 6] }, { tap = { pos = [1, 4], duration = 10 } }, { release = [3, 6] }, { delay = 300 },
 ]
-expect = [["B"], [], ["B"], ["B", "E"], ["B"], []]
+expect = [["B"], [], ["LShift"], ["LShift", "E"], ["LShift"], []]

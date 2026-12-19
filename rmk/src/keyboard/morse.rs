@@ -81,7 +81,7 @@ impl<'a> Keyboard<'a> {
                     let state = KeyState::Held { action, is_tap: true };
                     self.held_buffer
                         .push(HeldKey::new(source, *key_action, state, event_time, order));
-                    self.process_key_action_normal(action, event, event_time).await;
+                    self.process_key_action_normal(action, event).await;
                     return;
                 }
             }
@@ -159,7 +159,7 @@ impl<'a> Keyboard<'a> {
                 } else {
                     self.held_buffer.remove_source(event.source);
                 }
-                self.process_key_action_normal(action, event, event_time).await;
+                self.process_key_action_normal(action, event).await;
             }
             _ => {}
         }
@@ -272,7 +272,7 @@ impl<'a> Keyboard<'a> {
             return None;
         }
         if matches!(keys[h].state, KeyState::Released(_))
-            && !front.is_some_and(|i| matches!(keys[i].state, KeyState::Queued { pressed: true, .. }))
+            && !front.is_some_and(|i| keys[i].state == KeyState::Queued(true))
         {
             return front;
         }
@@ -307,7 +307,7 @@ impl<'a> Keyboard<'a> {
             if deadline.is_some_and(|d| k.time >= d) {
                 break;
             }
-            let KeyState::Queued { pressed: k_pressed, .. } = k.state else {
+            let KeyState::Queued(k_pressed) = k.state else {
                 continue;
             };
             let source = k.source;
@@ -386,15 +386,12 @@ impl<'a> Keyboard<'a> {
         let is_tap = pattern == TAP && action != Action::No;
         // A tapped toggle takes effect on the stroke that completes the pattern.
         if released || !pattern.last_is_hold() && matches!(action, Action::LayerToggle(_)) {
-            let overlap = released
-                && keys[..h]
-                    .iter()
-                    .any(|k| matches!(k.state, KeyState::Queued { pressed: false, .. }));
+            let overlap = released && keys[..h].iter().any(|k| k.state == KeyState::Queued(false));
             let mut stroke = self.held_buffer.keys.remove(h);
             if overlap {
                 // The gap consumed our release. Put it back behind the older releases.
                 self.held_buffer.push(HeldKey {
-                    state: KeyState::queued(false),
+                    state: KeyState::Queued(false),
                     action: KeyAction::Single(action),
                     ..stroke
                 });
@@ -420,7 +417,7 @@ impl<'a> Keyboard<'a> {
                 is_tap: is_tap && !interrupted,
             };
         }
-        self.process_key_action_normal(action, event, at).await;
+        self.process_key_action_normal(action, event).await;
         true
     }
 

@@ -102,9 +102,8 @@ pub struct Keyboard<'a> {
     /// it happened
     paused_combo_release: Option<(KeyboardEventSource, Instant)>,
 
-    /// Flow tap counts from the physical press. A combo can only be inhibited once the key resolves.
+    /// Last simple key press time, used for flow-tap and combo prior-idle windows.
     last_press_time: Instant,
-    last_press_decided: Instant,
 
     /// When the input being processed happened. Queued input keeps its own time.
     input_time: Instant,
@@ -177,7 +176,6 @@ impl<'a> Keyboard<'a> {
             keymap,
             keyboard_event_subscriber: KeyboardEvent::subscriber(),
             last_press_time: Instant::now(),
-            last_press_decided: Instant::now(),
             input_time: Instant::now(),
             released_prior_press: Instant::now(),
             osl_state: OneShotState::default(),
@@ -297,14 +295,14 @@ impl<'a> Keyboard<'a> {
         self.input_time = event_time;
 
         if let KeyboardEventSource::KeyCode(keycode) = event.source {
-            self.process_key_action_normal(Action::Key(KeyCode::Hid(keycode)), event, event_time)
+            self.process_key_action_normal(Action::Key(KeyCode::Hid(keycode)), event)
                 .await;
             return false;
         }
 
         let action = self.keymap.get_action_with_layer_cache(event);
         let mut key = HeldKey::input(event, action, event_time);
-        if self.combo_on && self.process_combo(key) {
+        if self.combo_on && self.process_combo(key, event.pressed) {
             return true;
         }
         if self.held_buffer.keys.is_full() {
@@ -334,13 +332,10 @@ impl<'a> Keyboard<'a> {
                 && head.is_none()
                 && !keys.is_full()
                 && (self.macro_holds_queue || !was_playing && keys.iter().any(|k| k.state.is_pending()));
-            let front = keys.iter().position(|k| matches!(k.state, KeyState::Queued { .. }));
-            // Finish combo matching before its input can interrupt a tap or be held up by its own output.
+            let front = keys.iter().position(|k| matches!(k.state, KeyState::Queued(_)));
             let next = if self.macro_holds_queue {
                 None
-            } else if let Some(h) = head
-                && !front.is_some_and(|i| matches!(keys[i].state, KeyState::Queued { combo: Some(_), .. }))
-            {
+            } else if let Some(h) = head {
                 for key in &mut self.held_buffer.keys[h + 1..] {
                     key.reread_layer = true;
                 }
@@ -370,7 +365,7 @@ impl<'a> Keyboard<'a> {
             } else if head.is_some() {
                 // A release can become visible during replay. Do not hold it past another decision.
                 let Some(index) = keys.iter().position(|k| {
-                    k.state == KeyState::queued(false)
+                    k.state == KeyState::Queued(false)
                         && self.registered.iter().any(|r| r.source == k.source && r.report_only)
                 }) else {
                     return;
@@ -380,13 +375,9 @@ impl<'a> Keyboard<'a> {
                 return;
             };
             self.input_time = key.time;
-            let KeyState::Queued { pressed, combo } = key.state else {
+            let KeyState::Queued(pressed) = key.state else {
                 unreachable!()
             };
-            if combo.is_some() {
-                self.process_combo(key);
-                continue;
-            }
             let source = key.source;
             let event = KeyboardEvent { source, pressed };
             self.process_key_action_inner(&key, event).await;
@@ -411,7 +402,7 @@ impl<'a> Keyboard<'a> {
             let keys = &mut self.held_buffer.keys;
             if source.is_physical()
                 && let Some(next) = keys.iter_mut().find(|k| k.queued_from(source) && k.seq() > key.seq())
-                && matches!(next.state, KeyState::Queued { pressed: false, .. })
+                && next.state == KeyState::Queued(false)
             {
                 next.action = key_action;
             }
@@ -424,7 +415,7 @@ impl<'a> Keyboard<'a> {
 
         match key_action {
             KeyAction::No | KeyAction::Transparent => (),
-            KeyAction::Single(action) => self.process_key_action_normal(action, event, self.input_time).await,
+            KeyAction::Single(action) => self.process_key_action_normal(action, event).await,
             KeyAction::Tap(action) => self.process_key_action_tap(action, event, self.input_time).await,
             _ => self.process_key_action_morse(&key_action, event, key.order).await,
         }
@@ -433,7 +424,7 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    async fn process_key_action_normal(&mut self, action: Action, event: KeyboardEvent, decided_at: Instant) {
+    async fn process_key_action_normal(&mut self, action: Action, event: KeyboardEvent) {
         publish_event_async(ActionEvent {
             action,
             keyboard_event: event,
@@ -443,10 +434,7 @@ impl<'a> Keyboard<'a> {
         match action {
             Action::No => {}
             Action::Key(key) => match key {
-                KeyCode::Hid(hid) => {
-                    self.process_action_key(hid, ModifierCombination::new(), event, decided_at)
-                        .await
-                }
+                KeyCode::Hid(hid) => self.process_action_key(hid, ModifierCombination::new(), event).await,
                 // Consumer/system keys with no HID alias are dispatched directly here.
                 KeyCode::Consumer(consumer) => {
                     self.process_action_consumer_control(consumer, event).await;
@@ -518,9 +506,7 @@ impl<'a> Keyboard<'a> {
                     warn!("Macro queue full, dropped macro {}", idx);
                 }
             }
-            Action::KeyWithModifier(key_code, modifiers) => {
-                self.process_action_key(key_code, modifiers, event, decided_at).await
-            }
+            Action::KeyWithModifier(key_code, modifiers) => self.process_action_key(key_code, modifiers, event).await,
             Action::LayerOnWithModifier(layer_num, modifiers) => {
                 self.update_output(event, Output::Modifier, modifiers);
                 self.process_action_layer_switch(layer_num, event.pressed);
@@ -531,7 +517,7 @@ impl<'a> Keyboard<'a> {
             Action::OneShotKey(_k) => warn!("One-shot key is not supported: {:?}", action),
             Action::Light(_light_action) => warn!("Light control is not supported"),
             Action::KeyboardControl(c) => self.process_action_keyboard_control(c, event).await,
-            Action::Special(special_key) => self.process_action_special(special_key, event, decided_at).await,
+            Action::Special(special_key) => self.process_action_special(special_key, event).await,
             Action::User(id) => self.process_user(id, event).await,
             Action::TriLayerLower => {
                 // Tri-layer lower, turn layer 1 on and update layer state
@@ -554,7 +540,7 @@ impl<'a> Keyboard<'a> {
         debug!("TAP action: {:?}, {:?}", action, event);
 
         if event.pressed {
-            self.process_key_action_normal(action, event, released_at).await;
+            self.process_key_action_normal(action, event).await;
 
             // Wait 10ms, then send release
             Timer::after_millis(10).await;
@@ -562,7 +548,7 @@ impl<'a> Keyboard<'a> {
             // A one-shot it arms times out from when the tap was decided
             self.input_time = released_at;
             event.pressed = false;
-            self.process_key_action_normal(action, event, released_at).await;
+            self.process_key_action_normal(action, event).await;
         }
     }
 
@@ -636,7 +622,7 @@ impl<'a> Keyboard<'a> {
     }
 
     // Process action special keys
-    async fn process_action_special(&mut self, key: SpecialKey, event: KeyboardEvent, decided_at: Instant) {
+    async fn process_action_special(&mut self, key: SpecialKey, event: KeyboardEvent) {
         match key {
             SpecialKey::GraveEscape => {
                 let hid_keycode = if self.held_modifiers().into_bits() == 0 {
@@ -650,8 +636,7 @@ impl<'a> Keyboard<'a> {
             SpecialKey::Repeat => {
                 debug!("Repeat last key code: {:?} , {:?}", self.last_key_code, event);
                 let key = self.last_key_code;
-                self.process_action_key(key, ModifierCombination::new(), event, decided_at)
-                    .await;
+                self.process_action_key(key, ModifierCombination::new(), event).await;
             }
             _ => warn!("SpecialKey variant not supported: {:?}", key),
         };
@@ -700,13 +685,7 @@ impl<'a> Keyboard<'a> {
     // Process action key
     /// Universal HID keyboard-key pipeline: `Again` resolution, last-key/caps-word
     /// bookkeeping, dispatch (a `HidKeyCode` may alias to consumer/system/mouse), and one-shot post.
-    async fn process_action_key(
-        &mut self,
-        mut key: HidKeyCode,
-        mods: ModifierCombination,
-        event: KeyboardEvent,
-        decided_at: Instant,
-    ) {
+    async fn process_action_key(&mut self, mut key: HidKeyCode, mods: ModifierCombination, event: KeyboardEvent) {
         // Process `Again` key first.
         // Not all platform support `Again` key, so we manually repeat it for users.
         if key == HidKeyCode::Again {
@@ -720,7 +699,6 @@ impl<'a> Keyboard<'a> {
             // so its output isn't a key press.
             if key.is_simple_key() && event.source != KeyboardEventSource::Macro {
                 self.last_press_time = self.last_press_time.max(self.input_time);
-                self.last_press_decided = decided_at;
             }
 
             // Update last key code
@@ -837,8 +815,8 @@ impl<'a> Keyboard<'a> {
         match op {
             // Held for the same 10ms as a tap-hold's tap.
             MacroOp::Tap(action) => self.process_key_action_tap(action, press, Instant::now()).await,
-            MacroOp::Press(action) => self.process_key_action_normal(action, press, self.input_time).await,
-            MacroOp::Release(action) => self.process_key_action_normal(action, release, self.input_time).await,
+            MacroOp::Press(action) => self.process_key_action_normal(action, press).await,
+            MacroOp::Release(action) => self.process_key_action_normal(action, release).await,
             // Two reports whose modifiers are the character's own shift and nothing
             // else, so held modifiers never change what a text macro types.
             MacroOp::Char(c) => {
