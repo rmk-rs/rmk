@@ -416,7 +416,6 @@ expect = [["D"], []]
 # nor E@(1,4) is shifted even when E arrives before the one-shot timeout.
 [[test]]
 name = "dance_macro_tap_consumes_one_shot"
-behavior.one_shot = { timeout = "50ms" }
 behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ab" }, { operation = "tap", keycode = "W" }] }] }
 behavior.morse = { morses = [{ tap = "MACRO(0)", double_tap = "Z" }] }
 steps = [

@@ -636,27 +636,37 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
 
-# R waits behind LT(1, D), but it was still typed right before W and E.
+# R waits behind held MT(B, LShift), so R — not the modifier — blocks W+E within prior idle time.
 [[test]]
 name = "press_queued_behind_tap_hold_counts_for_prior_idle_time"
 behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
 steps = [
   { delay = 1000 },
-  { press = [1, 8] }, { press = [1, 5] }, { press = [1, 3] }, { press = [1, 4] },
-  { release = [1, 4] }, { release = [1, 3] }, { release = [1, 5] }, { release = [1, 8] },
+  { press = [1, 1] }, { press = [1, 5] }, { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 4] }, { release = [1, 3] }, { release = [1, 5] },
+  { delay = 300 },
+  { release = [1, 1] },
 ]
-expect = [["D"], ["D", "R"], ["D", "R", "W"], ["D", "R", "W", "E"], ["D", "R", "W"], ["D", "R"], ["D"], []]
+expect = [
+  ["LShift"], ["LShift", "R"], ["LShift", "R", "W"], ["LShift", "R", "W", "E"],
+  ["LShift", "R", "W"], ["LShift", "R"], ["LShift"], [],
+]
 
-# Same with WM(B, LGui)@(0,5): a shifted symbol counts as a typed key too.
+# Same with WM(B, LGui)@(0,5): a modified key counts as a typed key too.
 [[test]]
 name = "queued_key_with_modifier_counts_for_prior_idle_time"
 behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
 steps = [
   { delay = 1000 },
-  { press = [1, 8] }, { press = [0, 5] }, { press = [1, 3] }, { press = [1, 4] },
-  { release = [1, 4] }, { release = [1, 3] }, { release = [0, 5] }, { release = [1, 8] },
+  { press = [1, 1] }, { press = [0, 5] }, { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 4] }, { release = [1, 3] }, { release = [0, 5] },
+  { delay = 300 },
+  { release = [1, 1] },
 ]
-expect = [["D"], ["LGui", "D", "B"], ["D", "B", "W"], ["D", "B", "W", "E"], ["D", "B", "W"], ["D", "B"], ["D"], []]
+expect = [
+  ["LShift"], ["LShift", "LGui", "B"], ["LShift", "B", "W"], ["LShift", "B", "W", "E"],
+  ["LShift", "B", "W"], ["LShift", "B"], ["LShift"], [],
+]
 
 # A mod-tap that tapped C before W and E counts for prior idle time.
 [[test]]
@@ -680,6 +690,19 @@ steps = [
   { release = [1, 4] }, { release = [1, 3] }, { release = [1, 7] }, { release = [1, 1] },
 ]
 expect = [["LShift"], ["LShift", "LGui"], ["LShift", "LGui", "Tab"], ["LShift", "LGui"], ["LShift"], []]
+
+# R@(1,5)'s release, queued behind LT(1, D)@(1,8), isn't a press, so W+E 60 ms later
+# still has 150 ms of prior idle time and fires the combo.
+[[test]]
+name = "queued_release_does_not_count_for_combo_prior_idle_time"
+behavior.combo = { timeout = "100ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 8] }, { press = [1, 5] }, { delay = 100 }, { release = [1, 5] },
+  { delay = 60 }, { press = [1, 3] }, { press = [1, 4] }, { release = [1, 8] },
+  { release = [1, 4] }, { release = [1, 3] },
+]
+expect = [["D"], ["D", "R"], ["D"], ["D", "Tab"], ["Tab"], []]
 
 # A combo key keeps the layer it was pressed on while later input runs past it.
 # A@(0,2) is C on layer 1; V+B holds MO(1). Here layer 1 ends before C's combo
