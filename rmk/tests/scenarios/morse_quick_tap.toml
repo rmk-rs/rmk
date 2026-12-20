@@ -356,16 +356,18 @@ steps = [
 expect = [["B"], ["B", "E"], ["B"], [], ["LShift"], []]
 
 # The re-press lands inside the window, then waits for its combo past the
-# window's end. It still quick-taps.
+# window's end (MACRO(0)'s delayed A fires during that wait). It still quick-taps.
 [[test]]
 name = "re_press_waiting_for_combo_keeps_quick_tap_window"
 behavior.morse.profiles = { p0 = { quick_tap_timeout = "150ms" } }
 behavior.combo = { timeout = "100ms", combos = [{ actions = ["MT(B, LShift)", "E"], output = "X" }] }
+behavior.macro = { macros = [{ operations = [{ operation = "delay", duration = "200ms" }, { operation = "tap", keycode = "A" }] }] }
 steps = [
+  { tap = { pos = [0, 6], duration = 10 } },
   { tap = { pos = [3, 6], duration = 20 } },
   { delay = 100 }, { press = [3, 6] }, { delay = 400 }, { release = [3, 6] }, { delay = 300 },
 ]
-expect = [["B"], [], ["B"], []]
+expect = [["B"], [], ["A"], [], ["B"], []]
 
 # (3,6) is MT(B, LShift, p1) on layer 1, reached through MO(1)@(3,0). Re-pressed
 # on layer 0, it follows p0 (permissive hold, no quick tap), not p1 or the default.
