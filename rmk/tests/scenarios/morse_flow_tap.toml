@@ -11,7 +11,8 @@ behavior.morse = { hold_timeout = "500ms", profiles = { p0 = { enable_flow_tap =
 operations = [{ operation = "delay", duration = "250ms" }, { operation = "tap", keycode = "A" }]
 
 # The window starts at the last key press, not at output sent later: the dance's A at
-# its gap timeout and the macro's delayed A each land 20 ms before B, but B still holds.
+# its gap timeout and the macro's delayed A both land well inside the 120 ms flow window
+# before B, yet B still holds.
 [[test]]
 name = "delayed_output_does_not_start_the_flow_window"
 behavior.morse.morses = [{ tap = "A", hold = "RShift", double_tap = "D" }]

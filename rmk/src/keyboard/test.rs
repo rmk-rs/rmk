@@ -137,18 +137,34 @@ fn tap_hold_alone_notifies_pending_battery_updates() {
     });
 }
 
+#[cfg(not(feature = "_no_usb"))]
 #[test]
 fn plain_release_clears_the_report_while_tap_hold_is_still_pending() {
+    use rmk_types::connection::UsbState;
+
+    use crate::channel::USB_REPORT_CHANNEL;
+
     let mut config = BehaviorConfig::default();
     config.morse.default_profile = MorseProfile::new(Some(false), Some(MorseMode::Normal), Some(500), None);
     let mut keyboard = create_test_keyboard_with_config(config);
     block_on(async {
+        crate::state::set_usb_state(UsbState::Configured);
+        USB_REPORT_CHANNEL.clear();
         keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await; // Grave
+        let Report::KeyboardReport(press_grave) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
+            panic!()
+        };
+        assert_eq!(press_grave.keycodes[0], HidKeyCode::Grave as u8);
         keyboard.process_inner(KeyboardEvent::key(2, 2, true)).await; // MT(S, LGui)
         keyboard.process_inner(KeyboardEvent::key(1, 2, true)).await; // W
         keyboard.process_inner(KeyboardEvent::key(1, 2, false)).await;
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Grave);
         keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+        let Report::KeyboardReport(release_grave) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
+            panic!()
+        };
+        assert_eq!(release_grave.keycodes, [0; 6]);
+        assert!(USB_REPORT_CHANNEL.try_receive().is_err());
         assert_eq!(keyboard.held_keycodes(), [HidKeyCode::No; 6]);
         assert!(keyboard.next_deadline().is_some());
     });

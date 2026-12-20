@@ -815,7 +815,7 @@ expect = [
 # its A+T combo, so it interrupts the first dance and overlaps its Z tap. The second
 # V+B starts a fresh dance instead of double-tapping C, and A does not stick.
 [[test]]
-name = "combo_key_released_while_combo_dance_waits_does_not_stick"
+name = "combo_key_timing_out_while_combo_dance_waits_does_not_stick"
 behavior.morse = { morses = [{ tap = "Z", double_tap = "C" }] }
 behavior.combo = { timeout = "50ms", combos = [
   { actions = ["V", "B"], output = "TD(0)" },
@@ -835,7 +835,7 @@ steps = [
 expect = [["Z"], ["Z", "A"], ["A"], [], ["Z"], [], ["W"], []]
 
 # E's earlier tap replays on layer 1 once LT holds, so E's release reads layer 1. The
-# delayed E+R combo still fires on that release.
+# delayed E+R combo still fires on that release (before the tapped layer-1 C).
 [[test]]
 name = "delayed_combo_fires_on_release_after_its_key_replays_on_another_layer"
 behavior.combo.timeout = "1000ms"
@@ -847,10 +847,11 @@ steps = [
   { press = [1, 5] },                         # R: E+R waits for E+R+T
   { delay = 500 },
   { release = [1, 4] },
+  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1: proves E's release fired A
   { release = [1, 5] },
   { release = [1, 8] },
 ]
-expect = [["A"], []]
+expect = [["A"], ["A", "C"], ["A"], []]
 
 # OSM(LShift)@(0,0) expires before the delayed E+R combo times out, but E and R were
 # pressed while it was armed, so the combo's A is shifted.

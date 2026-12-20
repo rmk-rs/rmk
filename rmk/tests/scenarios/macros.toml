@@ -173,10 +173,10 @@ steps = [
 expect = [["C"], [], ["D"], [], ["E"], [], ["F"], [], ["B"], ["B", "W"], ["W"], ["G", "W"], ["W"], ["W"], []]
 
 # TD(0)@(1,2) taps a text macro ahead of E@(1,4). MT(B, LShift)@(1,1), pressed while
-# the text types and held 270 ms, is still a hold.
+# the text types and held 270 ms (< 250 ms after the macro finishes), is still a hold.
 [[test]]
 name = "hold_pressed_while_queued_text_macro_types_stays_a_hold"
-behavior.macro = { macros = [{ operations = [{ operation = "text", text = "abcd" }] }] }
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "abcdefghij" }] }] }
 behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
 steps = [
   { press = [1, 2] },
@@ -189,7 +189,8 @@ steps = [
   { delay = 100 },
 ]
 expect = [
-  ["A"], [], ["B"], [], ["C"], [], ["D"], [], [],
+  ["A"], [], ["B"], [], ["C"], [], ["D"], [], ["E"], [],
+  ["F"], [], ["G"], [], ["H"], [], ["I"], [], ["J"], [], [],
   ["E"], [],
   ["LShift"], [],
 ]
