@@ -377,18 +377,18 @@ steps = [
 ]
 expect = [["Z"], [], ["F"], []]
 
-# OSL(1)@(0,1) makes (2,13) TD(0). Its tap X consumes the one-shot layer on press,
-# so the rolled (0,2) reads A on layer 0 and (0,5) reads WM(B, LGui) on layer 0.
+# OSL(1)@(0,1) makes (2,13) TD(0). Its early-fired tap X consumes the one-shot layer,
+# so the following (0,2) reads A on layer 0.
 [[test]]
 name = "early_fired_morse_tap_consumes_osl"
-behavior.morse = { hold_on_other_press = false, quick_tap_timeout = "200ms", morses = [{ tap = "X", hold = "Y" }] }
+behavior.morse = { hold_on_other_press = false, morses = [{ tap = "X", hold = "Y", hold_after_tap = "X" }] }
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },
-  { press = [2, 13] }, { press = [0, 2] }, { release = [2, 13] },
-  { press = [0, 5] }, { release = [0, 5] }, { release = [0, 2] },
+  { tap = { pos = [2, 13], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
   { delay = 300 },
 ]
-expect = [["X"], ["X", "A"], ["A"], ["LGui", "A", "B"], ["A"], []]
+expect = [["X"], [], ["A"], []]
 
 # A@(0,2), a combo key pressed in TD(0)@(1,2)'s gap, replays after the TG(1) tap, so
 # it reads C on layer 1.

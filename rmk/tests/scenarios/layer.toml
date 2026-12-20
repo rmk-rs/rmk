@@ -55,14 +55,14 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "Kp1"], ["LShift"], []]
 
-# Control: the hold's own release still turns layer 1 off.
+# Control: the hold activates layer 1 and its own release turns layer 1 off.
 [[test]]
 name = "layer_mod_hold_release_turns_layer_off"
 steps = [
-  { press = [3, 12] }, { delay = 300 }, { release = [3, 12] },
-  { tap = { pos = [1, 0], duration = 10 } },
+  { press = [3, 12] }, { delay = 300 }, { tap = { pos = [1, 0], duration = 10 } },
+  { release = [3, 12] }, { tap = { pos = [1, 0], duration = 10 } },
 ]
-expect = [["LShift"], [], ["A"], []]
+expect = [["LShift"], ["LShift", "Kp1"], ["LShift"], [], ["A"], []]
 
 # A quick-tapped MO(1) held past hold_timeout keeps layer 1 on after another MO(1) is tapped,
 # and turns layer 1 off on release.
@@ -70,10 +70,9 @@ expect = [["LShift"], [], ["A"], []]
 name = "quick_tapped_layer_keeps_layer_after_mo_release"
 behavior.morse = { quick_tap_timeout = "200ms", morses = [{ tap = "MO(1)", hold = "LShift" }] }
 steps = [
-  { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] },
+  { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] }, { delay = 300 },
   { tap = { pos = [3, 0], duration = 10 } }, { tap = { pos = [1, 0], duration = 10 } },
-  { delay = 300 }, { release = [1, 2] },
-  { tap = { pos = [1, 0], duration = 10 } }, { delay = 300 },
+  { release = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { delay = 300 },
 ]
 expect = [["Kp1"], [], ["A"], []]
 

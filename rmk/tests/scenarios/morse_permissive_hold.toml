@@ -304,9 +304,10 @@ expect = [["A"], [], ["Kp2"], []]
 # starts a new dance instead of continuing into hold-after-tap.
 [[test]]
 name = "tap_dance_restarts_after_permissive_hold_key_press"
-behavior.morse.morses = [{ tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D" }]
+behavior.morse.profiles.p0 = { gap_timeout = "400ms" }
+behavior.morse.morses = [{ tap = "A", hold = "B", hold_after_tap = "C", double_tap = "D", profile = "p0" }]
 steps = [
-  { tap = { pos = [1, 2], duration = 50 } },  # TD(0) tap: pattern "0", gap due at +250
+  { tap = { pos = [1, 2], duration = 50 } },  # TD(0) tap: pattern "0", gap due at +400
   { press = [1, 1] },                         # MT(B, LShift): TD(0) taps A
   { press = [1, 2] },                         # TD(0) again, waiting behind MT
   { delay = 300 },                            # MT hold, then TD(0) hold

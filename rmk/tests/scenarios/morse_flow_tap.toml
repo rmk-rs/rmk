@@ -36,13 +36,13 @@ steps = [
 expect = [["A"], [], ["LShift"], []]
 
 # D is decided at its release, after B's press, but counts from its own press 40 ms
-# before B. B is checked at its press, not when it leaves the queue 120 ms later.
+# before B. B is checked at its press, not when it leaves the queue 160 ms later.
 [[test]]
 name = "deferred_mod_tap_uses_the_flow_window_at_press_time"
 steps = [
   { delay = 1000 }, { press = [1, 8] },
   { delay = 40 }, { press = [3, 6] },
-  { delay = 80 }, { release = [1, 8] },
+  { delay = 120 }, { release = [1, 8] },
   { delay = 260 }, { release = [3, 6] },
 ]
 expect = [["D"], ["D", "B"], ["B"], []]
@@ -68,12 +68,14 @@ steps = [
 ]
 expect = [["A"], [], ["B"], [], ["B"], []]
 
-# The re-press is past B's 50 ms quick-tap window but still in the typing streak, so it flow-taps.
+# The re-press is past B's 50 ms quick-tap window and >120 ms after A, but still inside
+# B's own 120 ms typing streak, so it flow-taps.
 [[test]]
 name = "double_letter_flow_taps_past_quick_tap_window"
 behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_on_other_press = true, quick_tap_timeout = "50ms" }
 steps = [
-  { delay = 1000 }, { tap = { pos = [1, 0], duration = 10 } }, { press = [3, 6] }, { delay = 20 }, { release = [3, 6] },
+  { delay = 1000 }, { tap = { pos = [1, 0], duration = 10 } }, { delay = 50 },
+  { press = [3, 6] }, { delay = 20 }, { release = [3, 6] },
   { delay = 70 }, { press = [3, 6] }, { press = [1, 4] }, { release = [3, 6] }, { release = [1, 4] }, { delay = 300 },
 ]
 expect = [["A"], [], ["B"], [], ["B"], ["B", "E"], ["E"], []]
@@ -106,7 +108,7 @@ name = "press_while_flow_tapped_ends_quick_tap_window"
 behavior.morse = { enable_flow_tap = true, quick_tap_timeout = "200ms", morses = [{ tap = "A", hold = "B" }] }
 steps = [
   { tap = { pos = [1, 4], duration = 10 } }, { press = [1, 2] }, { tap = { pos = [1, 4], duration = 10 } },
-  { delay = 200 }, { release = [1, 2] }, { delay = 150 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
+  { delay = 550 }, { release = [1, 2] }, { delay = 150 }, { press = [1, 2] }, { delay = 600 }, { release = [1, 2] },
 ]
 expect = [["E"], [], ["A"], ["A", "E"], ["A"], [], ["B"], []]
 
@@ -114,6 +116,7 @@ expect = [["E"], [], ["A"], ["A", "E"], ["A"], [], ["B"], []]
 # decides. Its release used to wait, so the wheel kept repeating until the hold.
 [[test]]
 name = "flow_tapped_wheel_release_passes_undecided_key"
+behavior.morse.profiles.p0 = { enable_flow_tap = true, hold_timeout = "200ms", hold_on_other_press = true }
 behavior.morse.morses = [{ profile = "p0", tap = "MouseWheelUp", hold = "RShift" }]
 steps = [
   { tap = { pos = [1, 0], duration = 10 } }, { press = [1, 2] }, { press = [3, 7] }, { release = [1, 2] },
