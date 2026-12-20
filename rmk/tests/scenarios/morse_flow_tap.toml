@@ -36,7 +36,7 @@ steps = [
 expect = [["A"], [], ["LShift"], []]
 
 # D is decided at its release, after B's press, but counts from its own press 40 ms
-# before B. B is checked at its press, not when it leaves the queue 160 ms later.
+# before B. B is checked at its press, not when it leaves the queue 160 ms after D's press.
 [[test]]
 name = "deferred_mod_tap_uses_the_flow_window_at_press_time"
 steps = [
