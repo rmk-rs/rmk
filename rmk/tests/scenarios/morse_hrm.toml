@@ -564,6 +564,7 @@ behavior.morse = { enable_flow_tap = false, permissive_hold = false, normal_mode
 steps = [
   { press = [1, 1] },  # Press MT(B, LShift) — HRM, Left hand
   { tap = { pos = [1, 0], duration = 10 } },  # Same-hand tap -> B at A's release
+  { delay = 300 },     # Past hold_timeout: stays B rather than holding LShift
   { release = [1, 1] },
 ]
 expect = [["B"], ["B", "A"], ["B"], []]

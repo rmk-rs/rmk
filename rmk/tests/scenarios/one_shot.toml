@@ -187,7 +187,7 @@ expect = [["C"], []]
 name = "osm_expires_before_key_queued_ahead_of_waiting_combo"
 behavior.one_shot = { timeout = "100ms" }
 behavior.morse.hold_timeout = "500ms"
-behavior.combo = { timeout = "100ms", combos = [{ actions = ["W", "E"], output = "Tab" }] }
+behavior.combo = { timeout = "100ms", combos = [{ actions = ["W", "A"], output = "Tab" }] }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift)
   { delay = 40 },
@@ -195,12 +195,14 @@ steps = [
   { delay = 350 },
   { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1
   { delay = 110 },
-  { press = [1, 3] },                         # W waits for E
-  { delay = 200 },
+  { press = [1, 3] },                         # W at 530ms waits for A across LT's 560ms hold
+  { delay = 40 },
+  { press = [3, 2] },                         # A (transparent on layer 1) completes W+A -> Tab
+  { release = [3, 2] },
   { release = [1, 3] },
   { release = [1, 8] },
 ]
-expect = [["C"], []]
+expect = [["C"], [], ["Tab"], []]
 
 # Positive control: pressed before the deadline behind held TD(0) (MO(0)), (0,2) still reads layer 1.
 [[test]]
@@ -864,14 +866,14 @@ steps = [
 ]
 expect = [["A"], [], ["B"], []]
 
-# (0,2)'s first press consumes OSL(1), so its release goes out immediately while LT(1, D)
-# decides, and both later presses read A on layer 0.
+# (0,2)'s first press consumes OSL(1), so (1,8) reads LT(1, D) on layer 0 (not Kp4 on layer 1),
+# (0,2)'s release goes out immediately while LT decides, and both later presses read layer 0.
 [[test]]
 name = "osl_consumed_on_press_releases_before_queued_presses"
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },
-  { press = [0, 2] }, { press = [3, 5] }, { press = [0, 11] },
-  { release = [0, 2] }, { press = [0, 2] }, { release = [3, 5] },
-  { release = [0, 2] }, { release = [0, 11] },
+  { press = [0, 2] }, { press = [1, 8] }, { press = [1, 3] },
+  { release = [0, 2] }, { press = [0, 2] }, { release = [1, 8] },
+  { release = [0, 2] }, { release = [1, 3] },
 ]
-expect = [["C"], [], ["D"], ["D", "A"], ["D", "A"], ["A"], ["A"], []]
+expect = [["C"], [], ["D"], ["D", "W"], ["D", "W", "A"], ["W", "A"], ["W"], []]
