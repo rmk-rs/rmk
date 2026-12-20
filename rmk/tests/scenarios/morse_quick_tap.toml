@@ -4,7 +4,7 @@
 #
 # The fixture is the shared split board's TD(0)@(1,2), whose morse table each
 # test replaces with the shape it needs, plus MT(B, LShift, p0)@(3,6) for the
-# mod-tap cases and a plain E@(1,4) as the intervening key. The last two cases
+# mod-tap cases and a plain E@(1,4) as the intervening key. Some cases
 # also use LT(1, D, p0)@(3,5) and MT(B, LShift, p1)@(3,7). The board's `p0` and
 # `p1` profiles are empty, so a test that names one states the whole profile.
 #

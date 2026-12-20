@@ -401,15 +401,16 @@ steps = [
 ]
 expect = [["LShift"], [], ["M"], []]
 
-# Tap-then-hold is unbound and nothing longer follows it, so it resolves to nothing at timeout.
+# Tap-then-hold is unbound and nothing longer follows it, so it resolves to nothing at timeout
+# and lets the queued W@(1,3) flush before E@(1,4) releases.
 [[test]]
 name = "unbound_tap_then_hold_does_nothing_at_timeout"
 behavior.morse.morses = [{ tap = "A", hold = "B", double_tap = "D" }]
 steps = [
   { press = [1, 4] }, { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] },
-  { delay = 400 }, { release = [1, 4] }, { release = [1, 2] },
+  { press = [1, 3] }, { delay = 400 }, { release = [1, 4] }, { release = [1, 2] }, { release = [1, 3] },
 ]
-expect = [["E"], []]
+expect = [["E"], ["E", "W"], ["W"], []]
 
 # The forked A's release doesn't wait while the dance holds for a longer pattern.
 [[test]]

@@ -64,16 +64,18 @@ steps = [
 ]
 expect = [["LShift"], [], ["A"], []]
 
-# A quick-tapped MO(1) keeps layer 1 on after another MO(1) is tapped.
+# A quick-tapped MO(1) held past hold_timeout keeps layer 1 on after another MO(1) is tapped,
+# and turns layer 1 off on release.
 [[test]]
 name = "quick_tapped_layer_keeps_layer_after_mo_release"
 behavior.morse = { quick_tap_timeout = "200ms", morses = [{ tap = "MO(1)", hold = "LShift" }] }
 steps = [
   { tap = { pos = [1, 2], duration = 10 } }, { press = [1, 2] },
   { tap = { pos = [3, 0], duration = 10 } }, { tap = { pos = [1, 0], duration = 10 } },
-  { release = [1, 2] }, { delay = 300 },
+  { delay = 300 }, { release = [1, 2] },
+  { tap = { pos = [1, 0], duration = 10 } }, { delay = 300 },
 ]
-expect = [["Kp1"], []]
+expect = [["Kp1"], [], ["A"], []]
 
 # LM(1, LShift)'s release and re-press wait behind the layer-tap, so its tap D is
 # still shifted, and the layer is off once LM is up.
