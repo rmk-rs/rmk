@@ -159,7 +159,7 @@ steps = [
   { delay = 40 },
   { press = [1, 8] },                         # LT(1, D) at 60ms, holds at 560ms
   { delay = 20 },
-  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1 at 90ms (before deadline)
+  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1 at 80ms (before deadline)
   { delay = 500 },
   { release = [1, 8] },
 ]
@@ -214,7 +214,7 @@ steps = [
   { delay = 40 },
   { press = [2, 13] },                        # TD(0) on layer 1 at 60ms, holds MO(0) at 560ms
   { delay = 20 },
-  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1 at 90ms (before OSL deadline)
+  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1 at 80ms (before OSL deadline)
   { delay = 500 },
   { release = [2, 13] },
 ]

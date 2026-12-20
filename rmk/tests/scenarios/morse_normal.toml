@@ -49,8 +49,8 @@ steps = [
   { release = [1, 1] },
 ]
 expect = [
-  ["LShift"],
-  ["LShift", "A"],  # Timeout
+  ["LShift"],  # Timeout
+  ["LShift", "A"],
   ["LShift"],
   [],
 ]
