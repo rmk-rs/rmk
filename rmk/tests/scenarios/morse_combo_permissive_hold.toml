@@ -36,7 +36,7 @@ steps = [
 ]
 expect = [["X"], []]
 
-# TH(A, LShift) reads the combo's X like any other key's press.
+# TH(A, LShift) reads the nested combo X like any other nested key tap.
 [[test]]
 name = "tap_hold_counts_combo_as_other_key"
 steps = [

@@ -69,6 +69,27 @@ fn tapped_profile_key_action_does_not_clear_its_bond() {
     });
 }
 
+// Positive control: a profile key queued behind a held layer-tap still requests pairing after 5s.
+#[test]
+fn held_queued_profile_key_requests_pairing_after_5s() {
+    test_block_on(async {
+        let layers = [
+            [[lt!(1, B), a!(No), k!(A)]],
+            [[a!(Transparent), USER0, a!(Transparent)]],
+        ];
+        let mut keyboard = SimKeyboard::builder(layers).build().await;
+        keyboard
+            .press(0, 0)
+            .press(0, 1)
+            .delay(5300)
+            .release(0, 1)
+            .release(0, 0)
+            .run()
+            .await;
+        assert_eq!(keyboard.ble_profile_actions(), ["Switch(0)", "Disconnect(0)"]);
+    });
+}
+
 // Regression: a profile key queued behind a deciding layer-tap armed its hold only when
 // replayed, after the key typed over it had passed, so nothing cancelled it.
 #[test]

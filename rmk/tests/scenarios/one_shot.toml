@@ -659,8 +659,7 @@ steps = [
 ]
 expect = [["C"], [], ["D"], ["D", "A"], ["A"], []]
 
-# A was pressed before OSL(1) armed, so its release does not consume the queued OSL(1)
-# and (0,2) reads C on layer 1.
+# A's release passes the undecided MT while OSL(1) is queued, and (0,2) still reads C on layer 1.
 [[test]]
 name = "release_after_queued_osl_tap_keeps_the_layer"
 steps = [
@@ -693,7 +692,7 @@ steps = [
 ]
 expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# Flow-tapped D consumes OSL(1) on press, so the rolled (0,11) reads A on layer 0.
+# Flow-tapped D consumes OSL(1) on press (even held past hold_timeout), so the rolled (0,11) reads A on layer 0.
 [[test]]
 name = "flow_tapped_key_consumes_osl_on_press"
 behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
@@ -701,41 +700,44 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } },   # A
   { tap = { pos = [0, 1], duration = 10 } },   # OSL(1)
   { press = [3, 5] }, { press = [0, 11] },     # Flow-tapped D, then A on layer 0
+  { delay = 300 },
   { release = [3, 5] }, { release = [0, 11] },
   { tap = { pos = [0, 11], duration = 10 } },  # A
 ]
 expect = [["A"], [], ["D"], ["D", "A"], ["A"], [], ["A"], []]
 
-# The flow-tapped D goes out while OSL(1) is held, so OSL(1)'s release ends the layer.
+# The flow-tapped D goes out while OSL(1) is held (even held past hold_timeout), so OSL(1)'s release ends the layer.
 [[test]]
 name = "flow_tap_under_held_osl_ends_layer_at_osl_release"
 behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
 steps = [
   { tap = { pos = [0, 2], duration = 10 } },   # A
   { press = [0, 1] }, { press = [3, 5] },      # OSL(1) held, flow-tapped D
+  { delay = 300 },
   { release = [3, 5] }, { release = [0, 1] },
   { tap = { pos = [1, 0], duration = 10 } },   # A, not Kp1
 ]
 expect = [["A"], [], ["D"], [], ["A"], []]
 
-# A flow-tapped one-shot layer is for the next key, so its own release keeps it.
+# A flow-tapped one-shot layer is for the next key, so holding past hold_timeout and releasing still arms it.
 [[test]]
 name = "flow_tapped_osl_applies_to_next_key"
 behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms", morses = [{ tap = "OSL(1)", hold = "LShift" }] }
 steps = [
-  { tap = { pos = [0, 2], duration = 10 } },   # A
-  { tap = { pos = [1, 2], duration = 10 } },   # Flow-tapped OSL(1)
-  { tap = { pos = [1, 0], duration = 10 } },   # Kp1 on layer 1
+  { tap = { pos = [0, 2], duration = 10 } },    # A
+  { tap = { pos = [1, 2], duration = 300 } },   # Flow-tapped OSL(1), held past hold_timeout
+  { tap = { pos = [1, 0], duration = 10 } },    # Kp1 on layer 1
 ]
 expect = [["A"], [], ["Kp1"], []]
 
-# The flow-tapped OSL(1) is held like an OSL key, so A's release doesn't end it.
+# The flow-tapped OSL(1) is held like an OSL key past hold_timeout, so A's release doesn't end it.
 [[test]]
 name = "flow_tapped_osl_survives_earlier_key_release"
 behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms", morses = [{ tap = "OSL(1)", hold = "LShift" }] }
 steps = [
-  { press = [0, 2] }, { press = [1, 2] }, { release = [0, 2] }, { release = [1, 2] },  # A, flow-tapped OSL(1)
-  { tap = { pos = [1, 0], duration = 10 } },                                           # Kp1 on layer 1
+  { press = [0, 2] }, { press = [1, 2] }, { release = [0, 2] },
+  { delay = 300 }, { release = [1, 2] },                 # A, flow-tapped OSL(1) held past hold_timeout
+  { tap = { pos = [1, 0], duration = 10 } },             # Kp1 on layer 1
 ]
 expect = [["A"], [], ["Kp1"], []]
 
@@ -762,7 +764,7 @@ steps = [
 ]
 expect = [["LShift", "A"], ["LShift", "A", "E"], ["A", "E"], ["E"], []]
 
-# Earlier A releasing does not consume a queued double-tap OSL(1).
+# A's release passes the undecided MT while a double-tap OSL(1) is queued, and (0,2) reads C on layer 1.
 [[test]]
 name = "queued_double_tap_osl"
 behavior.morse.morses = [{ tap = "Z", double_tap = "OSL(1)" }]
@@ -774,7 +776,7 @@ steps = [
 ]
 expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# Earlier A releasing does not consume an OSL(1) from a chained fork.
+# Same with OSL(1) from a queued chained fork.
 [[test]]
 name = "queued_chained_fork_osl"
 behavior.fork.forks = [
@@ -788,7 +790,7 @@ steps = [
 ]
 expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# Earlier A releasing does not consume an OSL(1) tapped by a macro.
+# Same with OSL(1) tapped by a queued macro.
 [[test]]
 name = "queued_macro_taps_osl"
 behavior.macro = { macros = [{ operations = [{ operation = "tap", keycode = "OSL(1)" }] }] }
@@ -799,7 +801,7 @@ steps = [
 ]
 expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# Earlier A releasing does not consume an OSL(1) armed by a tap-hold's hold action.
+# Same with OSL(1) armed by a queued tap-hold's hold action.
 [[test]]
 name = "queued_taphold_hold_arms_osl"
 behavior.morse = { hold_timeout = "80ms", profiles = { p0 = { hold_timeout = "500ms" } } }
