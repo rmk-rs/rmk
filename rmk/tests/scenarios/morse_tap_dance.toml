@@ -311,7 +311,7 @@ behavior.morse = {
 }
 steps = [
   { press = [3, 11] },
-  { delay = 300 },     # past the hold timeout, still waiting for "11"
+  { no_report = 300 }, # past the hold timeout, still waiting for "11"
   { press = [1, 4] },  # E
   { release = [3, 11] },
   { release = [1, 4] },

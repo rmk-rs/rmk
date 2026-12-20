@@ -235,6 +235,23 @@ steps = [
 ]
 expect = [["A"], []]
 
+# Positive control: pressed before OSM's 100ms deadline behind deciding LT(1, D), A gets LShift
+# even when replay happens after the deadline.
+[[test]]
+name = "osm_tapped_behind_tap_hold_applies_before_deadline"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse.hold_timeout = "500ms"
+steps = [
+  { press = [1, 8] },                         # LT(1, D)
+  { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift), deadline at 130ms
+  { delay = 50 },
+  { press = [0, 2] },                         # A at 80ms (before deadline)
+  { delay = 150 },                            # past 130ms deadline before LT resolves
+  { release = [1, 8] },                       # LT taps D at 230ms
+  { release = [0, 2] },
+]
+expect = [["D"], ["LShift", "D", "A"], ["A"], []]
+
 # An OSM tapped while a tap-hold decides expires 100ms after its own release, not after
 # it is replayed, so A doesn't get it.
 [[test]]
@@ -265,6 +282,22 @@ steps = [
   { release = [0, 2] },
 ]
 expect = [["D"], ["D", "A"], ["A"], []]
+
+# Positive control: pressed before a queued dance OSM's 100ms deadline, A gets LShift.
+[[test]]
+name = "dance_osm_tapped_behind_tap_hold_applies_before_deadline"
+behavior.one_shot = { timeout = "100ms" }
+behavior.morse = { hold_timeout = "500ms", morses = [{ tap = "OSM(LShift)", hold = "LCtrl" }] }
+steps = [
+  { press = [1, 8] },                         # LT(1, D)
+  { tap = { pos = [1, 2], duration = 10 } },  # TD(0) taps OSM(LShift), deadline at 130ms
+  { delay = 50 },
+  { press = [0, 2] },                         # A at 80ms (before deadline)
+  { delay = 150 },                            # past 130ms deadline before LT resolves
+  { release = [1, 8] },                       # LT taps D at 230ms
+  { release = [0, 2] },
+]
+expect = [["D"], ["LShift", "D", "A"], ["A"], []]
 
 # Same for a dance's OSM tap.
 [[test]]

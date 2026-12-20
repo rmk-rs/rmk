@@ -341,8 +341,8 @@ expect = [
   ["PageDown"], [], ["PageDown"], [], ["PageDown"], [], ["PageDown"], [],
 ]
 
-# The double tap completes at the second press, so MT(B, LShift) and A, rolled after it,
-# both read layer 1. A used to read layer 1 while MT(B, LShift) read layer 0.
+# The double tap completes at the second release (replaying at its second press), so MT(B, LShift)
+# and A, rolled after it, both read layer 1. A used to read layer 1 while MT(B, LShift) read layer 0.
 [[test]]
 name = "double_tap_layer_toggle_applies_to_keys_rolled_after_second_press"
 behavior.morse.morses = [{ tap = "Z", hold = "C", double_tap = "TG(1)" }]
@@ -418,7 +418,7 @@ name = "fork_release_passes_dance_holding_for_longer_pattern"
 behavior.fork.forks = [{ trigger = "A", match_any = "LCtrl", positive_output = "C", negative_output = "B" }]
 behavior.morse.morses = [{ morse_actions = [{ pattern = ".", action = "Z" }, { pattern = "-", action = "X" }, { pattern = "--", action = "C" }] }]
 steps = [
-  { press = [1, 0] }, { press = [1, 2] }, { release = [1, 0] }, { delay = 1000 }, { release = [1, 2] }, { delay = 300 },
+  { press = [1, 0] }, { press = [1, 2] }, { delay = 300 }, { release = [1, 0] }, { release = [1, 2] }, { delay = 300 },
 ]
 expect = [["B"], [], ["X"], []]
 
@@ -428,8 +428,8 @@ expect = [["B"], [], ["X"], []]
 name = "modifier_release_waits_for_dance_holding_for_longer_pattern"
 behavior.morse.morses = [{ morse_actions = [{ pattern = "-", action = "X" }, { pattern = "--", action = "C" }] }]
 steps = [
-  { press = [1, 1] }, { delay = 300 }, { press = [1, 2] }, { release = [1, 1] },
-  { delay = 300 }, { release = [1, 2] }, { delay = 300 },
+  { press = [1, 1] }, { delay = 300 }, { press = [1, 2] }, { delay = 300 },
+  { release = [1, 1] }, { release = [1, 2] }, { delay = 300 },
 ]
 expect = [["LShift"], ["LShift", "X"], ["X"], []]
 
