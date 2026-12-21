@@ -679,6 +679,72 @@ steps = [
 ]
 expect = [["C"], [], ["W"], ["W", "E"], ["W"], []]
 
+# Rolling from a dual-role Space into a tapped dual-role N and E+W still counts N for prior idle time.
+[[test]]
+name = "space_new_roll"
+behavior.morse.morses = [{ tap = "N", hold = "LShift" }]
+behavior.combo = { timeout = "50ms", prior_idle_time = "150ms", combos = [{ actions = ["E", "W"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [3, 12] },
+  { delay = 40 }, { press = [1, 2] },
+  { delay = 55 }, { release = [1, 2] },
+  { delay = 35 }, { press = [1, 4] },
+  { delay = 32 }, { press = [1, 3] },
+  { delay = 20 }, { release = [3, 12] },
+  { release = [1, 4] },
+  { release = [1, 3] },
+]
+expect = [["Space"], ["Space", "N"], ["Space"], ["Space", "E"], ["Space", "E", "W"], ["E", "W"], ["W"], []]
+
+# Baseline for `space_new_roll` with a plain N key.
+[[test]]
+name = "space_new_plain_n"
+behavior.combo = { timeout = "50ms", prior_idle_time = "150ms", combos = [{ actions = ["E", "W"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [3, 12] },
+  { delay = 40 }, { press = [2, 5] },
+  { delay = 55 }, { release = [2, 5] },
+  { delay = 35 }, { press = [1, 4] },
+  { delay = 32 }, { press = [1, 3] },
+  { delay = 20 }, { release = [3, 12] },
+  { release = [1, 4] },
+  { release = [1, 3] },
+]
+expect = [["Space"], ["Space", "N"], ["Space"], ["Space", "E"], ["Space", "E", "W"], ["E", "W"], ["W"], []]
+
+# Same with LT(1, D)@(1,8) and MT(C, LGui)@(1,7): the queued short tap of C blocks W+E.
+[[test]]
+name = "combo_idle_after_queued_mod_tap"
+behavior.combo = { timeout = "50ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { press = [1, 8] },
+  { delay = 40 }, { press = [1, 7] },
+  { delay = 55 }, { release = [1, 7] },
+  { delay = 35 }, { press = [1, 3] },
+  { delay = 32 }, { press = [1, 4] },
+  { delay = 20 }, { release = [1, 8] },
+  { release = [1, 3] },
+  { release = [1, 4] },
+]
+expect = [["D"], ["D", "C"], ["D"], ["D", "W"], ["D", "W", "E"], ["W", "E"], ["E"], []]
+
+# A tap-dance key already released into its gap timeout still counts for combo prior idle time.
+[[test]]
+name = "combo_idle_after_dance_in_gap"
+behavior.morse.morses = [{ tap = "A", hold = "LShift", double_tap = "B" }]
+behavior.combo = { timeout = "50ms", prior_idle_time = "150ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { delay = 1000 },
+  { tap = { pos = [1, 2], duration = 20 } },
+  { delay = 50 },
+  { press = [1, 3] }, { press = [1, 4] },
+  { release = [1, 4] }, { release = [1, 3] },
+]
+expect = [["A"], [], ["W"], ["W", "E"], ["W"], []]
+
 # Still held, it is a modifier rather than typing, so Shift+Gui+Tab fires.
 [[test]]
 name = "queued_held_mod_tap_does_not_count_for_prior_idle_time"
