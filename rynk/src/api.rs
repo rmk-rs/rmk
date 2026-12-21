@@ -45,6 +45,10 @@ use crate::layout::LayoutInfo;
 #[cfg(feature = "alloc")]
 const PARKED_REQUEST_BYTES: usize = max_wire_size(RYNK_HEADER_SIZE + GetKeymapBulkRequest::POSTCARD_MAX_SIZE);
 
+/// Retry cap when parked frames temporarily leave too little space for a reply.
+#[cfg(feature = "alloc")]
+const MAX_BUSY_RETRIES: usize = 16;
+
 impl Client {
     fn require_bulk_transfer(&self, cmd: Cmd) -> Result<(), RynkHostError> {
         if self.capabilities.bulk_transfer_supported {
@@ -199,7 +203,14 @@ impl Client {
     #[cfg(feature = "alloc")]
     pub async fn get_layout(&self) -> Result<LayoutInfo, RynkHostError> {
         const MAX_LAYOUT_BLOB_LEN: usize = 64 * 1024;
-        let first = self.request::<command::GetLayout>(&0u32).await?;
+        // Concurrent requests can temporarily leave too little space for a full chunk.
+        let mut retries = 0;
+        let first = loop {
+            match self.request::<command::GetLayout>(&0u32).await {
+                Err(RynkHostError::Rejected(RynkError::Busy)) if retries < MAX_BUSY_RETRIES => retries += 1,
+                result => break result?,
+            }
+        };
         let total_len = first.total_len as usize;
         if total_len > MAX_LAYOUT_BLOB_LEN {
             return Err(RynkHostError::Layout(alloc::format!(
@@ -529,7 +540,7 @@ impl Client {
         let spacing = (advertised * frame.saturating_sub(MAX_IN_FLIGHT * PARKED_REQUEST_BYTES) / frame).max(1);
         let mut out = Vec::with_capacity(total);
         self.read_pages(total, spacing, &mut out, async |client, start| {
-            client.request_inner::<E>(&request(start), true).await.map(&items)
+            client.request_shared::<E>(&request(start)).await.map(&items)
         })
         .await?;
         Ok(out)
@@ -558,7 +569,7 @@ impl Client {
                 while cursor < window {
                     let page = match fetch(self, cursor as u16).await {
                         // A reply window squeezed to nothing at all comes back as `Busy`.
-                        Err(RynkHostError::Rejected(RynkError::Busy)) if retries < 16 => {
+                        Err(RynkHostError::Rejected(RynkError::Busy)) if retries < MAX_BUSY_RETRIES => {
                             retries += 1;
                             continue;
                         }

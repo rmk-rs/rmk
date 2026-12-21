@@ -27,8 +27,6 @@
 
 #[cfg(feature = "alloc")]
 use alloc::{string::String, vec, vec::Vec};
-#[cfg(feature = "alloc")]
-use core::sync::atomic::AtomicBool;
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use embassy_futures::select::{Either, select};
@@ -142,8 +140,41 @@ impl From<RynkHostError> for wasm_bindgen::JsValue {
 pub const MAX_IN_FLIGHT: usize = if cfg!(feature = "alloc") { 4 } else { 1 };
 
 #[cfg(feature = "alloc")]
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Batch {
+    None,
+    Shared,
+    Macro,
+}
+
+#[cfg(feature = "alloc")]
+impl Batch {
+    fn from_cmd(cmd: Cmd) -> Self {
+        match cmd {
+            Cmd::GetMacro => Self::Macro,
+            Cmd::GetFork
+            | Cmd::GetEncoderAction
+            | Cmd::GetDeviceInfo
+            | Cmd::GetBehaviorConfig
+            | Cmd::GetDefaultLayer
+            | Cmd::GetLockStatus
+            | Cmd::GetBatteryStatus
+            | Cmd::GetCurrentLayer
+            | Cmd::GetLedIndicator
+            | Cmd::GetMatrixState
+            | Cmd::GetSleepState
+            | Cmd::GetWpm
+            | Cmd::GetConnectionType
+            | Cmd::GetConnectionStatus
+            | Cmd::GetPeripheralStatus => Self::Shared,
+            _ => Self::None,
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
 struct Outgoing {
-    cmd: Cmd,
+    batch: Batch,
     // An index alone can refer to a new request after cancellation.
     waiter: Option<(u8, u8)>,
     frame: FrameBytes,
@@ -155,8 +186,6 @@ type Outgoing = FrameBytes;
 /// real SEQs cycle `1..=255`) and the signal its reply arrives on.
 struct Slot {
     seq: AtomicU8,
-    #[cfg(feature = "alloc")]
-    needs_full_reply: AtomicBool,
     resp: Signal<CS, FrameBytes>,
 }
 
@@ -171,8 +200,6 @@ impl Drop for SlotGuard<'_> {
     fn drop(&mut self) {
         let slot = &self.client.slots[self.idx];
         slot.seq.store(0, Ordering::Release);
-        #[cfg(feature = "alloc")]
-        slot.needs_full_reply.store(false, Ordering::Release);
         slot.resp.reset();
         // Capacity equals the slot count, so the free-list always has room.
         let _ = self.client.free.try_send(self.idx);
@@ -214,8 +241,6 @@ impl Client {
             message: Channel::new(),
             slots: core::array::from_fn(|_| Slot {
                 seq: AtomicU8::new(0),
-                #[cfg(feature = "alloc")]
-                needs_full_reply: AtomicBool::new(false),
                 resp: Signal::new(),
             }),
             free,
@@ -242,13 +267,23 @@ impl Client {
     /// Dropping the call frees its slot. The writer skips cancelled requests
     /// in the pipeline, but a write already in progress can still take effect.
     pub(crate) async fn request<E: Endpoint>(&self, req: &E::Request) -> Result<E::Response, RynkHostError> {
-        self.request_inner::<E>(req, false).await
+        self.request_inner::<E>(
+            req,
+            #[cfg(feature = "alloc")]
+            Batch::from_cmd(E::CMD),
+        )
+        .await
     }
 
-    pub(crate) async fn request_inner<E: Endpoint>(
+    #[cfg(feature = "alloc")]
+    pub(crate) async fn request_shared<E: Endpoint>(&self, req: &E::Request) -> Result<E::Response, RynkHostError> {
+        self.request_inner::<E>(req, Batch::Shared).await
+    }
+
+    async fn request_inner<E: Endpoint>(
         &self,
         req: &E::Request,
-        _allow_short_page: bool,
+        #[cfg(feature = "alloc")] batch: Batch,
     ) -> Result<E::Response, RynkHostError> {
         let cmd = E::CMD;
         let idx = self.free.receive().await;
@@ -256,16 +291,13 @@ impl Client {
         let idx = idx.expect("the free list never closes");
         let _guard = SlotGuard { client: self, idx };
         let slot = &self.slots[idx];
-        #[cfg(feature = "alloc")]
-        if !_allow_short_page
-            && matches!(
-                cmd,
-                Cmd::GetLayout | Cmd::GetKeymapBulk | Cmd::GetComboBulk | Cmd::GetMorseBulk
-            )
-        {
-            slot.needs_full_reply.store(true, Ordering::Release);
-        }
-        self.send::<E>(Some(idx), req).await?;
+        self.send_inner::<E>(
+            Some(idx),
+            req,
+            #[cfg(feature = "alloc")]
+            batch,
+        )
+        .await?;
         let bytes = slot.resp.wait().await;
         // The Deframer never yields a frame shorter than the header, so this
         // slice cannot panic.
@@ -287,6 +319,21 @@ impl Client {
 
     /// Only commands expecting a reply have a slot.
     pub(crate) async fn send<E: Endpoint>(&self, idx: Option<usize>, req: &E::Request) -> Result<(), RynkHostError> {
+        self.send_inner::<E>(
+            idx,
+            req,
+            #[cfg(feature = "alloc")]
+            Batch::None,
+        )
+        .await
+    }
+
+    async fn send_inner<E: Endpoint>(
+        &self,
+        idx: Option<usize>,
+        req: &E::Request,
+        #[cfg(feature = "alloc")] batch: Batch,
+    ) -> Result<(), RynkHostError> {
         let cmd = E::CMD;
         let limit = max_wire_size(RYNK_HEADER_SIZE + self.capabilities.max_payload_size as usize);
         #[cfg(feature = "alloc")]
@@ -310,7 +357,7 @@ impl Client {
         }
         #[cfg(feature = "alloc")]
         let frame = Outgoing {
-            cmd,
+            batch,
             waiter: idx.map(|i| (i as u8, seq)),
             frame,
         };
@@ -333,38 +380,14 @@ impl Client {
         while cancelled(&first) {
             first = self.message.receive().await;
         }
-        let can_share = |cmd: Cmd| {
-            matches!(
-                cmd,
-                Cmd::GetFork
-                    | Cmd::GetEncoderAction
-                    | Cmd::GetKeymapBulk
-                    | Cmd::GetComboBulk
-                    | Cmd::GetMorseBulk
-                    | Cmd::GetDeviceInfo
-                    | Cmd::GetBehaviorConfig
-                    | Cmd::GetDefaultLayer
-                    | Cmd::GetLockStatus
-                    | Cmd::GetBatteryStatus
-                    | Cmd::GetCurrentLayer
-                    | Cmd::GetLedIndicator
-                    | Cmd::GetMatrixState
-                    | Cmd::GetSleepState
-                    | Cmd::GetWpm
-                    | Cmd::GetConnectionStatus
-                    | Cmd::GetPeripheralStatus
-            )
-        };
         let caps = &self.capabilities;
-        let limit = match first.cmd {
+        let limit = match first.batch {
+            Batch::None => return first.frame,
             // Trailing requests share the firmware buffer with the macro reply.
-            Cmd::GetMacro => {
+            Batch::Macro => {
                 RYNK_HID_REPORT_SIZE.min(caps.max_payload_size.saturating_sub(caps.macro_space_size) as usize)
             }
-            cmd if can_share(cmd) => {
-                RYNK_HID_REPORT_SIZE.min(max_wire_size(RYNK_HEADER_SIZE + caps.max_payload_size as usize))
-            }
-            _ => return first.frame,
+            Batch::Shared => RYNK_HID_REPORT_SIZE.min(max_wire_size(RYNK_HEADER_SIZE + caps.max_payload_size as usize)),
         };
         while first.frame.len() < limit
             && let Ok(next) = self.message.try_receive()
@@ -372,16 +395,7 @@ impl Client {
             if cancelled(&next) {
                 continue;
             }
-            let compatible = if first.cmd == Cmd::GetMacro {
-                next.cmd == Cmd::GetMacro
-            } else {
-                can_share(next.cmd)
-            };
-            // GATT can deliver successive writes together. A trailing batch can squeeze an earlier reply.
-            if !compatible
-                || first.frame.len() + next.frame.len() > limit
-                || self.slots.iter().any(|s| s.needs_full_reply.load(Ordering::Acquire))
-            {
+            if next.batch != first.batch || first.frame.len() + next.frame.len() > limit {
                 *pending = Some(next);
                 break;
             }
