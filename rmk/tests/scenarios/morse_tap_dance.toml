@@ -493,3 +493,18 @@ steps = [
   { release = [1, 4] },
 ]
 expect = [["A"], ["A", "E"], ["E"], ["E", "Y"], ["E"], []]
+
+# The re-press lands inside the gap, then waits for its combo past the gap's end.
+# It still completes the double tap instead of ending the dance at the gap timeout.
+[[test]]
+name = "re_press_waiting_for_combo_continues_dance"
+behavior.combo = { timeout = "100ms", combos = [{ actions = ["TD(0)", "E"], output = "X" }] }
+steps = [
+  { tap = { pos = [1, 2], duration = 20 } },
+  { delay = 200 },
+  { press = [1, 2] },
+  { delay = 120 },
+  { release = [1, 2] },
+  { delay = 300 },
+]
+expect = [["D"], []]

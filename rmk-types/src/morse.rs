@@ -16,19 +16,19 @@ use crate::constants::MORSE_SIZE;
 // MorseMode & MorseProfile — timing/behavior configuration
 // ---------------------------------------------------------------------------
 
-/// Mode for morse key behavior
+/// Tap-or-hold decision mode for a morse key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub enum MorseMode {
-    /// Same as QMK's permissive hold: <https://docs.qmk.fm/tap_hold#tap-or-hold-decision-modes>
-    /// When another key is pressed and released during the current morse key is held,
-    /// the hold action of current morse key will be triggered
+    /// Trigger hold when another key is pressed and released while the morse key is held.
+    ///
+    /// Matches QMK's permissive hold: <https://docs.qmk.fm/tap_hold#tap-or-hold-decision-modes>.
     PermissiveHold,
-    /// Trigger hold immediately if any other non-morse key is pressed when the current morse key is held
+    /// Trigger hold as soon as another key is pressed while the morse key is held.
     HoldOnOtherPress,
-    /// Normal mode, the decision is made when timeout
+    /// Decide tap or hold only on key release or when `hold_timeout` expires.
     Normal,
 }
 
@@ -83,7 +83,7 @@ impl MorseProfile {
         Self(0)
     }
 
-    /// If the previous key is on the same "hand", the current key will be determined as a tap
+    /// Whether tapping a same-hand key while this morse key is held resolves it as a tap.
     pub fn unilateral_tap(self) -> Option<bool> {
         match (self.0 & UNI_TAP_MASK) >> 15 {
             3 => Some(true),

@@ -451,12 +451,19 @@ fn direct_keycodes_use_normal_oneshot_and_consumer_execution() {
 
 #[test]
 fn other_reports_do_not_take_keyboard_slots() {
+    use rmk_types::keycode::ConsumerKey;
+
     block_on(async {
         let mut keyboard = create_test_keyboard();
         for i in 0..keyboard.registered.capacity() as u8 {
             let event = KeyboardEvent::key(i / 14, i % 14, true);
             keyboard
-                .process_action_consumer_control(ConsumerKey::VolumeIncrement, event)
+                .send_other_report(
+                    event,
+                    Report::MediaKeyboardReport(MediaKeyboardReport {
+                        usage_id: ConsumerKey::VolumeIncrement.into(),
+                    }),
+                )
                 .await;
         }
         keyboard.process_inner(KeyboardEvent::key(3, 0, true)).await;
@@ -470,13 +477,11 @@ fn other_reports_do_not_take_keyboard_slots() {
 fn test_register_key() {
     let main = async {
         let mut keyboard = create_test_keyboard();
-        keyboard
-            .process_hid_keycode(
-                HidKeyCode::A,
-                ModifierCombination::new(),
-                KeyboardEvent::key(2, 1, true),
-            )
-            .await;
+        assert!(keyboard.update_hid_keycode(
+            HidKeyCode::A,
+            ModifierCombination::new(),
+            KeyboardEvent::key(2, 1, true),
+        ));
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::A);
     };
     block_on(main);
@@ -504,26 +509,22 @@ fn test_modifier_key() {
         let mut keyboard = create_test_keyboard();
 
         // Press Shift key
-        keyboard
-            .process_hid_keycode(
-                HidKeyCode::LShift,
-                ModifierCombination::new(),
-                KeyboardEvent::key(3, 0, true),
-            )
-            .await;
+        assert!(keyboard.update_hid_keycode(
+            HidKeyCode::LShift,
+            ModifierCombination::new(),
+            KeyboardEvent::key(3, 0, true),
+        ));
         assert_eq!(
             keyboard.held_modifiers(),
             ModifierCombination::new().with_left_shift(true)
         ); // Left Shift's modifier bit is 0x02
 
         // Release Shift key
-        keyboard
-            .process_hid_keycode(
-                HidKeyCode::LShift,
-                ModifierCombination::new(),
-                KeyboardEvent::key(3, 0, false),
-            )
-            .await;
+        assert!(keyboard.update_hid_keycode(
+            HidKeyCode::LShift,
+            ModifierCombination::new(),
+            KeyboardEvent::key(3, 0, false),
+        ));
         assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
     };
     block_on(main);
@@ -990,5 +991,415 @@ fn mouse_button_release_clears_state_while_tap_hold_is_still_pending() {
         keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
         assert_eq!(keyboard.mouse.buttons, 0);
         assert!(keyboard.next_deadline().is_some());
+    });
+}
+
+// Regression: a press on the same tick after a queued User key still left `UserHold::Idle(last)`
+// with `last <= input_time`, so replaying the User key armed its 5s hold gesture even though
+// another key followed it.
+#[cfg(feature = "_ble")]
+#[test]
+fn same_tick_press_after_queued_user_key_cancels_user_hold() {
+    block_on(async {
+        let build = || async {
+            let behavior: &'static mut BehaviorConfig = Box::leak(Box::new(BehaviorConfig::default()));
+            let per_key: &'static PositionalConfig<1, 3> = Box::leak(Box::new(PositionalConfig::default()));
+            let layers = [
+                [[crate::lt!(1, B), a!(No), k!(A)]],
+                [[a!(Transparent), KeyAction::Single(Action::User(0)), a!(Transparent)]],
+            ];
+            let data = Box::leak(Box::new(crate::keymap::KeymapData::new(layers)));
+            let keymap = Box::leak(Box::new(KeyMap::new(data, behavior, per_key).await));
+            Keyboard::new(keymap)
+        };
+
+        // Positive control: queued User key with no following key arms its 5s hold.
+        crate::channel::BLE_PROFILE_CHANNEL.clear();
+        let mut control = build().await;
+        control.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        control.process_inner(KeyboardEvent::key(0, 1, true)).await;
+        embassy_time::MockDriver::get().advance(Duration::from_millis(300));
+        control.process_queued(None).await;
+        assert!(matches!(control.user_hold, UserHold::Pending(_, 0)));
+
+        // Regression: same-tick press of A after User(0) cancels the 5s hold.
+        crate::channel::BLE_PROFILE_CHANNEL.clear();
+        let mut keyboard = build().await;
+        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        keyboard.process_inner(KeyboardEvent::key(0, 1, true)).await;
+        keyboard.process_inner(KeyboardEvent::key(0, 2, true)).await;
+        embassy_time::MockDriver::get().advance(Duration::from_millis(300));
+        keyboard.process_queued(None).await;
+        assert!(matches!(keyboard.user_hold, UserHold::Idle(_)));
+        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::A);
+    });
+}
+
+// Regression: when held_buffer is already full, a combo candidate press mutated ComboState and was
+// then dropped on push, losing the keystroke and leaving ComboState dirty.
+#[test]
+fn full_buffer_combo_candidate_press_is_not_dropped() {
+    block_on(async {
+        let mut config = BehaviorConfig::default();
+        config.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new(
+            [k!(V), k!(B)],
+            k!(LShift),
+            Some(0),
+        )));
+        let mut keyboard = create_test_keyboard_with_config(config);
+        let now = Instant::now();
+        for i in 0..16u8 {
+            keyboard.held_buffer.push(HeldKey::new(
+                KeyboardEventSource::Virtual(i),
+                k!(A),
+                KeyState::Held {
+                    action: Action::No,
+                    is_tap: false,
+                },
+                now,
+                i,
+            ));
+        }
+        assert!(keyboard.held_buffer.keys.is_full());
+
+        // Press V (3, 4): must dispatch directly rather than being captured and dropped.
+        keyboard.process_inner(KeyboardEvent::key(3, 4, true)).await;
+        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::V);
+
+        // Free one slot and press B (3, 5) while V is still down so `V`'s release cannot mask a
+        // dirty ComboState: B must not complete `[V, B] -> LShift` and must dispatch B on timeout.
+        keyboard.held_buffer.keys.pop();
+        keyboard.process_inner(KeyboardEvent::key(3, 5, true)).await;
+        assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
+        embassy_time::MockDriver::get().advance(Duration::from_millis(100));
+        keyboard.process_queued(None).await;
+        assert!(keyboard.held_keycodes().contains(&HidKeyCode::V));
+        assert!(keyboard.held_keycodes().contains(&HidKeyCode::B));
+        assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
+
+        keyboard.process_inner(KeyboardEvent::key(3, 4, false)).await;
+        keyboard.process_inner(KeyboardEvent::key(3, 5, false)).await;
+        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
+    });
+}
+
+// Regression: releasing a triggered combo when held_buffer is full of Held entries must unwind
+// instead of dropping paused_combo_release; when blocked by an undecided key, it persists across
+// process_queued calls until the buffer drains.
+#[test]
+fn paused_combo_release_unwinds_on_full_held_buffer() {
+    block_on(async {
+        let push_held = |kb: &mut Keyboard, range: core::ops::Range<u8>, now: Instant| {
+            for i in range {
+                kb.held_buffer.push(HeldKey::new(
+                    KeyboardEventSource::Virtual(i),
+                    k!(A),
+                    KeyState::Held {
+                        action: Action::No,
+                        is_tap: false,
+                    },
+                    now,
+                    i,
+                ));
+            }
+        };
+
+        // Case 1: 16 Held entries fill the buffer; two overlapping triggered combos sharing B
+        // (V+B -> X and B+N -> Y). Releasing B pauses both final releases until a held key
+        // frees a slot, then both unwind.
+        let mut config = BehaviorConfig::default();
+        config.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new([k!(V), k!(B)], k!(X), Some(0))));
+        config.combo.combos[1] = Some(Combo::new(rmk_types::combo::Combo::new([k!(B), k!(N)], k!(Y), Some(0))));
+        let mut kb = create_test_keyboard_with_config(config);
+        kb.process_inner(KeyboardEvent::key(3, 4, true)).await;
+        kb.process_inner(KeyboardEvent::key(3, 5, true)).await;
+        kb.process_inner(KeyboardEvent::key(3, 6, true)).await;
+        assert!(kb.held_keycodes().contains(&HidKeyCode::X));
+        assert!(kb.held_keycodes().contains(&HidKeyCode::Y));
+        push_held(&mut kb, 0..16, Instant::now());
+        kb.process_inner(KeyboardEvent::key(3, 4, false)).await;
+        kb.process_inner(KeyboardEvent::key(3, 6, false)).await;
+        assert!(kb.held_keycodes().contains(&HidKeyCode::X));
+        assert!(kb.held_keycodes().contains(&HidKeyCode::Y));
+        kb.process_inner(KeyboardEvent::key(3, 5, false)).await;
+        assert!(kb.held_keycodes().contains(&HidKeyCode::X));
+        assert!(kb.held_keycodes().contains(&HidKeyCode::Y));
+        assert!(kb.paused_combo_release.is_some());
+        // A held key's release frees one slot; the queue drains it and retries the rest.
+        kb.held_buffer.keys.pop();
+        kb.process_queued(None).await;
+        assert_eq!(kb.held_keycodes()[0], HidKeyCode::No);
+        assert!(kb.paused_combo_release.is_none());
+
+        // Case 2: buffer stays full across process_queued calls (undecided multi-tap Morse with
+        // WaitingCombo ahead of its own queued release); paused_combo_release persists until the
+        // combo timeout lets the queue drain.
+        let mut config = BehaviorConfig::default();
+        config.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new([k!(V), k!(B)], k!(X), Some(0))));
+        config.combo.combos[1] = Some(Combo::new(rmk_types::combo::Combo::new([k!(C), k!(N)], k!(Z), Some(0))));
+        let mut morse = rmk_types::morse::Morse::default();
+        let _ = morse.put(rmk_types::morse::TAP, Action::Key(KeyCode::Hid(HidKeyCode::A)));
+        let _ = morse.put(
+            rmk_types::morse::TAP.followed_by_tap(),
+            Action::Key(KeyCode::Hid(HidKeyCode::D)),
+        );
+        let _ = config.morse.morses.push(morse);
+        let behavior: &'static mut BehaviorConfig = Box::leak(Box::new(config));
+        let per_key: &'static PositionalConfig<1, 5> = Box::leak(Box::new(PositionalConfig::default()));
+        let layers = [[[KeyAction::Morse(0), k!(V), k!(B), k!(C), k!(N)]]];
+        let data = Box::leak(Box::new(crate::keymap::KeymapData::new(layers)));
+        let keymap = Box::leak(Box::new(KeyMap::new(data, behavior, per_key).await));
+        let mut kb = Keyboard::new(keymap);
+
+        kb.process_inner(KeyboardEvent::key(0, 1, true)).await;
+        kb.process_inner(KeyboardEvent::key(0, 2, true)).await;
+        assert_eq!(kb.held_keycodes()[0], HidKeyCode::X);
+        let now = Instant::now();
+        kb.held_buffer.push(HeldKey::new(
+            KeyboardEvent::key(0, 0, true).source,
+            KeyAction::Morse(0),
+            KeyState::Pressed(rmk_types::morse::MorsePattern::default()),
+            now,
+            0,
+        ));
+        kb.held_buffer.push(HeldKey::new(
+            KeyboardEvent::key(0, 3, true).source,
+            k!(C),
+            KeyState::WaitingCombo,
+            now,
+            1,
+        ));
+        kb.held_buffer.push(HeldKey::new(
+            KeyboardEvent::key(0, 0, false).source,
+            KeyAction::Morse(0),
+            KeyState::Queued(false),
+            now,
+            2,
+        ));
+        push_held(&mut kb, 0..13, now);
+        assert!(kb.held_buffer.keys.is_full());
+        kb.process_inner(KeyboardEvent::key(0, 1, false)).await;
+        kb.process_inner(KeyboardEvent::key(0, 2, false)).await;
+        assert_eq!(kb.held_keycodes()[0], HidKeyCode::X);
+        assert!(kb.paused_combo_release.is_some());
+        embassy_time::MockDriver::get().advance(Duration::from_millis(100));
+        kb.process_queued(None).await;
+        assert!(!kb.held_keycodes().contains(&HidKeyCode::X));
+        assert_eq!(kb.held_keycodes()[0], HidKeyCode::C);
+        assert!(kb.paused_combo_release.is_none());
+
+        // Case 3: 15 Held entries + 1 WaitingCombo pressed under a held LShift combo; releasing
+        // the LShift combo after pressing WaitingCombo must not unwind ahead of it.
+        let mut config = BehaviorConfig::default();
+        config.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new(
+            [k!(V), k!(B)],
+            k!(LShift),
+            Some(0),
+        )));
+        config.combo.combos[1] = Some(Combo::new(rmk_types::combo::Combo::new([k!(C), k!(E)], k!(Z), Some(0))));
+        let mut kb = create_test_keyboard_with_config(config);
+        kb.process_inner(KeyboardEvent::key(3, 4, true)).await;
+        kb.process_inner(KeyboardEvent::key(3, 5, true)).await;
+        kb.process_inner(KeyboardEvent::key(3, 4, false)).await;
+        assert_eq!(kb.held_modifiers(), ModifierCombination::LSHIFT);
+        push_held(&mut kb, 0..15, Instant::now());
+        // Press C (3, 3) as 16th entry (WaitingCombo) while LShift is still held, then release B.
+        kb.process_inner(KeyboardEvent::key(3, 3, true)).await;
+        assert!(kb.held_buffer.keys.is_full());
+        embassy_time::MockDriver::get().advance(Duration::from_millis(10));
+        kb.process_inner(KeyboardEvent::key(3, 5, false)).await;
+        assert_eq!(kb.held_modifiers(), ModifierCombination::LSHIFT);
+        assert!(kb.paused_combo_release.is_some());
+        // Once C times out, C replays first (consuming LShift / freeing slot 16) and then LShift releases.
+        embassy_time::MockDriver::get().advance(Duration::from_millis(100));
+        kb.process_queued(None).await;
+        assert_eq!(kb.held_keycodes()[0], HidKeyCode::C);
+        assert_eq!(kb.held_modifiers(), ModifierCombination::new());
+        assert!(kb.paused_combo_release.is_none());
+    });
+}
+
+// Regression: retrying a paused combo release after a Tap's 10ms wait must preserve the original
+// release timestamp rather than stamping Instant::now().
+#[test]
+fn paused_combo_release_preserves_original_timestamp() {
+    block_on(async {
+        let mut config = BehaviorConfig::default();
+        config.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new(
+            [k!(V), k!(B)],
+            KeyAction::Single(Action::OneShotLayer(1)),
+            Some(0),
+        )));
+        let mut kb = create_test_keyboard_with_config(config);
+        kb.process_inner(KeyboardEvent::key(3, 4, true)).await;
+        kb.process_inner(KeyboardEvent::key(3, 5, true)).await;
+        kb.process_inner(KeyboardEvent::key(3, 4, false)).await;
+
+        let now = Instant::now();
+        for i in 0..15u8 {
+            kb.held_buffer.push(HeldKey::new(
+                KeyboardEventSource::Virtual(i),
+                k!(A),
+                KeyState::Held {
+                    action: Action::No,
+                    is_tap: false,
+                },
+                now,
+                i,
+            ));
+        }
+        // 16th slot: a queued Tap(No) that waits 10ms and frees a slot without consuming OSL.
+        kb.held_buffer.push(HeldKey::input(
+            KeyboardEvent {
+                source: KeyboardEventSource::Virtual(15),
+                pressed: true,
+            },
+            KeyAction::Tap(Action::No),
+            now,
+        ));
+        assert!(kb.held_buffer.keys.is_full());
+
+        let release_time = Instant::now();
+        kb.process_inner(KeyboardEvent::key(3, 5, false)).await;
+        assert!(Instant::now() > release_time);
+        assert_eq!(
+            kb.one_shot_deadline(),
+            Some(release_time + kb.keymap.one_shot_timeout())
+        );
+    });
+}
+
+// Regression: a 16th-entry WaitingCombo press arriving while macro_holds_queue is active must
+// still reread its layer after the queued layer switch ahead of it replays.
+#[test]
+fn full_buffer_waiting_combo_during_macro_holds_queue_rereads_layer() {
+    block_on(async {
+        let mut config = BehaviorConfig::default();
+        config.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new([k!(C), k!(E)], k!(Z), Some(0))));
+        config.keyboard_macros = &[&[MacroOp::Delay(50)]];
+        let behavior: &'static mut BehaviorConfig = Box::leak(Box::new(config));
+        let per_key: &'static PositionalConfig<1, 4> = Box::leak(Box::new(PositionalConfig::default()));
+        let layers = [
+            [[KeyAction::Single(Action::TriggerMacro(0)), mo!(1), k!(C), k!(E)]],
+            [[a!(Transparent), a!(Transparent), k!(D), a!(Transparent)]],
+        ];
+        let data = Box::leak(Box::new(crate::keymap::KeymapData::new(layers)));
+        let keymap = Box::leak(Box::new(KeyMap::new(data, behavior, per_key).await));
+        let mut kb = Keyboard::new(keymap);
+
+        // Start a playing macro with a queued MO(1) and 14 Held keys (15/16 slots used).
+        let now = Instant::now();
+        for i in 0..14u8 {
+            kb.held_buffer.push(HeldKey::new(
+                KeyboardEventSource::Virtual(i),
+                k!(A),
+                KeyState::Held {
+                    action: Action::No,
+                    is_tap: false,
+                },
+                now,
+                i,
+            ));
+        }
+        kb.held_buffer
+            .push(HeldKey::input(KeyboardEvent::key(0, 1, true), mo!(1), now));
+        kb.process_key_action_normal(Action::TriggerMacro(0), KeyboardEvent::key(0, 0, true))
+            .await;
+        assert!(kb.macro_holds_queue);
+        assert_eq!(kb.held_buffer.keys.len(), 15);
+
+        // 16th entry: WaitingCombo press of (0,2) fills the buffer, clearing macro_holds_queue and
+        // replaying MO(1). When (0,2) falls through after combo timeout, it must reread layer 1 (D).
+        kb.process_inner(KeyboardEvent::key(0, 2, true)).await;
+        embassy_time::MockDriver::get().advance(Duration::from_millis(100));
+        kb.process_queued(None).await;
+        assert_eq!(kb.held_keycodes()[0], HidKeyCode::D);
+    });
+}
+
+// Regression: when `previous_morse` finishes a `Released` dance with `quick_tap_timeout` on a full
+// buffer, the dead `QuickTap` must not overflow the re-queued press and the press must reread the
+// layer activated by the finished dance.
+#[test]
+fn previous_morse_on_full_buffer_does_not_drop_press_and_rereads_layer() {
+    block_on(async {
+        let mut config = BehaviorConfig::default();
+        config.morse.default_profile.set_quick_tap_timeout_ms(200);
+        let mut morse = rmk_types::morse::Morse::default();
+        let _ = morse.put(rmk_types::morse::TAP, Action::LayerToggle(2));
+        let _ = morse.put(
+            rmk_types::morse::TAP.followed_by_tap(),
+            Action::Key(KeyCode::Hid(HidKeyCode::Z)),
+        );
+        let _ = config.morse.morses.push(morse);
+        let behavior: &'static mut BehaviorConfig = Box::leak(Box::new(config));
+        let per_key: &'static PositionalConfig<1, 2> = Box::leak(Box::new(PositionalConfig::default()));
+        let layers = [
+            [[k!(A), mo!(1)]],
+            [[KeyAction::Morse(0), a!(Transparent)]],
+            [[k!(C), a!(Transparent)]],
+        ];
+        let data = Box::leak(Box::new(crate::keymap::KeymapData::new(layers)));
+        let keymap = Box::leak(Box::new(KeyMap::new(data, behavior, per_key).await));
+        let mut kb = Keyboard::new(keymap);
+
+        // Tap (0,0) on layer 1 so it enters Released(TAP), then deactivate layer 1 (as a
+        // background layer change or fork state change would) without interrupting Released(TAP).
+        kb.keymap.activate_layer(1);
+        kb.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        kb.process_inner(KeyboardEvent::key(0, 0, false)).await;
+        kb.keymap.deactivate_layer(1);
+        assert_eq!(kb.held_buffer.keys.len(), 1);
+
+        let now = Instant::now();
+        for i in 0..15u8 {
+            kb.held_buffer.push(HeldKey::new(
+                KeyboardEventSource::Virtual(i),
+                k!(A),
+                KeyState::Held {
+                    action: Action::No,
+                    is_tap: false,
+                },
+                now,
+                i,
+            ));
+        }
+        assert!(kb.held_buffer.keys.is_full());
+
+        // Pressing (0,0) must finish Morse(0) -> TG(2), strip the dead QuickTap, re-queue (0,0),
+        // and reread layer 2 (C).
+        kb.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        assert_eq!(kb.held_keycodes()[0], HidKeyCode::C);
+    });
+}
+
+// Regression: a WaitingCombo key pressed behind an earlier WaitingCombo non-morse layer switch
+// (MO(1)) must reread layer 1 when both time out and fall through in order.
+#[test]
+fn waiting_combo_behind_waiting_combo_layer_switch_rereads_layer() {
+    block_on(async {
+        let mut config = BehaviorConfig::default();
+        config.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new(
+            [mo!(1), k!(W)],
+            k!(X),
+            Some(0),
+        )));
+        config.combo.combos[1] = Some(Combo::new(rmk_types::combo::Combo::new([k!(C), k!(E)], k!(Z), Some(0))));
+        let behavior: &'static mut BehaviorConfig = Box::leak(Box::new(config));
+        let per_key: &'static PositionalConfig<1, 4> = Box::leak(Box::new(PositionalConfig::default()));
+        let layers = [
+            [[mo!(1), k!(W), k!(C), k!(E)]],
+            [[a!(Transparent), a!(Transparent), k!(D), a!(Transparent)]],
+        ];
+        let data = Box::leak(Box::new(crate::keymap::KeymapData::new(layers)));
+        let keymap = Box::leak(Box::new(KeyMap::new(data, behavior, per_key).await));
+        let mut kb = Keyboard::new(keymap);
+
+        kb.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        embassy_time::MockDriver::get().advance(Duration::from_millis(10));
+        kb.process_inner(KeyboardEvent::key(0, 2, true)).await;
+        embassy_time::MockDriver::get().advance(Duration::from_millis(100));
+        kb.process_queued(None).await;
+        assert_eq!(kb.held_keycodes()[0], HidKeyCode::D);
     });
 }

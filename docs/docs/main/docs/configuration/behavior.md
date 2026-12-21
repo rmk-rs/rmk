@@ -178,9 +178,9 @@ operations = [
 
 ## Morse (and TapDance)
 
-In the `morse` sub-table, you can configure the keyboard's morse functionality. Morse is a superset of the well-known [tap dance](https://docs.qmk.fm/features/tap_dance), enabling you to assign different actions to various combinations of taps and holds performed within a specific time window.
+Use the `[behavior.morse]` sub-table to configure tap-hold, home-row mods, tap-dance, and full morse keys. Morse is a superset of [tap dance](https://docs.qmk.fm/features/tap_dance) that maps combinations of taps and holds to actions.
 
-Morse keys are defined as a list under the `[behavior.morse]` section:
+Define morse keys as a list under `[behavior.morse]`:
 
 ```toml
 [behavior.morse]
@@ -189,18 +189,18 @@ morses = [
 ]
 ```
 
-RMK provides three methods for defining a Morse key.
+RMK supports three ways to define a morse key.
 
 ### Define a morse key
 
 #### 1. Vial-style Tap Dance
 
-This method is fully compatible with Vial's Tap Dance, it defines four specific actions:
+Compatible with Vial's Tap Dance. Define up to four actions:
 
-1. `tap`: The action to be triggered on the first tap. This is the default action when the key is tapped once.
-2. `hold`: The action to be triggered when the key is held down (not tapped) beyond the tapping term.
-3. `hold_after_tap`: The action to be triggered when the key is held down after being tapped once.
-4. `double_tap`: The action to be triggered when the key is tapped twice within the tapping term.
+1. `tap`: Action triggered on a single tap.
+2. `hold`: Action triggered when you hold the key past `hold_timeout`.
+3. `hold_after_tap`: Action triggered when you tap the key once and then hold it.
+4. `double_tap`: Action triggered when you tap the key twice within `gap_timeout`.
 
 Example:
 
@@ -214,10 +214,10 @@ morses = [
 
 #### 2. Tap and Hold Arrays
 
-This is an extended version of tap dance. It allows you to define sequences of actions for multiple taps and for holds that occur after a specific number of taps.
+An extended tap dance that maps sequential tap counts and holds after a given number of taps:
 
-- `tap_actions`: An array of actions triggered by sequential taps. Each tap within the tapping term increments the tap count and triggers the corresponding action from the `tap_actions` array. For example, `tap_actions = ["F1", "F2", "F3"]` means a single tap triggers "F1", double tap triggers "F2", triple tap triggers "F3". Once the longest configured pattern is reached (the third tap here), the action fires immediately and the sequence ends; the next tap starts a new sequence.
-- `hold_actions`: An array of actions triggered when the key is held, indexed by the number of taps _before_ the hold: the first entry is a plain hold, the second is a hold after one tap, and so on. For example, `hold_actions = ["MO(1)", "MO(2)", "MO(3)"]` means holding triggers "MO(1)", holding after one tap triggers "MO(2)", holding after two taps triggers "MO(3)".
+- `tap_actions`: Actions triggered by sequential taps within `gap_timeout`. For example, `tap_actions = ["F1", "F2", "F3"]` triggers `F1` on a single tap, `F2` on a double tap, and `F3` on a triple tap. Reaching the last entry fires immediately and ends the sequence.
+- `hold_actions`: Actions triggered when you hold the key, indexed by the number of taps _before_ the hold. The first entry is a plain hold, the second is a hold after one tap, and so on. For example, `hold_actions = ["MO(1)", "MO(2)", "MO(3)"]` maps plain hold to `MO(1)`, hold after one tap to `MO(2)`, and hold after two taps to `MO(3)`.
 
 Example:
 
@@ -231,9 +231,9 @@ morses = [
 
 #### 3. Full Morse Patterns
 
-This is the most powerful method, allowing you to define actions based on [Morse code](https://en.wikipedia.org/wiki/Morse_code)-like patterns of taps and holds. This lets you assign a large number of actions to a single key
+Assign actions to arbitrary [Morse code](https://en.wikipedia.org/wiki/Morse_code)-style sequences of taps and holds:
 
-- `morse_actions`: A list of pattern-to-action mappings. The pattern is a tap/hold sequence, a tap is represented by a `.` or `0`, a hold is represented by a `_`, `-` or `1`. For example, the morse pattern of `C` can be described like this: `"-.-."` or `"_._."` or `"1010"`. The maximum length of the pattern is 15.
+- `morse_actions`: A list of pattern-to-action mappings. Represent a tap with `.` or `0` and a hold with `_`, `-`, or `1` (for example, `"-.-."`, `"_._."`, or `"1010"` for `C`). Each pattern can have up to 15 steps.
 
 Example:
 
@@ -251,45 +251,36 @@ morses = [
 ```
 
 ::: warning
-The three definition methods are mutually exclusive. For any single Morse key definition, you must choose only one of the following approaches:
+The three definition styles are mutually exclusive. For each morse key, choose only one approach:
 
 - Full Morse: `morse_actions`
 - Tap and Hold Arrays: `tap_actions` and/or `hold_actions`
-- Vial-style: `tap`, `hold`, `hold_after_tap`, `double_tap`.
+- Vial-style: `tap`, `hold`, `hold_after_tap`, `double_tap`
 
-Mixing fields from different methods in the same definition is not allowed.
+Mixing fields from different styles in one definition is not allowed.
 :::
 
 ### Profile
 
-The `profile` of a morse key contains all tunable configurations of this morse key, such as behavior mode, timing configurations, etc.
+A morse profile configures the decision mode and timeouts for a morse or tap-hold key. Enable at most one decision mode (`normal_mode`, `permissive_hold`, or `hold_on_other_press`). Named profiles inherit any omitted field from `[behavior.morse]`.
 
-::: tip
-
-- `enable_flow_tap`: Enables HRM (Home Row Mod) mode. When enabled, the global `prior_idle_time` setting becomes functional. Defaults to `false`. Profiles may set this to override the global `[behavior.morse]` value; omitting it inherits the global value.
-- `prior_idle_time`: _(global only)_ If the previous non-modifier key was pressed within this period before pressing the current tap-hold key, the tap action for the tap-hold behavior will be triggered. This parameter lives in `[behavior.morse]` (not in a per-key profile) and is effective only when `enable_flow_tap` is enabled for the key. Defaults to 120ms.
-  :::
-
-A profile contains the following fields:
-
-- `unilateral_tap`: (Experimental) Enables unilateral tap mode. When enabled, tap action will be triggered when a key from "same" hand is pressed. In current experimental version, the "same" hand is calculated using the `<hand>`, which can be given in `layout.map`. This option is recommended to set to true when `enable_flow_tap` is set to true. In `normal_mode` the tap resolves when the same-hand key is pressed; in `permissive_hold` mode, when it is released. `hold_on_other_press` mode ignores this option, because the hold fires on the other key's press first.
-
-- The morse mode, which can be set by enabling one of these:
-  - `permissive_hold`: Enables permissive hold mode. When enabled, hold action will be triggered when a key is pressed and released during tap-hold decision. This option is recommended to set to true when `enable_flow_tap` is set to true.
-  - `hold_on_other_press`: Enables hold-on-other-key-press mode. When enabled, hold action will be triggered immediately when any other key (including another tap-hold key) is pressed while a tap-hold key is being held. This provides faster modifier activation without waiting for the timeout. Defaults to `false`.
-  - `normal_mode` : this is the default mode, when nor the `permissive_hold` nor the `hold_on_other_press` is set.
-
-- `hold_timeout`: Defines the duration a tap-hold key must be pressed to determine hold behavior. If tap-hold key is released within this time, the key is recognized as a "tap". Holding it beyond this duration triggers the "hold" action when that hold pattern is final; if a longer configured morse pattern can still continue from the hold, RMK keeps the morse key unresolved until the sequence is completed. Defaults to 250ms. Maximum 8191ms (13-bit field).
-- `gap_timeout`: Defines the duration a tap-hold key must be released to terminate a morse sequence. Buffered non-morse keys remain behind unresolved morse keys until the sequence resolves, preserving typing order during rollovers. Defaults to 250ms. Maximum 8191ms (13-bit field). Note that only morse and tap-dance needs this setting, simple tap-hold does not.
-- `quick_tap_timeout`: If the same morse/tap-hold key is pressed again within this window after its last release, the tap action fires immediately on press and stays held while the key is held. This lets the OS auto-repeat the tap action instead of triggering the hold action. Disabled by default. Maximum 8191ms (13-bit field).
-  - Setting `quick_tap_timeout = "0ms"` explicitly disables quick-tap for that profile, even if a non-zero global default is configured. This lets you opt out on a per-profile basis. Omitting the field entirely causes the profile to inherit the global default.
-  - A re-press within the window resolves as a tap even if a `double_tap` action is configured, so double-tapping faster than `quick_tap_timeout` produces two taps instead of the `double_tap` action.
+| Field                 | Default               | Effect                                                                                                                                                                           |
+| --------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `normal_mode`         | `true` (default mode) | Decides tap or hold on key release or when `hold_timeout` expires. Used when neither `permissive_hold` nor `hold_on_other_press` is set.                                         |
+| `permissive_hold`     | `false`               | Triggers hold when another key is pressed and released while the morse key is held. Recommended with `enable_flow_tap = true`.                                                   |
+| `hold_on_other_press` | `false`               | Triggers hold immediately when another key is pressed while the morse key is held.                                                                                               |
+| `unilateral_tap`      | `false`               | _(Experimental)_ Resolves as a tap when another key on the same hand (set in [`layout.map`](./layout#assigning-a-hand-to-each-key)) is tapped while held.                        |
+| `enable_flow_tap`     | `false`               | Triggers tap immediately when pressed within `prior_idle_time` of the previous key press (useful for home-row mods).                                                             |
+| `prior_idle_time`     | `"120ms"`             | _(Global `[behavior.morse]` only)_ Idle window for `enable_flow_tap`.                                                                                                            |
+| `hold_timeout`        | `"250ms"`             | Duration a key must be held to trigger a hold (max `8191ms`).                                                                                                                    |
+| `gap_timeout`         | `"250ms"`             | Max pause between taps or holds in a multi-step morse or tap-dance sequence (max `8191ms`). Unused by simple tap-hold keys.                                                      |
+| `quick_tap_timeout`   | Disabled              | Re-pressing the same key within this window after release holds the tap action for auto-repeat instead of triggering a hold (max `8191ms`). Set `"0ms"` to disable in a profile. |
 
 #### Default profile for Morse/TapDance/TapHold
 
-In the `[behavior.morse]` sub-table you can configure the default profile. If there's no explicit profile applied to a morse key, default profile will be used.
+Configure the default profile directly under `[behavior.morse]`. Any morse or tap-hold key without an explicit profile uses this default.
 
-The following are some examples for default profile setting:
+Examples:
 
 ```toml
 # This default setting enables HRM with all tap-hold features
@@ -320,30 +311,29 @@ gap_timeout = "250ms"
 
 #### Per-key profiles for Morse, TapDance, Tap Hold fine tuning
 
-In the `morse.profiles` sub-table you can define individual key profiles. Each profile has an associated name, which can be referred
+Define named per-key profiles under `[behavior.morse.profiles]`. Reference a profile by name from:
 
-- from the tap hold keys in the key map if the third optional parameter is filled:
-  - `TH(key-tap, key-hold, <profile_name>)`,
-  - `MT(key, modifier, <profile_name>)`,
+- Tap-hold keys in the keymap via their optional third argument:
+  - `TH(key-tap, key-hold, <profile_name>)`
+  - `MT(key, modifier, <profile_name>)`
   - `LT(n, key, <profile_name>)`
-- the Morse keys may also have their per key profile overrides by setting the `profile` field.
+- Morse definitions in `[behavior.morse].morses` via the `profile` field.
 
-The following examples are the typical default configurations:
+Typical named profiles:
 
 ```toml
-
 [behavior.morse.profiles]
-# This profile is recommended on the home row, when enable_flow_tap = true, and the hold action activates a layer or acts as a modifier (aka home row mod)
+# Recommended for home-row mods (with enable_flow_tap = true)
 HRM = { unilateral_tap = true, permissive_hold = true, hold_timeout = "250ms", gap_timeout = "250ms" }
 
-# This profile is recommended when the hold action activates a layer or acts as a modifier (without HRM) (for example thumb keys)
+# Recommended for fast layer or modifier holds without HRM (for example, thumb keys)
 FH = { enable_flow_tap = false, hold_on_other_press = true, unilateral_tap = false, hold_timeout = "200ms", gap_timeout = "200ms" }
 
-# This profile is recommended for "real" morse keys
+# Recommended for multi-step morse keys
 MRZ = { normal_mode = true, unilateral_tap = false, hold_timeout = "200ms", gap_timeout = "200ms" }
 ```
 
-Then you can reference the profile in layer config:
+Reference a profile in your layer config:
 
 ```toml
 [[keymap.layer]]
@@ -356,27 +346,27 @@ TH(A, B, MRZ)
 
 ### Global Configuration Limits
 
-The following parameters in the `[rmk]` section control the resource allocation for the Morse feature:
+Control morse resource limits in `[rmk]`:
 
-- `max_morses`: The maximum number of Morse key you can create. (Default: 8, Range: 0-255)
-- `max_morse_profiles`: The capacity of the named profile table in `[behavior.morse.profiles]`. (Default: 16, Range: 0-255)
-- `max_patterns_per_key`: The maximum number of individual patterns (like ".-") or actions that a single Morse key can contain. (Default: 8, Range: 4-32)
+- `max_morses`: Maximum number of morse keys (default `8`, range `0`–`255`).
+- `max_morse_profiles`: Capacity of the named profile table in `[behavior.morse.profiles]` (default `16`, range `0`–`255`).
+- `max_patterns_per_key`: Maximum number of patterns (such as `".-"`) or actions in a single morse key (default `8`, range `4`–`32`).
 
 ```toml
 [rmk]
-max_morses = 10  # To support up to 10 morse keys
-max_patterns_per_key = 32  # To support up to 32 morse patterns per morse key
+max_morses = 10  # Support up to 10 morse keys
+max_patterns_per_key = 32  # Support up to 32 patterns per morse key
 ```
 
-Note that the Vial-style method (using `tap`, `hold`, `hold_after_tap`, `double_tap`) needs at least 4 patterns. RMK raises `max_morses` and `max_patterns_per_key` automatically to fit the morse keys defined in `keyboard.toml`, so set them only to reserve room for keys added later (for example through Vial). A single key cannot hold more than 32 patterns; the build fails above that limit.
+A Vial-style tap dance (`tap`, `hold`, `hold_after_tap`, `double_tap`) requires at least 4 patterns. RMK raises `max_morses` and `max_patterns_per_key` automatically to fit the keys defined in `keyboard.toml`, so only set them to reserve room for keys added later (for example through Vial or Rynk). A single key cannot exceed 32 patterns; the build fails above that limit.
 
 ::: warning Vial Compatibility
-Please note that while the firmware can handle all Morse configurations, Vial can only recognize and edit the four basic Vial-style actions. These correspond to the patterns for single tap (.), hold (-), double tap (..), and hold-after-tap (.-). More complex patterns defined using morse_actions or extended tap_actions will not be visible or editable in Vial.
+Although the firmware supports all three morse definition styles, Vial can only display and edit the four Vial-style actions: single tap (`.`), hold (`-`), double tap (`..`), and hold-after-tap (`.-`). Longer patterns defined with `morse_actions` or extended `tap_actions` are not visible or editable in Vial.
 :::
 
 ### Comprehensive Example
 
-Here is a comprehensive example of morse configuration:
+Here is a complete morse configuration:
 
 ```toml
 [rmk]
@@ -398,7 +388,7 @@ morses = [
   # td(0): Function key that outputs F1 on tap, F2 on double tap, layer 1 on hold
   { tap = "F1", double_tap = "F2", hold = "MO(1)" },
 
-  # td(1): Modifier key that outputs Shift on hold, Alt on hold after tap,
+  # td(1): Modifier key that outputs Shift on hold, Alt on hold after tap
   { tap = "LCtrl", hold = "LShift", hold_after_tap = "LAlt" },
 
   # td(2): Navigation key that outputs Tab on tap, Escape on double tap, layer 2 on hold
@@ -448,9 +438,9 @@ MRZ = { normal_mode = true, unilateral_tap = false, hold_timeout = "200ms", gap_
 PN = { hold_on_other_press = true, unilateral_tap = false, hold_timeout = "250ms", gap_timeout = "250ms" }
 ```
 
-### Using Morse(Tap Dance) in Keymaps
+### Using Morse (Tap Dance) in Keymaps
 
-You can use both `Morse` and `TD` to represent a morse key in your keymap, you can reference it by its index (starting from 0):
+Reference a morse key in your keymap by its 0-based index with either `Morse(n)` or `TD(n)`:
 
 ```toml
 [layout]
@@ -484,7 +474,7 @@ _ _     _
 """
 ```
 
-Here `TD(0)`, `TD(1)`, and `TD(2)` reference morse dances by index, and the trailing `PN` in `LT(2, Kc9, PN)` names a morse profile (defined above). `keys` and `map` blocks hold data only.
+Here `TD(0)`, `TD(1)`, and `TD(2)` reference morse definitions by index, and the trailing `PN` in `LT(2, Kc9, PN)` selects the named profile defined above. `keys` and `map` blocks hold data only.
 
 ## Fork
 
