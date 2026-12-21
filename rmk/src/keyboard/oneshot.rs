@@ -123,7 +123,7 @@ impl<'a> Keyboard<'a> {
         if event.pressed {
             // Deactivate old layer if any
             if let Some(&l) = self.osl_state.value() {
-                self.process_action_layer_switch(l, false);
+                self.keymap.deactivate_layer_if_active(l);
             }
 
             // Update layer of one shot
@@ -145,7 +145,7 @@ impl<'a> Keyboard<'a> {
                 }
                 OneShotState::Held(layer_num) => {
                     self.osl_state = OneShotState::None;
-                    self.process_action_layer_switch(layer_num, event.pressed);
+                    self.keymap.deactivate_layer_if_active(layer_num);
                 }
                 _ => (),
             };
@@ -187,7 +187,7 @@ impl<'a> Keyboard<'a> {
     pub(super) fn finish_osl(&mut self) {
         if let OneShotState::Single(layer) | OneShotState::Armed(layer, _) = self.osl_state {
             self.osl_state = OneShotState::None;
-            self.process_action_layer_switch(layer, false);
+            self.keymap.deactivate_layer_if_active(layer);
         }
     }
 

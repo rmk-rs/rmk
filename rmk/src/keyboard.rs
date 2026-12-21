@@ -495,7 +495,7 @@ impl<'a> Keyboard<'a> {
                     warn!("KeyCode variant not supported: {:?}", key);
                 }
             }
-            Action::LayerOn(layer_num) => self.process_action_layer_switch(layer_num, event.pressed),
+            Action::LayerOn(layer_num) => self.keymap.hold_layer(layer_num, event),
             Action::LayerOff(layer_num) => {
                 // Turn off a layer temporarily when the key is pressed
                 // Reactivate the layer after the key is released
@@ -544,7 +544,7 @@ impl<'a> Keyboard<'a> {
             }
             Action::LayerOnWithModifier(layer_num, modifiers) => {
                 self.update_output(event, Output::Modifier, modifiers);
-                self.process_action_layer_switch(layer_num, event.pressed);
+                self.keymap.hold_layer(layer_num, event);
                 report_mods = Some(event.pressed);
             }
             Action::TriggerMacro(idx) => {
@@ -582,8 +582,8 @@ impl<'a> Keyboard<'a> {
             Action::Special(special_key) => warn!("SpecialKey variant not supported: {:?}", special_key),
             Action::User(id) => self.process_user(id, event).await,
             Action::TriLayerLower | Action::TriLayerUpper => {
-                let layer = if matches!(action, Action::TriLayerLower) { 1 } else { 2 };
-                self.process_action_layer_switch(layer, event.pressed);
+                self.keymap
+                    .hold_layer(if matches!(action, Action::TriLayerLower) { 1 } else { 2 }, event);
                 self.keymap.update_fn_layer_state();
             }
             #[cfg(feature = "steno")]
@@ -799,25 +799,6 @@ impl<'a> Keyboard<'a> {
         };
         if let Some(pressed) = post_report {
             self.send_keyboard_report_with_resolved_modifiers(pressed).await;
-        }
-    }
-
-    /// Process layer switch action.
-    fn process_action_layer_switch(&mut self, layer_num: u8, pressed: bool) {
-        // A release keeps the layer while a decided tap-hold still holds it
-        let holds = |k: &HeldKey| match k.state {
-            KeyState::Held { action, .. } => match action {
-                Action::LayerOn(l) | Action::LayerOnWithModifier(l, _) => l == layer_num,
-                Action::TriLayerLower => layer_num == 1,
-                Action::TriLayerUpper => layer_num == 2,
-                _ => false,
-            },
-            _ => false,
-        };
-        if pressed {
-            self.keymap.activate_layer(layer_num);
-        } else if !self.held_buffer.keys.iter().any(holds) {
-            self.keymap.deactivate_layer(layer_num);
         }
     }
 

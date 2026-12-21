@@ -222,8 +222,10 @@ struct KeyMapInner<'a> {
     encoders: &'a mut [EncoderAction],
     /// Flat touchpad data: num_layer * num_touchpad
     touchpads: &'a mut [TouchAction],
-    /// Per-layer activation state
+    /// Explicit layer state (toggles and direct activation).
     layer_state: &'a mut [bool],
+    /// Momentary layer holders, identified by the same sources as keyboard keys.
+    held_layers: heapless::Vec<(KeyboardEventSource, u8), 8>,
     /// Layer cache for keys: row * col
     layer_cache: &'a mut [u8],
     /// Layer cache for encoders: num_encoder * 2
@@ -385,7 +387,7 @@ impl KeyMapInner<'_> {
         }
 
         for layer_idx in (0..self.num_layer).rev() {
-            if self.layer_state[layer_idx] || layer_idx as u8 == self.behavior.default_layer {
+            if self.is_layer_active(layer_idx) || layer_idx as u8 == self.behavior.default_layer {
                 let action = self.get_action_at(event.source, layer_idx);
                 if action == KeyAction::Transparent {
                     continue;
@@ -402,7 +404,7 @@ impl KeyMapInner<'_> {
 
     fn get_activated_layer(&self) -> u8 {
         for layer_idx in (0..self.num_layer).rev() {
-            if self.layer_state[layer_idx] || layer_idx as u8 == self.behavior.default_layer {
+            if self.is_layer_active(layer_idx) || layer_idx as u8 == self.behavior.default_layer {
                 return layer_idx as u8;
             }
         }
@@ -433,9 +435,26 @@ impl KeyMapInner<'_> {
         cache.map_or(default_layer, |cache| core::mem::replace(cache, layer))
     }
 
+    fn is_layer_active(&self, layer: usize) -> bool {
+        self.layer_state[layer] || self.held_layers.iter().any(|(_, held)| *held as usize == layer)
+    }
+
+    fn check_layer(&self, layer_num: u8) -> Option<usize> {
+        let idx = layer_num as usize;
+        if idx < self.num_layer {
+            Some(idx)
+        } else {
+            warn!(
+                "Not a valid layer {}, keyboard supports only {} layers",
+                layer_num, self.num_layer
+            );
+            None
+        }
+    }
+
     fn update_fn_layer_state(&mut self) {
         if self.num_layer > 3 {
-            self.layer_state[3] = self.layer_state[1] && self.layer_state[2];
+            self.layer_state[3] = self.is_layer_active(1) && self.is_layer_active(2);
             let layer = self.get_activated_layer();
             publish_event(LayerChangeEvent::new(layer));
         }
@@ -444,46 +463,45 @@ impl KeyMapInner<'_> {
     fn update_tri_layer(&mut self) {
         if let Some(ref tri_layer) = self.behavior.tri_layer {
             self.layer_state[tri_layer[2] as usize] =
-                self.layer_state[tri_layer[0] as usize] && self.layer_state[tri_layer[1] as usize];
+                self.is_layer_active(tri_layer[0] as usize) && self.is_layer_active(tri_layer[1] as usize);
         }
         let layer = self.get_activated_layer();
         publish_event(LayerChangeEvent::new(layer));
     }
 
-    fn activate_layer(&mut self, layer_num: u8) {
-        if layer_num as usize >= self.num_layer {
-            warn!(
-                "Not a valid layer {}, keyboard supports only {} layers",
-                layer_num, self.num_layer
-            );
+    fn hold_layer(&mut self, layer_num: u8, event: KeyboardEvent) {
+        if self.check_layer(layer_num).is_none() {
             return;
         }
-        self.layer_state[layer_num as usize] = true;
+        self.held_layers.retain(|&(s, l)| l != layer_num || s != event.source);
+        if event.pressed && self.held_layers.push((event.source, layer_num)).is_err() {
+            warn!("Layer holder table full, dropped layer {}", layer_num);
+        }
         self.update_tri_layer();
+    }
+
+    fn activate_layer(&mut self, layer_num: u8) {
+        if let Some(idx) = self.check_layer(layer_num) {
+            self.layer_state[idx] = true;
+            self.update_tri_layer();
+        }
     }
 
     fn deactivate_layer(&mut self, layer_num: u8) {
-        if layer_num as usize >= self.num_layer {
-            warn!(
-                "Not a valid layer {}, keyboard supports only {} layers",
-                layer_num, self.num_layer
-            );
-            return;
+        if let Some(idx) = self.check_layer(layer_num) {
+            self.held_layers.retain(|&(_, l)| l != layer_num);
+            self.layer_state[idx] = false;
+            self.update_tri_layer();
         }
-        self.layer_state[layer_num as usize] = false;
-        self.update_tri_layer();
     }
 
     fn toggle_layer(&mut self, layer_num: u8) {
-        if layer_num as usize >= self.num_layer {
-            warn!(
-                "Not a valid layer {}, keyboard supports only {} layers",
-                layer_num, self.num_layer
-            );
-            return;
+        if let Some(idx) = self.check_layer(layer_num) {
+            let enabled = !self.is_layer_active(idx);
+            self.held_layers.retain(|&(_, l)| l != layer_num);
+            self.layer_state[idx] = enabled;
+            self.update_tri_layer();
         }
-        self.layer_state[layer_num as usize] = !self.layer_state[layer_num as usize];
-        self.update_tri_layer();
     }
 }
 
@@ -544,6 +562,7 @@ impl<'a> KeyMap<'a> {
                 encoders,
                 touchpads,
                 layer_state,
+                held_layers: heapless::Vec::new(),
                 layer_cache,
                 encoder_layer_cache,
                 touch_layer_cache,
@@ -669,6 +688,10 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().set_action_at(source, layer, action);
     }
 
+    pub(crate) fn hold_layer(&self, layer: u8, event: KeyboardEvent) {
+        self.inner.borrow_mut().hold_layer(layer, event);
+    }
+
     pub(crate) fn activate_layer(&self, layer_num: u8) {
         self.inner.borrow_mut().activate_layer(layer_num);
     }
@@ -681,16 +704,11 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().toggle_layer(layer_num);
     }
 
-    /// Activate `layer_num` only if it is currently inactive.
-    ///
-    /// Returns `true` if this call performed the activation, `false` if the
-    /// layer was already active (or the index is out of range). Folds the
-    /// "check then activate" sequence into a single borrow so callers can't
-    /// accidentally race against other layer mutations.
+    /// Activate `layer_num` only if it is currently inactive (including momentary holders).
     pub(crate) fn activate_layer_if_inactive(&self, layer_num: u8) -> bool {
         let mut inner = self.inner.borrow_mut();
         let idx = layer_num as usize;
-        if idx >= inner.num_layer || inner.layer_state[idx] {
+        if idx >= inner.num_layer || inner.is_layer_active(idx) {
             return false;
         }
         inner.layer_state[idx] = true;
@@ -698,10 +716,7 @@ impl<'a> KeyMap<'a> {
         true
     }
 
-    /// Symmetric counterpart to [`Self::activate_layer_if_inactive`]: only
-    /// deactivates when the layer is currently active. Skips the
-    /// `update_tri_layer` call (which would publish a `LayerChangeEvent`) when
-    /// the layer is already inactive, avoiding a redundant event publish.
+    /// Clear explicit activation without discarding momentary holders.
     pub(crate) fn deactivate_layer_if_active(&self, layer_num: u8) {
         let mut inner = self.inner.borrow_mut();
         let idx = layer_num as usize;
@@ -774,19 +789,20 @@ impl<'a> KeyMap<'a> {
         // The auto-mouse task releases the configured `target_layer`, so it would never release the old one.
         // Deactivating it publishes the `LayerChangeEvent` that clears the task's hold.
         if old_layer != entry.target_layer && inner.layer_state.get(old_layer as usize) == Some(&true) {
-            inner.deactivate_layer(old_layer);
+            inner.layer_state[old_layer as usize] = false;
+            inner.update_tri_layer();
         }
         true
     }
 
-    /// Whether `layer_num` is set in the layer mask.
+    /// Whether `layer_num` is active (explicitly or via a momentary holder).
     ///
     /// Unlike [`Self::active_layer`] (which returns only the topmost), this
     /// reports each layer individually.
     pub(crate) fn is_layer_active(&self, layer_num: u8) -> bool {
         let inner = self.inner.borrow();
         let idx = layer_num as usize;
-        idx < inner.num_layer && inner.layer_state[idx]
+        idx < inner.num_layer && inner.is_layer_active(idx)
     }
 
     pub(crate) fn num_layer(&self) -> usize {
