@@ -32,15 +32,9 @@ impl<'a> Keyboard<'a> {
         let deadline = k.time + dur;
         // Own input already pending before the deadline decides the key instead of a timeout.
         let keys = &self.held_buffer.keys;
-        let pending = keys.iter().any(|q| {
-            q.source == k.source
-                && q.time < deadline
-                && if k.state.is_after_tap() {
-                    q.state.is_pending()
-                } else {
-                    matches!(q.state, KeyState::Queued(_))
-                }
-        });
+        let pending = keys
+            .iter()
+            .any(|q| q.source == k.source && q.time < deadline && q.state.is_pending());
         (!pending).then_some(deadline)
     }
 
