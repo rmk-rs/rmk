@@ -441,6 +441,17 @@ behavior.fork.forks = [{ trigger = "A", match_any = "LCtrl", positive_output = "
 steps = [{ press = [1, 0] }, { press = [1, 7] }, { release = [1, 0] }, { release = [1, 7] }]
 expect = [["B"], [], ["C"], []]
 
+# A fork that replaces MT(B, LShift)@(1,1) with TH(W, X) ends when the tap-hold taps on
+# release, so the next press forks again.
+[[test]]
+name = "fork_to_tap_hold_ends_on_tap"
+behavior.fork.forks = [{ trigger = "MT(B, LShift)", match_any = "LCtrl", positive_output = "Escape", negative_output = "TH(W, X)" }]
+steps = [
+  { tap = { pos = [1, 1], duration = 20 } }, { delay = 300 },
+  { tap = { pos = [1, 1], duration = 20 } }, { delay = 300 },
+]
+expect = [["W"], [], ["W"], []]
+
 # MT(B, LShift)@(1,1) holds Shift, so the fork on A@(1,0) types C with Shift hidden.
 # A's release waits behind the undecided MT(E, LAlt)@(1,9), so W@(1,3) still comes out
 # without Shift.
