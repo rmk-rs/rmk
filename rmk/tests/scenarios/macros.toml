@@ -86,22 +86,22 @@ steps = [
 expect = [["LCtrl", "A"], []]
 
 # A separate `up` of GraveEscape releases the key its `down` chose, though the
-# one-shot Shift that chose Grave is spent by then. GraveEscape used to ignore
-# the one-shot Shift, and an `up` re-picked its key from the modifiers held at
-# release, so a Grave chosen at `down` could stay stuck.
+# Shift that chose Grave is already released by then. An `up` used to re-pick
+# its key from the modifiers held at release, leaving Grave stuck.
 [[test]]
 name = "macro_grave_escape_up_releases_the_key_its_down_chose"
 behavior.macro = { macros = [
   { operations = [
-    { operation = "tap", keycode = "OSM(LShift)" },
+    { operation = "down", keycode = "LShift" },
     { operation = "down", keycode = "GraveEscape" },
+    { operation = "up", keycode = "LShift" },
     { operation = "up", keycode = "GraveEscape" },
   ] },
 ] }
 steps = [
   { tap = { pos = [0, 6], duration = 100 } },
 ]
-expect = [["LShift", "Grave"], []]
+expect = [["LShift"], ["LShift", "Grave"], ["Grave"], []]
 
 # A layer action is a layer key held for the macro: layer 1 stays on from the
 # `down` until the `up` after the pause.
@@ -256,7 +256,7 @@ expect = [
   ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
 ]
 
-# Triggering a macro consumes OSM(LShift)@(0,0), so E@(1,4) pressed after it arrives unshifted.
+# A text macro consumes OSM(LShift)@(0,0), so E@(1,4) pressed after it arrives unshifted.
 [[test]]
 name = "macro_tapped_by_morse_key_consumes_one_shot"
 behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ABCD" }] }] }
@@ -270,6 +270,7 @@ steps = [
   { delay = 300 },
 ]
 expect = [
+  ["LShift"],
   ["LShift", "A"], ["LShift"], ["LShift", "B"], ["LShift"],
   ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
   ["E"], [],
@@ -483,7 +484,7 @@ steps = [
 ]
 expect = [["A"], []]
 
-# Triggering a macro consumes a one-shot modifier, so the next physical key arrives unshifted.
+# A text macro consumes a sticky modifier using its own shift state, so the next physical key arrives unshifted.
 [[test]]
 name = "macro_consumes_one_shot"
 behavior.macro = { macros = [{ operations = [{ operation = "text", text = "a" }] }] }
@@ -492,19 +493,7 @@ steps = [
   { tap = { pos = [0, 6], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
-expect = [["A"], [], [], ["A"], []]
-
-# With activate_on_keypress, triggering a macro clears the already-reported modifier.
-[[test]]
-name = "macro_consumes_activate_on_keypress_one_shot"
-behavior.one_shot_modifiers = { activate_on_keypress = true }
-behavior.macro = { macros = [{ operations = [{ operation = "text", text = "a" }] }] }
-steps = [
-  { tap = { pos = [0, 0], duration = 10 } },
-  { tap = { pos = [0, 6], duration = 10 } },
-  { tap = { pos = [0, 2], duration = 10 } },
-]
-expect = [["LShift"], [], ["A"], [], [], ["A"], []]
+expect = [["LShift"], ["A"], [], [], ["A"], []]
 
 [[test]]
 name = "physical_layer_key_takes_over_macro_hold"

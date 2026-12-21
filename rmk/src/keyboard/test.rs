@@ -403,7 +403,7 @@ fn repeated_direct_presses_do_not_release_physical_keys() {
 
 #[cfg(not(feature = "_no_usb"))]
 #[test]
-fn direct_keycodes_use_normal_oneshot_and_consumer_execution() {
+fn direct_keycodes_use_normal_sticky_and_consumer_execution() {
     use rmk_types::connection::UsbState;
     use rmk_types::keycode::ConsumerKey;
 
@@ -413,7 +413,17 @@ fn direct_keycodes_use_normal_oneshot_and_consumer_execution() {
         let mut keyboard = create_test_keyboard();
         crate::state::set_usb_state(UsbState::Configured);
         USB_REPORT_CHANNEL.clear();
-        keyboard.osm_state = OneShotState::Single(ModifierCombination::new().with_left_shift(true));
+        let osm = KeyAction::Sticky(Action::Modifier(ModifierCombination::LSHIFT), 0);
+        for pressed in [true, false] {
+            let event = KeyboardEvent::key(3, 0, pressed);
+            keyboard.held_buffer.push(HeldKey::input(event, osm, Instant::now()));
+            keyboard.process_queued(None).await;
+        }
+        let Report::KeyboardReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
+            panic!()
+        };
+        assert_eq!(report.modifier, 2);
+        assert_eq!(report.keycodes, [0; 6]);
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, true))
             .await;
@@ -422,15 +432,20 @@ fn direct_keycodes_use_normal_oneshot_and_consumer_execution() {
         };
         assert_eq!(report.modifier, 2);
         assert_eq!(report.keycodes[0], HidKeyCode::Right as u8);
-        assert!(matches!(keyboard.osm_state, OneShotState::None));
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::Right, false))
             .await;
         let Report::KeyboardReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
             panic!()
         };
+        assert_eq!(report.modifier, 2);
+        assert_eq!(report.keycodes, [0; 6]);
+        let Report::KeyboardReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
+            panic!()
+        };
         assert_eq!(report.modifier, 0);
         assert_eq!(report.keycodes, [0; 6]);
+        assert!(keyboard.stickies.is_empty());
 
         keyboard
             .process_inner(KeyboardEvent::keycode(HidKeyCode::AudioVolUp, true))
@@ -1232,7 +1247,7 @@ fn paused_combo_release_preserves_original_timestamp() {
         let mut config = BehaviorConfig::default();
         config.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new(
             [k!(V), k!(B)],
-            KeyAction::Single(Action::OneShotLayer(1)),
+            crate::osl!(1),
             Some(0),
         )));
         let mut kb = create_test_keyboard_with_config(config);
@@ -1267,10 +1282,12 @@ fn paused_combo_release_preserves_original_timestamp() {
         let release_time = Instant::now();
         kb.process_inner(KeyboardEvent::key(3, 5, false)).await;
         assert!(Instant::now() > release_time);
-        assert_eq!(
-            kb.one_shot_deadline(),
-            Some(release_time + kb.keymap.one_shot_timeout())
+        let wait_timeout = Duration::from_millis(
+            kb.keymap
+                .sticky_profile(rmk_types::sticky::STICKY_PROFILE_DEFAULT)
+                .wait_timeout_ms as u64,
         );
+        assert_eq!(kb.next_sticky_deadline(), Some(release_time + wait_timeout));
     });
 }
 
@@ -1444,36 +1461,36 @@ fn process_action_publishes_resolved_action_events() {
         while sub.try_next_message_pure().is_some() {}
 
         let cases = [
-            (Key(Hid(H::No)), true, No),
-            (Modifier(M::new()), true, No),
-            (OneShotModifier(M::new()), true, No),
-            (Special(Repeat), true, No),
-            (LayerOnWithModifier(1, M::new()), true, LayerOn(1)),
-            (Special(GraveEscape), true, Key(Hid(H::Escape))),
-            (Special(GraveEscape), false, Key(Hid(H::Escape))),
-            (OneShotModifier(M::LSHIFT), true, OneShotModifier(M::LSHIFT)),
-            (OneShotModifier(M::LSHIFT), false, OneShotModifier(M::LSHIFT)),
-            (Special(GraveEscape), true, Key(Hid(H::Grave))),
-            (Special(GraveEscape), false, Key(Hid(H::Grave))),
-            (Key(Hid(H::A)), true, Key(Hid(H::A))),
-            (Key(Hid(H::Again)), true, Key(Hid(H::A))),
+            (Key(Hid(H::No)), 0, true, No),
+            (Modifier(M::new()), 0, true, No),
+            (Special(Repeat), 0, true, No),
+            (LayerOnWithModifier(1, M::new()), 0, true, LayerOn(1)),
+            (Special(GraveEscape), 0, true, Key(Hid(H::Escape))),
+            (Special(GraveEscape), 0, false, Key(Hid(H::Escape))),
+            (Key(Hid(H::LShift)), 1, true, Modifier(M::LSHIFT)),
+            (Special(GraveEscape), 0, true, Key(Hid(H::Grave))),
+            (Key(Hid(H::LShift)), 1, false, Modifier(M::LSHIFT)),
+            (Special(GraveEscape), 0, false, Key(Hid(H::Grave))),
+            (Key(Hid(H::A)), 0, true, Key(Hid(H::A))),
+            (Key(Hid(H::Again)), 0, true, Key(Hid(H::A))),
             (
                 KeyWithModifier(H::Again, M::LSHIFT),
+                0,
                 true,
                 KeyWithModifier(H::A, M::LSHIFT),
             ),
-            (Special(Repeat), true, Key(Hid(H::A))),
-            (Key(Hid(H::LShift)), true, Modifier(M::LSHIFT)),
+            (Special(Repeat), 0, true, Key(Hid(H::A))),
             (
                 KeyWithModifier(H::LCtrl, M::LSHIFT),
+                0,
                 true,
                 Modifier(M::LCTRL | M::LSHIFT),
             ),
-            (KeyWithModifier(H::No, M::LALT), true, Modifier(M::LALT)),
+            (KeyWithModifier(H::No, M::LALT), 0, true, Modifier(M::LALT)),
         ];
 
-        for (input, pressed, expected) in cases {
-            let event = KeyboardEvent::key(0, 0, pressed);
+        for (input, col, pressed, expected) in cases {
+            let event = KeyboardEvent::key(0, col, pressed);
             keyboard.process_action(input, event).await;
             assert_eq!(
                 sub.try_next_message_pure(),

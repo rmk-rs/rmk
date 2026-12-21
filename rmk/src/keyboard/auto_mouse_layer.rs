@@ -790,7 +790,6 @@ mod tests {
             Action::No,
             Action::LayerOn(2),
             Action::TriggerMacro(0),
-            Action::OneShotModifier(ModifierCombination::LCTRL),
             Action::Special(SpecialKey::Repeat),
             Action::Special(SpecialKey::GraveEscape),
         ] {
