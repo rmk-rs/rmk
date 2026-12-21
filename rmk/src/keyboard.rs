@@ -381,10 +381,19 @@ impl<'a> Keyboard<'a> {
             } else if head.is_some()
                 && let Some(index) = keys.iter().position(|k| {
                     matches!(k.state, KeyState::Queued(false))
-                        && self.registered.iter().any(|r| r.source == k.source && r.report_only)
+                        && self
+                            .registered
+                            .iter()
+                            .any(|r| r.source == k.source && r.output != Output::Modifier)
+                        && !self
+                            .fork_states
+                            .iter()
+                            .flatten()
+                            .any(|f| f.source == k.source && f.hidden.into_bits() != 0)
                 })
             {
-                // A release can become visible during replay. Do not hold it past another decision.
+                // Stopping a report output can't change how a queued press resolves, unless the release
+                // restores a modifier its fork hid. Do not hold it past another decision.
                 keys.remove(index)
             } else {
                 return None;
@@ -968,14 +977,10 @@ impl<'a> Keyboard<'a> {
                     k.mods = ModifierCombination::new();
                 }
             }
-            let mut key = RegisteredKey {
-                source,
-                output,
-                mods,
-                report_only: output != Output::Modifier,
-            };
-            self.track_fork_output(&mut key);
-            let _ = self.registered.push(key);
+            if output == Output::Modifier {
+                self.fork_keep_mask |= mods;
+            }
+            let _ = self.registered.push(RegisteredKey { source, output, mods });
         }
         if output == Output::Modifier {
             publish_event(ModifierEvent {
@@ -1060,8 +1065,6 @@ struct RegisteredKey {
     source: KeyboardEventSource,
     output: Output,
     mods: ModifierCombination,
-    /// This output can stop without changing how queued presses are interpreted.
-    report_only: bool,
 }
 
 impl RegisteredKey {

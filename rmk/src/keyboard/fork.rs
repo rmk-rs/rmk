@@ -7,16 +7,16 @@ use rmk_types::mouse_button::MouseButtons;
 
 use crate::MAX_FORKS;
 use crate::event::KeyboardEventSource;
-use crate::keyboard::{Keyboard, Output, RegisteredKey};
+use crate::keyboard::Keyboard;
 use crate::state::LOCK_LED_STATES;
 
 #[derive(Copy, Clone, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct ActiveFork {
-    hidden: ModifierCombination,       // modifiers actually hidden when the chain activated
-    pub(crate) replacement: KeyAction, // the final replacement decision of the full fork chain
-    suppress: ModifierCombination,     // aggregate the chain's match_any modifiers here
-    source: KeyboardEventSource,       // source of the triggering key
+    pub(super) hidden: ModifierCombination, // modifiers actually hidden when the chain activated
+    pub(crate) replacement: KeyAction,      // the final replacement decision of the full fork chain
+    suppress: ModifierCombination,          // aggregate the chain's match_any modifiers here
+    pub(super) source: KeyboardEventSource, // source of the triggering key
 }
 
 impl Keyboard<'_> {
@@ -110,14 +110,6 @@ impl Keyboard<'_> {
                 .iter()
                 .any(|f| ((f.match_any.mouse | f.match_none.mouse) & button).into_bits() != 0)
         })
-    }
-
-    pub(super) fn track_fork_output(&mut self, key: &mut RegisteredKey) {
-        if key.output == Output::Modifier {
-            self.fork_keep_mask |= key.mods;
-        } else if self.active_fork(key.source).is_some_and(|f| f.hidden.into_bits() != 0) {
-            key.report_only = false;
-        }
     }
 
     pub(super) fn suppressed_modifiers(&self) -> ModifierCombination {
