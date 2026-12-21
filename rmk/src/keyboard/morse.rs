@@ -129,17 +129,8 @@ impl<'a> Keyboard<'a> {
         let press_event = KeyboardEvent { pressed: true, ..event };
         match k.state {
             KeyState::Pressed(pattern) => {
-                // A hold or an interrupted press is decided in `decide_morse`, so this press is a
-                // tap. Past every configured pattern, e.g. re-tapping an early-fired key, it starts over.
-                let mut pattern = pattern.followed_by_tap();
-                if let KeyAction::Morse(idx) = k.action
-                    && self
-                        .keymap
-                        .get_morse(idx as usize)
-                        .is_some_and(|morse| !morse.has_pattern_or_continuation(pattern))
-                {
-                    pattern = TAP;
-                }
+                // A hold or an interrupted press is decided in `decide_morse`, so this press is a tap.
+                let pattern = Self::tap_pattern(self.keymap, &k.action, pattern);
                 let final_action = Self::try_predict_final_action(self.keymap, &k.action, pattern);
                 let early = Self::check_early_fire(self.keymap, &k.action, pattern);
                 if let Some(action) = final_action.or(early) {
@@ -172,6 +163,21 @@ impl<'a> Keyboard<'a> {
                 Some(ResolvedAction::Normal(action, event, event_time))
             }
             _ => None,
+        }
+    }
+
+    /// Advance `pattern` by one tap, restarting at `TAP` once past every configured pattern
+    /// (for example, re-tapping an early-fired key with no double-tap binding).
+    fn tap_pattern(keymap: &KeyMap, key_action: &KeyAction, pattern: MorsePattern) -> MorsePattern {
+        let tap = pattern.followed_by_tap();
+        if let KeyAction::Morse(idx) = key_action
+            && keymap
+                .get_morse(*idx as usize)
+                .is_some_and(|morse| !morse.has_pattern_or_continuation(tap))
+        {
+            TAP
+        } else {
+            tap
         }
     }
 
@@ -322,11 +328,11 @@ impl<'a> Keyboard<'a> {
             }
             if source == key.source {
                 // Leave the release in the queue if another input came between the two edges.
-                let tap = pattern.followed_by_tap();
-                if pressed
-                    && (interrupted
-                        || i > h + 1 && Self::try_predict_final_action(self.keymap, &key.action, tap).is_some())
-                {
+                if !pressed {
+                    return MorseDecision::Pending;
+                }
+                let tap = Self::tap_pattern(self.keymap, &key.action, pattern);
+                if interrupted || i > h + 1 && Self::try_predict_final_action(self.keymap, &key.action, tap).is_some() {
                     decided = Some(tap);
                 } else {
                     return MorseDecision::Pending;
@@ -343,7 +349,7 @@ impl<'a> Keyboard<'a> {
             } else if pressed && keys[h + 1..i].iter().any(|p| p.queued_from(source)) {
                 // A key tapped inside the press
                 if self.is_unilateral_tap(key, source) {
-                    decided = Some(pattern.followed_by_tap());
+                    decided = Some(Self::tap_pattern(self.keymap, &key.action, pattern));
                 } else if has_hold && mode == MorseMode::PermissiveHold {
                     decided = Some(hold);
                 }
