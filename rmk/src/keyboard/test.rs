@@ -1105,7 +1105,8 @@ fn paused_combo_release_unwinds_on_full_held_buffer() {
         };
 
         // Case 1: 16 Held entries fill the buffer; two overlapping triggered combos sharing B
-        // (V+B -> X and B+N -> Y) both unwind cleanly when B is released.
+        // (V+B -> X and B+N -> Y). Releasing B pauses both final releases until a held key
+        // frees a slot, then both unwind.
         let mut config = BehaviorConfig::default();
         config.combo.combos[0] = Some(Combo::new(rmk_types::combo::Combo::new([k!(V), k!(B)], k!(X), Some(0))));
         config.combo.combos[1] = Some(Combo::new(rmk_types::combo::Combo::new([k!(B), k!(N)], k!(Y), Some(0))));
@@ -1121,6 +1122,12 @@ fn paused_combo_release_unwinds_on_full_held_buffer() {
         assert!(kb.held_keycodes().contains(&HidKeyCode::X));
         assert!(kb.held_keycodes().contains(&HidKeyCode::Y));
         kb.process_inner(KeyboardEvent::key(3, 5, false)).await;
+        assert!(kb.held_keycodes().contains(&HidKeyCode::X));
+        assert!(kb.held_keycodes().contains(&HidKeyCode::Y));
+        assert!(kb.paused_combo_release.is_some());
+        // A held key's release frees one slot; the queue drains it and retries the rest.
+        kb.held_buffer.keys.pop();
+        kb.process_queued(None).await;
         assert_eq!(kb.held_keycodes()[0], HidKeyCode::No);
         assert!(kb.paused_combo_release.is_none());
 

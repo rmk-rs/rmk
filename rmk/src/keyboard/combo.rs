@@ -73,7 +73,7 @@ impl Keyboard<'_> {
         let layer = self.keymap.active_layer();
         if !pressed {
             self.trigger_delayed_combo(Some(source), key.time);
-            if self.release_triggered_combos(source, key.time, None) {
+            if self.release_triggered_combos(source, key.time) {
                 return true;
             }
         }
@@ -165,15 +165,8 @@ impl Keyboard<'_> {
 
     /// Release `source` from every combo. Overlapping triggered combos can each fully unwind on
     /// the same key (e.g. `M+,` and `,+.` sharing Comma), so each one queues its output release.
-    /// When `held_buffer` is full and `direct` is `None`, final releases pause in
-    /// `paused_combo_release` for later retry; when `direct` is `Some`, one final release is
-    /// written there for immediate dispatch.
-    pub(super) fn release_triggered_combos(
-        &mut self,
-        source: KeyboardEventSource,
-        at: Instant,
-        mut direct: Option<&mut Option<HeldKey>>,
-    ) -> bool {
+    /// When `held_buffer` is full, final releases pause in `paused_combo_release` until there is room.
+    pub(super) fn release_triggered_combos(&mut self, source: KeyboardEventSource, at: Instant) -> bool {
         let mut consumed = false;
         self.keymap.with_combo_states(|combos, states| {
             for i in 0..MAX_COMBOS {
@@ -184,18 +177,14 @@ impl Keyboard<'_> {
                 };
                 consumed = true;
                 if release_output {
-                    if self.held_buffer.keys.is_full() && direct.is_none() {
+                    if self.held_buffer.keys.is_full() {
                         states[i] = prev;
                         self.paused_combo_release = Some((source, at));
                         continue;
                     }
                     debug!("[Combo] {:?} is released", combo.output);
-                    let key = HeldKey::input(KeyboardEvent::combo(i as u8, false), combo.output, at);
-                    if let Some(slot) = direct.as_deref_mut() {
-                        *slot = Some(key);
-                        break;
-                    }
-                    self.held_buffer.push(key);
+                    self.held_buffer
+                        .push(HeldKey::input(KeyboardEvent::combo(i as u8, false), combo.output, at));
                 }
             }
         });

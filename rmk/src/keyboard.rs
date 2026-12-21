@@ -329,7 +329,7 @@ impl<'a> Keyboard<'a> {
             if !self.held_buffer.keys.is_full()
                 && let Some((source, at)) = self.paused_combo_release.take()
             {
-                self.release_triggered_combos(source, at, None);
+                self.release_triggered_combos(source, at);
             }
             self.held_buffer.sort_by_press_time();
             // Later input waits for it, so at most one morse key is undecided.
@@ -386,19 +386,6 @@ impl<'a> Keyboard<'a> {
             {
                 // A release can become visible during replay. Do not hold it past another decision.
                 keys.remove(index)
-            } else if head.is_none()
-                && !self.macro_holds_queue
-                && !keys.iter().any(|k| k.state.is_pending())
-                && let Some((source, at)) = self.paused_combo_release
-            {
-                // Nothing is waiting to replay ahead of it, so unwind directly when the buffer is full of held keys.
-                let mut direct = None;
-                self.release_triggered_combos(source, at, Some(&mut direct));
-                let Some(key) = direct else {
-                    self.paused_combo_release = None;
-                    continue;
-                };
-                key
             } else {
                 return None;
             };
