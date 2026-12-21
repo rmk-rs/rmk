@@ -17,8 +17,6 @@ pub struct BehaviorConfig {
     pub default_layer: u8,
     pub tri_layer: Option<[u8; 3]>,
     pub tap: TapConfig,
-    pub one_shot: OneShotConfig,
-    pub one_shot_modifiers: OneShotModifiersConfig,
     pub sticky_key: StickyKeyConfig,
     pub combo: CombosConfig,
     pub fork: ForksConfig,
@@ -54,8 +52,9 @@ pub struct AutoMouseLayerConfig {
     pub threshold: u16,
     /// When `true`, pressing a key outside [`Self::deactivate_except`] deactivates [`Self::target_layer`] immediately.
     ///
-    /// Layer switches, macro triggers, one-shot modifiers, and other actions that emit
-    /// no keycode or modifier never trigger deactivation.
+    /// Layer switches (including `OSL`), macro trigger keys, user keys, and keyboard
+    /// controls never trigger deactivation; resolved actions (including `SK`/`OSM`,
+    /// `Again`/`Repeat`, `GraveEscape`, and macro-emitted keycodes) are classified directly.
     pub deactivate_on_key: bool,
     /// Key group (built-in groups, actions, or matrix positions) spared from deactivation
     /// when [`Self::deactivate_on_key`] is set. Defaults to [`KeyGroup::mouse()`].
@@ -193,30 +192,6 @@ impl Default for MorsesConfig {
             morses: Vec::new(),
         }
     }
-}
-
-/// Config for one shot behavior
-#[derive(Clone, Copy, Debug)]
-pub struct OneShotConfig {
-    /// Timeout after which modifiers/layers are canceled/released
-    pub timeout: Duration,
-}
-
-impl Default for OneShotConfig {
-    fn default() -> Self {
-        Self {
-            timeout: Duration::from_secs(1),
-        }
-    }
-}
-
-/// Config for one-shot behavior
-#[derive(Clone, Copy, Debug, Default)]
-pub struct OneShotModifiersConfig {
-    /// Should modifiers be active from keypress (sticky modifiers)
-    pub activate_on_keypress: bool,
-    /// If true, OSM releases on next key press (ZMK skq); if false, on next key release (ZMK skn)
-    pub quick_release: bool,
 }
 
 /// Configuration for one sticky key profile.

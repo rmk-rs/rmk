@@ -320,10 +320,7 @@ pub(crate) fn parse_action(key: &str) -> TokenStream2 {
                 #modifiers,
             )
         };
-    } else if lower.starts_with("osm(") {
-        let modifiers = parse_modifiers(strip_call(key));
-        return quote! { ::rmk::types::action::Action::OneShotModifier(#modifiers) };
-    } else if lower.starts_with("sk(") {
+    } else if lower.starts_with("osm(") || lower.starts_with("osl(") || lower.starts_with("sk(") {
         panic!(
             "\n\u{274c} keyboard.toml: sticky action `{}` is a key-level behavior and cannot be used where a single Action is required",
             key
@@ -339,9 +336,6 @@ pub(crate) fn parse_action(key: &str) -> TokenStream2 {
     } else if lower.starts_with("mo(") {
         let layer = parse_layer(key);
         return quote! { ::rmk::types::action::Action::LayerOn(#layer) };
-    } else if lower.starts_with("osl(") {
-        let layer = parse_layer(key);
-        return quote! { ::rmk::types::action::Action::OneShotLayer(#layer) };
     } else if lower.starts_with("tg(") {
         let layer = parse_layer(key);
         return quote! { ::rmk::types::action::Action::LayerToggle(#layer) };
@@ -480,27 +474,37 @@ pub(crate) fn parse_key(key: String, profiles: &ActionProfiles) -> TokenStream2 
         quote! {
             ::rmk::types::action::KeyAction::TapHold(#tap, ::rmk::types::action::Action::LayerOn(#layer), #profile)
         }
-    } else if lower.starts_with("sk(") {
+    } else if lower.starts_with("osm(") || lower.starts_with("osl(") || lower.starts_with("sk(") {
         let keys = split_top_level(strip_call(&key));
         if keys.is_empty() || keys.len() > 2 {
             panic!("\n\u{274c} keyboard.toml: sticky action `{key}` expects 1 or 2 arguments");
         }
-        let lower_inner = keys[0].to_lowercase();
-        if lower_inner == "no" || lower_inner.starts_with("osm(") || lower_inner.starts_with("osl(")
-        {
-            panic!(
-                "\n\u{274c} keyboard.toml: `{}` cannot be wrapped inside sticky action `{key}`",
-                keys[0]
-            );
-        }
-        // Canonicalize bare single modifiers so `SK(LShift)` produces `Action::Modifier`, matching `OSM(LShift)`.
-        let resolved = resolve_alias(&keys[0]);
-        let action = if let Some((_, set)) = MODIFIERS.iter().find(|(name, _)| *name == resolved) {
-            let mut modifiers = ModifierCombinationMacro::default();
-            set(&mut modifiers);
+        let action = if lower.starts_with("osm(") {
+            let modifiers = parse_modifiers(&keys[0]);
             quote! { ::rmk::types::action::Action::Modifier(#modifiers) }
+        } else if lower.starts_with("osl(") {
+            let layer = parse_numeric_arg(&keys[0], "layer");
+            quote! { ::rmk::types::action::Action::LayerOn(#layer) }
         } else {
-            parse_action(&keys[0])
+            let lower_inner = keys[0].to_lowercase();
+            if lower_inner == "no"
+                || lower_inner.starts_with("osm(")
+                || lower_inner.starts_with("osl(")
+            {
+                panic!(
+                    "\n\u{274c} keyboard.toml: `{}` cannot be wrapped inside sticky action `{key}`",
+                    keys[0]
+                );
+            }
+            // Canonicalize bare single modifiers so `SK(LShift)` produces `Action::Modifier`, matching `OSM(LShift)`.
+            let resolved = resolve_alias(&keys[0]);
+            if let Some((_, set)) = MODIFIERS.iter().find(|(name, _)| *name == resolved) {
+                let mut modifiers = ModifierCombinationMacro::default();
+                set(&mut modifiers);
+                quote! { ::rmk::types::action::Action::Modifier(#modifiers) }
+            } else {
+                parse_action(&keys[0])
+            }
         };
         let profile = profile_index(
             keys.get(1),

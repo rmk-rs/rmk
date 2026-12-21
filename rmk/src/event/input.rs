@@ -250,6 +250,8 @@ pub enum KeyboardEventSource {
     Virtual(u8),
     /// A direct keycode, independent of the active layer.
     KeyCode(HidKeyCode),
+    /// Output of the sticky key held in this active slot.
+    Sticky(u8),
 }
 
 impl KeyboardEventSource {

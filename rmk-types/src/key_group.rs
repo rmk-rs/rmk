@@ -31,7 +31,7 @@ pub struct BuiltinKeyGroup {
     /// `Insert..=Up`
     #[bits(1)]
     pub navigation: bool,
-    /// `LCtrl..=RGui`, `Action::Modifier`, and `Action::OneShotModifier`
+    /// `LCtrl..=RGui` and `Action::Modifier`
     #[bits(1)]
     pub modifier: bool,
     /// `KeyCode::Consumer(_)` and HID consumer aliases
@@ -154,7 +154,7 @@ impl BuiltinKeyGroup {
                 }
             }
             Action::Key(KeyCode::Consumer(_)) => self.media(),
-            Action::Modifier(_) | Action::OneShotModifier(_) => self.modifier(),
+            Action::Modifier(mods) => mods.into_bits() != 0 && self.modifier(),
             _ => false,
         }
     }

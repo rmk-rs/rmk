@@ -938,8 +938,6 @@ pub struct KeyInfo {
 pub(crate) struct BehaviorConfig {
     pub mouse_key: Option<resolved::behavior::MouseKey>,
     pub tri_layer: Option<TriLayerConfig>,
-    pub one_shot: Option<OneShotConfig>,
-    pub one_shot_modifiers: OneShotModifiersConfig,
     pub sticky_key: StickyKeyConfig,
     pub combo: Option<CombosConfig>,
     #[serde(alias = "macro")]
@@ -1014,22 +1012,7 @@ pub(crate) struct TriLayerConfig {
     pub adjust: u8,
 }
 
-/// Configurations for oneshot modifiers/layers
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct OneShotConfig {
-    pub timeout: Option<DurationMillis>,
-}
-
-/// Configurations for oneshot modifiers
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct OneShotModifiersConfig {
-    pub activate_on_keypress: bool,
-    pub quick_release: bool,
-}
-
-/// Configurations for sticky keys (`SK`)
+/// Configurations for sticky keys (`SK`, `OSM`, `OSL`)
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct StickyKeyConfig {
