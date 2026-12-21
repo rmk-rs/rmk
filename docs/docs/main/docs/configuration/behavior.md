@@ -5,8 +5,6 @@ The `[behavior]` section contains configuration for how different keyboard actio
 ```toml
 [behavior]
 tri_layer = { upper = 1, lower = 2, adjust = 3 }
-one_shot = { timeout = "1s" }
-one_shot_modifiers = { activate_on_keypress = false }
 ```
 
 ::: note Rust API only
@@ -63,48 +61,41 @@ adjust = 3
 
 In this example, when both layers 1 (`upper`) and 2 (`lower`) are active, layer 3 (`adjust`) will also be enabled.
 
-## One-Shot
+## Sticky key
 
-The `one_shot` sub-table contains common one-shot configuration (for both OSM and OSL)
+Sticky keys (`SK(action)`, `OSM(modifier)`, and `OSL(layer)`) activate their inner action immediately on press and keep it active after release until a release condition or timeout ends it. Tapping the same sticky key again cancels it; holding it past `hold_timeout`—or pressing a non-ignored key while holding it—turns it into a normal held key that releases when you let go.
 
-Currently, there are only `timeout` field that specifies how long the one-shot modifier/layer remains active. When no key is pressed within this time, the one-shot modifier/layer will be canceled. `timeout` value is a string suffixed with `s` or `ms` (default: `1s`).
-
-## One-Shot Modifiers
-
-The `one_shot_modifiers` sub-table configures one-shot modifiers (OSM).
-
-By default, one-shot modifiers do not activate on keypress and will be sent only when other key is pressed. You can change this behavior by setting `activate_on_keypress` to `true`. This behavior is also known as One-Shot Sticky Modifiers (OSSM).
-
-If you press One-Shot Modifier again, it will be sent as a normal modifier key press and, therefore, released.
-
-Modifier keys don't use up a one-shot modifier: after tapping `OSM(LShift)`, holding `LCtrl` and pressing `A` sends `Ctrl+Shift+A`. Pressing a key that sends a keycode or modifier (including a modifier key or `LM`) while the One-Shot Modifier is still held turns it into a normal held modifier.
-
-The `quick_release` option controls when the one-shot modifier is released:
-
-- `false` (default): the modifier is included in the next key's press report and stays part of that report for as long as the key is held, including key repeat (chain mode, equivalent to ZMK `&skn`). No separate report is sent when the key is released.
-- `true`: an extra report is sent right after the next key's press with the modifier removed (equivalent to ZMK `&skq`). Only the initial press of the next key is modified; key repeat will not include the modifier.
-
-Default values:
+Use `[behavior.sticky_key]` to configure the default sticky profile, and `[behavior.sticky_key.profiles.<name>]` to define named profiles that inherit unset fields from the default:
 
 ```toml
-[behavior.one_shot_modifiers]
-activate_on_keypress = false
-quick_release = false
+[behavior.sticky_key]
+release_on = ["after_next_release"]
+wait_timeout = "1s"
+hold_timeout = "250ms"
+
+[behavior.sticky_key.profiles.quick]
+release_on = ["after_next_press"]
+
+[behavior.sticky_key.profiles.alt_tab]
+release_on = ["before_next_press"]
+ignore = ["Tab", "WM(Tab, LShift)", "Modifier"]
+wait_timeout = "0ms"
 ```
 
-OSSM example:
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `release_on` | array of strings | `["after_next_release"]` | Events that release a sticky key after source release. Allowed values: `before_next_press`, `after_next_press`, `after_next_release`, `layer_enter`, `layer_exit` (`layer_enter`/`layer_exit` also end consuming stickies and track layers `0..32`, observed on keyboard events and sticky deadlines). An empty list (`[]`) leaves the sticky key active until timeout or cancellation. |
+| `ignore` | array of strings | `[]` | Key group whose presses do not consume a waiting sticky key (refilling `wait_timeout` instead) and do not trigger hold detection while the sticky key is held. Accepts built-in groups (e.g. `"Modifier"`, `"Mouse"`, `"LeftHand"`), actions (e.g. `"Tab"`, `"WM(Tab, LShift)"`), or matrix positions (e.g. `"(0, 6)"`), using the same syntax as `[[behavior.auto_mouse_layer]].deactivate_except`. |
+| `wait_timeout` | string | `"1s"` | Maximum time a released sticky key waits for a consumer (`ms` or `s`, up to `65535ms`). Use `"0ms"` to disable timeout. |
+| `hold_timeout` | string | `"250ms"` | Hold duration after which releasing the sticky key ends it immediately instead of waiting (`ms` or `s`, up to `65535ms`). Use `"0ms"` to disable duration checks. |
 
-```toml
-[behavior.one_shot_modifiers]
-activate_on_keypress = true
-```
+The three next-key release modes are mutually exclusive:
 
-Quick-release example:
+- `after_next_release` (default): keeps the sticky action active until the next non-ignored key is released.
+- `after_next_press`: releases the sticky action right after the next non-ignored key is pressed (quick-release mode).
+- `before_next_press`: releases the sticky action before the next non-ignored key is sent (useful for switcher profiles such as `alt_tab`).
 
-```toml
-[behavior.one_shot_modifiers]
-quick_release = true
-```
+Attach a named profile in your keymap as an optional second argument: `OSM(LAlt, alt_tab)`, `OSM(LShift, quick)`, `OSL(1, quick)`, or `SK(A, quick)`.
 
 ## Combo
 
@@ -153,7 +144,7 @@ operations = [
 ]
 ```
 
-- `keycode` takes a [keycode](./keymap_configuration/keycodes.md) or a single action such as `WM(A, LCtrl)`, `MO(1)` or `Macro(n)`. Tap-hold and tap-dance keys (`MT`, `LT`, `TH`, `TT`, `TD`) are not accepted.
+- `keycode` takes a [keycode](./keymap_configuration/keycodes.md) or a single action such as `WM(A, LCtrl)`, `MO(1)` or `Macro(n)`. Tap-hold, tap-dance, and sticky keys (`MT`, `LT`, `TH`, `TT`, `TD`, `SK`, `OSM`, `OSL`) are not accepted.
 - `duration` takes a time such as `100ms` or `1s`, at most 65535 ms.
 - `text` is ASCII.
 
@@ -620,10 +611,9 @@ Entries that share the same `target_layer` cooperate: the layer stays active unt
 
 ::: warning Limitation: keys that cannot be classified
 
-Some keys cannot be classified; they never trigger immediate deactivation (only `timeout` clears the layer) and extend the deadline when `reset_timeout_on_key` is set:
+Keys that emit no keycode or standalone modifier — layer keys (`MO`, `TG`, `TO`, `DF`, `TT`, `LM`, `OSL`), macro trigger keys (`MACRO(...)`), user keys, and keyboard control keys (bootloader, reboot, ...) — cannot be classified; they never trigger immediate deactivation (only `timeout` clears the layer) and extend the deadline when `reset_timeout_on_key` is set.
 
-- **Keys that emit no keycode**: layer keys (`MO`, `TG`, `TO`, `DF`, `TT`, `LM`, ...), one-shot modifiers/layers (`OSM`, `OSL`), user keys, and keyboard control keys (bootloader, reboot, ...).
-- **Macros**: text macro characters bypass action resolution; the trigger key itself is also unclassifiable.
+By contrast, sticky keys (`SK`, `OSM`), `Again` / `Repeat`, `GraveEscape`, and macro press/release/tap actions are classified by their resolved action (and `SK`/`OSM` preserve their physical key position and hand for `deactivate_except`); text macro characters bypass action resolution.
 
 :::
 
