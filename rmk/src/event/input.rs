@@ -244,8 +244,8 @@ pub enum KeyboardEventSource {
     Touch(TouchPos),
     /// Output of the combo at this index.
     Combo(u8),
-    /// A macro op. A macro's keys belong to no macro in particular.
-    Macro,
+    /// A macro op, indexed by its active hold slot (`u8::MAX` for transient taps/chars).
+    Macro(u8),
     /// A software keymap position, independent of the action assigned to it.
     Virtual(u8),
     /// A direct keycode, independent of the active layer.

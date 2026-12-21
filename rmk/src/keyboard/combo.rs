@@ -146,7 +146,7 @@ impl Keyboard<'_> {
         // Hold matched presses in WaitingCombo; fire immediately if no longer chord can match.
         if size > 0 {
             key.state = KeyState::WaitingCombo;
-            key.reread_layer |= self.macro_holds_queue || self.held_buffer.keys.iter().any(|k| k.state.is_pending());
+            key.reread_layer |= self.macros.holds_queue || self.held_buffer.keys.iter().any(|k| k.state.is_pending());
             self.held_buffer.push(key);
             if let Some(i) = triggered {
                 self.fire_combo(i, key.time);

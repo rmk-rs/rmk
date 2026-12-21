@@ -628,7 +628,7 @@ fn input(pos: KeyboardEventSource) -> String {
         KeyboardEventSource::RotaryEncoder(pos) => format!("encoder {} {:?}", pos.id, pos.direction),
         KeyboardEventSource::Touch(pos) => format!("touchpad {} {:?}", pos.id, pos.gesture),
         KeyboardEventSource::Combo(idx) => format!("combo {idx}"),
-        KeyboardEventSource::Macro => "macro".to_string(),
+        KeyboardEventSource::Macro(slot) => format!("macro {slot}"),
         KeyboardEventSource::Virtual(id) => format!("virtual {id}"),
         KeyboardEventSource::KeyCode(keycode) => format!("keycode {keycode:?}"),
     }

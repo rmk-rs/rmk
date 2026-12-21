@@ -1305,7 +1305,7 @@ fn full_buffer_waiting_combo_during_macro_holds_queue_rereads_layer() {
             .push(HeldKey::input(KeyboardEvent::key(0, 1, true), mo!(1), now));
         kb.process_action(Action::TriggerMacro(0), KeyboardEvent::key(0, 0, true))
             .await;
-        assert!(kb.macro_holds_queue);
+        assert!(kb.macros.holds_queue);
         assert_eq!(kb.held_buffer.keys.len(), 15);
 
         // 16th entry: WaitingCombo press of (0,2) fills the buffer, clearing macro_holds_queue and

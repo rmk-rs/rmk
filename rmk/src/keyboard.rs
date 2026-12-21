@@ -117,6 +117,9 @@ pub struct Keyboard<'a> {
     /// Oneshot Modifier state
     osm_state: OneShotState<ModifierCombination>,
 
+    /// Macro playback timing, queue hold, held slots, and text-macro modifier override
+    macros: MacroState,
+
     /// The pending User-key hold gesture, or the latest input time while idle.
     /// Any key event cancels a pending hold.
     #[cfg(feature = "_ble")]
@@ -124,13 +127,6 @@ pub struct Keyboard<'a> {
 
     /// Caps Word state machine
     caps_word: CapsWordState,
-
-    /// When the next macro op may run.
-    macro_due: Instant,
-
-    /// A macro started while replaying queued input holds that input back until it ends or
-    /// waits out a delay.
-    macro_holds_queue: bool,
 
     /// The real state before fork activations is stored here
     fork_states: [Option<ActiveFork>; MAX_FORKS], // chosen replacement key of the currently triggered forks and the related modifier suppression
@@ -165,11 +161,15 @@ impl<'a> Keyboard<'a> {
             released_prior_press: now,
             osl_state: OneShotState::default(),
             osm_state: OneShotState::default(),
+            macros: MacroState {
+                due: Instant::from_ticks(0),
+                holds_queue: false,
+                holds: [None; 8],
+                text_mods: None,
+            },
             #[cfg(feature = "_ble")]
             user_hold: UserHold::Idle(now),
             caps_word: CapsWordState::default(),
-            macro_due: Instant::from_ticks(0),
-            macro_holds_queue: false,
             fork_states: [None; MAX_FORKS],
             fork_keep_mask: ModifierCombination::default(),
             held_buffer: HeldBuffer::new(),
@@ -227,7 +227,7 @@ impl<'a> Keyboard<'a> {
             },
             self.next_buffered_key().map(|(_, d)| d),
             self.mouse.next_deadline(),
-            self.keymap.macros(|m| m.is_playing()).then_some(self.macro_due),
+            self.keymap.macros(|m| m.is_playing()).then_some(self.macros.due),
         ]
         .into_iter()
         .flatten()
@@ -337,11 +337,12 @@ impl<'a> Keyboard<'a> {
             let head = keys.iter().position(|k| k.state.is_undecided());
             // Hold queued input while a replay-started macro finishes, unless an undecided morse
             // key is active or the buffer is full.
-            if self.macro_holds_queue && (head.is_some() || keys.is_full() || !self.keymap.macros(|m| m.is_playing())) {
-                self.macro_holds_queue = false;
+            if self.macros.holds_queue && (head.is_some() || keys.is_full() || !self.keymap.macros(|m| m.is_playing()))
+            {
+                self.macros.holds_queue = false;
             }
             let front = keys.iter().position(|k| matches!(k.state, KeyState::Queued(_)));
-            let next = if self.macro_holds_queue {
+            let next = if self.macros.holds_queue {
                 None
             } else if let Some(h) = head {
                 for key in &mut self.held_buffer.keys[h + 1..] {
@@ -581,7 +582,7 @@ impl<'a> Keyboard<'a> {
                 if !queued {
                     warn!("Macro queue full, dropped macro {}", idx);
                 } else if started && self.held_buffer.keys.iter().any(|k| k.state.is_pending()) {
-                    self.macro_holds_queue = true;
+                    self.macros.holds_queue = true;
                 }
                 report_mods = clear_osm.then_some(false);
             }
@@ -659,7 +660,12 @@ impl<'a> Keyboard<'a> {
     /// - one-shot modifiers
     /// - `KeyWithModifier` modifiers, until the next press
     /// - possible fork related modifier suppressions
+    ///
+    /// Returns the character's own shift during `MacroOp::Char`.
     pub fn resolve_modifiers(&self, pressed: bool) -> ModifierCombination {
+        if let Some(mods) = self.macros.text_mods {
+            return mods;
+        }
         let mut result = self.resolve_explicit_modifiers(pressed) & !self.suppressed_modifiers();
 
         // Apply the modifiers from registered [`Action::KeyWithModifiers`],
@@ -780,18 +786,20 @@ impl<'a> Keyboard<'a> {
         };
 
         if event.pressed {
-            if let KeyCode::Hid(hid) = key {
-                self.last_key_code = hid;
+            if let KeyCode::Hid(hid) = effective
+                && hid.is_simple_key()
+                && !matches!(event.source, KeyboardEventSource::Macro(_))
+            {
+                self.last_press_time = self.last_press_time.max(self.input_time);
             }
-            match effective {
-                KeyCode::Hid(hid) => {
-                    // Record last press time only for simple keys; macros play on their own schedule.
-                    if hid.is_simple_key() && event.source != KeyboardEventSource::Macro {
-                        self.last_press_time = self.last_press_time.max(self.input_time);
-                    }
-                    self.caps_word.check(hid);
+            if self.macros.text_mods.is_none() {
+                if let KeyCode::Hid(hid) = key {
+                    self.last_key_code = hid;
                 }
-                _ => self.caps_word.deactivate(),
+                match effective {
+                    KeyCode::Hid(hid) => self.caps_word.check(hid),
+                    _ => self.caps_word.deactivate(),
+                }
             }
         }
 
@@ -869,71 +877,79 @@ impl<'a> Keyboard<'a> {
     /// Run the macro op that is due. One op per call, so `run()` handles a queued
     /// key event before the next op: the macro and the user's keys interleave.
     async fn fire_macro(&mut self) {
-        if self.macro_due > Instant::now() {
+        if self.macros.due > Instant::now() {
             return;
         }
         let Some(op) = self.keymap.macros(|m| m.next_op()) else {
             return;
         };
-        // Every op registers under the macro identity, never the trigger key's.
-        let press = KeyboardEvent {
-            source: KeyboardEventSource::Macro,
+        let tap_press = KeyboardEvent {
+            source: KeyboardEventSource::Macro(u8::MAX),
             pressed: true,
         };
-        let release = KeyboardEvent {
-            pressed: false,
-            ..press
-        };
         let now = Instant::now();
-        let resolved = match op {
+        match op {
             // Held for the same 10ms as a tap-hold's tap.
-            MacroOp::Tap(action) => ResolvedAction::Tap(action, press, now, now),
-            MacroOp::Press(action) => ResolvedAction::Normal(action, press, now),
-            MacroOp::Release(action) => ResolvedAction::Normal(action, release, now),
+            MacroOp::Tap(action) => {
+                self.dispatch_action(ResolvedAction::Tap(action, tap_press, now, now))
+                    .await;
+            }
+            MacroOp::Press(action) | MacroOp::Release(action) => {
+                let pressed = matches!(op, MacroOp::Press(_));
+                let (slot, target) = if pressed {
+                    let slot = self
+                        .macros
+                        .holds
+                        .iter()
+                        .position(|h| h.is_some_and(|(k, _)| k == action))
+                        .or_else(|| self.macros.holds.iter().position(Option::is_none))
+                        .map_or(u8::MAX, |s| s as u8);
+                    (slot, action)
+                } else {
+                    self.macros.take_hold(action)
+                };
+                let event = KeyboardEvent {
+                    source: KeyboardEventSource::Macro(slot),
+                    pressed,
+                };
+                self.input_time = now;
+                let resolved = self.process_action(target, event).await;
+                if pressed
+                    && resolved != Action::No
+                    && let Some(entry) = self.macros.holds.get_mut(slot as usize)
+                {
+                    *entry = Some((target, resolved));
+                }
+            }
             // Two reports whose modifiers are the character's own shift and nothing
             // else, so held modifiers never change what a text macro types.
             MacroOp::Char(c) => {
                 let (key, shift) = from_ascii(c);
-                let modifiers = ModifierCombination::new().with_left_shift(shift);
-                self.update_key(key, ModifierCombination::new(), press);
-                self.send_keyboard_report(modifiers).await;
-                Timer::after_millis(10).await;
-                self.update_key(key, ModifierCombination::new(), release);
-                self.send_keyboard_report(modifiers).await;
+                self.macros.text_mods = Some(ModifierCombination::new().with_left_shift(shift));
+                self.dispatch_action(ResolvedAction::Tap(Action::Key(KeyCode::Hid(key)), tap_press, now, now))
+                    .await;
+                self.macros.text_mods = None;
                 // The text ends here
                 if !matches!(self.keymap.macros(|m| m.peek_op()), Some(MacroOp::Char(_))) {
                     Timer::after_millis(10).await;
                     self.send_keyboard_report_with_resolved_modifiers(false).await;
                 }
                 if shift {
-                    self.macro_due = Instant::now() + Duration::from_millis(10);
+                    self.macros.due = Instant::now() + Duration::from_millis(10);
                 }
-                return;
             }
             MacroOp::Delay(ms) => {
-                self.macro_due = now + Duration::from_millis(ms as u64);
-                self.macro_holds_queue = false;
-                return;
+                self.macros.due = now + Duration::from_millis(ms as u64);
+                self.macros.holds_queue = false;
             }
             // The halves split at the first one; a later one does nothing.
-            MacroOp::PauseForRelease => return,
-        };
-        self.dispatch_action(resolved).await;
+            MacroOp::PauseForRelease => {}
+        }
     }
 
     /// Send the keyboard report with resolved modifiers to the host.
     pub(crate) fn send_keyboard_report_with_resolved_modifiers(&mut self, pressed: bool) -> impl Future<Output = ()> {
         let modifiers = self.resolve_modifiers(pressed);
-        self.send_keyboard_report(modifiers)
-    }
-
-    /// Send the keyboard report for the held keycodes with exactly `modifiers`.
-    ///
-    /// Multiple slots can hold the same HID usage, but the host only tracks
-    /// each usage as up or down, so duplicates are collapsed to the first slot
-    /// that holds them. This keeps the shared usage down until the last holder
-    /// releases it.
-    fn send_keyboard_report(&mut self, modifiers: ModifierCombination) -> impl Future<Output = ()> {
         let keycodes = self.boot_keycodes();
         info!(
             "Sending keyboard report, modifiers: {:?}, keycodes: {:?}",
@@ -962,9 +978,10 @@ impl<'a> Keyboard<'a> {
 
     fn update_output(&mut self, event: KeyboardEvent, output: Output, mods: ModifierCombination) {
         let source = event.source;
-        // WM already holds the source's modifiers around its non-keyboard report.
+        let synthetic = matches!(source, KeyboardEventSource::Macro(_));
+        // `Output::Other` tracks early release in `held_buffer`; WM already holds modifiers for its source.
         if output == Output::Other
-            && (source == KeyboardEventSource::Macro
+            && (synthetic
                 || self
                     .registered
                     .iter()
@@ -972,12 +989,13 @@ impl<'a> Keyboard<'a> {
         {
             return;
         }
+        // A user key takes over an un-released macro press of the same HID key or modifier.
+        let replace = (!synthetic)
+            .then(|| self.macros.take_matching_slot(output, mods))
+            .flatten();
         let prev_mods = self.held_modifiers();
-        // A macro's keys have no physical owner. Any event on the same key can release them.
-        self.registered.retain(|k| match k.source {
-            KeyboardEventSource::Macro => k.output != output || output == Output::Modifier && k.mods != mods,
-            _ => k.source != source,
-        });
+        self.registered
+            .retain(|k| k.source != source && Some(k.source) != replace);
         if event.pressed {
             let full = matches!(output, Output::Key(_)) && self.keycodes().count() >= 6;
             // Other reports can release in queue order. Never drop a keyboard key for one.
@@ -1044,6 +1062,64 @@ impl<'a> Keyboard<'a> {
             *slot = k;
         }
         keys
+    }
+}
+
+/// Runtime scheduling and active hold tracking for keyboard macros.
+struct MacroState {
+    due: Instant,
+    holds_queue: bool,
+    /// Active `(trigger_key, resolved_target)` pairs for `MacroOp::Press`/`Release`.
+    holds: [Option<(Action, Action)>; 8],
+    text_mods: Option<ModifierCombination>,
+}
+
+impl MacroState {
+    fn hold_key(action: Action) -> Action {
+        match action {
+            Action::KeyWithModifier(hid, _) => Action::Key(KeyCode::Hid(hid)),
+            Action::LayerOnWithModifier(layer, _) => Action::LayerOn(layer),
+            other => other,
+        }
+    }
+
+    fn take_hold(&mut self, action: Action) -> (u8, Action) {
+        let stripped = Self::hold_key(action);
+        let mut fallback = None;
+        for (i, entry) in self.holds.iter().enumerate() {
+            if let Some((k, target)) = *entry {
+                if k == action {
+                    fallback = Some(i);
+                    break;
+                }
+                if fallback.is_none() && (Self::hold_key(k) == stripped || Self::hold_key(target) == stripped) {
+                    fallback = Some(i);
+                }
+            }
+        }
+        match fallback {
+            Some(slot) => (slot as u8, self.holds[slot].take().unwrap().1),
+            None => (u8::MAX, action),
+        }
+    }
+
+    /// Take a macro slot holding only the matching standalone HID key or modifier.
+    fn take_matching_slot(&mut self, output: Output, held_mods: ModifierCombination) -> Option<KeyboardEventSource> {
+        let slot = self.holds.iter().position(|h| {
+            h.is_some_and(|(_, target)| match (output, target) {
+                (Output::Key(key), Action::Key(KeyCode::Hid(k)) | Action::KeyWithModifier(k, _)) => k == key,
+                (Output::Modifier, Action::Modifier(mods)) => mods == held_mods,
+                (Output::Modifier, Action::Key(KeyCode::Hid(k))) if k.is_modifier() => {
+                    k.to_hid_modifiers() == held_mods
+                }
+                (Output::Modifier, Action::KeyWithModifier(k, mods)) if k.is_modifier() || k == HidKeyCode::No => {
+                    (mods | k.to_hid_modifiers()) == held_mods
+                }
+                _ => false,
+            })
+        })?;
+        self.holds[slot] = None;
+        Some(KeyboardEventSource::Macro(slot as u8))
     }
 }
 

@@ -344,7 +344,7 @@ impl KeyMapInner<'_> {
                 self.touchpads[self.touch_index(layer_num, id)].get(touch_pos.gesture)
             }
             KeyboardEventSource::Combo(_)
-            | KeyboardEventSource::Macro
+            | KeyboardEventSource::Macro(_)
             | KeyboardEventSource::Virtual(_)
             | KeyboardEventSource::KeyCode(_) => KeyAction::No,
         }
@@ -374,7 +374,7 @@ impl KeyMapInner<'_> {
             }
             KeyboardEventSource::Touch(_)
             | KeyboardEventSource::Combo(_)
-            | KeyboardEventSource::Macro
+            | KeyboardEventSource::Macro(_)
             | KeyboardEventSource::Virtual(_)
             | KeyboardEventSource::KeyCode(_) => {}
         }
@@ -428,7 +428,7 @@ impl KeyMapInner<'_> {
             }
             KeyboardEventSource::RotaryEncoder(_)
             | KeyboardEventSource::Combo(_)
-            | KeyboardEventSource::Macro
+            | KeyboardEventSource::Macro(_)
             | KeyboardEventSource::Virtual(_)
             | KeyboardEventSource::KeyCode(_) => None,
         };
@@ -660,7 +660,7 @@ impl<'a> KeyMap<'a> {
             }
             KeyboardEventSource::RotaryEncoder(_)
             | KeyboardEventSource::Combo(_)
-            | KeyboardEventSource::Macro
+            | KeyboardEventSource::Macro(_)
             | KeyboardEventSource::Virtual(_)
             | KeyboardEventSource::KeyCode(_) => None,
         };
