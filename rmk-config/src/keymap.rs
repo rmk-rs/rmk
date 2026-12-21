@@ -917,4 +917,42 @@ mod tests {
         let err = KeyboardTomlConfig::alias_resolver("@loop", &aliases).unwrap_err();
         assert!(err.contains("maximum depth"), "{err}");
     }
+
+    #[test]
+    fn sticky_action_grammar_resolves_layers_and_rejects_invalid_nesting() {
+        let aliases = HashMap::new();
+        let layer_names = HashMap::from([("nav".to_string(), 1u32)]);
+        let parsed = KeyboardTomlConfig::keymap_parser(
+            "SK(LShift) SK(WM(Tab, LShift), alt_tab) SK(MO(nav), nav_p) SK(LM(nav, LShift)) MT(OSM(LShift), LCtrl) TH(A, OSL(nav)) LT(nav, OSM(LShift))",
+            &aliases,
+            &layer_names,
+            2,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed,
+            vec![
+                "SK(LShift)",
+                "SK(WM(Tab, LShift), alt_tab)",
+                "SK(MO(1), nav_p)",
+                "SK(LM(1, LShift))",
+                "MT(OSM(LShift), LCtrl)",
+                "TH(A, OSL(1))",
+                "LT(1, OSM(LShift))",
+            ]
+        );
+
+        for invalid in [
+            "SK(SK(A))",
+            "SK(OSM(LShift))",
+            "SK(OSL(1))",
+            "SK(MT(A, LShift))",
+            "MT(SK(LShift), LCtrl)",
+        ] {
+            assert!(
+                KeyboardTomlConfig::keymap_parser(invalid, &aliases, &layer_names, 2).is_err(),
+                "expected `{invalid}` to be rejected by keymap grammar"
+            );
+        }
+    }
 }

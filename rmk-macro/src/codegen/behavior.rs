@@ -6,12 +6,12 @@ use quote::{format_ident, quote};
 use rmk_config::resolved::Behavior;
 use rmk_config::resolved::behavior::{
     AutoMouseLayer, Combos, Forks, KeyGroup, KeyGroupItem, MacroOperation, Macros, Morse,
-    MorseActionPair, MorseKey, MorseProfile,
+    MorseActionPair, MorseKey, MorseProfile, StickyKey, StickyNextKeyRelease, StickyProfile,
 };
 
 use super::action_parser::{
-    SetterTable, expand_profile, expand_profile_name, parse_action, parse_key, parse_name_list,
-    sorted_profile_names,
+    ActionProfiles, SetterTable, expand_profile, expand_profile_name, parse_action, parse_key,
+    parse_name_list, sorted_keys,
 };
 
 fn expand_tri_layer(tri_layer: &Option<[u8; 3]>) -> proc_macro2::TokenStream {
@@ -42,10 +42,80 @@ fn expand_one_shot(one_shot_timeout_ms: &Option<u64>) -> proc_macro2::TokenStrea
     }
 }
 
-fn expand_morse_action_pair(
-    action_pair: &MorseActionPair,
-    profiles: &Option<HashMap<String, MorseProfile>>,
+fn expand_sticky_profile(
+    profile: &StickyProfile,
+    ignore: proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
+    let next_key = match profile.release_on.next_key {
+        StickyNextKeyRelease::None => quote! { ::rmk::types::sticky::StickyNextKeyRelease::None },
+        StickyNextKeyRelease::BeforePress => {
+            quote! { ::rmk::types::sticky::StickyNextKeyRelease::BeforePress }
+        }
+        StickyNextKeyRelease::AfterPress => {
+            quote! { ::rmk::types::sticky::StickyNextKeyRelease::AfterPress }
+        }
+        StickyNextKeyRelease::AfterRelease => {
+            quote! { ::rmk::types::sticky::StickyNextKeyRelease::AfterRelease }
+        }
+    };
+    let layer_enter = profile.release_on.layer_enter;
+    let layer_exit = profile.release_on.layer_exit;
+    let wait_timeout_ms = profile.wait_timeout_ms;
+    let hold_timeout_ms = profile.hold_timeout_ms;
+
+    quote! {
+        ::rmk::config::StickyProfileConfig {
+            release_on: ::rmk::types::sticky::StickyReleaseConditions::new()
+                .with_next_key(#next_key)
+                .with_layer_enter(#layer_enter)
+                .with_layer_exit(#layer_exit),
+            ignore: #ignore,
+            wait_timeout_ms: #wait_timeout_ms,
+            hold_timeout_ms: #hold_timeout_ms,
+        }
+    }
+}
+
+/// Statements filling `behavior_config.sticky_key` in place.
+fn expand_sticky_key(sticky: &StickyKey) -> proc_macro2::TokenStream {
+    if *sticky == StickyKey::default() {
+        return quote! {};
+    }
+    let default_stmt = (sticky.default_profile != StickyProfile::default()).then(|| {
+        let default_profile = expand_sticky_profile(
+            &sticky.default_profile,
+            expand_key_group(&sticky.default_profile.ignore),
+        );
+        quote! { behavior_config.sticky_key.default_profile = #default_profile; }
+    });
+    let profile_tokens = sticky.profiles.values().map(|profile| {
+        let ignore = if profile.ignore == sticky.default_profile.ignore {
+            quote! { behavior_config.sticky_key.default_profile.ignore }
+        } else {
+            expand_key_group(&profile.ignore)
+        };
+        expand_sticky_profile(profile, ignore)
+    });
+
+    quote! {
+        #default_stmt
+        #( let _ = behavior_config.sticky_key.profiles.push(#profile_tokens); )*
+    }
+}
+
+/// Parse a morse action slot, treating transparent placeholders (`_`, `Trns`) as `Action::No`.
+fn parse_morse_action(action: &str) -> proc_macro2::TokenStream {
+    let trimmed = action.trim();
+    if !trimmed.is_empty()
+        && (trimmed.bytes().all(|b| b == b'_') || trimmed.eq_ignore_ascii_case("trns"))
+    {
+        quote! { ::rmk::types::action::Action::No }
+    } else {
+        parse_action(trimmed)
+    }
+}
+
+fn expand_morse_action_pair(action_pair: &MorseActionPair) -> proc_macro2::TokenStream {
     let mut pattern = 0b1u16;
     for ch in action_pair.pattern.chars() {
         match ch {
@@ -57,8 +127,8 @@ fn expand_morse_action_pair(
             _ => {}
         }
     }
-    let action = parse_key(action_pair.action.to_owned(), profiles);
-    quote! { (rmk::types::morse::MorsePattern::from_u16(#pattern), #action.to_action()) }
+    let action = parse_morse_action(&action_pair.action);
+    quote! { (rmk::types::morse::MorsePattern::from_u16(#pattern), #action) }
 }
 
 /// Statements filling `behavior_config.morse` in place.
@@ -78,11 +148,8 @@ fn expand_morse(morse: &Option<Morse>) -> proc_macro2::TokenStream {
         // Interned morse profile table, in the same sorted-name order used by
         // `morse_profile` when it emits per-key indices. The pushes can't overflow:
         // the profile count is validated against the capacity in `behavior()`.
-        let profile_tokens = sorted_profile_names(&profiles_ref).into_iter().map(|name| {
-            let profile = profiles_ref
-                .as_ref()
-                .and_then(|m| m.get(&name))
-                .expect("name from same map");
+        let profile_tokens = sorted_keys(&config.profiles).into_iter().map(|name| {
+            let profile = config.profiles.get(&name).expect("name from same map");
             expand_profile(profile)
         });
 
@@ -99,10 +166,7 @@ fn expand_morse(morse: &Option<Morse>) -> proc_macro2::TokenStream {
 }
 
 /// Statements filling `behavior_config.combo` in place.
-fn expand_combos(
-    combos: &Option<Combos>,
-    profiles: &Option<HashMap<String, MorseProfile>>,
-) -> proc_macro2::TokenStream {
+fn expand_combos(combos: &Option<Combos>, profiles: &ActionProfiles) -> proc_macro2::TokenStream {
     let Some(combos) = combos else {
         return quote! {};
     };
@@ -201,7 +265,7 @@ fn expand_morses(
                 panic!("\n❌ keyboard.toml: `morse_actions` cannot be used together with `tap_actions`, `hold_actions`, `tap`, `hold`, `hold_after_tap`, or `double_tap`.");
             }
 
-            let actions = morse_actions.iter().map(|pair| expand_morse_action_pair(pair, profiles));
+            let actions = morse_actions.iter().map(expand_morse_action_pair);
 
             quote! {
                 ::rmk::types::morse::Morse {
@@ -218,22 +282,16 @@ fn expand_morses(
 
             let tap_actions_def = match &morse.tap_actions {
                 Some(tap_actions) => {
-                    let actions = tap_actions.iter().map(|action| {
-                        let parsed_action = parse_key(action.clone(), profiles);
-                        quote! { #parsed_action }
-                    });
-                    quote! { ::rmk::heapless::Vec::from_iter([#(#actions.to_action()),*]) }
+                    let actions = tap_actions.iter().map(|action| parse_morse_action(action));
+                    quote! { ::rmk::heapless::Vec::from_iter([#(#actions),*]) }
                 }
                 None => quote! { ::rmk::heapless::Vec::new() },
             };
 
             let hold_actions_def = match &morse.hold_actions {
                 Some(hold_actions) => {
-                    let actions = hold_actions.iter().map(|action| {
-                        let parsed_action = parse_key(action.clone(), profiles);
-                        quote! { #parsed_action }
-                    });
-                    quote! { ::rmk::heapless::Vec::from_iter([#(#actions.to_action()),*]) }
+                    let actions = hold_actions.iter().map(|action| parse_morse_action(action));
+                    quote! { ::rmk::heapless::Vec::from_iter([#(#actions),*]) }
                 }
                 None => quote! { ::rmk::heapless::Vec::new() },
             };
@@ -246,17 +304,17 @@ fn expand_morses(
                 )
             }
         } else {
-            let tap = parse_key(morse.tap.clone().unwrap_or_else(|| "No".to_string()), profiles);
-            let hold = parse_key(morse.hold.clone().unwrap_or_else(|| "No".to_string()), profiles);
-            let hold_after_tap = parse_key(morse.hold_after_tap.clone().unwrap_or_else(|| "No".to_string()), profiles);
-            let double_tap = parse_key(morse.double_tap.clone().unwrap_or_else(|| "No".to_string()), profiles);
+            let tap = parse_morse_action(morse.tap.as_deref().unwrap_or("No"));
+            let hold = parse_morse_action(morse.hold.as_deref().unwrap_or("No"));
+            let hold_after_tap = parse_morse_action(morse.hold_after_tap.as_deref().unwrap_or("No"));
+            let double_tap = parse_morse_action(morse.double_tap.as_deref().unwrap_or("No"));
 
             quote! {
                 ::rmk::types::morse::Morse::new_from_vial(
-                    #tap.to_action(),
-                    #hold.to_action(),
-                    #hold_after_tap.to_action(),
-                    #double_tap.to_action(),
+                    #tap,
+                    #hold,
+                    #hold_after_tap,
+                    #double_tap,
                     #profile,
                 )
             }
@@ -364,10 +422,7 @@ fn parse_state_combination(states_str: &str) -> StateBitsMacro {
 }
 
 /// Statements filling `behavior_config.fork` in place.
-fn expand_forks(
-    forks: &Option<Forks>,
-    profiles: &Option<HashMap<String, MorseProfile>>,
-) -> proc_macro2::TokenStream {
+fn expand_forks(forks: &Option<Forks>, profiles: &ActionProfiles) -> proc_macro2::TokenStream {
     match forks {
         Some(forks) => {
             let forks_def = forks.forks.iter().map(|fork| {
@@ -472,16 +527,13 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
 }
 
 pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenStream {
-    let profiles = behavior
-        .morse
-        .as_ref()
-        .map(|m| m.profiles.clone())
-        .filter(|p| !p.is_empty());
+    let profiles = ActionProfiles::from_behavior(behavior);
 
     let tri_layer = expand_tri_layer(&behavior.tri_layer);
     let one_shot = expand_one_shot(&behavior.one_shot_timeout_ms);
     let activate_on_keypress = behavior.one_shot_modifiers.activate_on_keypress;
     let quick_release = behavior.one_shot_modifiers.quick_release;
+    let sticky_key = expand_sticky_key(&behavior.sticky_key);
     let combos = expand_combos(&behavior.combos, &profiles);
     let macros = expand_macros(&behavior.macros);
     let forks = expand_forks(&behavior.forks, &profiles);
@@ -519,6 +571,7 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
             activate_on_keypress: #activate_on_keypress,
             quick_release: #quick_release,
         };
+        #sticky_key
         behavior_config.keyboard_macros = #macros;
         behavior_config.mouse_key = #mouse_key;
         behavior_config.auto_mouse_layer = #auto_mouse_layer;
@@ -608,5 +661,98 @@ mod tests {
         })
         .to_string();
         assert!(mouse.contains("KeyGroup :: mouse"), "{mouse}");
+    }
+
+    #[test]
+    fn expand_sticky_key_emits_defaults_reuses_inherited_ignore_and_sorts_profiles() {
+        assert!(expand_sticky_key(&StickyKey::default()).is_empty());
+
+        let default_ignore = KeyGroup {
+            builtins: vec!["MODIFIER"],
+            items: vec![],
+        };
+        let custom_ignore = KeyGroup {
+            builtins: vec![],
+            items: vec![KeyGroupItem::Action("Tab".into())],
+        };
+        let default_profile = StickyProfile {
+            ignore: default_ignore.clone(),
+            wait_timeout_ms: 1500,
+            ..StickyProfile::default()
+        };
+        let mut profiles = std::collections::BTreeMap::new();
+        profiles.insert(
+            "z_custom".to_string(),
+            StickyProfile {
+                ignore: custom_ignore,
+                wait_timeout_ms: 500,
+                ..StickyProfile::default()
+            },
+        );
+        profiles.insert(
+            "a_inherit".to_string(),
+            StickyProfile {
+                ignore: default_ignore,
+                wait_timeout_ms: 300,
+                ..StickyProfile::default()
+            },
+        );
+
+        let tokens = expand_sticky_key(&StickyKey {
+            default_profile,
+            profiles,
+        })
+        .to_string();
+        assert!(tokens.contains("default_profile ="));
+        assert!(tokens.contains("behavior_config . sticky_key . default_profile . ignore"));
+        let pos_a = tokens
+            .find("wait_timeout_ms : 300u16")
+            .expect("a_inherit emitted");
+        let pos_z = tokens
+            .find("wait_timeout_ms : 500u16")
+            .expect("z_custom emitted");
+        assert!(
+            pos_a < pos_z,
+            "profiles must push in sorted key order: {tokens}"
+        );
+    }
+
+    #[test]
+    fn morse_tap_actions_maps_transparent_placeholders_to_no() {
+        let morses = vec![MorseKey {
+            profile: None,
+            tap: None,
+            hold: None,
+            hold_after_tap: None,
+            double_tap: None,
+            tap_actions: Some(vec!["_".into(), "F2".into(), "Trns".into()]),
+            hold_actions: None,
+            morse_actions: None,
+        }];
+        let tokens = expand_morses(&morses, &None).to_string();
+        assert!(tokens.contains("Action :: No"), "{tokens}");
+        assert!(tokens.contains("HidKeyCode :: F2"), "{tokens}");
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown key ''")]
+    fn morse_tap_actions_rejects_empty_string() {
+        let _ = parse_morse_action("  ");
+    }
+
+    #[test]
+    #[should_panic(expected = "cannot be used where a single Action is required")]
+    fn morse_tap_actions_rejects_sticky_key() {
+        let morses = vec![MorseKey {
+            profile: None,
+            tap: None,
+            hold: None,
+            hold_after_tap: None,
+            double_tap: None,
+            tap_actions: Some(vec!["SK(A)".into()]),
+            hold_actions: None,
+            morse_actions: None,
+        }];
+        let _ = expand_morses(&morses, &None);
     }
 }

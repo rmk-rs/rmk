@@ -61,6 +61,8 @@ pub struct BuildConstants {
     pub ble_profile_name_suffix: bool,
     pub split_central_sleep_timeout_seconds: u32,
     pub max_auto_mouse_layers: usize,
+    pub max_sticky_profiles: usize,
+    pub max_active_stickies: usize,
     pub max_key_group_items: usize,
     pub key_group_pool_size: usize,
     /// Rynk RX/TX buffer size (bytes).
@@ -222,6 +224,7 @@ impl crate::KeyboardTomlConfig {
         let max_auto_mouse_layers = rmk
             .max_auto_mouse_layers
             .unwrap_or(crate::resolved::behavior::DEFAULT_MAX_AUTO_MOUSE_LAYERS);
+        let max_sticky_profiles = self.validate_sticky_profile_capacity()?;
         if max_auto_mouse_layers > 0 {
             // AutoMouseLayerRunner subscribes to ActionEvent unconditionally when active.
             event_config.action.subs += 1;
@@ -355,6 +358,8 @@ impl crate::KeyboardTomlConfig {
             ble_profile_name_suffix,
             split_central_sleep_timeout_seconds: rmk.split_central_sleep_timeout_seconds,
             max_auto_mouse_layers,
+            max_sticky_profiles,
+            max_active_stickies: rmk.max_active_stickies,
             max_key_group_items: rmk.max_key_group_items,
             key_group_pool_size: rmk
                 .key_group_pool_size
@@ -800,5 +805,37 @@ mod tests {
             validate_u16_capability("rynk_buffer_size", 65536),
             Err("rynk_buffer_size (65536) exceeds the u16 host capability field (max 65535)".to_string())
         );
+    }
+
+    #[test]
+    fn sticky_build_constants_auto_derive_and_validate_bounds() {
+        let mut empty = parse("");
+        empty.auto_calculate_parameters();
+        assert_eq!(empty.build_constants(&[]).unwrap().max_sticky_profiles, 0);
+
+        let mut two = parse(
+            "[behavior.sticky_key.profiles.a]\nwait_timeout = \"500ms\"\n\
+             [behavior.sticky_key.profiles.b]\nhold_timeout = \"100ms\"\n",
+        );
+        two.auto_calculate_parameters();
+        assert_eq!(two.build_constants(&[]).unwrap().max_sticky_profiles, 2);
+
+        let mut explicit = parse(
+            "[rmk]\nmax_sticky_profiles = 5\n\
+             [behavior.sticky_key.profiles.a]\nwait_timeout = \"500ms\"\n",
+        );
+        explicit.auto_calculate_parameters();
+        assert_eq!(explicit.build_constants(&[]).unwrap().max_sticky_profiles, 5);
+
+        // Without auto_calculate_parameters (e.g. direct default config), fallback matches DEFAULT_MAX_STICKY_PROFILES.
+        assert_eq!(
+            parse("").build_constants(&[]).unwrap().max_sticky_profiles,
+            crate::resolved::behavior::DEFAULT_MAX_STICKY_PROFILES
+        );
+
+        assert_eq!(parse("[rmk]\nmax_active_stickies = 1\n").rmk.max_active_stickies, 1);
+        assert_eq!(parse("[rmk]\nmax_active_stickies = 255\n").rmk.max_active_stickies, 255);
+        assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 0\n").is_err());
+        assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 256\n").is_err());
     }
 }

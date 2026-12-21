@@ -15,7 +15,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::codegen::action_parser::{expand_steno_key, get_key_with_alias};
+use crate::codegen::action_parser::{ActionProfiles, expand_steno_key, get_key_with_alias};
 use crate::codegen::behavior::expand_behavior_config;
 use crate::codegen::keymap::{expand_encoder_layer, expand_layer};
 use proc_macro2::{Ident, TokenStream as TokenStream2};
@@ -281,7 +281,7 @@ fn expand_builder(
     behavior: &Behavior,
     rmk_config: Option<TokenStream2>,
 ) -> TokenStream2 {
-    let profiles = behavior.morse.as_ref().map(|m| m.profiles.clone());
+    let profiles = ActionProfiles::from_behavior(behavior);
     let rows = keymap.rows as usize;
     let cols = keymap.cols as usize;
     let layers = keymap.layers as usize;

@@ -13,6 +13,7 @@
 //! - [`fork`] — `Fork`, `StateBits`: key-override configuration
 //! - [`key_group`] — `BuiltinKeyGroup`, `KeyGroupItem`, `KeyGroup`: key grouping
 //! - [`morse`] — `Morse`, `MorsePattern`, `MorseProfile`, `MorseMode`: tap-dance/tap-hold
+//! - [`sticky`] — `StickyNextKeyRelease`, `StickyReleaseConditions`: sticky key release configuration
 //! - [`keyboard_macros`] — `MacroOp`, `Macro`: keyboard macro steps
 //!
 //! ### Hardware state
@@ -59,6 +60,7 @@ pub mod mouse_button;
 pub mod protocol;
 #[cfg(feature = "steno")]
 pub mod steno;
+pub mod sticky;
 
 /// Maximum device information string length in bytes, including serial number markers.
 pub const DEVICE_INFO_STRING_MAX_LEN: usize = 32;

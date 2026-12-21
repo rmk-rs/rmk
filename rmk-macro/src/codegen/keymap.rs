@@ -1,21 +1,14 @@
 //! Initialize default keymap from config
-use std::collections::HashMap;
-
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use rmk_config::resolved::behavior::MorseProfile;
 use rmk_config::resolved::{Behavior, Keymap};
 
-use super::action_parser::parse_key;
+use super::action_parser::{ActionProfiles, parse_key};
 
 /// Read the default keymap setting in `keyboard.toml` and add as a `get_default_keymap` function
 /// Also add `get_default_encoder_map`
 pub(crate) fn expand_default_keymap(keymap: &Keymap, behavior: &Behavior) -> TokenStream2 {
-    let profiles: Option<HashMap<String, MorseProfile>> = behavior
-        .morse
-        .as_ref()
-        .map(|m| m.profiles.clone())
-        .filter(|p| !p.is_empty());
+    let profiles = ActionProfiles::from_behavior(behavior);
 
     let num_encoder = keymap.num_encoder;
 
@@ -50,10 +43,7 @@ pub(crate) fn expand_default_keymap(keymap: &Keymap, behavior: &Behavior) -> Tok
 }
 
 /// Expand a layer for keymap
-pub(crate) fn expand_layer(
-    layer: Vec<Vec<String>>,
-    profiles: &Option<HashMap<String, MorseProfile>>,
-) -> TokenStream2 {
+pub(crate) fn expand_layer(layer: Vec<Vec<String>>, profiles: &ActionProfiles) -> TokenStream2 {
     let rows = layer.into_iter().map(|row| {
         let keys = row.into_iter().map(|key| parse_key(key, profiles));
         quote! { [#(#keys), *] }
@@ -65,7 +55,7 @@ pub(crate) fn expand_layer(
 pub(crate) fn expand_encoder_layer(
     encoder_layer: Vec<[String; 2]>,
     num_encoder: usize,
-    profiles: &Option<HashMap<String, MorseProfile>>,
+    profiles: &ActionProfiles,
 ) -> TokenStream2 {
     let mut encoders = vec![];
 

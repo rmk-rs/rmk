@@ -130,6 +130,22 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
         bc.max_auto_mouse_layers
     ));
     lines.push(format!(
+        "pub const MAX_STICKY_PROFILES: usize = {};",
+        bc.max_sticky_profiles
+    ));
+    lines.push(format!(
+        "pub const MAX_ACTIVE_STICKIES: usize = {};",
+        bc.max_active_stickies
+    ));
+    lines.push(format!(
+        "pub const DEFAULT_STICKY_WAIT_TIMEOUT_MS: u16 = {};",
+        rmk_config::resolved::behavior::DEFAULT_STICKY_WAIT_TIMEOUT_MS
+    ));
+    lines.push(format!(
+        "pub const DEFAULT_STICKY_HOLD_TIMEOUT_MS: u16 = {};",
+        rmk_config::resolved::behavior::DEFAULT_STICKY_HOLD_TIMEOUT_MS
+    ));
+    lines.push(format!(
         "pub const KEY_GROUP_POOL_SIZE: usize = {};",
         bc.key_group_pool_size
     ));
