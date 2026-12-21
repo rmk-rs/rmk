@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING**: Serial numbers no longer contain the RMK version, so they stay the same across upgrades. USB, BLE, and Rynk report a protocol marker followed by a configured device serial ID or one derived from the hardware UID. `DeviceConfig.serial_number` now owns the complete string built by `build_serial_number`; `DeviceConfig` is `Clone` rather than `Copy`. `RMK_BUILD_INFO` is removed. See [serial number migration](https://rmk.rs/docs/migration/v09_v10#serial-numbers).
 - A new host can pair with the selected BLE profile while its bonded host is away, replacing the old bond. Bonded and re-pairing profiles advertise at 50 ms for the first 30 s, then at 200 ms.
 - Holding a BLE profile key or the dongle key for 5 seconds keeps the old bond until a new host or dongle pairs, instead of erasing it at once. Tapping the key again, or selecting that profile through Rynk, cancels the re-pairing and restores the bond. Profile and dongle keys now switch on press instead of release.
+- Resolve morse and tap-hold keys in press order so rolled inputs preserve typing order and use the resolved layer or modifier.
+- Apply `unilateral_tap` in all morse modes and let configured tap-dance continuations take precedence over `quick_tap_timeout`.
 
 ### Added
 
@@ -51,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Prevent macro output and timed-out tap-dance keys from falsely triggering flow tap.
 - Caret taps preserve held keys and modifiers by executing through Keyboard.
 - Re-pairing a cleared BLE profile with the same host no longer leaves the profile marked as removed.
 - Apply processor registration conditions to both construction and execution.

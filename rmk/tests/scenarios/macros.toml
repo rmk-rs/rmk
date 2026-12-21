@@ -121,6 +121,183 @@ steps = [
 ]
 expect = [["A"], [], ["W"], []]
 
+# Same when both replay behind an undecided MT(B, LShift)@(1,1): the macro still
+# goes first, so W gets its Ctrl.
+[[test]]
+name = "macro_queued_behind_tap_hold_plays_before_later_keys"
+behavior.macro = { macros = [
+  { operations = [
+    { operation = "down", keycode = "LCtrl" },
+    { operation = "pause_for_release" },
+    { operation = "up", keycode = "LCtrl" },
+  ] },
+] }
+steps = [
+  { press = [1, 1] },
+  { press = [0, 6] },
+  { tap = { pos = [1, 3], duration = 10 } },
+  { release = [0, 6] },
+  { release = [1, 1] }, # MT taps B
+  { delay = 100 },
+]
+expect = [["B"], ["LCtrl", "B"], ["LCtrl", "B", "W"], ["LCtrl", "B"], ["LCtrl"], []]
+
+# A macro tapped by TD(0)@(1,2) at its release plays before E@(1,4), which was
+# pressed under it.
+[[test]]
+name = "macro_tapped_by_morse_key_plays_before_queued_key"
+behavior.macro = { macros = [{ operations = [{ operation = "tap", keycode = "W" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LShift" }] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { delay = 100 },
+]
+expect = [["W"], [], ["E"], []]
+
+# MACRO(0)@(0,6) is still typing when MT(B, LShift)@(1,1) and W@(1,3) are pressed.
+# Once MT taps B, W goes next; the rest of the text keeps its own pace.
+[[test]]
+name = "playing_macro_does_not_jump_ahead_of_queued_key"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "cdefg" }] }] }
+steps = [
+  { tap = { pos = [0, 6], duration = 5 } },
+  { press = [1, 1] },
+  { press = [1, 3] },
+  { release = [1, 1] },
+  { release = [1, 3] },
+  { delay = 300 },
+]
+expect = [["C"], [], ["D"], [], ["E"], [], ["F"], [], ["B"], ["B", "W"], ["W"], ["G", "W"], ["W"], ["W"], []]
+
+# TD(0)@(1,2) taps a text macro ahead of E@(1,4). MT(B, LShift)@(1,1), pressed while
+# the text types and held 270 ms (< 250 ms after the macro finishes), is still a hold.
+[[test]]
+name = "hold_pressed_while_queued_text_macro_types_stays_a_hold"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "abcdefghij" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { press = [1, 1] },
+  { delay = 270 },
+  { release = [1, 1] },
+  { delay = 100 },
+]
+expect = [
+  ["A"], [], ["B"], [], ["C"], [], ["D"], [], ["E"], [],
+  ["F"], [], ["G"], [], ["H"], [], ["I"], [], ["J"], [], [],
+  ["E"], [],
+  ["LShift"], [],
+]
+
+# The whole text goes before E@(1,4), even after a capital.
+[[test]]
+name = "text_macro_tapped_by_morse_key_stays_whole_after_a_capital"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "Hi" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LShift" }] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { delay = 300 },
+]
+expect = [["LShift", "H"], ["LShift"], ["I"], [], [], ["E"], []]
+
+# While the text tapped by TD(0)@(1,2) holds E@(1,4) back, taps of the unbound (3,1)
+# fill the buffer and W@(1,3) takes the last slot. The full buffer ends the hold, so
+# W's release doesn't go before its press and W doesn't stick.
+[[test]]
+name = "full_buffer_ends_macro_hold_on_queue"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ABCD" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+steps = [
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { release = [3, 1] }, { delay = 1 },
+  { press = [3, 1] }, { delay = 1 }, { press = [3, 13] }, { delay = 1 },
+  { press = [1, 3] }, { delay = 1 },
+  { release = [1, 3] }, { delay = 1 },
+  { release = [3, 1] }, { delay = 1 }, { release = [3, 13] },
+  { delay = 300 },
+]
+expect = [
+  ["LShift", "A"], ["LShift"], ["LShift", "B"], ["LShift"],
+  ["E"], [], ["W"], [],
+  ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
+]
+
+# Triggering a macro consumes OSM(LShift)@(0,0), so E@(1,4) pressed after it arrives unshifted.
+[[test]]
+name = "macro_tapped_by_morse_key_consumes_one_shot"
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ABCD" }] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { press = [1, 2] },
+  { press = [1, 4] },
+  { release = [1, 2] },
+  { release = [1, 4] },
+  { delay = 300 },
+]
+expect = [
+  ["LShift", "A"], ["LShift"], ["LShift", "B"], ["LShift"],
+  ["LShift", "C"], ["LShift"], ["LShift", "D"], ["LShift"], [],
+  ["E"], [],
+]
+
+# MACRO(0)@(0,6)'s release passes TD(0)@(1,2), which waits in its gap with its
+# re-press queued, and starts the release half. The dance keeps holding its input
+# back, so the keyboard doesn't hang when its gap ends first.
+[[test]]
+name = "macro_release_half_passing_a_waiting_dance_does_not_hang"
+behavior.macro = { macros = [{ operations = [
+  { operation = "text", text = "aaaJ" },
+  { operation = "pause_for_release" },
+  { operation = "tap", keycode = "B" },
+] }] }
+behavior.morse = { gap_timeout = "45ms", morses = [{ tap = "X", double_tap = "Z" }] }
+steps = [
+  { press = [0, 6] },
+  { delay = 5 }, { press = [1, 2] },
+  { delay = 5 }, { release = [1, 2] },
+  { delay = 5 }, { release = [0, 6] },
+  { delay = 25 }, { press = [1, 2] },
+  { delay = 100 }, { release = [1, 2] },
+  { delay = 300 }, { tap = { pos = [1, 4], duration = 10 } },
+]
+expect = [
+  ["A"], [], ["A"], [], ["A"], [], ["LShift", "J"], ["LShift"], [],
+  ["B"], [], ["Z"], [], ["E"], [],
+]
+
+# A delay ends the hold: E@(1,4), held back by the macro TD(0)@(1,2) taps, goes during
+# the delay, before the rest of the macro.
+[[test]]
+name = "macro_delay_ends_hold_on_queued_key"
+behavior.macro = { macros = [{ operations = [
+  { operation = "tap", keycode = "W" },
+  { operation = "delay", duration = "100ms" },
+  { operation = "tap", keycode = "X" },
+] }] }
+behavior.morse = { morses = [{ tap = "MACRO(0)", hold = "LCtrl" }] }
+steps = [
+  { press = [1, 2] }, { press = [1, 4] }, { release = [1, 2] }, { release = [1, 4] },
+  { delay = 300 },
+]
+expect = [["W"], [], ["E"], [], ["X"], []]
+
 # The keyboard keeps working while a macro waits: a key typed during the delay
 # lands between the macro's two halves, after the tap's 10ms hold.
 [[test]]
@@ -288,13 +465,25 @@ steps = [
 ]
 expect = [["A"], []]
 
-# A character does not consume a one-shot modifier; the next physical key does.
+# Triggering a macro consumes a one-shot modifier, so the next physical key arrives unshifted.
 [[test]]
-name = "one_shot_is_not_consumed_by_text"
+name = "macro_consumes_one_shot"
 behavior.macro = { macros = [{ operations = [{ operation = "text", text = "a" }] }] }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 6], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
-expect = [["A"], [], [], ["LShift", "A"], []]
+expect = [["A"], [], [], ["A"], []]
+
+# With activate_on_keypress, triggering a macro clears the already-reported modifier.
+[[test]]
+name = "macro_consumes_activate_on_keypress_one_shot"
+behavior.one_shot_modifiers = { activate_on_keypress = true }
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "a" }] }] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [["LShift"], [], ["A"], [], [], ["A"], []]
