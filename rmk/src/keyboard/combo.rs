@@ -71,6 +71,7 @@ impl Keyboard<'_> {
     pub(super) fn process_combo(&mut self, mut key: HeldKey, pressed: bool) -> bool {
         let source = key.source;
         let layer = self.keymap.active_layer();
+        // Unwind delayed/triggered combos on release; other releases fall through to flush waiting ones.
         if !pressed {
             self.trigger_delayed_combo(Some(source), key.time);
             if self.release_triggered_combos(source, key.time) {
@@ -78,6 +79,7 @@ impl Keyboard<'_> {
             }
         }
 
+        // Prior idle counts dispatched keys, queued plain/tapped keys, and gap-waiting dances.
         let can_start = pressed
             && !self.held_buffer.keys.is_full()
             && self.keymap.combo_prior_idle_time().is_none_or(|gap| {
@@ -116,6 +118,8 @@ impl Keyboard<'_> {
                     .fold(self.last_press_time, Instant::max);
                 key.time.saturating_duration_since(last_press) >= gap
             });
+        // Claim matching combos; a longer candidate holds back a shorter complete chord.
+        // Releases fall through here only to detect duplicate owners of the same action.
         let (size, triggered, duplicate) = self.keymap.with_combo_states(|combos, states| {
             let mut longest = 0;
             let mut triggered = None;
@@ -139,6 +143,7 @@ impl Keyboard<'_> {
             }
             (longest, triggered, duplicate)
         });
+        // Hold matched presses in WaitingCombo; fire immediately if no longer chord can match.
         if size > 0 {
             key.state = KeyState::WaitingCombo;
             key.reread_layer |= self.macro_holds_queue || self.held_buffer.keys.iter().any(|k| k.state.is_pending());
