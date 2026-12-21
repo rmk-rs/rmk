@@ -259,6 +259,29 @@ steps = [
 ]
 expect = [["E"], [], ["E"], [], ["A"], []]
 
+# After early fire, rolling the re-tap into A still restarts as a second tap instead of
+# dropping it as an unbound double tap.
+[[test]]
+name = "early_fire_rolled_re_tap_fires_second_tap"
+behavior.morse = {
+  hold_on_other_press = false,
+  permissive_hold = true,
+  morses = [
+    { tap = "Enter", hold = "B", hold_after_tap = "Enter" },
+    { tap = "E", hold = "LShift", hold_after_tap = "E" },
+  ],
+}
+steps = [
+  { tap = { pos = [3, 8], duration = 20 } },
+  { delay = 20 },
+  { press = [3, 8] },
+  { press = [1, 0] },
+  { release = [3, 8] },
+  { release = [1, 0] },
+  { delay = 300 },
+]
+expect = [["E"], [], ["E"], ["E", "A"], ["A"], []]
+
 # Regression for permissive hold key ordering: press TD(0), press E, release
 # TD(0) first. The morse key must resolve as tap (A) before the buffered E
 # fires — not E then A.
