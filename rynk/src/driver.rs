@@ -34,6 +34,10 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, TrySendError};
 use embassy_sync::signal::Signal;
 use embedded_io_async::{Error as _, ErrorKind, Read, Write};
+#[cfg(feature = "alloc")]
+use postcard::experimental::max_size::MaxSize;
+#[cfg(feature = "alloc")]
+use rmk_types::protocol::rynk::LayoutChunk;
 use rmk_types::protocol::rynk::command::Endpoint;
 use rmk_types::protocol::rynk::{
     Cmd, Deframer, DeviceCapabilities, RYNK_HEADER_SIZE, RynkError, RynkHeader, TopicEvent, encode_frame, max_wire_size,
@@ -139,12 +143,20 @@ impl From<RynkHostError> for wasm_bindgen::JsValue {
 /// per slot, so they stay at one slot instead of paying RAM for four.
 pub const MAX_IN_FLIGHT: usize = if cfg!(feature = "alloc") { 4 } else { 1 };
 
+/// Worst-case wire size of a full `GetLayout` reply frame.
+#[cfg(feature = "alloc")]
+pub(crate) const LAYOUT_REPLY_WIRE_BYTES: usize =
+    max_wire_size(RYNK_HEADER_SIZE + <Result<LayoutChunk, RynkError> as MaxSize>::POSTCARD_MAX_SIZE);
+
 #[cfg(feature = "alloc")]
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Batch {
     None,
     Shared,
+    Layout,
     Macro,
+    /// Retried after `Busy`: drains the wire before sending and stays alone until its slot frees.
+    Exclusive,
 }
 
 #[cfg(feature = "alloc")]
@@ -152,6 +164,7 @@ impl Batch {
     fn from_cmd(cmd: Cmd) -> Self {
         match cmd {
             Cmd::GetMacro => Self::Macro,
+            Cmd::GetLayout => Self::Layout,
             Cmd::GetFork
             | Cmd::GetEncoderAction
             | Cmd::GetDeviceInfo
@@ -182,6 +195,17 @@ struct Outgoing {
 #[cfg(not(feature = "alloc"))]
 type Outgoing = FrameBytes;
 
+#[cfg(feature = "alloc")]
+#[derive(Default)]
+struct WriteState {
+    // Keep the first unbatched request across cancellation of the WASM pump.
+    pending: Option<Outgoing>,
+    // SEQ of each slot currently in flight on the wire (0 = none).
+    in_flight: [u8; MAX_IN_FLIGHT],
+    // Wait for `in_flight` to clear before sending behind an exclusive retry.
+    exclusive: bool,
+}
+
 /// One in-flight request: the SEQ it waits for (0 means the slot is free;
 /// real SEQs cycle `1..=255`) and the signal its reply arrives on.
 struct Slot {
@@ -199,7 +223,9 @@ struct SlotGuard<'a> {
 impl Drop for SlotGuard<'_> {
     fn drop(&mut self) {
         let slot = &self.client.slots[self.idx];
-        slot.seq.store(0, Ordering::Release);
+        slot.seq.store(0, Ordering::SeqCst);
+        #[cfg(feature = "alloc")]
+        self.client.slot_freed.signal(());
         slot.resp.reset();
         // Capacity equals the slot count, so the free-list always has room.
         let _ = self.client.free.try_send(self.idx);
@@ -219,6 +245,9 @@ pub struct Client {
     /// Free slot indices. Receiving an index claims that slot, so callers
     /// beyond [`MAX_IN_FLIGHT`] wait here instead of flooding the device.
     free: FreeSlots,
+    /// Wakes the single TX loop when a slot clears while draining for an exclusive retry.
+    #[cfg(feature = "alloc")]
+    slot_freed: Signal<CS, ()>,
     /// Driver → topic consumer, decoded as they arrive. When full the oldest
     /// is dropped: topics are best-effort by contract, and a missed push can
     /// be recovered with the matching `get_*` call.
@@ -244,6 +273,8 @@ impl Client {
                 resp: Signal::new(),
             }),
             free,
+            #[cfg(feature = "alloc")]
+            slot_freed: Signal::new(),
             topics: Channel::new(),
             next_seq: AtomicU8::new(1),
             capabilities: DeviceCapabilities::default(),
@@ -278,6 +309,11 @@ impl Client {
     #[cfg(feature = "alloc")]
     pub(crate) async fn request_shared<E: Endpoint>(&self, req: &E::Request) -> Result<E::Response, RynkHostError> {
         self.request_inner::<E>(req, Batch::Shared).await
+    }
+
+    #[cfg(feature = "alloc")]
+    pub(crate) async fn request_exclusive<E: Endpoint>(&self, req: &E::Request) -> Result<E::Response, RynkHostError> {
+        self.request_inner::<E>(req, Batch::Exclusive).await
     }
 
     async fn request_inner<E: Endpoint>(
@@ -366,28 +402,85 @@ impl Client {
     }
 
     #[cfg(feature = "alloc")]
-    async fn next_write(&self, pending: &mut Option<Outgoing>) -> FrameBytes {
+    async fn wait_in_flight(&self, in_flight: &mut [u8; MAX_IN_FLIGHT]) {
+        loop {
+            self.slot_freed.reset();
+            let mut busy = false;
+            for (i, seq) in in_flight.iter_mut().enumerate() {
+                if *seq != 0 {
+                    if self.slots[i].seq.load(Ordering::SeqCst) == *seq {
+                        busy = true;
+                    } else {
+                        *seq = 0;
+                    }
+                }
+            }
+            if !busy {
+                return;
+            }
+            self.slot_freed.wait().await;
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    async fn next_write(&self, state: &mut WriteState) -> FrameBytes {
         use rmk_types::protocol::rynk::RYNK_HID_REPORT_SIZE;
 
         let cancelled = |req: &Outgoing| {
             req.waiter
                 .is_some_and(|(i, seq)| self.slots[i as usize].seq.load(Ordering::Acquire) != seq)
         };
-        let mut first = match pending.take() {
-            Some(req) => req,
-            None => self.message.receive().await,
+        let record = |in_flight: &mut [u8; MAX_IN_FLIGHT], req: &Outgoing| {
+            if let Some((i, seq)) = req.waiter {
+                in_flight[i as usize] = seq;
+            }
         };
-        while cancelled(&first) {
-            first = self.message.receive().await;
+
+        if state.exclusive {
+            self.wait_in_flight(&mut state.in_flight).await;
+            state.exclusive = false;
         }
+        for (i, seq) in state.in_flight.iter_mut().enumerate() {
+            if *seq != 0 && self.slots[i].seq.load(Ordering::Acquire) != *seq {
+                *seq = 0;
+            }
+        }
+
+        let mut first = loop {
+            let req = match state.pending.take() {
+                Some(req) => req,
+                None => self.message.receive().await,
+            };
+            if cancelled(&req) {
+                continue;
+            }
+            if req.batch == Batch::Exclusive {
+                // Park before awaiting so cancelling `Driver::run` never drops the request.
+                state.pending = Some(req);
+                self.wait_in_flight(&mut state.in_flight).await;
+                let req = state.pending.take().unwrap();
+                if cancelled(&req) {
+                    continue;
+                }
+                record(&mut state.in_flight, &req);
+                state.exclusive = true;
+                return req.frame;
+            }
+            break req;
+        };
+
+        record(&mut state.in_flight, &first);
         let caps = &self.capabilities;
+        let buf_size = max_wire_size(RYNK_HEADER_SIZE + caps.max_payload_size as usize);
         let limit = match first.batch {
-            Batch::None => return first.frame,
+            Batch::None | Batch::Exclusive => return first.frame,
             // Trailing requests share the firmware buffer with the macro reply.
             Batch::Macro => {
                 RYNK_HID_REPORT_SIZE.min(caps.max_payload_size.saturating_sub(caps.macro_space_size) as usize)
             }
-            Batch::Shared => RYNK_HID_REPORT_SIZE.min(max_wire_size(RYNK_HEADER_SIZE + caps.max_payload_size as usize)),
+            // Trailing requests share the firmware buffer with a full layout chunk.
+            Batch::Layout => RYNK_HID_REPORT_SIZE.min(buf_size.saturating_sub(LAYOUT_REPLY_WIRE_BYTES)),
+            Batch::Shared => RYNK_HID_REPORT_SIZE.min(buf_size),
         };
         while first.frame.len() < limit
             && let Ok(next) = self.message.try_receive()
@@ -396,9 +489,10 @@ impl Client {
                 continue;
             }
             if next.batch != first.batch || first.frame.len() + next.frame.len() > limit {
-                *pending = Some(next);
+                state.pending = Some(next);
                 break;
             }
+            record(&mut state.in_flight, &next);
             first.frame.extend_from_slice(&next.frame);
         }
         first.frame
@@ -419,9 +513,8 @@ const RX_BUFFER_SIZE: usize = 128 * 1024;
 pub struct Driver<R: Read, W: Write> {
     reader: R,
     writer: W,
-    // Keep the first unbatched request across cancellation of the WASM pump.
     #[cfg(feature = "alloc")]
-    pending: Option<Outgoing>,
+    tx: WriteState,
     #[cfg(feature = "alloc")]
     buf: Vec<u8>,
     #[cfg(not(feature = "alloc"))]
@@ -435,7 +528,7 @@ impl<R: Read, W: Write> Driver<R, W> {
             reader,
             writer,
             #[cfg(feature = "alloc")]
-            pending: None,
+            tx: WriteState::default(),
             #[cfg(feature = "alloc")]
             buf: vec![0; RX_BUFFER_SIZE],
             #[cfg(not(feature = "alloc"))]
@@ -505,7 +598,7 @@ impl<R: Read, W: Write> Driver<R, W> {
             }
             loop {
                 #[cfg(feature = "alloc")]
-                let frame = client.next_write(&mut self.pending).await;
+                let frame = client.next_write(&mut self.tx).await;
                 #[cfg(not(feature = "alloc"))]
                 let frame = client.message.receive().await;
                 if let Err(e) = self.writer.write_all(&frame).await {

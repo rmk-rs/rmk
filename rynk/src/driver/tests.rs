@@ -138,7 +138,7 @@ fn raw_session(steps: Vec<Step>) -> (Client, Driver<MockRead, MockWrite>) {
 #[tokio::test]
 async fn slot_reads_stop_at_the_report_limit_and_preserve_write_order() {
     let (client, _) = raw_session(vec![]);
-    let mut pending = None;
+    let mut tx = WriteState::default();
     // Two 16-byte frames fill a report exactly.
     let enqueue = |cmd, byte| {
         let frame = vec![byte; 16];
@@ -153,11 +153,11 @@ async fn slot_reads_stop_at_the_report_limit_and_preserve_write_order() {
         enqueue(Cmd::GetMacro, i).await;
     }
     enqueue(Cmd::SetDefaultLayer, 3).await;
-    assert_eq!(client.next_write(&mut pending).await, [[0; 16], [1; 16]].concat());
-    assert!(pending.is_none());
+    assert_eq!(client.next_write(&mut tx).await, [[0; 16], [1; 16]].concat());
+    assert!(tx.pending.is_none());
     enqueue(Cmd::GetMacro, 4).await;
     for i in 2..5 {
-        assert_eq!(client.next_write(&mut pending).await, [i; 16]);
+        assert_eq!(client.next_write(&mut tx).await, [i; 16]);
     }
 }
 
@@ -167,16 +167,16 @@ async fn cancelled_writes_are_skipped_in_the_queue_and_after_lookahead() {
     use embassy_futures::poll_once;
 
     let (client, _) = raw_session(vec![]);
-    let mut pending = None;
+    let mut tx = WriteState::default();
     let mut first = core::pin::pin!(client.get_macro(0));
     let mut write = Box::pin(client.set_default_layer(1));
     assert!(poll_once(first.as_mut()).is_pending());
     assert!(poll_once(write.as_mut()).is_pending());
-    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 1, &0u8));
+    assert_eq!(client.next_write(&mut tx).await, frame(Cmd::GetMacro, 1, &0u8));
     drop(write);
     assert!(poll_once(client.set_default_layer(2)).is_pending());
     client.reboot().await.unwrap();
-    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::Reboot, 4, &()));
+    assert_eq!(client.next_write(&mut tx).await, frame(Cmd::Reboot, 4, &()));
 }
 
 #[cfg(feature = "alloc")]
@@ -187,9 +187,9 @@ async fn macro_reads_leave_room_for_a_full_reply() {
     client.capabilities.macro_space_size = 512;
     let mut reads = core::pin::pin!(join(client.get_macro(0), client.get_macro(1)));
     assert!(embassy_futures::poll_once(reads.as_mut()).is_pending());
-    let mut pending = None;
-    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetMacro, 1, &0u8));
-    assert!(pending.is_none());
+    let mut tx = WriteState::default();
+    assert_eq!(client.next_write(&mut tx).await, frame(Cmd::GetMacro, 1, &0u8));
+    assert!(tx.pending.is_none());
 }
 
 #[cfg(feature = "alloc")]
