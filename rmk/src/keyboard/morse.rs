@@ -416,10 +416,7 @@ impl<'a> Keyboard<'a> {
             }
         } else {
             // The release is already queued or will arrive later.
-            self.held_buffer.keys[h].state = KeyState::Held {
-                action,
-                is_tap: is_tap && !interrupted,
-            };
+            self.held_buffer.keys[h].state = KeyState::Held { action, is_tap };
         }
         MorseDecision::Dispatch(ResolvedAction::Normal(action, event, pressed_at))
     }

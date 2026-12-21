@@ -286,7 +286,7 @@ impl<'a> Keyboard<'a> {
             return None;
         }
         if self.held_buffer.keys.is_full() {
-            // Never drop an input when the buffer is full, especially a release.
+            // Resolve releases and plain keys directly when the buffer is full.
             self.resolve_key(key)
         } else {
             key.reread_layer = event.pressed;
