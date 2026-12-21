@@ -52,12 +52,10 @@ impl HeldBuffer {
     }
 
     /// A pending input can still use the state in effect at its press time.
-    pub(super) fn blocks_deadline(&self, deadline: Instant, paused: bool) -> bool {
-        self.keys.iter().any(|k| match k.state {
-            KeyState::WaitingCombo => k.time < deadline,
-            KeyState::Queued(_) => paused && k.time < deadline,
-            state => state.is_undecided(),
-        })
+    pub(super) fn blocks_deadline(&self, deadline: Instant) -> bool {
+        self.keys
+            .iter()
+            .any(|k| k.state.is_undecided() || k.state.is_pending() && k.time < deadline)
     }
 
     /// Sort keys by event time, keeping the order of entries at the same instant.
@@ -101,14 +99,14 @@ pub enum KeyState {
     Released(MorsePattern),
 
     /// Tap already sent; kept open for a quick tap during the quick-tap timeout.
-    QuickTap(MorsePattern),
+    QuickTap,
 
     /// Tap already sent; kept open for a quick tap or hold-after-tap until both the gap and
     /// quick-tap timeouts elapse.
     EarlyFired(MorsePattern),
 
     /// Resolved `action` is pressed and held until release.
-    /// When `is_tap` is true, releasing may transition into [`Self::EarlyFired`].
+    /// When `is_tap` is true, releasing may transition into [`Self::QuickTap`].
     Held { action: Action, is_tap: bool },
     // The Idle state is represented by removal from the HeldBuffer.
 }
@@ -123,7 +121,7 @@ impl KeyState {
     }
 
     pub(super) fn is_after_tap(self) -> bool {
-        matches!(self, Self::QuickTap(_) | Self::EarlyFired(_))
+        matches!(self, Self::QuickTap | Self::EarlyFired(_))
     }
 }
 

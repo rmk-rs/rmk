@@ -6,12 +6,13 @@ use crate::event::KeyboardEvent;
 #[cfg(all(feature = "split", feature = "_ble"))]
 use crate::event::{ClearPeerEvent, publish_event};
 
-/// Pending User-key hold gesture.
+/// Pending User-key hold gesture, or the latest received input time while idle.
 #[cfg(feature = "_ble")]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(super) enum UserHold {
-    #[default]
-    None,
+    /// No hold armed; tracks when the latest key event arrived so a queued press can tell
+    /// whether newer input already cancelled its hold.
+    Idle(Instant),
     /// Armed hold gesture with its trigger deadline and user key id.
     Pending(Instant, u8),
 }
@@ -24,38 +25,39 @@ impl Keyboard<'_> {
         {
             use crate::NUM_BLE_PROFILES;
             use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
+            let mut profile_action = None;
             if event.pressed {
                 // Start the 5s hold gesture for any user key. `fire_user_hold` decides
                 // which ids actually do something, so the id list lives in one place.
                 // Input that arrived after this press, while it was queued, cancels the hold.
-                if self.last_input <= self.input_time {
+                if matches!(self.user_hold, UserHold::Idle(last) if last <= self.input_time)
+                    && !self.held_buffer.keys.iter().any(|k| k.state.is_pending())
+                {
                     self.user_hold = UserHold::Pending(self.input_time + Duration::from_secs(5), id);
                 }
                 // Profile keys select on press, so a hold only has to start re-pairing.
                 if id < NUM_BLE_PROFILES as u8 {
                     info!("Switch to profile: {}", id);
-                    BLE_PROFILE_CHANNEL.send(BleProfileAction::Switch(id)).await;
+                    profile_action = Some(BleProfileAction::Switch(id));
                 }
                 #[cfg(feature = "dongle")]
                 if id == NUM_BLE_PROFILES as u8 + 5 {
                     info!("Switch to dongle profile");
-                    BLE_PROFILE_CHANNEL
-                        .send(BleProfileAction::Switch(crate::channel::DONGLE_PROFILE))
-                        .await;
+                    profile_action = Some(BleProfileAction::Switch(crate::channel::DONGLE_PROFILE));
                 }
             } else {
                 // A tap sends press and release back to back, so cancel what the press started.
-                self.user_hold = UserHold::None;
+                if matches!(self.user_hold, UserHold::Pending(..)) {
+                    self.user_hold = UserHold::Idle(self.input_time);
+                }
                 // Other user keys are processed when released.
                 if id == NUM_BLE_PROFILES as u8 {
-                    // Next profile
-                    BLE_PROFILE_CHANNEL.send(BleProfileAction::Next).await;
+                    profile_action = Some(BleProfileAction::Next);
                 } else if id == NUM_BLE_PROFILES as u8 + 1 {
-                    // Previous profile
-                    BLE_PROFILE_CHANNEL.send(BleProfileAction::Previous).await;
+                    profile_action = Some(BleProfileAction::Previous);
                 } else if id == NUM_BLE_PROFILES as u8 + 2 {
                     // Clear bond on the profile selected when the BLE task applies it
-                    BLE_PROFILE_CHANNEL.send(BleProfileAction::ClearBond(None)).await;
+                    profile_action = Some(BleProfileAction::ClearBond(None));
                 } else if id == NUM_BLE_PROFILES as u8 + 3 {
                     // Toggle preferred transport (USB <-> BLE);
                     // only meaningful when both transports exist in this build.
@@ -67,6 +69,9 @@ impl Keyboard<'_> {
                         crate::storage::store_unchecked(crate::storage::schema::StorageItem::ConnectionType(new)).await;
                     }
                 }
+            }
+            if let Some(action) = profile_action {
+                BLE_PROFILE_CHANNEL.send(action).await;
             }
         }
     }
@@ -82,15 +87,17 @@ impl Keyboard<'_> {
         let UserHold::Pending(at, id) = self.user_hold else {
             return;
         };
-        if at > Instant::now() {
+        let now = Instant::now();
+        if at > now {
             return;
         }
-        self.user_hold = UserHold::None;
+        self.user_hold = UserHold::Idle(now);
 
         // Keep the old bond until a replacement pairing succeeds.
+        let mut disconnect = None;
         if id < NUM_BLE_PROFILES as u8 {
             info!("Profile key held: re-pairing profile {}", id);
-            BLE_PROFILE_CHANNEL.send(BleProfileAction::Disconnect(id)).await;
+            disconnect = Some(id);
         }
         #[cfg(feature = "split")]
         if id == NUM_BLE_PROFILES as u8 + 4 {
@@ -99,11 +106,11 @@ impl Keyboard<'_> {
         }
         #[cfg(feature = "dongle")]
         if id == NUM_BLE_PROFILES as u8 + 5 {
-            use crate::channel::DONGLE_PROFILE;
             info!("Dongle key held: re-pairing dongle profile");
-            BLE_PROFILE_CHANNEL
-                .send(BleProfileAction::Disconnect(DONGLE_PROFILE))
-                .await;
+            disconnect = Some(crate::channel::DONGLE_PROFILE);
+        }
+        if let Some(profile) = disconnect {
+            BLE_PROFILE_CHANNEL.send(BleProfileAction::Disconnect(profile)).await;
         }
     }
 }

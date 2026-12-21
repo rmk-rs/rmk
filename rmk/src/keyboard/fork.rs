@@ -89,7 +89,7 @@ impl Keyboard<'_> {
         })
     }
 
-    pub(super) async fn activate_fork(&mut self, (index, active, keep): (usize, ActiveFork, ModifierCombination)) {
+    pub(super) fn activate_fork(&mut self, (index, active, keep): (usize, ActiveFork, ModifierCombination)) -> bool {
         self.fork_keep_mask = keep;
         self.fork_states[index] = Some(active);
         // macOS needs the modifier release before the replacement key.
@@ -97,9 +97,7 @@ impl Keyboard<'_> {
             KeyAction::Single(Action::KeyWithModifier(_, mods)) => mods,
             _ => ModifierCombination::default(),
         };
-        if (active.hidden & !readded).into_bits() != 0 {
-            self.send_keyboard_report_with_resolved_modifiers(true).await;
-        }
+        (active.hidden & !readded).into_bits() != 0
     }
 
     pub(super) fn fork_reads_mouse_button(&self, key: HidKeyCode) -> bool {
@@ -131,19 +129,17 @@ impl Keyboard<'_> {
         mask & !self.fork_keep_mask
     }
 
-    /// Restore suppressed modifiers after sending the release.
-    pub(super) async fn finish_fork(&mut self, source: KeyboardEventSource) {
+    /// Clear the active fork on release; returns true when suppressed modifiers were restored.
+    pub(super) fn finish_fork(&mut self, source: KeyboardEventSource) -> bool {
         let Some(index) = self
             .fork_states
             .iter()
             .position(|f| f.is_some_and(|f| f.source == source))
         else {
-            return;
+            return false;
         };
         let before = self.resolve_modifiers(false);
         self.fork_states[index] = None;
-        if self.resolve_modifiers(false) != before {
-            self.send_keyboard_report_with_resolved_modifiers(false).await;
-        }
+        self.resolve_modifiers(false) != before
     }
 }

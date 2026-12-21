@@ -14,7 +14,7 @@ pub type ComboConfig = rmk_types::combo::Combo;
 
 impl Keyboard<'_> {
     /// Fire the longest complete chord when a new key interrupts it or a member is released or expires.
-    fn trigger_delayed_combo(&mut self, member: Option<KeyboardEventSource>) -> bool {
+    fn trigger_delayed_combo(&mut self, member: Option<KeyboardEventSource>, at: Instant) -> bool {
         let delayed = self.keymap.with_combo_states(|combos, states| {
             (0..MAX_COMBOS)
                 .filter_map(|i| {
@@ -26,7 +26,7 @@ impl Keyboard<'_> {
                 .map(|(_, i)| i)
         });
         if let Some(idx) = delayed {
-            self.fire_combo(idx, self.input_time);
+            self.fire_combo(idx, at);
         }
         delayed.is_some()
     }
@@ -40,7 +40,7 @@ impl Keyboard<'_> {
             state.is_triggered = true;
             // The output replays at its last key's press
             self.held_buffer.keys.retain(|key| {
-                let consumed = key.state == KeyState::WaitingCombo && state.member(key.source).is_some();
+                let consumed = matches!(key.state, KeyState::WaitingCombo) && state.member(key.source).is_some();
                 if consumed {
                     (at, order) = key.seq();
                 }
@@ -71,20 +71,21 @@ impl Keyboard<'_> {
         let source = key.source;
         let layer = self.keymap.active_layer();
         if !pressed {
-            self.trigger_delayed_combo(Some(source));
-            if self.release_triggered_combos(source, key.time) {
+            self.trigger_delayed_combo(Some(source), key.time);
+            if self.release_triggered_combos(source, key.time, None) {
                 return true;
             }
         }
 
         let can_start = pressed
+            && !self.held_buffer.keys.is_full()
             && self.keymap.combo_prior_idle_time().is_none_or(|gap| {
                 let last_press = self
                     .held_buffer
                     .keys
                     .iter()
                     .filter(|k| {
-                        k.state == KeyState::Queued(true)
+                        matches!(k.state, KeyState::Queued(true))
                             && matches!(
                                 k.action.to_action(),
                                 Action::Key(KeyCode::Hid(c)) | Action::KeyWithModifier(c, _) if c.is_simple_key()
@@ -119,7 +120,7 @@ impl Keyboard<'_> {
         });
         if size > 0 {
             key.state = KeyState::WaitingCombo;
-            key.reread_layer |= self.macro_holds_queue;
+            key.reread_layer |= self.macro_holds_queue || self.held_buffer.keys.iter().any(|k| k.state.is_pending());
             self.held_buffer.push(key);
             if let Some(i) = triggered {
                 self.fire_combo(i, key.time);
@@ -131,61 +132,64 @@ impl Keyboard<'_> {
         let waiting = !pressed
             && keys
                 .iter()
-                .any(|k| k.source == source && k.state == KeyState::WaitingCombo);
+                .any(|k| k.source == source && matches!(k.state, KeyState::WaitingCombo));
         if waiting || !duplicate {
             if pressed {
-                self.trigger_delayed_combo(None);
+                self.trigger_delayed_combo(None, key.time);
             }
-            self.dispatch_combos(None);
+            self.dispatch_combos(None, key.time);
         }
         false
     }
 
-    /// Retry the remaining outputs in their original position once there is room.
-    pub(super) fn resume_combo_release(&mut self) {
-        if !self.held_buffer.keys.is_full()
-            && let Some((source, at)) = self.paused_combo_release.take()
-        {
-            self.release_triggered_combos(source, at);
-        }
-    }
-
     /// Release `source` from every combo. Overlapping triggered combos can each fully unwind on
     /// the same key (e.g. `M+,` and `,+.` sharing Comma), so each one queues its output release.
-    /// A triggered combo whose release doesn't fit in the full buffer keeps `source` for a later
-    /// call. Returns whether a triggered combo owns this release.
-    fn release_triggered_combos(&mut self, source: KeyboardEventSource, at: Instant) -> bool {
-        let mut owned = false;
+    /// When `held_buffer` is full and `direct` is `None`, final releases pause in
+    /// `paused_combo_release` for later retry; when `direct` is `Some`, one final release is
+    /// written there for immediate dispatch.
+    pub(super) fn release_triggered_combos(
+        &mut self,
+        source: KeyboardEventSource,
+        at: Instant,
+        mut direct: Option<&mut Option<HeldKey>>,
+    ) -> bool {
+        let mut consumed = false;
         self.keymap.with_combo_states(|combos, states| {
             for i in 0..MAX_COMBOS {
                 let Some(Combo(combo)) = &combos[i] else { continue };
-                if states[i].is_triggered && states[i].member(source).is_some() && self.held_buffer.keys.is_full() {
-                    self.paused_combo_release = Some((source, at));
-                    owned = true;
+                let prev = states[i];
+                let Some(release_output) = states[i].release(source) else {
                     continue;
-                }
-                if let Some(release_output) = states[i].release(source) {
-                    owned = true;
-                    if release_output {
-                        debug!("[Combo] {:?} is released", combo.output);
-                        self.held_buffer
-                            .push(HeldKey::input(KeyboardEvent::combo(i as u8, false), combo.output, at));
+                };
+                consumed = true;
+                if release_output {
+                    if self.held_buffer.keys.is_full() && direct.is_none() {
+                        states[i] = prev;
+                        self.paused_combo_release = Some((source, at));
+                        continue;
                     }
+                    debug!("[Combo] {:?} is released", combo.output);
+                    let key = HeldKey::input(KeyboardEvent::combo(i as u8, false), combo.output, at);
+                    if let Some(slot) = direct.as_deref_mut() {
+                        *slot = Some(key);
+                        break;
+                    }
+                    self.held_buffer.push(key);
                 }
             }
         });
-        owned
+        consumed
     }
 
     /// Replay unmatched presses. On timeout leave unrelated candidates alone.
-    pub(super) fn dispatch_combos(&mut self, expired: Option<HeldKey>) {
+    pub(super) fn dispatch_combos(&mut self, expired: Option<HeldKey>, at: Instant) {
         if let Some(key) = expired
-            && self.trigger_delayed_combo(Some(key.source))
+            && self.trigger_delayed_combo(Some(key.source), at)
         {
             return;
         }
         for key in &mut self.held_buffer.keys {
-            if key.state == KeyState::WaitingCombo && expired.is_none_or(|k| k.source == key.source) {
+            if matches!(key.state, KeyState::WaitingCombo) && expired.is_none_or(|k| k.source == key.source) {
                 key.state = KeyState::Queued(true);
             }
         }
