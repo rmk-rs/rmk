@@ -1,6 +1,7 @@
 use embassy_time::Instant;
-use rmk_types::action::Action;
+use rmk_types::action::{Action, KeyAction};
 use rmk_types::keycode::KeyCode;
+use rmk_types::morse::TAP;
 
 use crate::MAX_COMBOS;
 pub use crate::config::behavior::Combo;
@@ -80,18 +81,38 @@ impl Keyboard<'_> {
         let can_start = pressed
             && !self.held_buffer.keys.is_full()
             && self.keymap.combo_prior_idle_time().is_none_or(|gap| {
-                let last_press = self
-                    .held_buffer
-                    .keys
+                let keys = &self.held_buffer.keys;
+                let last_press = keys
                     .iter()
-                    .filter(|k| {
-                        matches!(k.state, KeyState::Queued(true))
-                            && matches!(
-                                k.action.to_action(),
-                                Action::Key(KeyCode::Hid(c)) | Action::KeyWithModifier(c, _) if c.is_simple_key()
-                            )
+                    .filter_map(|k| {
+                        let (action, at) = match k.state {
+                            KeyState::Queued(true) => (
+                                match k.action {
+                                    KeyAction::TapHold(..) | KeyAction::Morse(_) => {
+                                        let hold = Self::morse_timeout(self.keymap, &k.action, true);
+                                        keys.iter()
+                                            .filter(|r| {
+                                                r.source == k.source
+                                                    && matches!(r.state, KeyState::Queued(false))
+                                                    && r.seq() > k.seq()
+                                            })
+                                            .min_by_key(|r| r.seq())
+                                            .is_some_and(|r| r.time.saturating_duration_since(k.time) < hold)
+                                            .then(|| Self::action_from_pattern(self.keymap, &k.action, TAP))?
+                                    }
+                                    _ => k.action.to_action(),
+                                },
+                                k.time,
+                            ),
+                            KeyState::Released(p) => (
+                                Self::action_from_pattern(self.keymap, &k.action, p),
+                                self.released_prior_press,
+                            ),
+                            _ => return None,
+                        };
+                        matches!(action, Action::Key(KeyCode::Hid(c)) | Action::KeyWithModifier(c, _) if c.is_simple_key())
+                            .then_some(at)
                     })
-                    .map(|k| k.time)
                     .fold(self.last_press_time, Instant::max);
                 key.time.saturating_duration_since(last_press) >= gap
             });
