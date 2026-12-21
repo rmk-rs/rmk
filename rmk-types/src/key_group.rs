@@ -133,7 +133,7 @@ impl BuiltinKeyGroup {
         if self.is_empty() {
             return false;
         }
-        match action {
+        match action.canonicalize() {
             Action::Key(KeyCode::Hid(hid)) => {
                 if (HidKeyCode::A..=HidKeyCode::Z).contains(&hid) {
                     self.alpha()
@@ -143,18 +143,15 @@ impl BuiltinKeyGroup {
                     self.symbol()
                 } else if (HidKeyCode::Insert..=HidKeyCode::Up).contains(&hid) {
                     self.navigation()
-                } else if hid.is_modifier() {
-                    self.modifier()
                 } else if hid.is_mouse_key() {
                     self.mouse()
-                } else if hid.process_as_consumer().is_some() {
-                    self.media()
                 } else {
                     false
                 }
             }
             Action::Key(KeyCode::Consumer(_)) => self.media(),
-            Action::Modifier(_) | Action::OneShotModifier(_) => self.modifier(),
+            Action::Modifier(mods) => mods.into_bits() != 0 && self.modifier(),
+            Action::OneShotModifier(_) => self.modifier(),
             _ => false,
         }
     }
@@ -178,19 +175,17 @@ pub fn matches_items(
     action: Option<Action>,
     pos: Option<KeyPos>,
 ) -> bool {
+    let normalized = action.map(Action::canonicalize);
     let mut covered_mods = ModifierCombination::new();
     for item in items {
         match item {
             KeyGroupItem::Action(a) => {
-                if action == Some(a) {
+                let item_norm = a.canonicalize();
+                if normalized == Some(item_norm) {
                     return true;
                 }
-                if let Some(Action::Modifier(_)) = action {
-                    match a {
-                        Action::Key(KeyCode::Hid(hid)) => covered_mods |= hid.to_hid_modifiers(),
-                        Action::Modifier(m) => covered_mods |= m,
-                        _ => {}
-                    }
+                if let Action::Modifier(m) = item_norm {
+                    covered_mods |= m;
                 }
             }
             KeyGroupItem::Pos(p) => {
@@ -200,7 +195,7 @@ pub fn matches_items(
             }
         }
     }
-    if let Some(Action::Modifier(mods)) = action
+    if let Some(Action::Modifier(mods)) = normalized
         && mods.into_bits() != 0
     {
         return (mods & !covered_mods).into_bits() == 0;
@@ -354,6 +349,25 @@ mod tests {
         assert!(!group.matches(Some(Action::Modifier(ModifierCombination::new())), None, Hand::Unknown));
         assert!(group.matches(None, Some(KeyPos { row: 3, col: 2 }), Hand::Unknown));
         assert!(!group.matches(None, Some(KeyPos { row: 3, col: 1 }), Hand::Unknown));
+
+        let alias_group = KeyGroup::from_array(
+            BuiltinKeyGroup::EMPTY,
+            [
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::AudioVolUp))),
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::SystemSleep))),
+            ],
+        );
+        for action in [
+            Action::Key(KeyCode::Consumer(ConsumerKey::VolumeIncrement)),
+            Action::Key(KeyCode::SystemControl(SystemControlKey::Sleep)),
+        ] {
+            assert!(alias_group.matches(Some(action), None, Hand::Unknown));
+        }
+
+        let m = BuiltinKeyGroup::MODIFIER;
+        assert!(m.matches_action(Action::KeyWithModifier(HidKeyCode::No, ModifierCombination::LSHIFT)));
+        assert!(m.matches_action(Action::KeyWithModifier(HidKeyCode::LShift, ModifierCombination::LCTRL)));
+        assert!(!m.matches_action(Action::Modifier(ModifierCombination::new())));
     }
 
     #[test]

@@ -87,3 +87,67 @@ pub enum Action {
     #[cfg(feature = "steno")]
     Steno(StenoKey),
 }
+
+impl Action {
+    /// Collapse statically equivalent HID aliases (`No`, modifiers, and bare
+    /// consumer/system-control keycodes) into their canonical [`Action`] variants.
+    ///
+    /// Dynamic actions such as `Again`, `Repeat`, and `GraveEscape` are preserved.
+    pub fn canonicalize(self) -> Self {
+        let (key, mods) = match self {
+            Self::Key(KeyCode::Hid(key)) => (key, ModifierCombination::new()),
+            Self::KeyWithModifier(key, mods) => (key, mods),
+            Self::LayerOnWithModifier(layer, mods) if mods.into_bits() == 0 => return Self::LayerOn(layer),
+            _ => return self,
+        };
+        let has_mods = mods.into_bits() != 0;
+        if key == HidKeyCode::No {
+            return if has_mods { Self::Modifier(mods) } else { Self::No };
+        }
+        if key.is_modifier() {
+            return Self::Modifier(mods | key.to_hid_modifiers());
+        }
+        if !has_mods {
+            if let Some(c) = key.process_as_consumer() {
+                return Self::Key(KeyCode::Consumer(c));
+            }
+            if let Some(s) = key.process_as_system_control() {
+                return Self::Key(KeyCode::SystemControl(s));
+            }
+        }
+        if has_mods {
+            Self::KeyWithModifier(key, mods)
+        } else {
+            Self::Key(KeyCode::Hid(key))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keycode::{ConsumerKey, SystemControlKey};
+
+    #[test]
+    fn canonicalize_collapses_static_hid_aliases() {
+        use Action::{Key, KeyWithModifier as Wm, LayerOn, LayerOnWithModifier as Lm, Modifier, No, Special};
+        use HidKeyCode as H;
+        use KeyCode::{Consumer, Hid, SystemControl};
+        use ModifierCombination as M;
+
+        for (input, expected) in [
+            (Key(Hid(H::No)), No),
+            (Wm(H::No, M::LSHIFT), Modifier(M::LSHIFT)),
+            (Key(Hid(H::LShift)), Modifier(M::LSHIFT)),
+            (Wm(H::LShift, M::LCTRL), Modifier(M::LSHIFT | M::LCTRL)),
+            (Key(Hid(H::AudioVolUp)), Key(Consumer(ConsumerKey::VolumeIncrement))),
+            (Key(Hid(H::SystemSleep)), Key(SystemControl(SystemControlKey::Sleep))),
+            (Lm(2, M::new()), LayerOn(2)),
+            // Dynamic keys remain intact for static identity comparisons.
+            (Key(Hid(H::Again)), Key(Hid(H::Again))),
+            (Special(SpecialKey::GraveEscape), Special(SpecialKey::GraveEscape)),
+        ] {
+            assert_eq!(input.canonicalize(), expected);
+        }
+    }
+}
