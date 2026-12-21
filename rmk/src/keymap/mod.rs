@@ -238,6 +238,7 @@ struct KeyMapInner<'a> {
     hand: &'a [Hand],
     /// Mouse button state
     mouse_buttons: u8,
+    pointing_speed_quarters: u8,
     /// VIA/Vial layout options; persisted via `LayoutOption`
     layout_option: u32,
     macros: Macros<'a>,
@@ -551,6 +552,7 @@ impl<'a> KeyMap<'a> {
                 combo_states: [ComboState::default(); crate::MAX_COMBOS],
                 hand,
                 mouse_buttons: 0,
+                pointing_speed_quarters: 4,
                 layout_option: data.layout_option,
                 macros,
                 #[cfg(feature = "host")]
@@ -971,8 +973,14 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().mouse_buttons
     }
 
-    pub(crate) fn set_mouse_buttons(&self, buttons: u8) {
-        self.inner.borrow_mut().mouse_buttons = buttons;
+    pub(crate) fn pointing_speed_quarters(&self) -> u8 {
+        self.inner.borrow().pointing_speed_quarters
+    }
+
+    pub(crate) fn set_mouse_state(&self, buttons: u8, pointing_speed_quarters: u8) {
+        let mut inner = self.inner.borrow_mut();
+        inner.mouse_buttons = buttons;
+        inner.pointing_speed_quarters = pointing_speed_quarters;
     }
 
     pub(crate) fn get_action_by_flat_index(&self, index: usize) -> KeyAction {

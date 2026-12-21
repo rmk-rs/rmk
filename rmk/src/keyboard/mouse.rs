@@ -130,6 +130,16 @@ impl MouseState {
         }
     }
 
+    /// Pointing devices use the fastest held key, independently of the mouse-key ramp.
+    pub(super) fn pointing_speed_quarters(&self) -> u8 {
+        match self.speed_keys {
+            0b000 => 4,
+            0b001 => 1,
+            0b010 | 0b011 => 2,
+            _ => 8,
+        }
+    }
+
     pub fn update(
         &mut self,
         input: Option<(HidKeyCode, KeyboardEvent)>,

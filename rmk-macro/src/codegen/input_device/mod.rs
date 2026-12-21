@@ -227,3 +227,42 @@ pub(crate) fn expand_input_device_config(
 
     (initialization, devices, processors)
 }
+
+#[cfg(all(test, feature = "_simulator"))]
+#[test]
+fn pointing_processors_follow_mouse_accel_only_when_configured() {
+    use rmk_config::resolved::hardware::ChipModel;
+
+    let chip = ChipModel::default();
+    for (setting, expected) in [("", false), ("follow_mouse_accel = true", true)] {
+        let devices: InputDeviceConfig = toml::from_str(&format!(
+            r#"
+            [[iqs5xx]]
+            name = "pad"
+            i2c = {{ instance = "I2C0", sda = "PIN_4", scl = "PIN_5" }}
+            {setting}
+            [[pmw3610]]
+            name = "ball"
+            spi = {{ instance = "SPI0", sck = "PIN_2", mosi = "PIN_3", miso = "PIN_3", cs = "PIN_1" }}
+            {setting}
+            [[pmw33xx]]
+            name = "mouse"
+            sensor_type = "PMW3360"
+            spi = {{ instance = "SPI1", sck = "PIN_10", mosi = "PIN_11", miso = "PIN_12", cs = "PIN_9" }}
+            {setting}
+            "#
+        ))
+        .unwrap();
+        for (_, processors) in [
+            expand_iqs5xx_device(devices.iqs5xx.unwrap(), &chip),
+            expand_pmw3610_device(devices.pmw3610.unwrap(), &chip),
+            expand_pmw33xx_device(devices.pmw33xx.unwrap(), &chip),
+        ] {
+            let init = processors[0].initializer.to_string();
+            assert!(
+                init.contains(&format!("follow_mouse_accel : {expected}")),
+                "{init}"
+            );
+        }
+    }
+}

@@ -831,10 +831,13 @@ impl<'a> Keyboard<'a> {
     async fn update_mouse(&mut self, event: Option<(HidKeyCode, KeyboardEvent)>) {
         let now = Instant::now();
         let config = self.keymap.mouse_key_config();
-        if let Some(report) = self.mouse.update(event, now, config) {
-            if event.is_some() {
-                self.keymap.set_mouse_buttons(report.buttons);
-            }
+        let report = self.mouse.update(event, now, config);
+        // Speed keys can change without producing a mouse report.
+        if event.is_some() {
+            self.keymap
+                .set_mouse_state(self.mouse.buttons, self.mouse.pointing_speed_quarters());
+        }
+        if let Some(report) = report {
             self.send_report(Report::MouseReport(report)).await;
         }
     }
