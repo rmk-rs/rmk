@@ -108,8 +108,7 @@ pub struct Keyboard<'a> {
     /// Last press time of the active `KeyState::Released` entry, used for flow-tap idle time.
     released_prior_press: Instant,
 
-    /// stores the last KeyCode executed, to be repeated if the repeat key os pressed
-    /// Used in repeat-key
+    /// Last HID keycode executed, replayed by the Repeat and Again keys.
     last_key_code: HidKeyCode,
 
     /// Oneshot Layer state
@@ -253,7 +252,7 @@ impl<'a> Keyboard<'a> {
     }
 
     fn receive_input(&mut self, event: KeyboardEvent) -> Option<QueueAction> {
-        // Capture the event time once per event.
+        // Capture the event time once so all downstream checks share one timestamp.
         let event_time = Instant::now();
 
         // A User-key hold gesture needs 5s without any key event, so cancel it here.
@@ -601,8 +600,8 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Execute a resolved normal or tap action, setting `self.input_time` once for the dispatch.
-    /// Unpacks `resolved` synchronously before `async move` so the 24-byte `ResolvedAction`
-    /// enum and `pressed_at` stay out of the task future (-56 B RAM, -230+ B flash).
+    /// Unpacks `resolved` synchronously before `async move` so `ResolvedAction` and `pressed_at`
+    /// stay out of the task future.
     fn dispatch_action(&mut self, resolved: ResolvedAction) -> impl Future<Output = ()> {
         let (action, mut event, released_at, is_tap) = match resolved {
             ResolvedAction::Normal(action, event, at) => {
@@ -740,7 +739,6 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    // Process action key
     /// Universal HID keyboard-key pipeline: `Again` resolution, last-key/caps-word
     /// bookkeeping, dispatch (a `HidKeyCode` may alias to consumer/system/mouse), and one-shot post.
     async fn process_action_key(&mut self, mut key: HidKeyCode, mods: ModifierCombination, event: KeyboardEvent) {

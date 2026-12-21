@@ -26,8 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING**: Serial numbers no longer contain the RMK version, so they stay the same across upgrades. USB, BLE, and Rynk report a protocol marker followed by a configured device serial ID or one derived from the hardware UID. `DeviceConfig.serial_number` now owns the complete string built by `build_serial_number`; `DeviceConfig` is `Clone` rather than `Copy`. `RMK_BUILD_INFO` is removed. See [serial number migration](https://rmk.rs/docs/migration/v09_v10#serial-numbers).
 - A new host can pair with the selected BLE profile while its bonded host is away, replacing the old bond. Bonded and re-pairing profiles advertise at 50 ms for the first 30 s, then at 200 ms.
 - Holding a BLE profile key or the dongle key for 5 seconds keeps the old bond until a new host or dongle pairs, instead of erasing it at once. Tapping the key again, or selecting that profile through Rynk, cancels the re-pairing and restores the bond. Profile and dongle keys now switch on press instead of release.
-- Morse keys (`MT`, `LT`, `TH`, `TD`) resolve in press order. Keys, combos, encoder turns and touch gestures that follow an undecided morse key wait for its decision, so output keeps the typing order and a key pressed under a winning Shift hold comes out shifted. Pressing another key ends a tap-dance sequence, and `quick_tap_timeout` no longer overrides configured multi-tap or hold-after-tap continuations.
-- `unilateral_tap` applies in every mode and goes before the mode: a same-hand key tapped while the morse key is held makes it a tap at that key's release, and a same-hand key held past `hold_timeout` makes it a hold. Before, Normal mode tapped at the same-hand key's press, and `hold_on_other_press` ignored `unilateral_tap`.
+- Morse keys (`MT`, `LT`, `TH`, `TD`) resolve in press order. Keys, triggered combo outputs, encoder turns, and touch gestures that follow an undecided morse key wait for its decision, so output keeps typing order and keys pressed under a winning Shift or layer hold use that modifier or layer. Pressing another key ends a tap-dance sequence, and configured continuations (`double_tap`, `hold_after_tap`) take precedence over `quick_tap_timeout` while `gap_timeout` is open. See [morse and tap-hold migration](https://rmk.rs/docs/migration/v09_v10#morse-and-tap-hold-resolution).
+- `unilateral_tap` applies in every mode and takes precedence over the morse mode: tapping a same-hand key while a morse key is held resolves it as a tap at that key's release, and holding a same-hand key past `hold_timeout` resolves it as a hold. Previously, `normal_mode` tapped at the same-hand key's press and `hold_on_other_press` ignored `unilateral_tap`.
 
 ### Added
 
@@ -53,8 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A key pressed while a layer-tap decides uses the layer the layer-tap settles on, instead of the base layer.
-- Flow tap counts from your last key press, so a macro's output or a tap dance sent at its timeout no longer starts a typing streak.
+- A key pressed while a layer-tap decides now uses the layer the layer-tap settles on instead of the base layer.
+- Flow tap now measures idle time from the original simple key press time, so macro output no longer resets the idle window and a tap dance that resolves at its timeout no longer starts a false typing streak.
 - Caret taps preserve held keys and modifiers by executing through Keyboard.
 - Re-pairing a cleared BLE profile with the same host no longer leaves the profile marked as removed.
 - Apply processor registration conditions to both construction and execution.

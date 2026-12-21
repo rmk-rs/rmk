@@ -17,7 +17,7 @@ pub(super) enum MorseDecision {
     Dispatch(ResolvedAction),
 }
 
-// 'morse' is an alias for the superset of tap dance and tap hold keys, since their handling have many similarities
+// Morse covers tap-hold, tap-dance, and full morse keys under one state machine.
 impl<'a> Keyboard<'a> {
     pub(super) fn morse_deadline(&self, k: &HeldKey) -> Option<Instant> {
         let keymap = self.keymap;
@@ -217,8 +217,8 @@ impl<'a> Keyboard<'a> {
         Duration::from_millis(timeout.unwrap_or(250) as u64)
     }
 
-    /// Decides and returns the morse mode
-    /// based on configuration for the given key action / key position
+    /// Effective [`MorseMode`] for `key_action`, falling back to the default profile and
+    /// [`MorseMode::Normal`].
     pub fn tap_hold_mode(keymap: &KeyMap, key_action: &KeyAction) -> MorseMode {
         Self::profile_setting(keymap, key_action, MorseProfile::mode).unwrap_or(MorseMode::Normal)
     }
@@ -249,7 +249,7 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    //returns Some(action) if the ending of the given pattern can be "predicted" (unique)
+    /// Returns `Some(action)` when `pattern_start` uniquely determines the final action.
     pub fn try_predict_final_action(
         keymap: &KeyMap,
         key_action: &KeyAction,
@@ -270,7 +270,9 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// A new stroke may follow previous releases. A stroke's own release can decide it first.
+    /// Next queued input that can advance the undecided morse key at `h` while it is pending.
+    /// Lets earlier releases drain while in `Released`; otherwise returns the key's own queued
+    /// edge unless a `WaitingCombo` precedes it.
     pub(super) fn next_morse_input(&self, h: usize, front: Option<usize>) -> Option<usize> {
         let keys = &self.held_buffer.keys;
         let own = keys.iter().position(|k| k.queued_from(keys[h].source))?;

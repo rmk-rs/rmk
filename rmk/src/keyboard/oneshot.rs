@@ -152,7 +152,8 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// A consumed quick-release modifier needs a second keyboard report.
+    /// Update OSL and OSM state for `event`. Returns `true` when a consumed quick-release
+    /// modifier needs a second keyboard report.
     pub(super) fn update_oneshot(&mut self, event: KeyboardEvent) -> bool {
         self.update_osl(event);
         self.update_osm(event)
