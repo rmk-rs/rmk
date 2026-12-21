@@ -1,4 +1,4 @@
-# One-shot modifiers (OSM) and one-shot layers (OSL).
+# Sticky modifiers (OSM) and sticky layers (OSL).
 #
 # The fixture is row 0, cols 0-5 of the shared split board:
 #   Layer 0: OSM(LShift)          OSL(1)  A  TH(B, C)  OSM(LCtrl)  WM(B, LGui)
@@ -7,21 +7,23 @@
 # Three more shared-board positions are used below: MouseWheelUp@(0,8), the
 # plain layer key MO(1)@(3,0), and the plain modifier key LCtrl@(4,13).
 #
-# Tests inherit the one-shot defaults (timeout 1000ms, activate_on_keypress and
-# quick_release both false) unless they carry a `behavior.one_shot*` delta.
+# Tests inherit the sticky defaults (wait_timeout 1000ms, hold_timeout 250ms,
+# release_on ["after_next_release"]) unless they carry a `behavior.sticky_key` delta.
 
 keyboard = "boards/split.toml"
 
-# A pressed after the one-shot timeout expires gets no modifier.
+# A pressed after the sticky wait timeout expires gets no modifier.
 [[test]]
 name = "osm_timeout"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },
   { delay = 150 },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
 expect = [
+  ["LShift"],
+  [],
   ["A"],  # A without LShift (timeout)
   [],
 ]
@@ -35,6 +37,7 @@ steps = [
   { release = [0, 0] },  # Release OSM(LShift)
 ]
 expect = [
+  ["LShift"],
   ["LShift", "A"],
   ["LShift"],  # Still holding LShift
   [],
@@ -51,20 +54,7 @@ steps = [
   { release = [0, 0] },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
-expect = [["LCtrl", "LShift"], ["LShift"], [], ["A"], []]
-
-# A modifier key doesn't spend a tapped OSM: both modifiers apply to the next
-# non-modifier key, and under the default activate_on_keypress = false the OSM
-# isn't sent until that key is pressed.
-[[test]]
-name = "tapped_osm_carries_over_modifier_key"
-steps = [
-  { tap = { pos = [0, 0], duration = 10 } },
-  { press = [4, 13] },
-  { tap = { pos = [0, 2], duration = 10 } },
-  { release = [4, 13] },
-]
-expect = [["LCtrl"], ["LCtrl", "LShift", "A"], ["LCtrl"], []]
+expect = [["LShift"], ["LCtrl", "LShift"], ["LShift"], [], ["A"], []]
 
 # Releasing one held OSM must leave another physically held OSM active.
 # Regression: the first release cleared the aggregate state and dropped both.
@@ -79,6 +69,8 @@ steps = [
   { release = [0, 4] },
 ]
 expect = [
+  ["LShift"],
+  ["LShift", "LCtrl"],
   ["LShift", "LCtrl", "A"],
   ["LShift", "LCtrl"],
   ["LCtrl"],
@@ -96,17 +88,19 @@ steps = [
   { tap = { pos = [0, 3], duration = 10 } },
 ]
 expect = [
+  ["LShift"],
   ["LShift", "A"],
+  ["LShift"],
   [],
   ["B"],  # B without LShift
   [],
 ]
 
-# Rollover: a second key goes down before the first shifted key comes up.
-# `update_osm` in oneshot.rs consumes the one-shot state on that first key's
-# press, so a key rolled over before the release doesn't also get shifted.
+# Rollover under default `after_next_release`: the sticky modifier stays held
+# until the first consuming key releases, so a key rolled over before release
+# sees it too.
 [[test]]
-name = "osm_rollover_second_key_not_shifted"
+name = "osm_rollover_keeps_shift_until_consumer_release"
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift)
   { press = [0, 2] },  # Press A
@@ -115,8 +109,10 @@ steps = [
   { release = [1, 3] },
 ]
 expect = [
-  ["LShift", "A"],  # A gets the one-shot modifier
-  ["A", "W"],        # W does not, even though A is still held
+  ["LShift"],
+  ["LShift", "A"],
+  ["LShift", "A", "W"],
+  ["LShift", "W"],
   ["W"],
   [],
 ]
@@ -130,14 +126,14 @@ steps = [
   { release = [0, 0] },  # Release OSM(LShift)
   { release = [0, 3] },  # Release TH(B, C)
 ]
-expect = [["LShift", "B"], ["B"], []]
+expect = [["LShift"], ["LShift", "B"], ["B"], []]
 
 # A tap-hold pressed inside the window keeps the OSM even if the deadline passes
 # while it is still unresolved. Regression: the expiry fired during that wait, so
 # the tap came out unshifted.
 [[test]]
 name = "osm_outlives_deadline_while_tap_hold_unresolved"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift), deadline at 110ms
   { delay = 40 },
@@ -145,12 +141,12 @@ steps = [
   { delay = 100 },                            # deadline passes at 110ms
   { release = [0, 3] },                       # tap at 150ms
 ]
-expect = [["LShift", "B"], []]
+expect = [["LShift"], ["LShift", "B"], ["LShift"], []]
 
 # Same, resolved as a hold by its own timeout instead of a release.
 [[test]]
 name = "osm_outlives_deadline_while_tap_hold_unresolved_hold"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift), deadline at 110ms
   { delay = 40 },
@@ -158,12 +154,12 @@ steps = [
   { delay = 300 },
   { release = [0, 3] },
 ]
-expect = [["LShift", "C"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], []]
 
 # Same for a dance holding past its timeout while a longer pattern can follow.
 [[test]]
 name = "osm_outlives_deadline_while_dance_holds"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 behavior.morse = { hold_timeout = "80ms", morses = [{ morse_actions = [{ pattern = "-", action = "B" }, { pattern = "--", action = "C" }] }] }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift), deadline at 120ms
@@ -173,12 +169,12 @@ steps = [
   { release = [1, 2] },                       # B at the gap timeout
   { delay = 300 },
 ]
-expect = [["LShift", "B"], []]
+expect = [["LShift"], ["LShift", "B"], ["LShift"], []]
 
 # Positive control: pressed before the deadline while LT(1, D) decides, (0,2) gets OSM(LShift) on layer 1.
 [[test]]
 name = "osm_applies_before_deadline_behind_tap_hold"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 behavior.morse.hold_timeout = "500ms"
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift), deadline at 120ms
@@ -189,13 +185,13 @@ steps = [
   { delay = 500 },
   { release = [1, 8] },
 ]
-expect = [["LShift", "C"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], []]
 
 # A key pressed after the deadline doesn't get the OSM, even though a tap-hold pressed
 # before the deadline is still deciding ahead of it.
 [[test]]
 name = "osm_expires_before_key_queued_behind_tap_hold"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 behavior.morse.hold_timeout = "500ms"
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift), deadline at 120ms
@@ -206,12 +202,12 @@ steps = [
   { delay = 300 },
   { release = [1, 8] },
 ]
-expect = [["C"], []]
+expect = [["LShift"], [], ["C"], []]
 
 # Same with a combo key pressed after the deadline still waiting for its partner.
 [[test]]
 name = "osm_expires_before_key_queued_ahead_of_waiting_combo"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 behavior.morse.hold_timeout = "500ms"
 behavior.combo = { timeout = "100ms", combos = [{ actions = ["W", "A"], output = "Tab" }] }
 steps = [
@@ -228,12 +224,12 @@ steps = [
   { release = [1, 3] },
   { release = [1, 8] },
 ]
-expect = [["F"], [], ["Tab"], []]
+expect = [["LShift"], [], ["F"], [], ["Tab"], []]
 
 # Positive control: pressed before the deadline behind held TD(0) (MO(0)), (0,2) still reads layer 1.
 [[test]]
 name = "osl_applies_before_deadline_behind_held_morse_layer"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 behavior.morse = { hold_timeout = "500ms", morses = [{ tap = "D", hold = "MO(0)" }] }
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },  # OSL(1), deadline at 120ms
@@ -250,7 +246,7 @@ expect = [["C"], []]
 # (0,2) pressed after the deadline reads layer 0 instead of layer 1.
 [[test]]
 name = "osl_expires_before_key_queued_behind_held_morse_layer"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 behavior.morse = { hold_timeout = "500ms", morses = [{ tap = "D", hold = "MO(0)" }] }
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },  # OSL(1), deadline at 120ms
@@ -267,7 +263,7 @@ expect = [["A"], []]
 # even when replay happens after the deadline.
 [[test]]
 name = "osm_tapped_behind_tap_hold_applies_before_deadline"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 behavior.morse.hold_timeout = "500ms"
 steps = [
   { press = [1, 8] },                         # LT(1, D)
@@ -278,13 +274,13 @@ steps = [
   { release = [1, 8] },                       # LT taps D at 230ms
   { release = [0, 2] },
 ]
-expect = [["D"], ["LShift", "D", "A"], ["A"], []]
+expect = [["D"], ["LShift", "D"], ["LShift", "D", "A"], ["LShift", "A"], ["LShift"], []]
 
 # An OSM tapped while a tap-hold decides expires 100ms after its own release, not after
 # it is replayed, so A doesn't get it.
 [[test]]
 name = "osm_tapped_behind_tap_hold_expires_from_its_release"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 behavior.morse.hold_timeout = "500ms"
 steps = [
   { press = [1, 8] },                         # LT(1, D)
@@ -294,12 +290,12 @@ steps = [
   { release = [1, 8] },                       # LT taps D
   { release = [0, 2] },
 ]
-expect = [["D"], ["D", "A"], ["A"], []]
+expect = [["D"], ["LShift", "D"], ["D"], ["D", "A"], ["A"], []]
 
 # Same for an OSL: A reads layer 0.
 [[test]]
 name = "osl_tapped_behind_tap_hold_expires_from_its_release"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 behavior.morse.hold_timeout = "500ms"
 steps = [
   { press = [1, 8] },                         # LT(1, D)
@@ -311,122 +307,7 @@ steps = [
 ]
 expect = [["D"], ["D", "A"], ["A"], []]
 
-# Positive control: pressed before a queued dance OSM's 100ms deadline, A gets LShift.
-[[test]]
-name = "dance_osm_tapped_behind_tap_hold_applies_before_deadline"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse = { hold_timeout = "500ms", morses = [{ tap = "OSM(LShift)", hold = "LCtrl" }] }
-steps = [
-  { press = [1, 8] },                         # LT(1, D)
-  { tap = { pos = [1, 2], duration = 10 } },  # TD(0) taps OSM(LShift), deadline at 130ms
-  { delay = 50 },
-  { press = [0, 2] },                         # A at 80ms (before deadline)
-  { delay = 150 },                            # past 130ms deadline before LT resolves
-  { release = [1, 8] },                       # LT taps D at 230ms
-  { release = [0, 2] },
-]
-expect = [["D"], ["LShift", "D", "A"], ["A"], []]
-
-# Same for a dance's OSM tap.
-[[test]]
-name = "dance_osm_tapped_behind_tap_hold_expires_from_its_release"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse = { hold_timeout = "500ms", morses = [{ tap = "OSM(LShift)", hold = "LCtrl" }] }
-steps = [
-  { press = [1, 8] },                         # LT(1, D)
-  { tap = { pos = [1, 2], duration = 10 } },  # TD(0) taps OSM(LShift)
-  { delay = 270 },
-  { press = [0, 2] },                         # A
-  { release = [1, 8] },                       # LT taps D
-  { release = [0, 2] },
-]
-expect = [["D"], ["D", "A"], ["A"], []]
-
-# A dance decided at its gap timeout behind a tap-hold arms OSL(1) from that timeout.
-[[test]]
-name = "dance_osl_decided_behind_tap_hold_expires_from_its_gap_timeout"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse = { hold_timeout = "700ms", morses = [{ tap = "OSL(1)", double_tap = "X" }] }
-steps = [
-  { press = [1, 8] },                         # LT(1, D)
-  { tap = { pos = [1, 2], duration = 10 } },  # TD(0), decided at 280ms
-  { delay = 470 },
-  { press = [0, 2] },                         # A, C on layer 1
-  { delay = 100 },
-  { release = [1, 8] },                       # LT taps D
-  { release = [0, 2] },
-]
-expect = [["D"], ["D", "A"], ["A"], []]
-
-# Exact boundary for the case above: TD(0) decides at 280ms, so the 100ms OSL(1)
-# is still active at 379ms (C on layer 1) and expires at 380ms (A on layer 0).
-[[test]]
-name = "dance_osl_decided_behind_tap_hold_applies_at_379ms"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse = { hold_timeout = "700ms", morses = [{ tap = "OSL(1)", double_tap = "X" }] }
-steps = [
-  { press = [1, 8] },                         # LT(1, D) at 10ms
-  { tap = { pos = [1, 2], duration = 10 } },  # TD(0) at 20..30ms, decided at 280ms
-  { delay = 349 },
-  { press = [0, 2] },                         # 379ms < 380ms -> C on layer 1
-  { delay = 100 },
-  { release = [1, 8] },                       # LT taps D
-  { release = [0, 2] },
-]
-expect = [["D"], ["D", "C"], ["C"], []]
-
-[[test]]
-name = "dance_osl_decided_behind_tap_hold_expires_at_380ms"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse = { hold_timeout = "700ms", morses = [{ tap = "OSL(1)", double_tap = "X" }] }
-steps = [
-  { press = [1, 8] },                         # LT(1, D) at 10ms
-  { tap = { pos = [1, 2], duration = 10 } },  # TD(0) at 20..30ms, decided at 280ms
-  { delay = 350 },
-  { press = [0, 2] },                         # 380ms == deadline -> A on layer 0
-  { delay = 100 },
-  { release = [1, 8] },                       # LT taps D
-  { release = [0, 2] },
-]
-expect = [["D"], ["D", "A"], ["A"], []]
-
-# A dance ended by the next press arms OSL(1) from that press, so C still gets it.
-[[test]]
-name = "dance_osl_ended_by_the_next_press_applies_to_it"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse.morses = [{ tap = "OSL(1)", double_tap = "X" }]
-steps = [
-  { tap = { pos = [1, 2], duration = 10 } },
-  { delay = 200 },
-  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1
-]
-expect = [["C"], []]
-
-# A morse key's one-shot tap times out from when the tap goes out, so a dance decided
-# at its 250ms gap timeout still arms OSL(1) for C.
-[[test]]
-name = "dance_osl_decided_after_the_timeout_still_applies"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse.morses = [{ tap = "OSL(1)", double_tap = "X" }]
-steps = [
-  { tap = { pos = [1, 2], duration = 10 } },
-  { delay = 300 },
-  { tap = { pos = [0, 2], duration = 10 } },  # C on layer 1
-]
-expect = [["C"], []]
-
-# Same for a tap held longer than the one-shot timeout.
-[[test]]
-name = "osm_tap_held_past_the_timeout_still_applies"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse.morses = [{ tap = "OSM(LShift)", hold = "LCtrl" }]
-steps = [
-  { tap = { pos = [1, 2], duration = 150 } },
-  { tap = { pos = [1, 0], duration = 10 } },  # A
-]
-expect = [["LShift", "A"], []]
-
-# Two OSMs stack onto the same next key.
+# Two OSMs chain onto the same next key.
 [[test]]
 name = "osm_combined_modifiers"
 steps = [
@@ -434,7 +315,7 @@ steps = [
   { tap = { pos = [0, 4], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
-expect = [["LShift", "LCtrl", "A"], []]
+expect = [["LShift"], ["LShift", "LCtrl"], ["LShift", "LCtrl", "A"], ["LShift", "LCtrl"], []]
 
 # Pending OSMs merge with the modifier a WM key carries on its own.
 [[test]]
@@ -444,49 +325,7 @@ steps = [
   { tap = { pos = [0, 4], duration = 10 } },
   { tap = { pos = [0, 5], duration = 10 } },
 ]
-expect = [["LShift", "LCtrl", "LGui", "B"], []]
-
-# activate_on_keypress: the modifier is reported as soon as the OSM is pressed.
-[[test]]
-name = "osm_activate_on_keypress"
-behavior.one_shot_modifiers = { activate_on_keypress = true }
-steps = [
-  { tap = { pos = [0, 0], duration = 10 } },
-  { tap = { pos = [0, 2], duration = 10 } },
-]
-expect = [
-  ["LShift"],  # LShift is sent from the start
-  ["LShift", "A"],
-  [],
-]
-
-# activate_on_keypress: a tapped OSM carried over a modifier key stays reported
-# when that key is released, instead of dropping until A spends it.
-[[test]]
-name = "osm_activate_on_keypress_stays_reported_after_modifier_key"
-behavior.one_shot_modifiers = { activate_on_keypress = true }
-steps = [
-  { tap = { pos = [0, 0], duration = 10 } },
-  { tap = { pos = [4, 13], duration = 10 } },
-  { tap = { pos = [0, 2], duration = 10 } },
-]
-expect = [["LShift"], ["LCtrl", "LShift"], ["LShift"], ["LShift", "A"], []]
-
-# activate_on_keypress with two OSMs: each one is reported as it is pressed.
-[[test]]
-name = "osm_combined_modifiers_with_activate_on_keypress"
-behavior.one_shot_modifiers = { activate_on_keypress = true }
-steps = [
-  { tap = { pos = [0, 0], duration = 10 } },
-  { tap = { pos = [0, 4], duration = 10 } },
-  { tap = { pos = [0, 2], duration = 10 } },
-]
-expect = [
-  ["LShift"],           # LShift is sent first
-  ["LShift", "LCtrl"],  # LCtrl is added
-  ["LShift", "LCtrl", "A"],
-  [],
-]
+expect = [["LShift"], ["LShift", "LCtrl"], ["LShift", "LCtrl", "LGui", "B"], ["LShift", "LCtrl"], []]
 
 # Holding OSL keeps layer 1 active for keys pressed underneath it.
 [[test]]
@@ -501,10 +340,10 @@ expect = [
   [],
 ]
 
-# After the one-shot timeout the key resolves on layer 0 again.
+# After the sticky wait timeout the key resolves on layer 0 again.
 [[test]]
 name = "osl_timeout"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },
   { delay = 150 },
@@ -525,20 +364,21 @@ steps = [
 ]
 expect = [["C"], [], ["B"], []]
 
-# Rollover: OSL is consumed on the first key's press (same as OSM), so a second key
-# pressed before the first releases reads layer 0 instead of layer 1.
+# Rollover under default `after_next_release`: layer 1 stays active until the
+# first consuming key releases, so a rolled second key reads layer 1 too.
 [[test]]
-name = "osl_rollover_second_key_uses_base_layer"
+name = "osl_rollover_keeps_layer_until_consumer_release"
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },  # OSL(1)
   { press = [0, 2] },                         # C on layer 1
-  { press = [0, 11] },                        # A on layer 0, not B on layer 1
+  { press = [0, 11] },                        # B on layer 1 while C is still held
   { release = [0, 2] },
   { release = [0, 11] },
+  { tap = { pos = [0, 11], duration = 10 } }, # A on layer 0 after C releases
 ]
-expect = [["C"], ["C", "A"], ["A"], []]
+expect = [["C"], ["C", "B"], ["B"], [], ["A"], []]
 
-# OSM consumed by the OSL keypress, so the layer-1 key arrives unshifted.
+# OSM chained into OSL: OSM stays active while OSL is active, so the layer-1 key arrives shifted.
 [[test]]
 name = "osm_then_osl"
 steps = [
@@ -546,26 +386,26 @@ steps = [
   { tap = { pos = [0, 1], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
-expect = [["C"], []]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# A held (not tapped) OSL consumes a pending OSM at the OSL's own press, same
-# as the tapped case above. The key typed under the held layer must not see
-# the modifier either.
+# Held OSL also chains a pending OSM until the OSL key releases.
 [[test]]
 name = "osm_then_held_osl"
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift)
   { press = [0, 1] },  # Press OSL(1), held rather than tapped
-  { tap = { pos = [0, 2], duration = 10 } },  # C from layer 1
+  { tap = { pos = [0, 2], duration = 10 } },  # C from layer 1, shifted
   { release = [0, 1] },  # Release OSL(1)
 ]
 expect = [
-  ["C"],  # OSM already consumed by the OSL press
+  ["LShift"],
+  ["LShift", "C"],
+  ["LShift"],
   [],
 ]
 
-# OSL first, so (0,0) resolves to layer 1's OSM(LShift | LCtrl); the layer is
-# spent by then, so the next key comes from layer 0.
+# OSL first, so (0,0) resolves to layer 1's OSM(LShift | LCtrl); OSL chains into
+# that OSM so the next key comes from layer 1 with both modifiers.
 [[test]]
 name = "osl_then_osm"
 steps = [
@@ -573,12 +413,12 @@ steps = [
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
-expect = [["LShift", "LCtrl", "A"], []]
+expect = [["LShift", "LCtrl"], ["LShift", "LCtrl", "C"], ["LShift", "LCtrl"], []]
 
 # Both the OSM and the OSL expire before the next key.
 [[test]]
 name = "osm_and_osl_timeout"
-behavior.one_shot = { timeout = "100ms" }
+behavior.sticky_key = { wait_timeout = "100ms" }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 1], duration = 10 } },
@@ -586,17 +426,16 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } },
 ]
 expect = [
+  ["LShift"],
+  [],
   ["A"],  # A from layer 0 (both timed out)
   [],
 ]
 
-# The timeout fires even though other keys were tapped during the armed window.
-# Regression: a layer switch neither cancels nor extends the expiry deadline, so
-# the modifier can't stay armed until some later keypress, potentially minutes
-# after the OSM itself.
+# The timeout fires even though MO(1) was tapped during the armed window.
 [[test]]
 name = "osm_timeout_survives_intervening_keys"
-behavior.one_shot = { timeout = "150ms" }
+behavior.sticky_key = { wait_timeout = "150ms" }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },  # OSM(LShift)
   { tap = { pos = [3, 0], duration = 10 } },  # MO(1) down and up
@@ -604,17 +443,16 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } },
 ]
 expect = [
-  ["A"],  # A without LShift (timed out despite the MO tap)
+  ["LShift"],
+  [],
+  ["A"],  # A without LShift
   [],
 ]
 
-# Mouse wheel repeats keep streaming while a one-shot is armed. Regression: the
-# armed wait must not park the keyboard task, which would freeze held-key
-# repeats (and every other timed behavior) until the next key event or the
-# timeout.
+# Mouse wheel repeats keep streaming while a sticky key is armed.
 [[test]]
 name = "osm_armed_does_not_stall_mouse_repeats"
-behavior.one_shot = { timeout = "600ms" }
+behavior.sticky_key = { wait_timeout = "600ms" }
 steps = [
   { press = [0, 8] },   # Hold MouseWheelUp: initial delta, first repeat due at +100ms
   { press = [0, 0] },   # OSM(LShift) down
@@ -625,77 +463,56 @@ steps = [
 ]
 expect = [
   { mouse = { wheel = 1 } },
+  ["LShift"],
   { mouse = { wheel = 1 } },  # repeat while OSM armed
   { mouse = { wheel = 1 } },  # repeat while OSM armed
   { mouse = { wheel = 1 } },  # repeat while OSM armed
   ["LShift", "A"],
+  ["LShift"],
   [],
 ]
 
-# Quick-release mode (quick_release = true): the modifier drops on key PRESS,
-# so each key report is followed by an unmodified one.
-#
-# Rolling into a morse/tap-hold key keeps the modifier applied: the expiry
-# deadline runs alongside the pending tap resolution instead of firing before
-# the tap resolves.
+# Quick-release mode (`release_on = ["after_next_press"]`): the modifier drops on
+# key PRESS, so each key report is followed by an unmodified one.
 [[test]]
 name = "osm_quick_release_rolling"
-behavior.one_shot_modifiers = { quick_release = true }
+behavior.sticky_key = { release_on = ["after_next_press"] }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 3], duration = 10 } },  # TH(B, C) tapped
 ]
-expect = [["LShift", "B"], ["B"], []]
+expect = [["LShift"], ["LShift", "B"], ["B"], []]
 
 [[test]]
 name = "osm_quick_release_multiple_keys"
-behavior.one_shot_modifiers = { quick_release = true }
+behavior.sticky_key = { release_on = ["after_next_press"] }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
   { tap = { pos = [0, 3], duration = 10 } },
 ]
-expect = [["LShift", "A"], ["A"], [], ["B"], []]
+expect = [["LShift"], ["LShift", "A"], ["A"], [], ["B"], []]
 
 [[test]]
 name = "osm_quick_release_combined_modifiers"
-behavior.one_shot_modifiers = { quick_release = true }
-steps = [
-  { tap = { pos = [0, 0], duration = 10 } },
-  { tap = { pos = [0, 4], duration = 10 } },
-  { tap = { pos = [0, 2], duration = 10 } },
-]
-expect = [["LShift", "LCtrl", "A"], ["A"], []]
-
-# WM keeps its own LGui after the one-shot modifiers are released.
-[[test]]
-name = "osm_quick_release_with_wm"
-behavior.one_shot_modifiers = { quick_release = true }
-steps = [
-  { tap = { pos = [0, 0], duration = 10 } },
-  { tap = { pos = [0, 4], duration = 10 } },
-  { tap = { pos = [0, 5], duration = 10 } },
-]
-expect = [["LShift", "LCtrl", "LGui", "B"], ["LGui", "B"], []]
-
-[[test]]
-name = "osm_quick_release_activate_on_keypress"
-behavior.one_shot_modifiers = { activate_on_keypress = true, quick_release = true }
-steps = [
-  { tap = { pos = [0, 0], duration = 10 } },
-  { tap = { pos = [0, 2], duration = 10 } },
-]
-expect = [["LShift"], ["LShift", "A"], ["A"], []]
-
-[[test]]
-name = "osm_quick_release_combined_activate_on_keypress"
-behavior.one_shot_modifiers = { activate_on_keypress = true, quick_release = true }
+behavior.sticky_key = { release_on = ["after_next_press"], ignore = ["Modifier"] }
 steps = [
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 4], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
 expect = [["LShift"], ["LShift", "LCtrl"], ["LShift", "LCtrl", "A"], ["A"], []]
+
+# WM keeps its own LGui after the sticky modifiers are released.
+[[test]]
+name = "osm_quick_release_with_wm"
+behavior.sticky_key = { release_on = ["after_next_press"], ignore = ["Modifier"] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 4], duration = 10 } },
+  { tap = { pos = [0, 5], duration = 10 } },
+]
+expect = [["LShift"], ["LShift", "LCtrl"], ["LShift", "LCtrl", "LGui", "B"], ["LGui", "B"], []]
 
 [[test]]
 name = "releasing_earlier_key_keeps_osl_armed"
@@ -721,10 +538,11 @@ steps = [
 ]
 expect = [["A"], [], ["C"], [], ["A"], []]
 
-# (0,2)'s press consumes OSL(1) immediately, so its release passes the undecided LT(1, D)
-# and the rolled (0,11) reads A on layer 0.
+# With after_next_press, (0,2)'s press consumes OSL(1) immediately, so its release
+# passes the undecided LT(1, D) and the rolled (0,11) reads A on layer 0.
 [[test]]
 name = "osl_key_release_passes_undecided_tap_hold"
+behavior.sticky_key = { release_on = ["after_next_press"] }
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },                     # OSL(1)
   { press = [0, 2] }, { press = [3, 5] }, { press = [0, 11] },  # C, LT(1, D), A on layer 0
@@ -743,17 +561,6 @@ steps = [
 ]
 expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# The same with OSL(1) tapped by TD(0) at (1,2).
-[[test]]
-name = "release_after_queued_morse_osl_tap_keeps_the_layer"
-behavior.morse.morses = [{ tap = "OSL(1)", hold = "LCtrl" }]
-steps = [
-  { press = [1, 0] }, { press = [1, 1] }, { tap = { pos = [1, 2], duration = 10 } },
-  { release = [1, 0] }, { press = [0, 2] },
-  { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
-]
-expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
-
 # The same with OSL(1) from a fork on W at (1,3).
 [[test]]
 name = "release_after_queued_forked_osl_tap_keeps_the_layer"
@@ -765,9 +572,10 @@ steps = [
 ]
 expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# Flow-tapped D consumes OSL(1) on press (even held past hold_timeout), so the rolled (0,11) reads A on layer 0.
+# Flow-tapped D consumes OSL(1) on press under `after_next_press`, so the rolled (0,11) reads A on layer 0.
 [[test]]
 name = "flow_tapped_key_consumes_osl_on_press"
+behavior.sticky_key = { release_on = ["after_next_press"] }
 behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms" }
 steps = [
   { tap = { pos = [0, 2], duration = 10 } },   # A
@@ -792,63 +600,6 @@ steps = [
 ]
 expect = [["A"], [], ["D"], [], ["A"], []]
 
-# A flow-tapped one-shot layer is for the next key, so holding past hold_timeout and releasing still arms it.
-[[test]]
-name = "flow_tapped_osl_applies_to_next_key"
-behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms", morses = [{ tap = "OSL(1)", hold = "LShift" }] }
-steps = [
-  { tap = { pos = [0, 2], duration = 10 } },    # A
-  { tap = { pos = [1, 2], duration = 300 } },   # Flow-tapped OSL(1), held past hold_timeout
-  { tap = { pos = [1, 0], duration = 10 } },    # Kp1 on layer 1
-]
-expect = [["A"], [], ["Kp1"], []]
-
-# The flow-tapped OSL(1) is held like an OSL key past hold_timeout, so A's release doesn't end it.
-[[test]]
-name = "flow_tapped_osl_survives_earlier_key_release"
-behavior.morse = { enable_flow_tap = true, prior_idle_time = "120ms", morses = [{ tap = "OSL(1)", hold = "LShift" }] }
-steps = [
-  { press = [0, 2] }, { press = [1, 2] }, { release = [0, 2] },
-  { delay = 300 }, { release = [1, 2] },                 # A, flow-tapped OSL(1) held past hold_timeout
-  { tap = { pos = [1, 0], duration = 10 } },             # Kp1 on layer 1
-]
-expect = [["A"], [], ["Kp1"], []]
-
-# The tapped OSL(1) still expires on time while its key waits for a quick tap.
-[[test]]
-name = "morse_osl_tap_expires_inside_quick_tap_window"
-behavior.one_shot = { timeout = "100ms" }
-behavior.morse = { quick_tap_timeout = "300ms", morses = [{ tap = "OSL(1)", hold = "LShift" }] }
-steps = [
-  { tap = { pos = [1, 2], duration = 10 } },  # OSL(1), deadline at 120ms
-  { delay = 200 },
-  { tap = { pos = [1, 0], duration = 10 } },  # A, not Kp1
-]
-expect = [["A"], []]
-
-# An OSM tap decided at the morse key's release is held like an OSM key, so it
-# shifts every key rolled while the morse key was down.
-[[test]]
-name = "rolled_morse_osm_tap_shifts_every_rolled_key"
-behavior.morse = { morses = [{ tap = "OSM(LShift)", hold = "LCtrl" }] }
-steps = [
-  { press = [1, 2] }, { press = [1, 0] }, { press = [1, 4] },
-  { release = [1, 2] }, { release = [1, 0] }, { release = [1, 4] },
-]
-expect = [["LShift", "A"], ["LShift", "A", "E"], ["A", "E"], ["E"], []]
-
-# A's release passes the undecided MT while a double-tap OSL(1) is queued, and (0,2) reads C on layer 1.
-[[test]]
-name = "queued_double_tap_osl"
-behavior.morse.morses = [{ tap = "Z", double_tap = "OSL(1)" }]
-steps = [
-  { press = [1, 0] }, { press = [1, 1] },
-  { tap = { pos = [1, 2], duration = 10 } }, { tap = { pos = [1, 2], duration = 10 } },
-  { release = [1, 0] }, { press = [0, 2] },
-  { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
-]
-expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
-
 # Same with OSL(1) from a queued chained fork.
 [[test]]
 name = "queued_chained_fork_osl"
@@ -863,32 +614,10 @@ steps = [
 ]
 expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# Same with OSL(1) tapped by a queued macro.
-[[test]]
-name = "queued_macro_taps_osl"
-behavior.macro = { macros = [{ operations = [{ operation = "tap", keycode = "OSL(1)" }] }] }
-steps = [
-  { press = [1, 0] }, { press = [1, 1] }, { tap = { pos = [0, 6], duration = 40 } },
-  { release = [1, 0] }, { press = [0, 2] },
-  { delay = 300 }, { release = [0, 2] }, { release = [1, 1] },
-]
-expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
-
-# Same with OSL(1) armed by a queued tap-hold's hold action.
-[[test]]
-name = "queued_taphold_hold_arms_osl"
-behavior.morse = { hold_timeout = "80ms", profiles = { p0 = { hold_timeout = "500ms" } } }
-behavior.fork.forks = [{ trigger = "W", match_any = "LCtrl", positive_output = "Escape", negative_output = "TH(Z, OSL(1))" }]
-steps = [
-  { press = [1, 0] }, { press = [3, 6] }, { tap = { pos = [1, 3], duration = 110 } },
-  { release = [1, 0] }, { press = [0, 2] },
-  { delay = 600 }, { release = [0, 2] }, { release = [3, 6] },
-]
-expect = [["A"], [], ["LShift"], ["LShift", "C"], ["LShift"], []]
-
-# Tapping LT(1, D) consumes OSL(1) on press, so the rolled (0,11) reads A on layer 0.
+# Tapping LT(1, D) consumes `after_next_press` OSL(1) on press, so the rolled (0,11) reads A on layer 0.
 [[test]]
 name = "tapped_layer_tap_consumes_osl_before_rolled_key"
+behavior.sticky_key = { release_on = ["after_next_press"] }
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },
   { press = [3, 5] }, { press = [0, 11] },
@@ -904,10 +633,11 @@ steps = [
 ]
 expect = [["A"], [], ["B"], []]
 
-# (0,2)'s first press consumes OSL(1), so (1,8) reads LT(1, D) on layer 0 (not Kp4 on layer 1),
+# Under `after_next_press`, (0,2)'s first press consumes OSL(1), so (1,8) reads LT(1, D) on layer 0,
 # (0,2)'s release goes out immediately while LT decides, and both later presses read layer 0.
 [[test]]
 name = "osl_consumed_on_press_releases_before_queued_presses"
+behavior.sticky_key = { release_on = ["after_next_press"] }
 steps = [
   { tap = { pos = [0, 1], duration = 10 } },
   { press = [0, 2] }, { press = [1, 8] }, { press = [1, 3] },

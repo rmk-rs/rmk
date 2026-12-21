@@ -335,17 +335,38 @@ mod test {
         // OSL(3)
         let via_keycode = 0x5283;
         assert_eq!(
-            KeyAction::Single(Action::OneShotLayer(3)),
+            KeyAction::Sticky(Action::LayerOn(3), STICKY_PROFILE_DEFAULT),
             from_via_keycode(via_keycode)
         );
 
         // OSM RCtrl
         let via_keycode = 0x52B1;
         assert_eq!(
-            KeyAction::Single(Action::OneShotModifier(ModifierCombination::new_from(
-                true, false, false, false, true
-            ))),
+            KeyAction::Sticky(
+                Action::Modifier(ModifierCombination::new_from(true, false, false, false, true)),
+                STICKY_PROFILE_DEFAULT,
+            ),
             from_via_keycode(via_keycode)
+        );
+        // SK(LShift) exports identically to OSM(LShift)
+        assert_eq!(
+            to_via_keycode(KeyAction::Sticky(
+                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
+                STICKY_PROFILE_DEFAULT,
+            )),
+            0x52A2
+        );
+        // Non-OSM/OSL sticky keys and named profiles are not representable in VIA.
+        assert_eq!(
+            to_via_keycode(KeyAction::Sticky(
+                Action::Key(KeyCode::Hid(HidKeyCode::A)),
+                STICKY_PROFILE_DEFAULT,
+            )),
+            0
+        );
+        assert_eq!(
+            to_via_keycode(KeyAction::Sticky(Action::Modifier(ModifierCombination::LSHIFT), 0)),
+            0
         );
 
         // DF(3)
@@ -606,19 +627,26 @@ mod test {
     fn test_convert_five_bit_layer_actions() {
         for layer in 0..32u8 {
             for (base, action) in [
-                (0x5200, Action::LayerToggleOnly(layer)),
-                (0x5220, Action::LayerOn(layer)),
-                (0x5240, Action::DefaultLayer(layer)),
-                (0x5260, Action::LayerToggle(layer)),
-                (0x5280, Action::OneShotLayer(layer)),
-                (0x52E0, Action::PersistentDefaultLayer(layer)),
+                (0x5200, KeyAction::Single(Action::LayerToggleOnly(layer))),
+                (0x5220, KeyAction::Single(Action::LayerOn(layer))),
+                (0x5240, KeyAction::Single(Action::DefaultLayer(layer))),
+                (0x5260, KeyAction::Single(Action::LayerToggle(layer))),
+                (
+                    0x5280,
+                    KeyAction::Sticky(Action::LayerOn(layer), STICKY_PROFILE_DEFAULT),
+                ),
+                (0x52E0, KeyAction::Single(Action::PersistentDefaultLayer(layer))),
             ] {
                 let keycode = base | u16::from(layer);
-                assert_eq!(from_via_keycode(keycode), KeyAction::Single(action), "{keycode:#06x}");
-                assert_eq!(to_via_keycode(KeyAction::Single(action)), keycode);
+                assert_eq!(from_via_keycode(keycode), action, "{keycode:#06x}");
+                assert_eq!(to_via_keycode(action), keycode);
             }
         }
-        assert_eq!(to_via_keycode(KeyAction::Single(Action::OneShotLayer(32))), 0);
+        assert_eq!(
+            to_via_keycode(KeyAction::Sticky(Action::LayerOn(32), STICKY_PROFILE_DEFAULT)),
+            0
+        );
+        assert_eq!(to_via_keycode(KeyAction::Sticky(Action::LayerOn(1), 0)), 0);
     }
 
     #[test]
@@ -675,13 +703,14 @@ mod test {
         assert_eq!(0x7C03, to_via_keycode(a));
 
         // OSL(3)
-        let a = KeyAction::Single(Action::OneShotLayer(3));
+        let a = KeyAction::Sticky(Action::LayerOn(3), STICKY_PROFILE_DEFAULT);
         assert_eq!(0x5283, to_via_keycode(a));
 
         // OSM RCtrl
-        let a = KeyAction::Single(Action::OneShotModifier(ModifierCombination::new_from(
-            true, false, false, false, true,
-        )));
+        let a = KeyAction::Sticky(
+            Action::Modifier(ModifierCombination::new_from(true, false, false, false, true)),
+            STICKY_PROFILE_DEFAULT,
+        );
         assert_eq!(0x52B1, to_via_keycode(a));
 
         // DF(3)

@@ -814,7 +814,16 @@ mod tests {
         );
         assert!(squash(&expand("WM(C,LCtrl)")).contains("Action::KeyWithModifier"));
         assert!(squash(&expand("MOD(LCtrl | LAlt | LGui)")).contains("Action::Modifier"));
-        assert!(squash(&expand("OSM(LShift)")).contains("Action::OneShotModifier"));
+        assert!(
+            squash(&expand("OSM(LShift)")).contains(
+                "KeyAction::Sticky(::rmk::types::action::Action::Modifier(::rmk::types::modifier::ModifierCombination::new_from(false,false,false,true,false)),::rmk::types::sticky::STICKY_PROFILE_DEFAULT)"
+            )
+        );
+        assert!(
+            squash(&expand("OSL(2)")).contains(
+                "KeyAction::Sticky(::rmk::types::action::Action::LayerOn(2u8),::rmk::types::sticky::STICKY_PROFILE_DEFAULT)"
+            )
+        );
         assert!(
             squash(&expand("SK(WM(Tab, LShift))"))
                 .contains("KeyAction::Sticky(::rmk::types::action::Action::KeyWithModifier")
@@ -827,6 +836,12 @@ mod tests {
         assert_eq!(squash(&expand("SK(algr)")), squash(&expand("SK(RAlt)")));
         assert!(squash(&expand("SK(MOD(LShift | LCtrl))")).contains("Action::Modifier("));
         assert!(squash(&expand("SK(LM(1, LShift))")).contains("Action::LayerOnWithModifier(1u8,"));
+        assert_eq!(
+            squash(&expand("SK(LShift)")),
+            squash(&expand("OSM(LShift)"))
+        );
+        assert_eq!(squash(&expand("SK(LSft)")), squash(&expand("OSM(LShift)")));
+        assert_eq!(squash(&expand("SK(MO(2))")), squash(&expand("OSL(2)")));
     }
 
     #[test]
@@ -871,11 +886,13 @@ mod tests {
             morse: Vec::new(),
             sticky: vec!["alt_tab".to_string(), "nav".to_string()],
         };
+        let out = squash(&parse_key("OSM(LAlt, alt_tab)".to_string(), &profiles).to_string());
+        assert!(out.contains("KeyAction::Sticky(") && out.ends_with(",0u8)"));
+        let out = squash(&parse_key("OSL(1, nav)".to_string(), &profiles).to_string());
+        assert!(out.contains("Action::LayerOn(1u8),1u8)"));
         let out =
             squash(&parse_key("SK(WM(Tab, LShift), alt_tab)".to_string(), &profiles).to_string());
         assert!(out.contains("Action::KeyWithModifier") && out.ends_with(",0u8)"));
-        let out = squash(&parse_key("SK(MO(1), nav)".to_string(), &profiles).to_string());
-        assert!(out.contains("Action::LayerOn(1u8),1u8)"));
     }
 
     #[test]
@@ -883,7 +900,7 @@ mod tests {
         expected = "is a key-level behavior and cannot be used where a single Action is required"
     )]
     fn sticky_action_cannot_be_nested_inside_tap_hold() {
-        let _ = expand("MT(SK(LShift), LCtrl)");
+        let _ = expand("MT(OSM(LShift), LCtrl)");
     }
 
     #[test]
@@ -895,7 +912,7 @@ mod tests {
             morse: Vec::new(),
             sticky: vec!["alt_tab".to_string()],
         };
-        let _ = parse_key("SK(LAlt, alt_tabb)".to_string(), &profiles);
+        let _ = parse_key("OSM(LAlt, alt_tabb)".to_string(), &profiles);
     }
 
     #[test]
