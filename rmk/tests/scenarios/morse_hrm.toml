@@ -599,6 +599,20 @@ steps = [
 ]
 expect = [["B"], ["B", "A"], ["B"], [], ["LShift"], []]
 
+# After early fire, a same-hand nested tap during the re-tap restarts as a second tap
+# instead of resolving as an unbound double tap and dropping E.
+[[test]]
+name = "early_fire_unilateral_re_tap_fires_second_tap"
+behavior.morse.morses = [{ tap = "E", hold = "LShift", hold_after_tap = "E" }]
+steps = [
+  { delay = 150 },
+  { tap = { pos = [1, 2], duration = 20 } },
+  { delay = 130 },
+  { press = [1, 2] }, { tap = { pos = [1, 0], duration = 10 } }, { release = [1, 2] },
+  { delay = 300 },
+]
+expect = [["E"], [], ["E"], ["E", "A"], ["E"], []]
+
 # An encoder turn has no hand, so unilateral tap doesn't apply and permissive hold makes Shift+Right.
 [[test]]
 name = "encoder_turn_under_home_row_mod_holds"
