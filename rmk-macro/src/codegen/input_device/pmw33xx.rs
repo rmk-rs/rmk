@@ -62,36 +62,12 @@ pub(crate) fn expand_pmw33xx_device(
         );
         let instance_ident = format_ident!("{}", spi.instance);
 
-        let rx_dma_ident = match chip.series {
-            ChipSeries::Nrf52 => {
-                quote! {}
-            }
-
-            ChipSeries::Rp2040 | ChipSeries::Stm32 => {
-                if let Some(rx_dma) = &spi.rx_dma {
-                    let rx_dma_ident = format_ident!("{}", rx_dma);
-                    quote! { #rx_dma_ident }
-                } else {
-                    quote! {}
-                }
-            }
-
-            _ => unreachable!(),
-        };
-        let tx_dma_ident = match chip.series {
-            ChipSeries::Nrf52 => {
-                quote! {}
-            }
-
-            ChipSeries::Rp2040 | ChipSeries::Stm32 => {
-                if let Some(tx_dma) = &spi.tx_dma {
-                    let tx_dma_ident = format_ident!("{}", tx_dma);
-                    quote! { #tx_dma_ident }
-                } else {
-                    quote! {}
-                }
-            }
-
+        let (rx_dma_ident, tx_dma_ident) = match chip.series {
+            ChipSeries::Nrf52 => (None, None),
+            ChipSeries::Rp2040 | ChipSeries::Stm32 => (
+                spi.rx_dma.as_ref().map(|rx| format_ident!("{}", rx)),
+                spi.tx_dma.as_ref().map(|tx| format_ident!("{}", tx)),
+            ),
             _ => unreachable!(),
         };
 
