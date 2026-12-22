@@ -69,6 +69,16 @@ impl Keyboard<'_> {
 
     /// Match an input on its arrival layer. Returns true when the combo handler took the input.
     pub(super) fn process_combo(&mut self, mut key: HeldKey, pressed: bool) -> bool {
+        // The host can clear the last combo while its members are still waiting to be dispatched.
+        if self.keymap.with_combos(|combos| combos.iter().all(Option::is_none))
+            && !self
+                .held_buffer
+                .keys
+                .iter()
+                .any(|k| matches!(k.state, KeyState::WaitingCombo))
+        {
+            return false;
+        }
         let source = key.source;
         let layer = self.keymap.active_layer();
         // Unwind delayed/triggered combos on release; other releases fall through to flush waiting ones.
