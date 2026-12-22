@@ -2,7 +2,7 @@ use embassy_time::Duration;
 use heapless::Vec;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::fork::Fork;
-use rmk_types::key_group::KeyGroup;
+use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup};
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::morse::{Morse, MorseMode, MorseProfile};
 
@@ -26,6 +26,44 @@ pub struct BehaviorConfig {
     pub keyboard_macros: &'static [&'static [MacroOp]],
     pub mouse_key: MouseKeyConfig,
     pub auto_mouse_layer: Vec<AutoMouseLayerConfig, MAX_AUTO_MOUSE_LAYERS>,
+    pub auto_shift: AutoShiftConfig,
+}
+
+/// Auto shift: a plain key matching `keys` shifts when held for `timeout_ms`.
+/// With `rynk` the keymap holds the runtime copy of `keys`; with `vial` it holds the
+/// runtime `BuiltinKeyGroup` while compiled-in custom items stay in `.rodata`.
+#[derive(Clone, Copy, Debug)]
+pub struct AutoShiftConfig {
+    pub enabled: bool,
+    /// Key group (built-in groups, actions, or matrix positions) eligible for Auto Shift.
+    /// Defaults to `Alpha | Number | Symbol`.
+    pub keys: &'static KeyGroup,
+    /// Hold duration in milliseconds before emitting the shifted key. Defaults to 175 ms.
+    pub timeout_ms: u16,
+    /// Trigger Auto Shift even while non-Shift modifiers (Ctrl/Alt/Gui) are active.
+    pub modifiers: bool,
+    /// Enable key repeat on timeout hold (unless `no_auto_repeat` is set) and tap-then-hold.
+    pub repeat: bool,
+    /// Emit a single shifted tap on timeout instead of holding the key down to repeat.
+    pub no_auto_repeat: bool,
+}
+
+impl Default for AutoShiftConfig {
+    fn default() -> Self {
+        static DEFAULT_KEYS: KeyGroup = KeyGroup::from_builtin(
+            BuiltinKeyGroup::ALPHA
+                .union(BuiltinKeyGroup::NUMBER)
+                .union(BuiltinKeyGroup::SYMBOL),
+        );
+        Self {
+            enabled: false,
+            keys: &DEFAULT_KEYS,
+            timeout_ms: 175,
+            modifiers: false,
+            repeat: false,
+            no_auto_repeat: false,
+        }
+    }
 }
 
 /// Config for auto mouse layer behavior

@@ -98,6 +98,10 @@ impl From<u8> for VialCommand {
 pub enum SettingKey {
     None,
     ComboTimeout = 0x02,
+    /// QMK `auto_shift` flags (enable, modifiers, built-in group exclusions, and keyrepeat).
+    AutoShift = 0x03,
+    /// QMK `auto_shift_timeout` threshold in milliseconds.
+    AutoShiftTimeout = 0x04,
     OneShotTimeout = 0x06,
     MorseTimeout = 0x07,
     TapInterval = 0x12,

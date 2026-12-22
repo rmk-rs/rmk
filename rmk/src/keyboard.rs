@@ -361,7 +361,7 @@ impl<'a> Keyboard<'a> {
                 let expired = keys[i];
                 match expired.state {
                     KeyState::WaitingCombo => self.dispatch_combos(Some(expired), deadline),
-                    KeyState::QuickTap | KeyState::EarlyFired(_) => {
+                    s if s.is_after_tap() => {
                         self.held_buffer.keys.remove(i);
                     }
                     _ => {
@@ -404,7 +404,32 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Resolve a dequeued key press/release synchronously (layer reread, forks, morse state).
+    /// Return the plain matrix HID keycode if this press should enter Auto Shift.
+    fn auto_shift_key(&self, action: KeyAction, source: KeyboardEventSource) -> Option<HidKeyCode> {
+        let KeyboardEventSource::Key(pos) = source else {
+            return None;
+        };
+        let KeyAction::Single(Action::Key(KeyCode::Hid(key))) = action else {
+            return None;
+        };
+        // Non-modifier HID keyboard keys are the contiguous range `A..=Exsel` (0x04..=0xA4).
+        if HidKeyCode::A > key
+            || key > HidKeyCode::Exsel
+            || self.held_buffer.keys.is_full()
+            || !self.keymap.matches_auto_shift_key(key, pos)
+        {
+            return None;
+        }
+        let mods = self.resolve_explicit_modifiers(true);
+        let mods_ok = if self.keymap.auto_shift_config().modifiers {
+            !mods.left_shift() && !mods.right_shift()
+        } else {
+            mods.into_bits() == 0
+        };
+        mods_ok.then_some(key)
+    }
+
+    /// Resolve a dequeued key press/release synchronously (layer reread, forks, auto shift, morse state).
     fn resolve_key(&mut self, mut key: HeldKey) -> Option<QueueAction> {
         let KeyState::Queued(pressed) = key.state else {
             unreachable!()
@@ -439,16 +464,63 @@ impl<'a> Keyboard<'a> {
             }
             if let Some(binding) = fork {
                 hide_fork_mods = self.activate_fork(binding);
+            } else if let Some(hid) = self.auto_shift_key(key_action, source) {
+                let cfg = self.keymap.auto_shift_config();
+                let repeat_action = cfg
+                    .repeat
+                    .then(|| {
+                        self.held_buffer.find_source(source).and_then(|k| {
+                            let KeyState::AutoShiftRepeat(shifted) = k.state else {
+                                return None;
+                            };
+                            (key.time.saturating_duration_since(k.time) < Duration::from_millis(cfg.timeout_ms as u64))
+                                .then_some(if shifted {
+                                    Action::KeyWithModifier(hid, ModifierCombination::LSHIFT)
+                                } else {
+                                    Action::Key(KeyCode::Hid(hid))
+                                })
+                        })
+                    })
+                    .flatten();
+                self.held_buffer.remove_source(source);
+                if let Some(action) = repeat_action {
+                    self.held_buffer.push(HeldKey::new(
+                        source,
+                        key_action,
+                        KeyState::Held { action, is_tap: true },
+                        key.time,
+                        key.order,
+                    ));
+                    return Some(QueueAction::dispatch(ResolvedAction::Normal(action, event, key.time)));
+                }
+                self.held_buffer.push(HeldKey::new(
+                    source,
+                    key_action,
+                    KeyState::AutoShift(hid),
+                    key.time,
+                    key.order,
+                ));
+                return None;
             }
         } else if let Some(fork) = self.active_fork(source) {
             key_action = fork.replacement;
         }
 
-        let action = match key_action {
-            KeyAction::No | KeyAction::Transparent => None,
-            KeyAction::Single(action) => Some(ResolvedAction::Normal(action, event, key.time)),
-            KeyAction::Tap(action) => pressed.then_some(ResolvedAction::Tap(action, event, key.time, key.time)),
-            _ => self.process_key_action_morse(&key_action, event, key.time, key.order),
+        let action = if !pressed
+            && let Some(i) = self
+                .held_buffer
+                .source_index(source)
+                .filter(|&i| !self.held_buffer.keys[i].state.is_after_tap())
+        {
+            self.release_held_key(i, event, key.time, key.order)
+        } else {
+            match key_action {
+                KeyAction::No | KeyAction::Transparent => None,
+                KeyAction::Single(action) => Some(ResolvedAction::Normal(action, event, key.time)),
+                KeyAction::Tap(action) => pressed.then_some(ResolvedAction::Tap(action, event, key.time, key.time)),
+                _ if pressed => self.press_morse(&key_action, event, key.time, key.order),
+                _ => None,
+            }
         };
         if let Some(action) = action {
             Some(QueueAction::Dispatch {
@@ -708,6 +780,24 @@ impl<'a> Keyboard<'a> {
             KeyboardAction::ComboToggle => {
                 if event.pressed {
                     self.combo_on = !self.combo_on;
+                }
+            }
+            KeyboardAction::AutoShiftOn | KeyboardAction::AutoShiftOff | KeyboardAction::AutoShiftToggle => {
+                if event.pressed {
+                    let was_enabled = self.keymap.auto_shift_config().enabled;
+                    let enabled = match keyboard_control {
+                        KeyboardAction::AutoShiftOn => true,
+                        KeyboardAction::AutoShiftOff => false,
+                        _ => !was_enabled,
+                    };
+                    if enabled != was_enabled {
+                        self.keymap.set_auto_shift_enabled(enabled);
+                        #[cfg(all(feature = "storage", feature = "host"))]
+                        crate::storage::store_unchecked(crate::storage::schema::StorageItem::BehaviorConfig(
+                            self.keymap.behavior_snapshot(),
+                        ))
+                        .await;
+                    }
                 }
             }
             KeyboardAction::Bootloader => {

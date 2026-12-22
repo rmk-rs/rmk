@@ -1,5 +1,6 @@
 use embassy_time::Instant;
 use rmk_types::action::{Action, KeyAction};
+use rmk_types::keycode::HidKeyCode;
 use rmk_types::morse::MorsePattern;
 
 use crate::event::{KeyboardEvent, KeyboardEventSource};
@@ -29,7 +30,7 @@ impl HeldBuffer {
     }
 
     /// Index of the active (non-pending) entry for `source`.
-    fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
+    pub(super) fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
         self.keys
             .iter()
             .position(|key| key.source == source && !key.state.is_pending())
@@ -87,6 +88,13 @@ pub enum KeyState {
     /// A combo candidate that still needs its partners.
     WaitingCombo,
 
+    /// Plain key held down before the Auto Shift timeout.
+    AutoShift(HidKeyCode),
+
+    /// Auto Shift tap finished; kept open during `auto_shift.timeout_ms` for tap-then-hold repeat.
+    /// `true` repeats the shifted key (`no_auto_repeat`), `false` repeats the plain key.
+    AutoShiftRepeat(bool),
+
     /// Morse key held down before hold timeout; the pattern excludes the current press.
     Pressed(MorsePattern),
 
@@ -105,8 +113,9 @@ pub enum KeyState {
     /// quick-tap timeouts elapse.
     EarlyFired(MorsePattern),
 
-    /// Resolved `action` is pressed and held until release.
-    /// When `is_tap` is true, releasing may transition into [`Self::QuickTap`].
+    /// Resolved `action` is pressed and held until release (or `Action::No` while waiting for
+    /// release after an Auto Shift timeout tap). When `is_tap` is true, releasing may transition
+    /// into [`Self::QuickTap`] or [`Self::AutoShiftRepeat`].
     Held { action: Action, is_tap: bool },
     // The Idle state is represented by removal from the HeldBuffer.
 }
@@ -117,11 +126,14 @@ impl KeyState {
     }
 
     pub(super) fn is_undecided(self) -> bool {
-        matches!(self, Self::Pressed(_) | Self::Holding(_) | Self::Released(_))
+        matches!(
+            self,
+            Self::AutoShift(_) | Self::Pressed(_) | Self::Holding(_) | Self::Released(_)
+        )
     }
 
     pub(super) fn is_after_tap(self) -> bool {
-        matches!(self, Self::QuickTap | Self::EarlyFired(_))
+        matches!(self, Self::QuickTap | Self::EarlyFired(_) | Self::AutoShiftRepeat(_))
     }
 }
 

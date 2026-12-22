@@ -335,7 +335,7 @@ pub(crate) struct RmkConstantsConfig {
     /// Maximum custom items in a single key group
     pub max_key_group_items: usize,
     /// Shared pool capacity (in entries, 3 bytes each) for custom key group items; defaults to a full group per
-    /// auto mouse layer entry.
+    /// auto mouse layer entry, plus one for auto shift on `rynk` builds.
     pub key_group_pool_size: Option<usize>,
     /// Exact RAM of each Rynk RX/TX frame buffer (bytes), payload capacity and bulk counts derive from it.
     /// Default 488 fills exactly two BLE notifications.
@@ -904,6 +904,25 @@ pub(crate) struct BehaviorConfig {
     pub fork: Option<ForksConfig>,
     pub morse: Option<MorsesConfig>,
     pub auto_mouse_layer: Option<Vec<AutoMouseLayerConfig>>,
+    pub auto_shift: Option<AutoShiftConfig>,
+}
+
+/// Auto shift: tapping a listed key sends it, holding it sends it shifted.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct AutoShiftConfig {
+    /// Key group entries (built-in groups, actions, or `(row, col)` positions).
+    /// Omitted = `["Alpha", "Number", "Symbol"]`.
+    pub keys: Option<Vec<String>>,
+    /// Hold duration before emitting the shifted key (e.g. `"175ms"`).
+    /// Omitted = `"175ms"`.
+    pub timeout: Option<DurationMillis>,
+    /// Trigger Auto Shift even when non-Shift modifiers (Ctrl/Alt/Gui) are active.
+    pub modifiers: bool,
+    /// Enable key repeat on timeout hold (unless `no_auto_repeat` is set) and tap-then-hold.
+    pub repeat: bool,
+    /// Emit a single shifted tap on timeout instead of holding the key down to repeat.
+    pub no_auto_repeat: bool,
 }
 
 /// Configurations for auto mouse layer

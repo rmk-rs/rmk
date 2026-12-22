@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use quote::{format_ident, quote};
 use rmk_config::resolved::Behavior;
 use rmk_config::resolved::behavior::{
-    AutoMouseLayer, Combos, Forks, KeyGroup, KeyGroupItem, MacroOperation, Macros, Morse,
-    MorseActionPair, MorseKey, MorseProfile,
+    AutoMouseLayer, AutoShift, Combos, Forks, KeyGroup, KeyGroupItem, MacroOperation, Macros,
+    Morse, MorseActionPair, MorseKey, MorseProfile,
 };
 
 use super::action_parser::{
@@ -471,6 +471,41 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
     }
 }
 
+fn expand_auto_shift(auto_shift: &Option<AutoShift>) -> proc_macro2::TokenStream {
+    let Some(cfg) = auto_shift else {
+        return quote! { ::core::default::Default::default() };
+    };
+    let timeout_ms = cfg.timeout_ms;
+    let modifiers = cfg.modifiers;
+    let repeat = cfg.repeat;
+    let no_auto_repeat = cfg.no_auto_repeat;
+    match &cfg.keys {
+        Some(group) => {
+            let group = expand_key_group(group);
+            quote! {
+                ::rmk::config::AutoShiftConfig {
+                    enabled: true,
+                    keys: #group,
+                    timeout_ms: #timeout_ms,
+                    modifiers: #modifiers,
+                    repeat: #repeat,
+                    no_auto_repeat: #no_auto_repeat,
+                }
+            }
+        }
+        None => quote! {
+            ::rmk::config::AutoShiftConfig {
+                enabled: true,
+                timeout_ms: #timeout_ms,
+                modifiers: #modifiers,
+                repeat: #repeat,
+                no_auto_repeat: #no_auto_repeat,
+                ..::core::default::Default::default()
+            }
+        },
+    }
+}
+
 pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenStream {
     let profiles = behavior
         .morse
@@ -487,6 +522,7 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
     let forks = expand_forks(&behavior.forks, &profiles);
     let morse = expand_morse(&behavior.morse);
     let auto_mouse_layer = expand_auto_mouse_layer(&behavior.auto_mouse_layer);
+    let auto_shift = expand_auto_shift(&behavior.auto_shift);
     let mouse_key = if let Some(cfg) = &behavior.mouse_key {
         let args = [
             ("initial_speed", cfg.initial_speed),
@@ -522,6 +558,7 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
         behavior_config.keyboard_macros = #macros;
         behavior_config.mouse_key = #mouse_key;
         behavior_config.auto_mouse_layer = #auto_mouse_layer;
+        behavior_config.auto_shift = #auto_shift;
         #combos
         #forks
         #morse

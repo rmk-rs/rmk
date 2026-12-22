@@ -49,6 +49,27 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 behavior.one_shot.timeout = Duration::from_millis(c.one_shot_timeout as u64);
                 behavior.tap.tap_interval = c.tap_interval;
                 behavior.tap.tap_capslock_interval = c.tap_capslock_interval;
+                behavior.auto_shift.enabled = c.auto_shift_enabled;
+                behavior.auto_shift.timeout_ms = c.auto_shift_timeout;
+                behavior.auto_shift.modifiers = c.auto_shift_modifiers;
+                behavior.auto_shift.repeat = c.auto_shift_repeat;
+                behavior.auto_shift.no_auto_repeat = c.auto_shift_no_auto_repeat;
+                #[cfg(feature = "rynk")]
+                {
+                    // `fetch_all_items` may yield superseded records; `update` reuses the slot in place.
+                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+                    let mut keys = c.auto_shift_keys;
+                    if !pool.update(&mut self.auto_shift_keys, &keys) {
+                        warn!("Key group pool exhausted; custom key group items dropped");
+                        keys.keys.clear();
+                        let _ = pool.update(&mut self.auto_shift_keys, &keys);
+                    }
+                }
+                #[cfg(feature = "vial")]
+                {
+                    self.auto_shift_builtin = c.auto_shift_builtin;
+                }
+                self.auto_shift_stored = true;
             }
             (StorageKey::Combo(idx), StorageValue::Combo(config)) => {
                 if let Some(slot) = behavior.combo.combos.get_mut(idx as usize) {
@@ -92,7 +113,16 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 print_storage_error::<F>(e);
             }
         };
-        put(StorageItem::BehaviorConfig(behavior.into())).await;
+        put(StorageItem::BehaviorConfig(
+            crate::storage::schema::BehaviorConfig::from_config(
+                behavior,
+                #[cfg(feature = "rynk")]
+                behavior.auto_shift.keys.clone(),
+                #[cfg(feature = "vial")]
+                behavior.auto_shift.keys.builtin,
+            ),
+        ))
+        .await;
         put(StorageItem::DefaultLayer(0)).await;
         put(StorageItem::LayoutOption(0)).await;
 

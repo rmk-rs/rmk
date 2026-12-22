@@ -79,7 +79,7 @@ impl Keyboard<'_> {
             }
         }
 
-        // Prior idle counts dispatched keys, queued plain/tapped keys, and gap-waiting dances.
+        // Prior idle counts dispatched keys, queued plain/tapped keys, pending auto-shift keys, and gap-waiting dances.
         let can_start = pressed
             && !self.held_buffer.keys.is_full()
             && self.keymap.combo_prior_idle_time().is_none_or(|gap| {
@@ -106,6 +106,7 @@ impl Keyboard<'_> {
                                 },
                                 k.time,
                             ),
+                            KeyState::AutoShift(hid) => (Action::Key(KeyCode::Hid(hid)), k.time),
                             KeyState::Released(p) => (
                                 Self::action_from_pattern(self.keymap, &k.action, p),
                                 self.released_prior_press,

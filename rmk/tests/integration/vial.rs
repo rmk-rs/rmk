@@ -607,3 +607,149 @@ fn high_layer_momentary_write_activates_the_requested_layer() {
         keyboard.run().await;
     });
 }
+
+/// Vial's Auto Shift QSIDs (`0x03`/`0x04`) are advertised by `BehaviorSettingQuery`,
+/// map onto RMK's built-in KeyGroup flags and timeout while preserving compiled-in
+/// custom items, apply live, read back, and survive restart.
+#[cfg(feature = "storage")]
+#[test]
+fn auto_shift_settings_round_trip_and_survive_restart() {
+    use rmk::config::{AutoShiftConfig, BehaviorConfig};
+    use rmk::types::action::Action;
+    use rmk::types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+    use rmk::types::keycode::KeyCode;
+
+    static AUTO_SHIFT_WITH_TAB: KeyGroup = KeyGroup::from_array(
+        BuiltinKeyGroup::ALPHA
+            .union(BuiltinKeyGroup::NUMBER)
+            .union(BuiltinKeyGroup::SYMBOL),
+        [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
+    );
+
+    fn behavior() -> BehaviorConfig {
+        BehaviorConfig {
+            auto_shift: AutoShiftConfig {
+                enabled: true,
+                keys: &AUTO_SHIFT_WITH_TAB,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+    test_block_on(async {
+        let query = vial(VialCommand::BehaviorSettingQuery);
+        let mut query_reply = [0xFF; REPORT];
+        for (i, qsid) in [
+            0x02u16, 0x03, 0x04, 0x06, 0x07, 0x12, 0x13, 0x16, 0x17, 0x19, 0x1A, 0x1B,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            query_reply[i * 2..i * 2 + 2].copy_from_slice(&qsid.to_le_bytes());
+        }
+
+        // Enabled with modifiers, no-alpha, keyrepeat, and no-auto-repeat (bits 0, 1, 4, 5, 6).
+        const FLAGS: u8 = 0b0111_0011;
+        const TIMEOUT_MS: u16 = 80;
+        let mut get_flags = vial(VialCommand::GetBehaviorSetting);
+        get_flags[2..4].copy_from_slice(&(SettingKey::AutoShift as u16).to_le_bytes());
+        let mut flags_reply = [0xFF; REPORT];
+        flags_reply[0] = 0;
+        flags_reply[1] = FLAGS;
+
+        let mut get_timeout = vial(VialCommand::GetBehaviorSetting);
+        get_timeout[2..4].copy_from_slice(&(SettingKey::AutoShiftTimeout as u16).to_le_bytes());
+        let mut timeout_reply = [0xFF; REPORT];
+        timeout_reply[0] = 0;
+        timeout_reply[1..3].copy_from_slice(&TIMEOUT_MS.to_le_bytes());
+
+        let flash = crate::simulator::Flash::new();
+        {
+            let mut keyboard = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(Tab), k!(LCtrl)]]])
+                .behavior_config(behavior())
+                .build_with_flash(flash.clone())
+                .await;
+            keyboard.host_exchange(query, query_reply);
+            // Default (`repeat = false, modifiers = false`): timeout taps Shift+A before release; LCtrl skips Auto Shift.
+            keyboard
+                .tap(0, 0, 100)
+                .expect_keys([HidKeyCode::A])
+                .expect_keys([])
+                .press(0, 0)
+                .delay(200)
+                .expect_keys_with_mods(0x02, [HidKeyCode::A])
+                .expect_keys([])
+                .release(0, 0)
+                .press(0, 3)
+                .tap(0, 0, 200)
+                .release(0, 3)
+                .expect_keys_with_mods(0x01, [])
+                .expect_keys_with_mods(0x01, [HidKeyCode::A])
+                .expect_keys_with_mods(0x01, [])
+                .expect_keys([])
+                .run()
+                .await;
+            keyboard.set_behavior(SettingKey::AutoShift, FLAGS.into());
+            keyboard.set_behavior(SettingKey::AutoShiftTimeout, TIMEOUT_MS);
+            keyboard.set_behavior(SettingKey::AutoShiftTimeout, 0);
+            keyboard.host_exchange(get_flags, flags_reply);
+            keyboard.host_exchange(get_timeout, timeout_reply);
+            // Alpha excluded; modifiers shifts LCtrl+Kc1; no_auto_repeat taps Tab on timeout then tap-then-hold repeats it.
+            keyboard
+                .tap(0, 0, 100)
+                .expect_keys([HidKeyCode::A])
+                .expect_keys([])
+                .press(0, 3)
+                .tap(0, 1, 100)
+                .release(0, 3)
+                .expect_keys_with_mods(0x01, [])
+                .expect_keys_with_mods(0x03, [HidKeyCode::Kc1])
+                .expect_keys_with_mods(0x01, [])
+                .expect_keys([])
+                .press(0, 2)
+                .delay(100)
+                .expect_keys_with_mods(0x02, [HidKeyCode::Tab])
+                .expect_keys([])
+                .release(0, 2)
+                .delay(50)
+                .press(0, 2)
+                .delay(100)
+                .expect_keys_with_mods(0x02, [HidKeyCode::Tab])
+                .release(0, 2)
+                .expect_keys([])
+                .delay(300)
+                .tap(0, 2, 30)
+                .expect_keys([HidKeyCode::Tab])
+                .expect_keys([])
+                .delay(50)
+                .press(0, 2)
+                .delay(100)
+                .expect_keys([HidKeyCode::Tab])
+                .release(0, 2)
+                .expect_keys([])
+                .delay(300)
+                .run()
+                .await;
+        }
+        let mut keyboard = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(Tab), k!(LCtrl)]]])
+            .behavior_config(behavior())
+            .build_with_flash(flash)
+            .await;
+        keyboard.host_exchange(get_flags, flags_reply);
+        keyboard.host_exchange(get_timeout, timeout_reply);
+        keyboard
+            .tap(0, 0, 100)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([])
+            .press(0, 3)
+            .tap(0, 1, 100)
+            .release(0, 3)
+            .expect_keys_with_mods(0x01, [])
+            .expect_keys_with_mods(0x03, [HidKeyCode::Kc1])
+            .expect_keys_with_mods(0x01, [])
+            .expect_keys([])
+            .delay(300)
+            .run()
+            .await;
+    });
+}
