@@ -71,14 +71,14 @@ pub(crate) fn expand_bind_interrupt(
     }
 }
 
-pub(crate) fn find_extern_irqs(item_mod: &ItemMod) -> Vec<TokenStream2> {
-    let mut extern_irqs: Vec<TokenStream2> = Vec::new();
+pub(crate) fn find_extern_irqs(item_mod: &ItemMod) -> TokenStream2 {
+    let mut extern_irqs = TokenStream2::new();
     if let Some((_, items)) = &item_mod.content {
         items.iter().for_each(|item| {
             if let syn::Item::Macro(item_macro) = &item
                 && item_macro.mac.path.is_ident("add_interrupt")
             {
-                extern_irqs.push(item_macro.mac.tokens.clone());
+                extern_irqs.extend(item_macro.mac.tokens.clone());
             }
         });
     }
@@ -149,14 +149,7 @@ pub(crate) fn bind_interrupt_default(
     dfu: Option<&DfuConfig>,
     display_interrupt: &TokenStream2,
 ) -> TokenStream2 {
-    let extern_irqs_vec = find_extern_irqs(item_mod);
-    let extern_irqs = if extern_irqs_vec.is_empty() {
-        quote! {}
-    } else {
-        quote! {
-            #(#extern_irqs_vec)*
-        }
-    };
+    let extern_irqs = find_extern_irqs(item_mod);
 
     let chip = &hardware.chip;
     let board = &hardware.board;
