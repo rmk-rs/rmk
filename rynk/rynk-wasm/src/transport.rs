@@ -125,16 +125,15 @@ impl Write for WasmWriter {
         if buf.is_empty() {
             return Ok(0);
         }
-        self.drain().await?; // a cancelled `write` leaves its send running
+        self.drain().await?; // a cancelled `flush` leaves its send running
         self.send = Some(JsFuture::from(
             self.link.send(Uint8Array::from(buf)).map_err(|_| ErrorKind::Other)?,
         ));
-        self.drain().await?;
         Ok(buf.len())
     }
 
     async fn flush(&mut self) -> Result<(), Self::Error> {
-        Ok(())
+        self.drain().await
     }
 }
 
@@ -186,8 +185,10 @@ mod tests {
         // Two bytes per frame: a one-byte frame goes out in a single report, with
         // no gap inside it for the next send to slip into.
         let cancel_immediately = ready(());
-        select(writer.write(b"AB"), cancel_immediately).await;
+        writer.write(b"AB").await.unwrap();
+        select(writer.flush(), cancel_immediately).await;
         writer.write(b"CD").await.unwrap();
+        writer.flush().await.unwrap();
 
         assert_eq!(sent.take(), "ABCD");
     }

@@ -27,6 +27,8 @@
 
 #[cfg(feature = "alloc")]
 use alloc::{string::String, vec, vec::Vec};
+#[cfg(feature = "alloc")]
+use core::sync::atomic::AtomicU32;
 use core::sync::atomic::{AtomicU8, Ordering};
 
 use embassy_futures::select::{Either, select};
@@ -188,8 +190,8 @@ impl Batch {
 #[cfg(feature = "alloc")]
 struct Outgoing {
     batch: Batch,
-    // An index alone can refer to a new request after cancellation.
-    waiter: Option<(u8, u8)>,
+    // Slot index and 32-bit generation; an index or 8-bit SEQ alone can alias after reuse.
+    waiter: Option<(u8, u32)>,
     frame: FrameBytes,
 }
 #[cfg(not(feature = "alloc"))]
@@ -200,8 +202,11 @@ type Outgoing = FrameBytes;
 struct WriteState {
     // Keep the first unbatched request across cancellation of the WASM pump.
     pending: Option<Outgoing>,
-    // SEQ of each slot currently in flight on the wire (0 = none).
-    in_flight: [u8; MAX_IN_FLIGHT],
+    // Current frame being written, preserved across `Driver::run` cancellation.
+    writing: FrameBytes,
+    written: usize,
+    // Generation of each slot currently in flight on the wire (0 = none).
+    in_flight: [u32; MAX_IN_FLIGHT],
     // Wait for `in_flight` to clear before sending behind an exclusive retry.
     exclusive: bool,
 }
@@ -210,6 +215,8 @@ struct WriteState {
 /// real SEQs cycle `1..=255`) and the signal its reply arrives on.
 struct Slot {
     seq: AtomicU8,
+    #[cfg(feature = "alloc")]
+    token: AtomicU32,
     resp: Signal<CS, FrameBytes>,
 }
 
@@ -223,9 +230,12 @@ struct SlotGuard<'a> {
 impl Drop for SlotGuard<'_> {
     fn drop(&mut self) {
         let slot = &self.client.slots[self.idx];
-        slot.seq.store(0, Ordering::SeqCst);
+        slot.seq.store(0, Ordering::Release);
         #[cfg(feature = "alloc")]
-        self.client.slot_freed.signal(());
+        {
+            slot.token.store(0, Ordering::SeqCst);
+            self.client.slot_freed.signal(());
+        }
         slot.resp.reset();
         // Capacity equals the slot count, so the free-list always has room.
         let _ = self.client.free.try_send(self.idx);
@@ -254,6 +264,9 @@ pub struct Client {
     topics: Channel<CS, TopicEvent, TOPIC_QUEUE_CAPACITY>,
     /// Request SEQ, cycling through `1..=255`.
     next_seq: AtomicU8,
+    /// Monotonic token for tracking slot ownership without 8-bit SEQ wraparound.
+    #[cfg(feature = "alloc")]
+    next_token: AtomicU32,
     /// Capability snapshot from the connect handshake;
     /// [`RynkDevice::connect`](crate::RynkDevice::connect) fills it in before
     /// the client is shared.
@@ -270,6 +283,8 @@ impl Client {
             message: Channel::new(),
             slots: core::array::from_fn(|_| Slot {
                 seq: AtomicU8::new(0),
+                #[cfg(feature = "alloc")]
+                token: AtomicU32::new(0),
                 resp: Signal::new(),
             }),
             free,
@@ -277,6 +292,8 @@ impl Client {
             slot_freed: Signal::new(),
             topics: Channel::new(),
             next_seq: AtomicU8::new(1),
+            #[cfg(feature = "alloc")]
+            next_token: AtomicU32::new(1),
             capabilities: DeviceCapabilities::default(),
         }
     }
@@ -387,31 +404,42 @@ impl Client {
             .update(Ordering::Relaxed, Ordering::Relaxed, |s| s.wrapping_add(1).max(1));
         let len = encode_frame(&mut frame, RynkHeader { cmd, seq }, req).map_err(|_| RynkHostError::Encode(cmd))?;
         frame.truncate(len);
+        #[cfg(feature = "alloc")]
+        let waiter = idx.map(|i| {
+            let token = self
+                .next_token
+                .update(Ordering::Relaxed, Ordering::Relaxed, |t| t.wrapping_add(1).max(1));
+            self.slots[i].token.store(token, Ordering::Release);
+            (i as u8, token)
+        });
         if let Some(i) = idx {
             self.slots[i].resp.reset();
             self.slots[i].seq.store(seq, Ordering::Release);
         }
         #[cfg(feature = "alloc")]
-        let frame = Outgoing {
-            batch,
-            waiter: idx.map(|i| (i as u8, seq)),
-            frame,
-        };
+        let frame = Outgoing { batch, waiter, frame };
         self.message.send(frame).await;
         Ok(())
     }
 
     #[cfg(feature = "alloc")]
-    async fn wait_in_flight(&self, in_flight: &mut [u8; MAX_IN_FLIGHT]) {
+    async fn wait_in_flight(&self, in_flight: &mut [u32; MAX_IN_FLIGHT], watch: Option<(u8, u32)>) {
         loop {
             self.slot_freed.reset();
+            if let Some((wi, wtoken)) = watch
+                && self.slots[wi as usize].token.load(Ordering::SeqCst) != wtoken
+            {
+                return;
+            }
             let mut busy = false;
-            for (i, seq) in in_flight.iter_mut().enumerate() {
-                if *seq != 0 {
-                    if self.slots[i].seq.load(Ordering::SeqCst) == *seq {
-                        busy = true;
+            for (i, token) in in_flight.iter_mut().enumerate() {
+                if *token != 0 {
+                    if watch.is_some_and(|(wi, _)| wi as usize == i)
+                        || self.slots[i].token.load(Ordering::SeqCst) != *token
+                    {
+                        *token = 0;
                     } else {
-                        *seq = 0;
+                        busy = true;
                     }
                 }
             }
@@ -428,21 +456,21 @@ impl Client {
 
         let cancelled = |req: &Outgoing| {
             req.waiter
-                .is_some_and(|(i, seq)| self.slots[i as usize].seq.load(Ordering::Acquire) != seq)
+                .is_some_and(|(i, token)| self.slots[i as usize].token.load(Ordering::Acquire) != token)
         };
-        let record = |in_flight: &mut [u8; MAX_IN_FLIGHT], req: &Outgoing| {
-            if let Some((i, seq)) = req.waiter {
-                in_flight[i as usize] = seq;
+        let record = |in_flight: &mut [u32; MAX_IN_FLIGHT], req: &Outgoing| {
+            if let Some((i, token)) = req.waiter {
+                in_flight[i as usize] = token;
             }
         };
 
         if state.exclusive {
-            self.wait_in_flight(&mut state.in_flight).await;
+            self.wait_in_flight(&mut state.in_flight, None).await;
             state.exclusive = false;
         }
-        for (i, seq) in state.in_flight.iter_mut().enumerate() {
-            if *seq != 0 && self.slots[i].seq.load(Ordering::Acquire) != *seq {
-                *seq = 0;
+        for (i, token) in state.in_flight.iter_mut().enumerate() {
+            if *token != 0 && self.slots[i].token.load(Ordering::Acquire) != *token {
+                *token = 0;
             }
         }
 
@@ -456,8 +484,9 @@ impl Client {
             }
             if req.batch == Batch::Exclusive {
                 // Park before awaiting so cancelling `Driver::run` never drops the request.
+                let watch = req.waiter;
                 state.pending = Some(req);
-                self.wait_in_flight(&mut state.in_flight).await;
+                self.wait_in_flight(&mut state.in_flight, watch).await;
                 let req = state.pending.take().unwrap();
                 if cancelled(&req) {
                     continue;
@@ -513,6 +542,7 @@ const RX_BUFFER_SIZE: usize = 128 * 1024;
 pub struct Driver<R: Read, W: Write> {
     reader: R,
     writer: W,
+    synced: bool,
     #[cfg(feature = "alloc")]
     tx: WriteState,
     #[cfg(feature = "alloc")]
@@ -527,6 +557,7 @@ impl<R: Read, W: Write> Driver<R, W> {
         Self {
             reader,
             writer,
+            synced: false,
             #[cfg(feature = "alloc")]
             tx: WriteState::default(),
             #[cfg(feature = "alloc")]
@@ -590,18 +621,46 @@ impl<R: Read, W: Write> Driver<R, W> {
         };
 
         let tx_loop = async {
-            // Send a lone `0x00` first so stale bytes in the peer's receive
-            // buffer (an OS port probe, a prior session's half-frame) end as
-            // garbage instead of merging with our first request.
-            if let Err(e) = self.writer.write_all(&[0]).await {
+            if let Err(e) = self.writer.flush().await {
                 return RynkHostError::Io(e.kind());
+            }
+            if !self.synced {
+                // Send a lone `0x00` once so stale bytes in the peer's receive
+                // buffer (an OS port probe, a prior session's half-frame) end as
+                // garbage instead of merging with our first request.
+                if let Err(e) = self.writer.write_all(&[0]).await {
+                    return RynkHostError::Io(e.kind());
+                }
+                self.synced = true;
+                if let Err(e) = self.writer.flush().await {
+                    return RynkHostError::Io(e.kind());
+                }
             }
             loop {
                 #[cfg(feature = "alloc")]
-                let frame = client.next_write(&mut self.tx).await;
+                {
+                    if self.tx.writing.is_empty() {
+                        self.tx.writing = client.next_write(&mut self.tx).await;
+                        self.tx.written = 0;
+                    }
+                    while self.tx.written < self.tx.writing.len() {
+                        match self.writer.write(&self.tx.writing[self.tx.written..]).await {
+                            Ok(0) => return RynkHostError::Io(ErrorKind::WriteZero),
+                            Ok(n) => self.tx.written += n,
+                            Err(e) => return RynkHostError::Io(e.kind()),
+                        }
+                    }
+                    self.tx.writing.clear();
+                    self.tx.written = 0;
+                }
                 #[cfg(not(feature = "alloc"))]
-                let frame = client.message.receive().await;
-                if let Err(e) = self.writer.write_all(&frame).await {
+                {
+                    let frame = client.message.receive().await;
+                    if let Err(e) = self.writer.write_all(&frame).await {
+                        break RynkHostError::Io(e.kind());
+                    }
+                }
+                if let Err(e) = self.writer.flush().await {
                     break RynkHostError::Io(e.kind());
                 }
             }
