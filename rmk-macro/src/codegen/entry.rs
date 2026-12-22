@@ -335,17 +335,14 @@ fn transport_setup(
 }
 
 pub(crate) fn expand_tasks(tasks: Vec<TokenStream2>) -> TokenStream2 {
-    let mut current_joined = quote! {};
-    tasks.iter().enumerate().for_each(|(id, task)| {
-        if id == 0 {
-            current_joined = quote! {#task};
-        } else {
-            current_joined = quote! {
-                ::rmk::embassy_futures::join::join(#current_joined, #task)
-            };
-        }
-    });
-    current_joined
+    tasks
+        .into_iter()
+        .reduce(|joined, task| {
+            quote! {
+                ::rmk::embassy_futures::join::join(#joined, #task)
+            }
+        })
+        .unwrap_or_default()
 }
 
 pub(crate) fn join_all_tasks(tasks: Vec<TokenStream2>) -> TokenStream2 {
