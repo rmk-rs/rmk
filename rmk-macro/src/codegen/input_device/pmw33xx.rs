@@ -164,6 +164,17 @@ pub(crate) fn expand_pmw33xx_device(
             }
         };
 
+        let device_constructor = quote! {
+            let config = Pmw33xxConfig {
+                res_cpi: #res_cpi,
+                rot_trans_angle: #rot_trans_angle,
+                liftoff_dist: #liftoff_dist,
+                ..Default::default()
+            };
+
+            PointingDevice::<Pmw33xx<_, _, _, #sensor_spec_ident>>::with_report_hz(#sensor_id, spi_bus, cs, motion, config, #report_hz)
+        };
+
         // Generate device initialization based on chip series
         let device_init = match chip.series {
             ChipSeries::Nrf52 => quote! {
@@ -186,14 +197,7 @@ pub(crate) fn expand_pmw33xx_device(
 
                     let spi_bus = Spim::new(spi_inst, sck, mosi, miso, Irqs, spi_config);
 
-                    let config = Pmw33xxConfig {
-                        res_cpi: #res_cpi,
-                        rot_trans_angle: #rot_trans_angle,
-                        liftoff_dist: #liftoff_dist,
-                        ..Default::default()
-                    };
-
-                    PointingDevice::<Pmw33xx<_, _, _, #sensor_spec_ident>>::with_report_hz(#sensor_id, spi_bus, cs, motion, config, #report_hz)
+                    #device_constructor
                 };
             },
             ChipSeries::Rp2040 => quote! {
@@ -217,14 +221,7 @@ pub(crate) fn expand_pmw33xx_device(
 
                     let spi_bus = #spi_bus_init;
 
-                    let config = Pmw33xxConfig {
-                        res_cpi: #res_cpi,
-                        rot_trans_angle: #rot_trans_angle,
-                        liftoff_dist: #liftoff_dist,
-                        ..Default::default()
-                    };
-
-                    PointingDevice::<Pmw33xx<_, _, _, #sensor_spec_ident>>::with_report_hz(#sensor_id, spi_bus, cs, motion, config, #report_hz)
+                    #device_constructor
                 };
             },
             ChipSeries::Stm32 => quote! {
@@ -249,15 +246,7 @@ pub(crate) fn expand_pmw33xx_device(
 
                     let spi_bus = #spi_bus_init;
 
-                    let config = Pmw33xxConfig {
-                        res_cpi: #res_cpi,
-                        rot_trans_angle: #rot_trans_angle,
-                        liftoff_dist: #liftoff_dist,
-                        ..Default::default()
-                    };
-
-                    PointingDevice::<Pmw33xx<_, _, _, #sensor_spec_ident>>::with_report_hz(#sensor_id, spi_bus, cs, motion, config, #report_hz)
-
+                    #device_constructor
                 };
             },
             _ => unreachable!(),
