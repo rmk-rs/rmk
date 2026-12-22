@@ -698,7 +698,7 @@ mod tests {
 
         // Single-action forms can appear in the tap/hold slots of
         // MT/TH/LT and is forwarded verbatim for the proc-macro to expand.
-        let keymap = "MT(WM(P, RAlt), LShift, HRM) TH(WM(A, LShift), MO(2)) LT(1, MOD(LCtrl | LGui)) TH(PageUp, PageDown, wheel-fast)";
+        let keymap = "MT(WM(P, RAlt), LShift, HRM) TH(WM(A, LShift), MO(2)) LT(1, MOD(LCtrl | LGui))";
         let result = KeyboardTomlConfig::keymap_parser(keymap, &aliases, &layer_names, 8);
 
         assert!(result.is_ok(), "{:?}", result);
@@ -708,7 +708,6 @@ mod tests {
                 "MT(WM(P, RAlt), LShift, HRM)",
                 "TH(WM(A, LShift), MO(2))",
                 "LT(1, MOD(LCtrl | LGui))",
-                "TH(PageUp, PageDown, wheel-fast)",
             ]
         );
     }
@@ -899,16 +898,17 @@ mod tests {
     }
 
     #[test]
-    fn encoders_accept_hyphenated_profile_names() {
-        let keymap =
-            named_layer_encoder_config("encoders = [[\"TH(PageUp, PageDown, wheel-fast)\", \"AudioVolDown\"]]")
-                .keymap()
-                .unwrap();
+    fn encoders_accept_any_toml_key_as_profile_name() {
+        let keymap = named_layer_encoder_config(
+            "encoders = [[\"TH(PageUp, PageDown, wheel-fast)\", \"TH(PageUp, PageDown, wheel fast )\"]]",
+        )
+        .keymap()
+        .unwrap();
         assert_eq!(
             keymap.encoder_map[0],
             vec![[
                 "TH(PageUp, PageDown, wheel-fast)".to_string(),
-                "AudioVolDown".to_string()
+                "TH(PageUp, PageDown, wheel fast )".to_string()
             ]]
         );
     }
