@@ -24,4 +24,10 @@ pub enum KeyboardAction {
     ComboToggle,
     /// Toggle Caps Word
     CapsWordToggle,
+    /// Enable Auto Shift
+    AutoShiftOn,
+    /// Disable Auto Shift
+    AutoShiftOff,
+    /// Toggle Auto Shift
+    AutoShiftToggle,
 }

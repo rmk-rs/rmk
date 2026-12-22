@@ -11,6 +11,13 @@ pub struct Behavior {
     pub forks: Option<Forks>,
     pub morse: Option<Morse>,
     pub auto_mouse_layer: Vec<AutoMouseLayer>,
+    pub auto_shift: Option<AutoShift>,
+}
+
+pub struct AutoShift {
+    /// `None` reuses the firmware's compiled-in `Alpha | Number | Symbol` static.
+    pub keys: Option<KeyGroup>,
+    pub timeout_ms: u16,
 }
 
 /// Per-keyboard overrides. Omitted fields inherit the firmware's mouse-key defaults.
@@ -67,6 +74,15 @@ fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
         "right_hand" | "righthand" => Some("RIGHT_HAND"),
         _ => None,
     }
+}
+
+/// Pool entries consumed by a raw `KeyGroup` list (custom items plus one terminator when non-empty).
+pub(super) fn key_group_pool_entries(raw_items: &[String]) -> usize {
+    let custom = raw_items
+        .iter()
+        .filter(|raw| parse_builtin_key_group(raw).is_none())
+        .count();
+    if custom > 0 { custom + 1 } else { 0 }
 }
 
 /// Parses a matrix coordinate formatted as `(row, col)`.
@@ -298,7 +314,6 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
-        let mut pool_used = 0usize;
         let mut auto_mouse_layer = Vec::new();
         for a in toml_behavior.auto_mouse_layer.unwrap_or_default() {
             let deactivate_except = match a.deactivate_except {
@@ -307,44 +322,7 @@ impl crate::KeyboardTomlConfig {
                     items: Vec::new(),
                 },
                 Some(raw_items) => {
-                    let mut builtins = Vec::new();
-                    let mut items = Vec::new();
-                    for raw in raw_items {
-                        if let Some(const_name) = parse_builtin_key_group(&raw) {
-                            if !builtins.contains(&const_name) {
-                                builtins.push(const_name);
-                            }
-                        } else if raw.trim().starts_with('(') {
-                            let Some((row, col)) = parse_key_pos(&raw) else {
-                                return Err(format!(
-                                    "keyboard.toml: invalid matrix position `{raw}` in [[behavior.auto_mouse_layer]].deactivate_except (expected `(row, col)`)"
-                                ));
-                            };
-                            if let Some(layout) = &self.layout
-                                && (row >= layout.rows || col >= layout.cols)
-                            {
-                                return Err(format!(
-                                    "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except position ({row}, {col}) is outside the {}x{} matrix",
-                                    layout.rows, layout.cols
-                                ));
-                            }
-                            items.push(KeyGroupItem::Pos { row, col });
-                        } else {
-                            items.push(KeyGroupItem::Action(raw));
-                        }
-                    }
-                    if items.len() > self.rmk.max_key_group_items {
-                        return Err(format!(
-                            "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except has {} custom items, exceeding [rmk] max_key_group_items ({})",
-                            items.len(),
-                            self.rmk.max_key_group_items
-                        ));
-                    }
-                    // A non-empty group also takes one terminator entry in the shared pool.
-                    if !items.is_empty() {
-                        pool_used += items.len() + 1;
-                    }
-                    KeyGroup { builtins, items }
+                    self.parse_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?
                 }
             };
             auto_mouse_layer.push(AutoMouseLayer {
@@ -357,13 +335,32 @@ impl crate::KeyboardTomlConfig {
                 reset_timeout_on_key: a.reset_timeout_on_key,
             });
         }
-        if let Some(pool_size) = self.rmk.key_group_pool_size
-            && pool_used > pool_size
-        {
-            return Err(format!(
-                "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
-            ));
-        }
+
+        let auto_shift = match toml_behavior.auto_shift {
+            Some(a) => {
+                let timeout_ms = match a.timeout {
+                    None => 175,
+                    Some(d) if d.0 == 0 => {
+                        return Err("keyboard.toml: behavior.auto_shift.timeout must be at least 1ms".to_string());
+                    }
+                    Some(d) => u16::try_from(d.0).map_err(|_| {
+                        format!(
+                            "keyboard.toml: behavior.auto_shift.timeout ({}ms) must be at most 65535ms",
+                            d.0
+                        )
+                    })?,
+                };
+                let keys = match a.keys {
+                    None => None,
+                    Some(raw_items) if raw_items.is_empty() => {
+                        return Err("keyboard.toml: behavior.auto_shift.keys is empty".to_string());
+                    }
+                    Some(raw_items) => Some(self.parse_key_group(raw_items, "behavior.auto_shift.keys")?),
+                };
+                Some(AutoShift { keys, timeout_ms })
+            }
+            None => None,
+        };
 
         Ok(Behavior {
             mouse_key: toml_behavior.mouse_key,
@@ -375,7 +372,46 @@ impl crate::KeyboardTomlConfig {
             forks,
             morse,
             auto_mouse_layer,
+            auto_shift,
         })
+    }
+
+    fn parse_key_group(&self, raw_items: Vec<String>, field: &str) -> Result<KeyGroup, String> {
+        let mut builtins = Vec::new();
+        let mut items = Vec::new();
+        for raw in raw_items {
+            let trimmed = raw.trim();
+            if let Some(const_name) = parse_builtin_key_group(trimmed) {
+                if !builtins.contains(&const_name) {
+                    builtins.push(const_name);
+                }
+            } else if trimmed.starts_with('(') {
+                let Some((row, col)) = parse_key_pos(trimmed) else {
+                    return Err(format!(
+                        "keyboard.toml: invalid matrix position `{raw}` in {field} (expected `(row, col)`)"
+                    ));
+                };
+                if let Some(layout) = &self.layout
+                    && (row >= layout.rows || col >= layout.cols)
+                {
+                    return Err(format!(
+                        "keyboard.toml: {field} position ({row}, {col}) is outside the {}x{} matrix",
+                        layout.rows, layout.cols
+                    ));
+                }
+                items.push(KeyGroupItem::Pos { row, col });
+            } else {
+                items.push(KeyGroupItem::Action(trimmed.to_string()));
+            }
+        }
+        if items.len() > self.rmk.max_key_group_items {
+            return Err(format!(
+                "keyboard.toml: {field} has {} custom items, exceeding [rmk] max_key_group_items ({})",
+                items.len(),
+                self.rmk.max_key_group_items
+            ));
+        }
+        Ok(KeyGroup { builtins, items })
     }
 }
 
@@ -694,18 +730,60 @@ deactivate_except = []
         assert!(err.contains("outside the 2x2 matrix"), "unexpected error: {err}");
     }
 
+    const AUTO_SHIFT_BASE: &str = r#"
+[layout]
+rows = 2
+cols = 2
+map = """
+(0,0) (0,1)
+(1,0) (1,1)
+"""
+
+[keymap]
+layers = 1
+
+[[keymap.layer]]
+keys = """
+A B
+C D
+"""
+"#;
+
     #[test]
-    fn auto_mouse_layer_rejects_groups_exceeding_the_key_group_pool() {
-        let toml = |pool: usize| {
-            format!(
-                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
-            )
-        };
-        // Two custom items plus the terminator need three entries.
-        let config: KeyboardTomlConfig = toml::from_str(&toml(3)).unwrap();
-        assert!(config.behavior().is_ok());
-        let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
-        let err = config.behavior().err().unwrap();
-        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
+    fn auto_shift_config_resolution() {
+        let default_cfg: KeyboardTomlConfig =
+            toml::from_str(&format!("{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\n")).unwrap();
+        let a = default_cfg.behavior().unwrap().auto_shift.unwrap();
+        assert_eq!(a.keys, None);
+        assert_eq!(a.timeout_ms, 175);
+
+        let custom_cfg: KeyboardTomlConfig = toml::from_str(&format!(
+            "{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\ntimeout = \"210ms\"\nkeys = [\"Alpha\", \"LeftHand\", \"Tab\", \"(1, 0)\"]\n"
+        ))
+        .unwrap();
+        let a = custom_cfg.behavior().unwrap().auto_shift.unwrap();
+        assert_eq!(
+            a.keys,
+            Some(KeyGroup {
+                builtins: vec!["ALPHA", "LEFT_HAND"],
+                items: vec![KeyGroupItem::Action("Tab".into()), KeyGroupItem::Pos { row: 1, col: 0 },],
+            })
+        );
+        assert_eq!(a.timeout_ms, 210);
+
+        for (snippet, expected) in [
+            ("timeout = \"0ms\"", "behavior.auto_shift.timeout"),
+            ("timeout = \"70s\"", "behavior.auto_shift.timeout"),
+            ("keys = []", "behavior.auto_shift.keys"),
+            ("keys = [\"(3, 0)\"]", "outside the 2x2 matrix"),
+        ] {
+            let err =
+                toml::from_str::<KeyboardTomlConfig>(&format!("{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\n{snippet}\n"))
+                    .unwrap()
+                    .behavior()
+                    .err()
+                    .unwrap();
+            assert!(err.contains(expected), "unexpected error: {err}");
+        }
     }
 }

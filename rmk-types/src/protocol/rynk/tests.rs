@@ -22,6 +22,8 @@ use crate::ble::{BleState, BleStatus};
 use crate::combo::Combo;
 use crate::connection::{ConnectionStatus, ConnectionType, UsbState};
 use crate::fork::{Fork, StateBits};
+use crate::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+use crate::key_position::KeyPos;
 use crate::keyboard_macros::{Macro, MacroOp};
 use crate::keycode::{ConsumerKey, HidKeyCode, KeyCode, SpecialKey, SystemControlKey};
 use crate::led_indicator::LedIndicator;
@@ -239,17 +241,18 @@ fn exemplars() -> Exemplars {
         max_morses: 9,
         max_patterns_per_key: 10,
         max_forks: 11,
+        max_key_group_items: 12,
         storage_enabled: true,
         lighting_enabled: false,
         is_split: true,
-        num_split_peripherals: 12,
+        num_split_peripherals: 13,
         ble_enabled: false,
-        num_ble_profiles: 13,
-        max_connections: 14,
+        num_ble_profiles: 14,
+        max_connections: 15,
         dongle_profile: Some(3),
-        max_payload_size: 15,
-        max_bulk_keys: 16,
-        max_bulk_items: 17,
+        max_payload_size: 16,
+        max_bulk_keys: 17,
+        max_bulk_items: 18,
         bulk_transfer_supported: true,
     };
     // Ascending version/id values; distinct strings so a field swap shows.
@@ -275,6 +278,15 @@ fn exemplars() -> Exemplars {
         morse_default_profile: MorseProfile::new(Some(true), Some(MorseMode::HoldOnOtherPress), Some(90), Some(100))
             .with_quick_tap_timeout_ms(Some(110)),
         morse_prior_idle_time_ms: 120,
+        auto_shift_enabled: true,
+        auto_shift_timeout_ms: 175,
+        auto_shift_keys: KeyGroup::from_array(
+            BuiltinKeyGroup::ALPHA | BuiltinKeyGroup::NUMBER | BuiltinKeyGroup::SYMBOL,
+            [
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab))),
+                KeyGroupItem::Pos(KeyPos { row: 1, col: 2 }),
+            ],
+        ),
     };
     let connection = ConnectionStatus {
         usb: UsbState::Configured,
@@ -519,7 +531,7 @@ fn wire_values_locked() {
         ("Macro{[Tap(A),Delay(300),Char(a),Pause]}", encode(&ex.macro_ops)),
         // --- Status / system responses ---
         ("MatrixState{[0x05,0x00,0x20]}", encode(&ex.matrix)),
-        ("DeviceCapabilities{1..17}", encode(&ex.capabilities)),
+        ("DeviceCapabilities{1..18}", encode(&ex.capabilities)),
         ("DeviceInfo{1.2.3,4,5,RMK,..}", encode(&ex.device_info)),
         ("BehaviorConfig{50..120}", encode(&ex.behavior)),
         (
@@ -680,7 +692,7 @@ fn wire_frames_locked() {
             encode_frame(Cmd::GetCapabilities, SEQ, &())
         ),
         (
-            "GetCapabilities reply Ok(DeviceCapabilities{1..17})",
+            "GetCapabilities reply Ok(DeviceCapabilities{1..18})",
             encode_frame(
                 Cmd::GetCapabilities,
                 SEQ,
@@ -900,7 +912,7 @@ fn wire_frames_locked() {
             encode_frame(
                 Cmd::GetBehaviorConfig,
                 SEQ,
-                &Ok::<BehaviorConfig, RynkError>(ex.behavior)
+                &Ok::<BehaviorConfig, RynkError>(ex.behavior.clone())
             ),
         ),
         (

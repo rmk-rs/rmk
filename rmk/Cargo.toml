@@ -36,7 +36,7 @@ host_lock = []
 
 ## **Experimental.** Enable Rynk protocol support (RMK-native protocol, mutually exclusive with
 ## vial).
-rynk = ["host", "host_lock", "rmk-types/rynk"]
+rynk = ["host", "host_lock", "rmk-types/rynk", "rmk-types/_rynk_host"]
 
 ## Enable dongle support.
 dongle = [

@@ -1,5 +1,6 @@
 use embassy_time::Instant;
 use rmk_types::action::{Action, KeyAction};
+use rmk_types::keycode::HidKeyCode;
 use rmk_types::morse::MorsePattern;
 
 use crate::event::{KeyboardEvent, KeyboardEventSource};
@@ -29,7 +30,7 @@ impl HeldBuffer {
     }
 
     /// Index of the active (non-pending) entry for `source`.
-    fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
+    pub(super) fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
         self.keys
             .iter()
             .position(|key| key.source == source && !key.state.is_pending())
@@ -87,6 +88,9 @@ pub enum KeyState {
     /// A combo candidate that still needs its partners.
     WaitingCombo,
 
+    /// Plain key held down before the Auto Shift timeout.
+    AutoShift(HidKeyCode),
+
     /// Morse key held down before hold timeout; the pattern excludes the current press.
     Pressed(MorsePattern),
 
@@ -117,7 +121,10 @@ impl KeyState {
     }
 
     pub(super) fn is_undecided(self) -> bool {
-        matches!(self, Self::Pressed(_) | Self::Holding(_) | Self::Released(_))
+        matches!(
+            self,
+            Self::AutoShift(_) | Self::Pressed(_) | Self::Holding(_) | Self::Released(_)
+        )
     }
 
     pub(super) fn is_after_tap(self) -> bool {

@@ -476,6 +476,25 @@ _ _     _
 
 Here `TD(0)`, `TD(1)`, and `TD(2)` reference morse definitions by index, and the trailing `PN` in `LT(2, Kc9, PN)` selects the named profile defined above. `keys` and `map` blocks hold data only.
 
+## Auto Shift
+
+With `[behavior.auto_shift]`, tapping a plain key sends it and holding it past `timeout` sends its shifted variant. The held shifted key stays down until you release it, so the host can repeat it. Any active modifier — including a one-shot modifier or a resolved home row mod — skips Auto Shift so shortcuts like `Ctrl+C` go out immediately.
+
+```toml
+[behavior.auto_shift]
+keys = ["Alpha", "Number", "Symbol", "Tab"]     # Optional, default = ["Alpha", "Number", "Symbol"]
+timeout = "175ms"                               # Optional, default = "175ms" (1ms..=65535ms)
+```
+
+- `keys`: key group to auto shift — built-in groups (`"Alpha"`, `"Number"`, `"Symbol"`, `"Navigation"`, `"LeftHand"`, `"RightHand"`, ...), keycode names or aliases (`"Tab"`, `"Enter"`, `"Space"`, ...), or matrix positions (`"(row, col)"`). Only plain matrix keyboard keys are rewritten; modifiers, mouse keys, consumer/system keys, rotary encoders, and composite actions are skipped even when matched by a hand or position entry. To leave out a single key from a group, list the keys you want instead of the group name, or give that key a different action in the keymap.
+- `timeout`: hold threshold deciding between plain tap and shifted hold. Auto Shift is independent of `[behavior.morse]` — global morse settings such as `permissive_hold`, `enable_flow_tap`, `unilateral_tap`, and `quick_tap_timeout` do not affect Auto Shift.
+
+The keycodes `AutoShiftOn`, `AutoShiftOff` and `AutoShiftToggle` switch the feature at runtime. Vial's *QMK Settings → Auto Shift* tab controls enable/disable, the built-in `Alpha`, `Number`, and `Symbol` groups (preserving other groups and compiled-in custom items), and the timeout. Rynk's behavior config exposes the switch, timeout, and full `KeyGroup`. Runtime changes persist when Vial or Rynk and storage are enabled.
+
+Combos match and output keymap actions directly. Forks evaluate before Auto Shift: when a fork matches a press, the fork owns it; otherwise Auto Shift applies to the plain key.
+
+Unlike QMK's Auto Shift, which resolves the pending key as soon as another key is pressed, RMK buffers later presses until the auto-shifted key decides on release or timeout and then replays them in press order.
+
 ## Fork
 
 In the `fork` sub-table, you can configure the keyboard's state-based key fork functionality. Forks allow you to define a trigger key and condition-dependent possible replacement keys. When the trigger key is pressed, the condition is checked by the following rule: If any of the `match_any` states are active AND none of the `match_none` states are active, the trigger key will be replaced with positive_output; otherwise, it will be replaced with the negative_output. By default, the modifiers listed in `match_any` will be suppressed (even the one-shot modifiers) for the time the replacement key action is executed. However, with `kept_modifiers` some of them can be kept instead of automatic suppression.
@@ -636,7 +655,7 @@ Configure the layer via `BehaviorConfig` and run the helper future alongside you
 
 The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override.
 
-The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With Vial or Rynk enabled, custom items are stored in a shared pool of `[rmk].key_group_pool_size` entries (3 bytes each), and each non-empty group uses one extra entry. By default the pool fits a full group for every entry: `max_auto_mouse_layers × (max_key_group_items + 1)`.
+The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With Vial or Rynk enabled, custom items are stored in a shared pool of `[rmk].key_group_pool_size` entries (3 bytes each), and each non-empty group uses one extra entry. By default the pool fits a full group for every entry (plus Auto Shift when Rynk is enabled): `(max_auto_mouse_layers + rynk) × (max_key_group_items + 1)`.
 
 ```rust
 use embassy_time::Duration;
