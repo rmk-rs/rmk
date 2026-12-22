@@ -24,6 +24,7 @@ use rynk::rmk_types::action::EncoderAction;
 use rynk::rmk_types::combo::Combo;
 use rynk::rmk_types::morse::MorseProfile;
 use rynk::rmk_types::protocol::rynk::StorageResetMode;
+use rynk::rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 use rynk::{Client, RynkDevice, RynkHostError};
 use rynk_ble::BleDevice;
 use rynk_usb::UsbDevice;
@@ -369,6 +370,36 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
             verify(&mut fails, "behavior", &orig, client.get_behavior().await);
         }
         other => report(&mut fails, "get behavior", other),
+    }
+    match client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await {
+        Ok(orig) => {
+            info!("  ✓ {:<22} {orig:?}", "get sticky default");
+            let mut changed = orig.clone();
+            changed.wait_timeout_ms = orig.wait_timeout_ms.wrapping_add(10);
+            ack(
+                &mut fails,
+                "set sticky default (mutate)",
+                client.set_sticky_profile(STICKY_PROFILE_DEFAULT, changed.clone()).await,
+            );
+            verify(
+                &mut fails,
+                "sticky default",
+                &changed,
+                client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await,
+            );
+            ack(
+                &mut fails,
+                "restore sticky default",
+                client.set_sticky_profile(STICKY_PROFILE_DEFAULT, orig.clone()).await,
+            );
+            verify(
+                &mut fails,
+                "sticky default",
+                &orig,
+                client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await,
+            );
+        }
+        other => report(&mut fails, "get sticky default", other),
     }
 
     info!("── status ──");

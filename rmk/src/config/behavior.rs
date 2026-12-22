@@ -200,6 +200,8 @@ pub struct StickyProfile {
     /// Release conditions after source release; the first match wins.
     pub release_on: StickyReleaseConditions,
     /// Key group excluded from consumption and hold detection; presses restart the wait timer.
+    ///
+    /// With the `host` feature, the keymap holds the runtime copy and this stays the compiled-in default.
     pub ignore: Option<&'static KeyGroup>,
     /// Milliseconds to wait after source release; `0` disables expiry.
     pub wait_timeout_ms: u16,
@@ -218,7 +220,26 @@ impl Default for StickyProfile {
     }
 }
 
-/// Configuration for sticky keys (`SK`).
+#[cfg(feature = "host")]
+impl StickyProfileConfig {
+    pub(crate) fn to_sticky_profile(self, ignore: KeyGroup) -> rmk_types::sticky::StickyProfile {
+        rmk_types::sticky::StickyProfile {
+            release_on: self.release_on,
+            ignore,
+            wait_timeout_ms: self.wait_timeout_ms,
+            hold_timeout_ms: self.hold_timeout_ms,
+        }
+    }
+
+    /// Updates scalar settings on `self`, preserving `self.ignore` as the compiled-in default.
+    pub(crate) fn update_from(&mut self, profile: &rmk_types::sticky::StickyProfile) {
+        self.release_on = profile.release_on;
+        self.wait_timeout_ms = profile.wait_timeout_ms;
+        self.hold_timeout_ms = profile.hold_timeout_ms;
+    }
+}
+
+/// Configuration for sticky keys (`SK`, `OSM`, `OSL`).
 #[derive(Clone, Debug, Default)]
 pub struct StickyKeyConfig {
     pub default_profile: StickyProfile,

@@ -22,12 +22,15 @@ use crate::ble::{BleState, BleStatus};
 use crate::combo::Combo;
 use crate::connection::{ConnectionStatus, ConnectionType, UsbState};
 use crate::fork::{Fork, StateBits};
+use crate::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+use crate::key_position::KeyPos;
 use crate::keyboard_macros::{Macro, MacroOp};
 use crate::keycode::{ConsumerKey, HidKeyCode, KeyCode, SpecialKey, SystemControlKey};
 use crate::led_indicator::LedIndicator;
 use crate::modifier::ModifierCombination;
 use crate::morse::{Morse, MorseMode, MorseProfile, TAP};
 use crate::mouse_button::MouseButtons;
+use crate::sticky::{STICKY_PROFILE_DEFAULT, StickyNextKeyRelease, StickyProfile, StickyReleaseConditions};
 
 /// Buffer size used by round-trip / max-size helpers.
 ///
@@ -209,6 +212,7 @@ struct Exemplars {
     capabilities: DeviceCapabilities,
     device_info: DeviceInfo,
     behavior: BehaviorConfig,
+    sticky_profile: StickyProfile,
     connection: ConnectionStatus,
     state_bits: StateBits,
     combo: Combo,
@@ -239,17 +243,20 @@ fn exemplars() -> Exemplars {
         max_morses: 9,
         max_patterns_per_key: 10,
         max_forks: 11,
+        max_sticky_profiles: 12,
+        max_key_group_items: 13,
+        key_group_pool_size: 14,
         storage_enabled: true,
         lighting_enabled: false,
         is_split: true,
-        num_split_peripherals: 12,
+        num_split_peripherals: 15,
         ble_enabled: false,
-        num_ble_profiles: 13,
-        max_connections: 14,
+        num_ble_profiles: 16,
+        max_connections: 17,
         dongle_profile: Some(3),
-        max_payload_size: 15,
-        max_bulk_keys: 16,
-        max_bulk_items: 17,
+        max_payload_size: 18,
+        max_bulk_keys: 19,
+        max_bulk_items: 20,
         bulk_transfer_supported: true,
     };
     // Ascending version/id values; distinct strings so a field swap shows.
@@ -275,6 +282,20 @@ fn exemplars() -> Exemplars {
         morse_default_profile: MorseProfile::new(Some(true), Some(MorseMode::HoldOnOtherPress), Some(90), Some(100))
             .with_quick_tap_timeout_ms(Some(110)),
         morse_prior_idle_time_ms: 120,
+    };
+    let sticky_profile = StickyProfile {
+        release_on: StickyReleaseConditions::new()
+            .with_next_key(StickyNextKeyRelease::BeforePress)
+            .with_layer_exit(true),
+        ignore: KeyGroup::from_array(
+            BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND,
+            [
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab))),
+                KeyGroupItem::Pos(KeyPos { row: 1, col: 2 }),
+            ],
+        ),
+        wait_timeout_ms: 500,
+        hold_timeout_ms: 250,
     };
     let connection = ConnectionStatus {
         usb: UsbState::Configured,
@@ -344,6 +365,7 @@ fn exemplars() -> Exemplars {
         capabilities,
         device_info,
         behavior,
+        sticky_profile,
         connection,
         state_bits,
         combo,
@@ -520,9 +542,25 @@ fn wire_values_locked() {
         ("Macro{[Tap(A),Delay(300),Char(a),Pause]}", encode(&ex.macro_ops)),
         // --- Status / system responses ---
         ("MatrixState{[0x05,0x00,0x20]}", encode(&ex.matrix)),
-        ("DeviceCapabilities{1..17}", encode(&ex.capabilities)),
+        ("DeviceCapabilities{1..20}", encode(&ex.capabilities)),
         ("DeviceInfo{1.2.3,4,5,RMK,..}", encode(&ex.device_info)),
         ("BehaviorConfig{50..120}", encode(&ex.behavior)),
+        (
+            "StickyReleaseConditions{before|layer_exit}",
+            encode(&ex.sticky_profile.release_on),
+        ),
+        (
+            "BuiltinKeyGroup{MODIFIER|LEFT_HAND}",
+            encode(&ex.sticky_profile.ignore.builtin),
+        ),
+        (
+            "KeyGroup{MODIFIER|LEFT_HAND,[Tab,(1,2)]}",
+            encode(&ex.sticky_profile.ignore),
+        ),
+        (
+            "StickyProfile{before|layer_exit,ignore,500,250}",
+            encode(&ex.sticky_profile),
+        ),
         (
             "ConnectionStatus{Configured,[Conn,Adv],s=1,Ble}",
             encode(&ex.connection)
@@ -607,6 +645,13 @@ fn wire_values_locked() {
                 config: ex.fork
             })
         ),
+        (
+            "SetStickyProfileRequest{255,sticky_profile}",
+            encode(&SetStickyProfileRequest {
+                index: STICKY_PROFILE_DEFAULT,
+                config: ex.sticky_profile.clone()
+            })
+        ),
     ];
     let view: alloc::vec::Vec<(&str, &[u8])> = entries.iter().map(|(l, b)| (*l, b.as_slice())).collect();
 
@@ -681,7 +726,7 @@ fn wire_frames_locked() {
             encode_frame(Cmd::GetCapabilities, SEQ, &())
         ),
         (
-            "GetCapabilities reply Ok(DeviceCapabilities{1..17})",
+            "GetCapabilities reply Ok(DeviceCapabilities{1..20})",
             encode_frame(
                 Cmd::GetCapabilities,
                 SEQ,
@@ -911,6 +956,33 @@ fn wire_frames_locked() {
         (
             "SetBehaviorConfig reply Ok(())",
             encode_frame(Cmd::SetBehaviorConfig, SEQ, &Ok::<(), RynkError>(())),
+        ),
+        (
+            "GetStickyProfile request 255",
+            encode_frame(Cmd::GetStickyProfile, SEQ, &STICKY_PROFILE_DEFAULT),
+        ),
+        (
+            "GetStickyProfile reply Ok(StickyProfile)",
+            encode_frame(
+                Cmd::GetStickyProfile,
+                SEQ,
+                &Ok::<StickyProfile, RynkError>(ex.sticky_profile.clone()),
+            ),
+        ),
+        (
+            "SetStickyProfile request SetStickyProfileRequest{255,sticky_profile}",
+            encode_frame(
+                Cmd::SetStickyProfile,
+                SEQ,
+                &SetStickyProfileRequest {
+                    index: STICKY_PROFILE_DEFAULT,
+                    config: ex.sticky_profile.clone(),
+                },
+            ),
+        ),
+        (
+            "SetStickyProfile reply Ok(())",
+            encode_frame(Cmd::SetStickyProfile, SEQ, &Ok::<(), RynkError>(())),
         ),
         // Connection (0x07xx).
         (

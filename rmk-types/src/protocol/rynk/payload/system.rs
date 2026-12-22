@@ -50,6 +50,14 @@ pub struct DeviceCapabilities {
     pub max_morses: u8,
     pub max_patterns_per_key: u8,
     pub max_forks: u8,
+    /// Named sticky profile slots, `GetStickyProfile`/`SetStickyProfile` index below this
+    /// (in addition to `STICKY_PROFILE_DEFAULT` = `255` for the default profile).
+    pub max_sticky_profiles: u8,
+    /// Maximum custom items in a single [`KeyGroup`](crate::key_group::KeyGroup).
+    pub max_key_group_items: u8,
+    /// Shared pool capacity (in entries) for custom [`KeyGroup`](crate::key_group::KeyGroup) items;
+    /// each non-empty custom group uses `keys.len() + 1` entries.
+    pub key_group_pool_size: u16,
 
     // -- Feature flags --
     pub storage_enabled: bool,
@@ -173,6 +181,9 @@ mod tests {
             max_morses: 8,
             max_patterns_per_key: 8,
             max_forks: 4,
+            max_sticky_profiles: 4,
+            max_key_group_items: 16,
+            key_group_pool_size: 85,
             storage_enabled: true,
             lighting_enabled: false,
             is_split: false,
@@ -199,6 +210,9 @@ mod tests {
             max_morses: 0,
             max_patterns_per_key: 0,
             max_forks: 0,
+            max_sticky_profiles: 0,
+            max_key_group_items: 0,
+            key_group_pool_size: 0,
             storage_enabled: false,
             lighting_enabled: false,
             is_split: false,

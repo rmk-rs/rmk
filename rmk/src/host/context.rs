@@ -10,6 +10,9 @@ use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
+#[cfg(feature = "storage")]
+use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
+use rmk_types::sticky::StickyProfile;
 
 use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::event::KeyboardEventSource;
@@ -180,6 +183,23 @@ impl<'a> KeyboardContext<'a> {
         Ok(true)
     }
 
+    pub fn get_sticky_profile(&self, idx: u8) -> Option<StickyProfile> {
+        self.keymap.get_sticky_profile(idx)
+    }
+
+    /// Replace sticky profile `idx` (`0..MAX_STICKY_PROFILES` or `STICKY_PROFILE_DEFAULT`) and persist.
+    /// Returns `Ok(false)` when `idx` is out of range, `release_on` is invalid, or the key group pool is full.
+    pub async fn set_sticky_profile(&self, idx: u8, profile: StickyProfile) -> Result<bool, ()> {
+        if !self.keymap.set_sticky_profile(idx, &profile) {
+            return Ok(false);
+        }
+        #[cfg(feature = "storage")]
+        store(StorageItem::StickyProfile { idx, profile }).await?;
+        #[cfg(not(feature = "storage"))]
+        let _ = profile;
+        Ok(true)
+    }
+
     pub fn combo_timeout(&self) -> Duration {
         self.keymap.combo_timeout()
     }
@@ -214,7 +234,18 @@ impl<'a> KeyboardContext<'a> {
     pub async fn set_one_shot_timeout(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_one_shot_timeout(ms);
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        {
+            store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+            if self.keymap.sticky_default_stored()
+                && let Some(profile) = self.keymap.get_sticky_profile(STICKY_PROFILE_DEFAULT)
+            {
+                store(StorageItem::StickyProfile {
+                    idx: STICKY_PROFILE_DEFAULT,
+                    profile,
+                })
+                .await?;
+            }
+        }
         Ok(())
     }
 
@@ -257,7 +288,18 @@ impl<'a> KeyboardContext<'a> {
         self.keymap
             .set_morse_prior_idle_time(Duration::from_millis(cfg.morse_prior_idle_time_ms as u64));
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        {
+            store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+            if self.keymap.sticky_default_stored()
+                && let Some(profile) = self.keymap.get_sticky_profile(STICKY_PROFILE_DEFAULT)
+            {
+                store(StorageItem::StickyProfile {
+                    idx: STICKY_PROFILE_DEFAULT,
+                    profile,
+                })
+                .await?;
+            }
+        }
         Ok(())
     }
 

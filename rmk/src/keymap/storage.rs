@@ -2,6 +2,7 @@ use embassy_time::Duration;
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
+use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 
 use super::key_groups::KeyGroupPool;
 use crate::config::BehaviorConfig;
@@ -46,7 +47,9 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 behavior.morse.prior_idle_time = Duration::from_millis(c.prior_idle_time as u64);
                 behavior.morse.default_profile = c.morse_default_profile;
                 behavior.combo.timeout = Duration::from_millis(c.combo_timeout as u64);
-                behavior.sticky_key.default_profile.wait_timeout_ms = c.one_shot_timeout;
+                if !self.sticky_default_stored {
+                    behavior.sticky_key.default_profile.wait_timeout_ms = c.one_shot_timeout;
+                }
                 behavior.tap.tap_interval = c.tap_interval;
                 behavior.tap.tap_capslock_interval = c.tap_capslock_interval;
             }
@@ -74,6 +77,26 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                         warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
                     }
                     self.auto_mouse_stored[idx] = true;
+                }
+            }
+            (StorageKey::StickyProfile(idx), StorageValue::StickyProfile(saved)) => {
+                if idx == STICKY_PROFILE_DEFAULT {
+                    behavior.sticky_key.default_profile.update_from(&saved);
+                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+                    if !pool.update(&mut self.sticky_default_ignore, &saved.ignore) {
+                        warn!("sticky_key: key group pool exhausted; default ignore ignored");
+                    }
+                    self.sticky_default_stored = true;
+                } else {
+                    let idx = idx as usize;
+                    if let Some(slot) = behavior.sticky_key.profiles.get_mut(idx) {
+                        slot.update_from(&saved);
+                        let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+                        if !pool.update(&mut self.sticky_profile_ignores[idx], &saved.ignore) {
+                            warn!("sticky_key: key group pool exhausted; profile ignore ignored");
+                        }
+                        self.sticky_profiles_stored[idx] = true;
+                    }
                 }
             }
             _ => {}
@@ -142,6 +165,21 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             put(StorageItem::AutoMouseLayer {
                 idx: idx as u8,
                 config: AutoMouseLayer::from_config(cfg, cfg.deactivate_except.clone()),
+            })
+            .await;
+        }
+        put(StorageItem::StickyProfile {
+            idx: STICKY_PROFILE_DEFAULT,
+            profile: behavior
+                .sticky_key
+                .default_profile
+                .to_sticky_profile(behavior.sticky_key.default_profile.ignore.cloned().unwrap_or_default()),
+        })
+        .await;
+        for (idx, cfg) in behavior.sticky_key.profiles.iter().enumerate() {
+            put(StorageItem::StickyProfile {
+                idx: idx as u8,
+                profile: cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default()),
             })
             .await;
         }
@@ -232,6 +270,35 @@ mod tests {
         let mut buffer = [0u8; 64];
         let size = Value::serialize_into(&StorageValue::AutoMouseLayer(entry.clone()), &mut buffer).unwrap();
         let StorageValue::AutoMouseLayer(decoded) = StorageValue::deserialize_from(&buffer[..size]).unwrap().0 else {
+            panic!("decoded as another variant");
+        };
+        assert_eq!(decoded, entry);
+    }
+
+    #[test]
+    fn sticky_profile_round_trips_through_a_storage_value() {
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::key_position::KeyPos;
+        use rmk_types::sticky::{StickyNextKeyRelease, StickyProfile, StickyReleaseConditions};
+
+        let entry = StickyProfile {
+            release_on: StickyReleaseConditions::new()
+                .with_next_key(StickyNextKeyRelease::BeforePress)
+                .with_layer_exit(true),
+            ignore: KeyGroup::from_array(
+                BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND,
+                [
+                    KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab))),
+                    KeyGroupItem::Pos(KeyPos { row: 1, col: 4 }),
+                ],
+            ),
+            wait_timeout_ms: 5000,
+            hold_timeout_ms: 0,
+        };
+
+        let mut buffer = [0u8; 64];
+        let size = Value::serialize_into(&StorageValue::StickyProfile(entry.clone()), &mut buffer).unwrap();
+        let StorageValue::StickyProfile(decoded) = StorageValue::deserialize_from(&buffer[..size]).unwrap().0 else {
             panic!("decoded as another variant");
         };
         assert_eq!(decoded, entry);

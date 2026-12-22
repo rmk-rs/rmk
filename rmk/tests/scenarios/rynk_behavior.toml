@@ -249,6 +249,46 @@ steps = [
   { rynk = { cmd = "SetMorse", payload = { index = 8, config = { profile = { mode = "Normal", hold_timeout_ms = 80, gap_timeout_ms = 80 }, actions = [[2, { Key = { Hid = "A" } }]] } }, error = "Invalid" } },
   { rynk = { cmd = "GetFork", payload = 8, error = "Invalid" } },
   { rynk = { cmd = "SetFork", payload = { index = 8, config = { trigger = { Single = { Key = { Hid = "A" } } }, negative_output = { Single = { Key = { Hid = "B" } } }, positive_output = { Single = { Key = { Hid = "C" } } }, match_any = { modifiers = { left_shift = true }, leds = {}, mouse = {} }, match_none = { modifiers = {}, leds = {}, mouse = {} }, kept_modifiers = {}, bindable = true, layers = 0xFFFFFFFF } }, error = "Invalid" } },
+  { rynk = { cmd = "GetStickyProfile", payload = 8, error = "Invalid" } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 8, config = { release_on = { next_key = "AfterRelease" }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } }, error = "Invalid" } },
+]
+
+[[test]]
+name = "sticky_profile_read_returns_what_was_written"
+steps = [
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { next_key = "AfterRelease" }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { next_key = "BeforePress", layer_exit = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120 } } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { next_key = "BeforePress", layer_exit = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120 } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { next_key = "AfterPress" }, ignore = { builtin = { left_hand = true }, keys = [{ Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 400, hold_timeout_ms = 0 } } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 0, reply = { release_on = { next_key = "AfterPress" }, ignore = { builtin = { left_hand = true }, keys = [{ Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 400, hold_timeout_ms = 0 } } },
+]
+
+# Updating a sticky profile's `ignore` key group and `release_on` over Rynk takes
+# effect immediately on subsequent keypresses for both named and default profiles.
+[[test]]
+name = "sticky_profile_write_changes_live_ignore_and_release_behavior"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ Key = { Hid = "LShift" } }, 0] } } } },
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 2 }, action = { Single = { Key = { Hid = "C" } } } } } },
+  # Before writing profile 0, B consumes LShift under default after_next_release.
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  # Now profile 0 ignores B (by action) and releases on after_next_press.
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { next_key = "AfterPress" }, ignore = { builtin = {}, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  # Default profile (255) ignores (0, 1) by matrix position and releases before_next_press.
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ Key = { Hid = "LAlt" } }, 255] } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { next_key = "BeforePress" }, ignore = { builtin = {}, keys = [{ Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [
+  ["LShift"], ["LShift", "B"], ["LShift"], [],
+  ["LShift"], ["LShift", "B"], ["LShift"], ["LShift", "C"], ["C"], [],
+  ["LAlt"], ["LAlt", "B"], ["LAlt"], [], ["C"], [],
 ]
 
 # A bulk write is validated whole before any slot is touched, so a page that runs

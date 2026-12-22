@@ -284,6 +284,22 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
+        let has_sticky_key = self.behavior.as_ref().is_some_and(|b| {
+            b.sticky_key.release_on.is_some()
+                || b.sticky_key.ignore.is_some()
+                || b.sticky_key.wait_timeout.is_some()
+                || b.sticky_key.hold_timeout.is_some()
+                || !b.sticky_key.profiles.is_empty()
+        });
+        let sticky_pool_slots = if has_sticky_key || max_sticky_profiles > 0 {
+            1 + max_sticky_profiles
+        } else {
+            0
+        };
+        let key_group_pool_size = rmk
+            .key_group_pool_size
+            .unwrap_or((max_auto_mouse_layers + sticky_pool_slots) * (rmk.max_key_group_items + 1));
+
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound
         // covers (max_morses and num_split_peripherals can also be auto-raised past 255).
         validate_u8_capability("max_morses", rmk.max_morses)?;
@@ -291,7 +307,10 @@ impl crate::KeyboardTomlConfig {
         validate_u8_capability("num_ble_profiles", rmk.num_ble_profiles)?;
         validate_u8_capability("max_connections", num_host_links)?;
         validate_u8_capability("max_macros", rmk.max_macros)?;
+        validate_u8_capability("max_sticky_profiles", max_sticky_profiles)?;
+        validate_u8_capability("max_key_group_items", rmk.max_key_group_items)?;
         validate_u16_capability("macro_space_size", rmk.macro_space_size)?;
+        validate_u16_capability("key_group_pool_size", key_group_pool_size)?;
         validate_u16_capability("rynk_buffer_size", rmk.rynk_buffer_size)?;
         Ok(BuildConstants {
             max_custom_message_size: rmk.max_custom_message_size,
@@ -325,9 +344,7 @@ impl crate::KeyboardTomlConfig {
             max_sticky_profiles,
             max_active_stickies: rmk.max_active_stickies,
             max_key_group_items: rmk.max_key_group_items,
-            key_group_pool_size: rmk
-                .key_group_pool_size
-                .unwrap_or(max_auto_mouse_layers * (rmk.max_key_group_items + 1)),
+            key_group_pool_size,
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
             events,
@@ -801,5 +818,37 @@ mod tests {
         assert_eq!(parse("[rmk]\nmax_active_stickies = 255\n").rmk.max_active_stickies, 255);
         assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 0\n").is_err());
         assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 256\n").is_err());
+    }
+
+    #[test]
+    fn key_group_pool_size_excludes_unconfigured_sticky_and_includes_configured() {
+        let mut unconfigured = parse("");
+        unconfigured.auto_calculate_parameters();
+        assert_eq!(unconfigured.build_constants(&[]).unwrap().key_group_pool_size, 0);
+
+        let mut default_only = parse("[behavior.sticky_key]\nignore = [\"Tab\"]\n");
+        default_only.auto_calculate_parameters();
+        assert_eq!(default_only.build_constants(&[]).unwrap().key_group_pool_size, 17);
+
+        let mut one_profile = parse("[behavior.sticky_key.profiles.alttab]\nignore = [\"Tab\"]\n");
+        one_profile.auto_calculate_parameters();
+        assert_eq!(one_profile.build_constants(&[]).unwrap().key_group_pool_size, 34);
+
+        let mut explicit_profiles = parse("[rmk]\nmax_sticky_profiles = 3\n");
+        explicit_profiles.auto_calculate_parameters();
+        assert_eq!(explicit_profiles.build_constants(&[]).unwrap().key_group_pool_size, 68);
+
+        let mut combined = parse(
+            "[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n[behavior.sticky_key.profiles.a]\nignore = [\"Tab\"]\n",
+        );
+        combined.auto_calculate_parameters();
+        assert_eq!(combined.build_constants(&[]).unwrap().key_group_pool_size, 51);
+
+        let mut explicit_pool = parse("[rmk]\nkey_group_pool_size = 10\n");
+        explicit_pool.auto_calculate_parameters();
+        assert_eq!(explicit_pool.build_constants(&[]).unwrap().key_group_pool_size, 10);
+
+        let overflow = parse("[rmk]\nkey_group_pool_size = 65536\n").build_constants(&[]);
+        assert!(overflow.err().unwrap().contains("key_group_pool_size"));
     }
 }

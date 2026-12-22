@@ -375,6 +375,13 @@ impl crate::KeyboardTomlConfig {
         }
 
         let mut pool_used = 0usize;
+        for group in
+            core::iter::once(&sticky_key.default_profile.ignore).chain(sticky_key.profiles.values().map(|p| &p.ignore))
+        {
+            if !group.items.is_empty() {
+                pool_used += group.items.len() + 1;
+            }
+        }
         let mut auto_mouse_layer = Vec::new();
         for a in toml_behavior.auto_mouse_layer.unwrap_or_default() {
             let deactivate_except = match a.deactivate_except {
@@ -405,7 +412,7 @@ impl crate::KeyboardTomlConfig {
             && pool_used > pool_size
         {
             return Err(format!(
-                "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
+                "keyboard.toml: configured key group lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
             ));
         }
 
@@ -991,5 +998,30 @@ deactivate_except = []
             .unwrap()
             .to_string();
         assert!(err.contains("max_sticky_profiles"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn sticky_key_rejects_groups_exceeding_the_key_group_pool() {
+        let toml = |pool: usize| {
+            format!(
+                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n\
+                 [[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"LCtrl\"]\n\
+                 [behavior.sticky_key]\nignore = [\"Tab\"]\n\
+                 [behavior.sticky_key.profiles.inherit]\nhold_timeout = \"0ms\"\n"
+            )
+        };
+        // Three non-empty lists (auto_mouse + sticky default + inherited named profile) need 2 + 2 + 2 = 6 entries.
+        assert!(
+            toml::from_str::<KeyboardTomlConfig>(&toml(6))
+                .unwrap()
+                .behavior()
+                .is_ok()
+        );
+        let err = toml::from_str::<KeyboardTomlConfig>(&toml(5))
+            .unwrap()
+            .behavior()
+            .err()
+            .unwrap();
+        assert!(err.contains("key_group_pool_size (5)"), "unexpected error: {err}");
     }
 }
