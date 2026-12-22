@@ -1303,7 +1303,7 @@ fn full_buffer_waiting_combo_during_macro_holds_queue_rereads_layer() {
         }
         kb.held_buffer
             .push(HeldKey::input(KeyboardEvent::key(0, 1, true), mo!(1), now));
-        kb.process_key_action_normal(Action::TriggerMacro(0), KeyboardEvent::key(0, 0, true))
+        kb.process_action(Action::TriggerMacro(0), KeyboardEvent::key(0, 0, true))
             .await;
         assert!(kb.macro_holds_queue);
         assert_eq!(kb.held_buffer.keys.len(), 15);
@@ -1422,5 +1422,56 @@ fn layer_activation_supports_layers_above_32() {
         keymap.deactivate_layer(33);
         assert_eq!(keymap.active_layer(), 0);
         assert_eq!(sub.try_next_message_pure(), Some(crate::event::LayerChangeEvent(0)));
+    });
+}
+
+#[test]
+fn caps_word_deactivates_on_modifier_and_consumer_and_repeats_hid_consumer() {
+    block_on(async {
+        let mut keyboard = create_test_keyboard();
+        let toggle = Action::KeyboardControl(KeyboardAction::CapsWordToggle);
+        let key_a = Action::Key(KeyCode::Hid(HidKeyCode::A));
+
+        // Pressing a modifier key deactivates Caps Word without leaking shift.
+        keyboard.process_action(toggle, KeyboardEvent::key(0, 0, true)).await;
+        keyboard.process_action(key_a, KeyboardEvent::key(0, 1, true)).await;
+        assert_eq!(keyboard.resolve_modifiers(true), ModifierCombination::LSHIFT);
+        keyboard.process_action(key_a, KeyboardEvent::key(0, 1, false)).await;
+
+        keyboard
+            .process_action(
+                Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)),
+                KeyboardEvent::key(0, 2, true),
+            )
+            .await;
+        assert!(!keyboard.caps_word.is_active());
+        assert_eq!(keyboard.resolve_modifiers(true), ModifierCombination::LCTRL);
+        keyboard
+            .process_action(
+                Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)),
+                KeyboardEvent::key(0, 2, false),
+            )
+            .await;
+
+        // Consumer keys deactivate Caps Word; HID consumer aliases still repeat with modifiers intact.
+        keyboard.process_action(toggle, KeyboardEvent::key(0, 0, true)).await;
+        keyboard.process_action(key_a, KeyboardEvent::key(0, 1, true)).await;
+        keyboard.process_action(key_a, KeyboardEvent::key(0, 1, false)).await;
+
+        keyboard
+            .process_action(
+                Action::Key(KeyCode::Hid(HidKeyCode::AudioVolUp)),
+                KeyboardEvent::key(0, 3, true),
+            )
+            .await;
+        assert!(!keyboard.caps_word.is_active());
+        assert_eq!(
+            keyboard.resolve_action(Action::Key(KeyCode::Hid(HidKeyCode::Again))),
+            Action::Key(KeyCode::Hid(HidKeyCode::AudioVolUp))
+        );
+        assert_eq!(
+            keyboard.resolve_action(Action::KeyWithModifier(HidKeyCode::Again, ModifierCombination::LSHIFT)),
+            Action::KeyWithModifier(HidKeyCode::AudioVolUp, ModifierCombination::LSHIFT)
+        );
     });
 }

@@ -20,7 +20,7 @@ use embassy_time::{Duration, Instant, Timer};
 use heapless::Vec;
 use rmk_macro::processor;
 use rmk_types::action::Action;
-use rmk_types::keycode::{HidKeyCode, KeyCode};
+use rmk_types::keycode::KeyCode;
 
 use crate::MAX_AUTO_MOUSE_LAYERS;
 use crate::config::AutoMouseLayerConfig;
@@ -263,9 +263,9 @@ fn pointing_step(
 /// or extend the deadline for entries opted into `reset_timeout_on_key`. Returns the
 /// layers that no sibling still holds after this step.
 ///
-/// Actions that emit no single keycode/modifier set (layer switches, macros,
-/// `Again`/`Repeat`, `GraveEscape`, ...) are unclassifiable and never deactivate;
-/// the timeout path clears the layer instead.
+/// Actions that emit no single keycode/modifier set (layer switches, macro triggers,
+/// user keys, keyboard controls, ...) are unclassifiable and never deactivate; resolved
+/// actions (including `Again`/`Repeat` and `GraveEscape`) are classified directly.
 fn keypress_step(
     configs: &[AutoMouseLayerConfig],
     deadlines: &mut [Option<Instant>],
@@ -276,7 +276,6 @@ fn keypress_step(
 ) -> Vec<u8, MAX_AUTO_MOUSE_LAYERS> {
     let mut released: Vec<u8, MAX_AUTO_MOUSE_LAYERS> = Vec::new();
     let classifiable = match action {
-        Action::Key(KeyCode::Hid(HidKeyCode::Again)) => false,
         Action::Key(_) | Action::KeyWithModifier(_, _) | Action::OneShotKey(_) => true,
         Action::Modifier(mods) => mods.into_bits() != 0,
         _ => false,
@@ -341,6 +340,7 @@ fn is_cursor_motion(event: &PointingEvent, threshold: u16) -> bool {
 mod tests {
     use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
     use rmk_types::key_position::{Hand, KeyPos};
+    use rmk_types::keycode::HidKeyCode;
     use rmk_types::modifier::ModifierCombination;
 
     use super::*;
@@ -791,7 +791,6 @@ mod tests {
             Action::LayerOn(2),
             Action::TriggerMacro(0),
             Action::OneShotModifier(ModifierCombination::LCTRL),
-            Action::Key(KeyCode::Hid(HidKeyCode::Again)),
             Action::Special(SpecialKey::Repeat),
             Action::Special(SpecialKey::GraveEscape),
             Action::Modifier(ModifierCombination::new()),
