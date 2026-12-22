@@ -7,6 +7,7 @@ use rmk_types::ble::{BleState, BleStatus};
 use trouble_host::prelude::characteristic;
 
 use super::fake_hci::FakeController;
+use crate::config::BleBatteryConfig;
 use crate::event::{Axis, AxisEvent, AxisValType, KeyboardEvent, PointingEvent, publish_event};
 use crate::state::current_ble_status;
 use crate::storage::schema::ProfileInfo;
@@ -50,8 +51,17 @@ fn with_stalled_keyboard(bonds: &[ProfileInfo], test: impl core::future::Future<
 }
 
 fn with_keyboard(hci: FakeController, bonds: &[ProfileInfo], test: impl core::future::Future<Output = ()>) {
+    with_battery_config(hci, bonds, BleBatteryConfig::disabled(), test);
+}
+
+fn with_battery_config(
+    hci: FakeController,
+    bonds: &[ProfileInfo],
+    battery: BleBatteryConfig,
+    test: impl core::future::Future<Output = ()>,
+) {
     use super::{CONNECTIONS_MAX, DefaultPacketPool, HostResources, L2CAP_CHANNELS_MAX, TOTAL_BLE_PROFILES};
-    use crate::config::{BleBatteryConfig, DeviceConfig};
+    use crate::config::DeviceConfig;
     use crate::core_traits::Runnable;
     use crate::storage::schema::StorageItem;
     use crate::storage::{Storage, async_flash_wrapper};
@@ -70,7 +80,7 @@ fn with_keyboard(hci: FakeController, bonds: &[ProfileInfo], test: impl core::fu
             &stack,
             [1, 2, 3, 4, 5, 0xC6],
             &DeviceConfig::default(),
-            &BleBatteryConfig::disabled(),
+            &battery,
             #[cfg(feature = "host")]
             None,
         ),
@@ -350,6 +360,73 @@ fn battery_reads_are_current_with_central_notifications_disabled() {
             67
         );
         assert!(hci.notifications(1, level).is_empty());
+    });
+}
+
+#[test]
+fn sleeping_keyboard_defers_battery_notifications_until_wake() {
+    use core::sync::atomic::Ordering;
+
+    use crate::event::SleepStateEvent;
+    use crate::state::{LAST_KEY_TIMESTAMP, SLEEPING_STATE};
+
+    let sleep = |sleeping| {
+        SLEEPING_STATE.store(sleeping, Ordering::Release);
+        publish_event(SleepStateEvent::new(sleeping));
+    };
+    let update = |level| {
+        set_central_level(Some(level));
+        #[cfg(feature = "split")]
+        for &id in &crate::SPLIT_BATTERY_PERIPHERAL_IDS {
+            crate::state::set_peripheral_battery(id, crate::input_device::battery::current_battery_status());
+        }
+    };
+
+    let hci = FakeController::default();
+    let battery = BleBatteryConfig { enabled: true };
+    with_battery_config(hci.clone(), &[bond(0, HOST_A)], battery, async {
+        update(80);
+        reconnect(&hci, 1, HOST_A).await;
+        // A measured left/right pair exposes both levels under the standard UUID.
+        let levels = hci.read_u8_by_type(1, 1, characteristic::BATTERY_LEVEL.into()).await;
+        for &(handle, _) in &levels {
+            hci.set_notifications(1, handle, true).await;
+        }
+
+        let mut sent = Vec::new();
+        let mut sleep_cycle = async |level: u8| {
+            sleep(true);
+            MockDriver::get().advance(Duration::from_secs(3));
+            Timer::after_millis(5).await;
+            update(level + 1);
+            Timer::after_millis(5).await;
+            update(level);
+            Timer::after_millis(5).await;
+            for &(handle, _) in &levels {
+                let [lo, hi] = handle.to_le_bytes();
+                assert_eq!(hci.notifications(1, handle), sent);
+                assert_eq!(hci.att_exchange(1, &[0x0a, lo, hi], 0x0b).await, [level]);
+            }
+
+            sleep(false);
+            Timer::after_millis(5).await;
+            sent.push(vec![level]);
+            for &(handle, _) in &levels {
+                assert_eq!(hci.notifications(1, handle), sent);
+            }
+        };
+
+        sleep_cycle(78).await; // Suspend before the delayed initial report.
+        LAST_KEY_TIMESTAMP
+            .sender()
+            .send(embassy_time::Instant::now().as_secs() as u32);
+        sleep_cycle(76).await; // Suspend during the minute after typing.
+
+        // An idle update is already waiting for the next key when the host suspends.
+        MockDriver::get().advance(Duration::from_secs(61));
+        set_central_level(Some(75));
+        Timer::after_millis(5).await;
+        sleep_cycle(74).await;
     });
 }
 

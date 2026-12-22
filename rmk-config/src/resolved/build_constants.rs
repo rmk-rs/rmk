@@ -169,8 +169,11 @@ impl crate::KeyboardTomlConfig {
             // One subscriber maintains the GATT values; each link has its own notification task.
             let battery_subscribers = 1 + num_host_links;
             event_config.battery_status.subs += battery_subscribers;
+            // The central and split notification tasks wait independently for wake.
+            event_config.sleep_state.subs += num_host_links;
             if !split_battery_peripheral_ids.is_empty() {
                 event_config.peripheral_battery.subs += battery_subscribers;
+                event_config.sleep_state.subs += num_host_links;
             }
             // Both the HID writer and the PHY task wait for connection status.
             event_config.connection_status_change.subs += 2 * num_host_links;
