@@ -8,7 +8,7 @@ use quote::{format_ident, quote};
 use rmk_config::resolved::Hardware;
 use rmk_config::resolved::hardware::{
     BoardConfig, ChipModel, ChipSeries, DfuConfig, InputDeviceConfig, MatrixConfig, MatrixType,
-    Pmw33xxConfig, UniBodyConfig,
+    Pmw33xxConfig,
 };
 use syn::{ItemFn, ItemMod};
 
@@ -175,19 +175,10 @@ pub(crate) fn bind_interrupt_default(
 
     // IQS5xx devices on the unibody / central side need an I²C interrupt
     // binding so the async I²C driver can service the bus.
-    let iqs5xx_config = match board {
-        BoardConfig::UniBody(UniBodyConfig { input_device, .. }) => {
-            input_device.clone().iqs5xx.unwrap_or(Vec::new())
-        }
-        BoardConfig::Split(split_config) => split_config
-            .central
-            .input_device
-            .clone()
-            .unwrap_or(InputDeviceConfig::default())
-            .iqs5xx
-            .unwrap_or(Vec::new()),
-    };
-    let iqs5xx_interrupt = expand_iqs5xx_interrupts(&chip.series, &iqs5xx_config);
+    let iqs5xx_config = input_devices
+        .and_then(|devices| devices.iqs5xx.as_deref())
+        .unwrap_or_default();
+    let iqs5xx_interrupt = expand_iqs5xx_interrupts(&chip.series, iqs5xx_config);
 
     let ext_flash_spi_interrupt = expand_external_flash_interrupt(&chip.series, dfu);
 

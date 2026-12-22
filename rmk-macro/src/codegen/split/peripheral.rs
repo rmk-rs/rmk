@@ -117,17 +117,6 @@ fn expand_bind_interrupt_for_split_peripheral(
     // config can differ from the central's, so this uses the per-side one.
     let ext_flash_spi_interrupt = expand_external_flash_interrupt(&chip.series, dfu);
 
-    let iqs5xx_config_for_irq = match &hardware.board {
-        BoardConfig::Split(split_config) => split_config.peripheral[peripheral_id]
-            .input_device
-            .clone()
-            .unwrap_or(InputDeviceConfig::default())
-            .iqs5xx
-            .unwrap_or(Vec::new()),
-        _ => Vec::new(),
-    };
-    let iqs5xx_interrupt = expand_iqs5xx_interrupts(&chip.series, &iqs5xx_config_for_irq);
-
     let dfu_enabled = cfg!(feature = "_dfu");
     let usb_log_enabled = is_feature_enabled(rmk_features, "usb_log");
     let usb_enabled = dfu_enabled || usb_log_enabled;
@@ -136,6 +125,10 @@ fn expand_bind_interrupt_for_split_peripheral(
     };
     let peripheral = &split_config.peripheral[peripheral_id];
     let input_devices = peripheral.input_device.as_ref();
+    let iqs5xx_config = input_devices
+        .and_then(|devices| devices.iqs5xx.as_deref())
+        .unwrap_or_default();
+    let iqs5xx_interrupt = expand_iqs5xx_interrupts(&chip.series, iqs5xx_config);
     let gpio_interrupts = expand_gpio_interrupts(
         chip,
         &peripheral.matrix,
