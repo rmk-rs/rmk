@@ -41,14 +41,7 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } },
   { tap = { pos = [0, 1], duration = 10 } },
 ]
-expect = [
-  ["LShift", "A"],
-  [],
-  ["LCtrl"],
-  [],
-  ["A"],
-  [],
-]
+expect = [["LShift", "A"], [], ["LCtrl"], [], ["A"], []]
 
 # A layer key with modifiers ends Caps Word too; it used to keep shifting A.
 [[test]]
@@ -59,14 +52,7 @@ steps = [
   { tap = { pos = [0, 3], duration = 10 } },
   { tap = { pos = [0, 1], duration = 10 } },
 ]
-expect = [
-  ["LShift", "A"],
-  [],
-  ["LCtrl"],
-  [],
-  ["A"],
-  [],
-]
+expect = [["LShift", "A"], [], ["LCtrl"], [], ["A"], []]
 
 # A consumer keycode ends Caps Word like its HID alias does. TOML consumer names
 # are HID aliases, so Rynk writes the consumer keycode itself. It used to skip
@@ -81,11 +67,4 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } },
   { tap = { pos = [0, 1], duration = 10 } },
 ]
-expect = [
-  ["LShift", "A"],
-  [],
-  { consumer = ["AudioVolUp"] },
-  { consumer = [] },
-  ["A"],
-  [],
-]
+expect = [["LShift", "A"], [], { consumer = ["AudioVolUp"] }, { consumer = [] }, ["A"], []]

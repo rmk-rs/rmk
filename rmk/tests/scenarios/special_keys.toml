@@ -20,14 +20,7 @@ steps = [
   { tap = { pos = [0, 3], duration = 10 } },
   { release = [0, 5] },
 ]
-expect = [
-  ["Escape"],
-  [],
-  ["LShift"],
-  ["LShift", "Grave"],
-  ["LShift"],
-  [],
-]
+expect = [["Escape"], [], ["LShift"], ["LShift", "Grave"], ["LShift"], []]
 
 # A tapped OSM counts as a modifier and is spent on GraveEscape. Regression:
 # GraveEscape sent Escape and left the OSM armed for the A after it.
@@ -38,12 +31,7 @@ steps = [
   { tap = { pos = [0, 3], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
 ]
-expect = [
-  ["LShift", "Grave"],
-  [],
-  ["A"],
-  [],
-]
+expect = [["LShift", "Grave"], [], ["A"], []]
 
 # A modifier a fork suppresses doesn't reach the host, so GraveEscape stays
 # Escape. Regression: the suppressed LShift turned it into a bare Grave.
@@ -57,16 +45,7 @@ steps = [
   { release = [0, 6] },
   { release = [0, 5] },
 ]
-expect = [
-  ["LShift"],
-  [],
-  ["Kc9"],
-  ["Kc9", "Escape"],
-  ["Kc9"],
-  [],
-  ["LShift"],
-  [],
-]
+expect = [["LShift"], [], ["Kc9"], ["Kc9", "Escape"], ["Kc9"], [], ["LShift"], []]
 
 # Repeat skips modifier keys and resends the last other key under the held
 # modifier. Regression: it repeated LCtrl, which sent nothing new.
@@ -78,11 +57,4 @@ steps = [
   { tap = { pos = [0, 4], duration = 10 } },
   { release = [0, 1] },
 ]
-expect = [
-  ["A"],
-  [],
-  ["LCtrl"],
-  ["LCtrl", "A"],
-  ["LCtrl"],
-  [],
-]
+expect = [["A"], [], ["LCtrl"], ["LCtrl", "A"], ["LCtrl"], []]

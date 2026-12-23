@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Holding a BLE profile key or the dongle key for 5 seconds keeps the old bond until a new host or dongle pairs, instead of erasing it at once. Tapping the key again, or selecting that profile through Rynk, cancels the re-pairing and restores the bond. Profile and dongle keys now switch on press instead of release.
 - Resolve morse and tap-hold keys in press order so rolled inputs preserve typing order and use the resolved layer or modifier.
 - Apply `unilateral_tap` in all morse modes and let configured tap-dance continuations take precedence over `quick_tap_timeout`.
+- **BREAKING**: `ActionEvent` carries the action as executed: `Again`/`Repeat` and `GraveEscape` arrive as the key they send, modifier keycodes and modifier-only `WM` as `Action::Modifier`, and empty actions as `Action::No`. `HidKeyCode::is_keyboard_key` and `KeyCode::is_basic_keyboard_key` are removed.
+- Modifier keys behave like `MOD()`: `Repeat` skips them, a tapped one-shot modifier carries over them to the next key, and a held one (also under `LM`) becomes a held modifier. Caps Word ends on modifier, `LM` and consumer keys. `GraveEscape` counts one-shot modifiers and ignores fork-suppressed ones, and the auto mouse layer classifies `Repeat` and `GraveEscape` by the key they send.
 
 ### Added
 

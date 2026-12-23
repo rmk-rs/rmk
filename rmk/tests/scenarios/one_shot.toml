@@ -59,6 +59,25 @@ expect = [
   [],
 ]
 
+# LM(1, LShift)@(0,12) sends a modifier, so it turns a held OSM(LCtrl) into a
+# held modifier too. It used to leave OSM one-shot: LCtrl dropped while still
+# held and then applied to the A typed after OSM was released.
+[[test]]
+name = "osm_held_across_layer_modifier_acts_as_held_modifier"
+steps = [
+  { press = [0, 4] },    # Hold OSM(LCtrl)
+  { tap = { pos = [0, 12], duration = 10 } },
+  { release = [0, 4] },
+  { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [
+  ["LCtrl", "LShift"],
+  ["LCtrl"],  # Still holding OSM(LCtrl)
+  [],
+  ["A"],
+  [],
+]
+
 # A modifier key doesn't spend a tapped OSM: both modifiers apply to the next
 # non-modifier key.
 [[test]]
@@ -69,12 +88,7 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } },
   { release = [4, 13] },
 ]
-expect = [
-  ["LCtrl", "LShift"],
-  ["LCtrl", "LShift", "A"],
-  ["LCtrl"],
-  [],
-]
+expect = [["LCtrl", "LShift"], ["LCtrl", "LShift", "A"], ["LCtrl"], []]
 
 # Releasing one held OSM must leave another physically held OSM active.
 # Regression: the first release cleared the aggregate state and dropped both.

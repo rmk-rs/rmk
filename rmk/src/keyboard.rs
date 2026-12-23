@@ -510,7 +510,7 @@ impl<'a> Keyboard<'a> {
         let mut report_mods = None;
         match action {
             Action::No => {}
-            Action::Modifier(mods) => {
+            Action::Modifier(mods) | Action::LayerOnWithModifier(_, mods) => {
                 if event.pressed {
                     self.caps_word.deactivate();
                     // A held OSM key turns into a held modifier; a tapped OSM waits for a non-modifier key.
@@ -519,7 +519,11 @@ impl<'a> Keyboard<'a> {
                     }
                 }
                 self.update_output(event, Output::Modifier, mods);
-                self.update_osl(event);
+                if let Action::LayerOnWithModifier(layer_num, _) = action {
+                    self.keymap.hold_layer(layer_num, event);
+                } else {
+                    self.update_osl(event);
+                }
                 report_mods = Some(event.pressed);
             }
             Action::Key(key) => self.execute_key(key, ModifierCombination::new(), event).await,
@@ -565,14 +569,6 @@ impl<'a> Keyboard<'a> {
                 if event.pressed && self.keymap.get_default_layer() == layer_num {
                     crate::storage::store_unchecked(crate::storage::schema::StorageItem::DefaultLayer(layer_num)).await;
                 }
-            }
-            Action::LayerOnWithModifier(layer_num, modifiers) => {
-                if event.pressed {
-                    self.caps_word.deactivate();
-                }
-                self.update_output(event, Output::Modifier, modifiers);
-                self.keymap.hold_layer(layer_num, event);
-                report_mods = Some(event.pressed);
             }
             Action::TriggerMacro(idx) => {
                 let clear_osm = event.pressed
