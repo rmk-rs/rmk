@@ -221,23 +221,15 @@ pub(crate) fn bind_interrupt_default(
         }
         rmk_config::resolved::hardware::ChipSeries::Nrf52 => {
             // Generate SPI interrupts for each sensor
-            let mut pmw33xx_spi_interrupts = Vec::new();
+            let mut pmw33xx_spi_interrupts = TokenStream2::new();
 
             for sensor in pmw33xx_config {
                 let instance_ident = format_ident!("{}", &sensor.spi.instance);
 
-                pmw33xx_spi_interrupts.push(quote! {
+                pmw33xx_spi_interrupts.extend(quote! {
                     #instance_ident => ::embassy_nrf::spim::InterruptHandler<::embassy_nrf::peripherals::#instance_ident>;
                 });
             }
-
-            let pmw33xx_spi_interrupts = if pmw33xx_spi_interrupts.is_empty() {
-                quote! {}
-            } else {
-                quote! {
-                    #(#pmw33xx_spi_interrupts)*
-                }
-            };
 
             if !communication.ble_enabled() {
                 let usb_interrupts = communication.get_usb_info().map(|usb| {

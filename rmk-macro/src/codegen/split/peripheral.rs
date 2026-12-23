@@ -150,23 +150,16 @@ fn expand_bind_interrupt_for_split_peripheral(
             };
 
             // Generate SPI interrupts for each sensor
-            let mut pmw33xx_spi_interrupts = Vec::new();
+            let mut pmw33xx_spi_interrupts = TokenStream2::new();
 
             for sensor in pmw33xx_config {
                 let instance_ident = format_ident!("{}", &sensor.spi.instance);
 
-                pmw33xx_spi_interrupts.push(quote! {
+                pmw33xx_spi_interrupts.extend(quote! {
                     #instance_ident => spim::InterruptHandler<peripherals::#instance_ident>;
                 });
             }
 
-            let pmw33xx_spi_interrupts = if pmw33xx_spi_interrupts.is_empty() {
-                quote! {}
-            } else {
-                quote! {
-                    #(#pmw33xx_spi_interrupts)*
-                }
-            };
             let spim_import = if !pmw33xx_config.is_empty() {
                 quote! {
                     use ::embassy_nrf::spim;
