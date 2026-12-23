@@ -6,6 +6,10 @@ use rmk_types::battery::BatteryStatus;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rmk_types::fork::Fork;
+#[cfg(feature = "vial")]
+use rmk_types::key_group::BuiltinKeyGroup;
+#[cfg(feature = "rynk")]
+use rmk_types::key_group::KeyGroup;
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
@@ -204,50 +208,44 @@ impl<'a> KeyboardContext<'a> {
         self.keymap.morse_prior_idle_time()
     }
 
-    pub async fn set_combo_timeout(&self, ms: u16) -> Result<(), ()> {
-        self.keymap.set_combo_timeout(Duration::from_millis(ms as u64));
-        #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
-        Ok(())
+    pub fn auto_shift_enabled(&self) -> bool {
+        self.keymap.auto_shift_enabled()
     }
 
-    pub async fn set_one_shot_timeout(&self, ms: u16) -> Result<(), ()> {
-        self.keymap.set_one_shot_timeout(Duration::from_millis(ms as u64));
-        #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
-        Ok(())
-    }
-
-    pub async fn set_tap_interval(&self, ms: u16) -> Result<(), ()> {
-        self.keymap.set_tap_interval(ms);
-        #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
-        Ok(())
-    }
-
-    pub async fn set_tap_capslock_interval(&self, ms: u16) -> Result<(), ()> {
-        self.keymap.set_tap_capslock_interval(ms);
-        #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
-        Ok(())
-    }
-
-    pub async fn set_morse_default_profile(&self, profile: MorseProfile) -> Result<(), ()> {
-        self.keymap.set_morse_default_profile(profile);
-        #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
-        Ok(())
-    }
-
-    pub async fn set_morse_prior_idle_time(&self, ms: u16) -> Result<(), ()> {
-        self.keymap.set_morse_prior_idle_time(Duration::from_millis(ms as u64));
-        #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
-        Ok(())
+    pub fn auto_shift_timeout_ms(&self) -> u16 {
+        self.keymap.auto_shift_timeout_ms()
     }
 
     #[cfg(feature = "rynk")]
-    pub async fn set_behavior_config(&self, cfg: BehaviorConfig) -> Result<(), ()> {
+    pub fn auto_shift_keys(&self) -> KeyGroup {
+        self.keymap.auto_shift_keys()
+    }
+
+    #[cfg(feature = "vial")]
+    pub fn auto_shift_builtin(&self) -> BuiltinKeyGroup {
+        self.keymap.auto_shift_builtin()
+    }
+
+    #[cfg(feature = "vial")]
+    pub async fn save_behavior_config(&self) -> Result<(), ()> {
+        #[cfg(feature = "storage")]
+        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        Ok(())
+    }
+
+    /// Apply all global behavior settings and persist.
+    /// Returns `Ok(false)` when validation fails or the key group pool is full (leaving RAM unchanged).
+    #[cfg(feature = "rynk")]
+    pub async fn set_behavior_config(&self, cfg: BehaviorConfig) -> Result<bool, ()> {
+        if cfg.auto_shift_timeout_ms == 0 {
+            return Ok(false);
+        }
+        if !self
+            .keymap
+            .set_auto_shift(cfg.auto_shift_enabled, cfg.auto_shift_timeout_ms, &cfg.auto_shift_keys)
+        {
+            return Ok(false);
+        }
         self.keymap
             .set_combo_timeout(Duration::from_millis(cfg.combo_timeout_ms as u64));
         self.keymap
@@ -259,7 +257,7 @@ impl<'a> KeyboardContext<'a> {
             .set_morse_prior_idle_time(Duration::from_millis(cfg.morse_prior_idle_time_ms as u64));
         #[cfg(feature = "storage")]
         store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
-        Ok(())
+        Ok(true)
     }
 
     pub async fn set_layout_options(&self, opts: u32) -> Result<(), ()> {

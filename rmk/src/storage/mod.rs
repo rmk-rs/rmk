@@ -287,6 +287,13 @@ pub(crate) fn print_storage_error<F: AsyncNorFlash>(e: SSError<F::Error>) {
 /// `sequential-storage` wants that alignment on some flashes.
 const BUFFER_SIZE: usize = 256;
 
+// 1-byte `StorageKey::BehaviorConfig` + 1-byte `StorageValue` discriminant + payload;
+// because `BUFFER_SIZE` is 32-byte aligned, any length <= `BUFFER_SIZE` also fits after
+// `sequential-storage` rounds reads up to flash write alignment (<= 32 B).
+const _: () = core::assert!(
+    2 + <schema::BehaviorConfig as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE <= BUFFER_SIZE
+);
+
 /// Test-only: forget queued requests and any pending reply, so a test starts clean.
 #[cfg(any(test, feature = "std"))]
 pub(crate) fn clear_flash_channel() {
@@ -738,7 +745,13 @@ mod tests {
             STALE_CONFIG,
             StorageValue::DefaultLayer(0),
             StorageValue::LayoutOption(0),
-            StorageValue::BehaviorConfig((&RuntimeBehaviorConfig::default()).into()),
+            StorageValue::BehaviorConfig(schema::BehaviorConfig::from_config(
+                &RuntimeBehaviorConfig::default(),
+                #[cfg(feature = "rynk")]
+                rmk_types::key_group::KeyGroup::new(),
+                #[cfg(feature = "vial")]
+                rmk_types::key_group::BuiltinKeyGroup::EMPTY,
+            )),
             StorageValue::ConnectionType(ConnectionType::Usb),
             #[cfg(feature = "host")]
             StorageValue::MacroChunk([0; MACRO_CHUNK_SIZE]),
