@@ -138,6 +138,10 @@ fn generate_constants(bc: &BuildConstants, config: &KeyboardTomlConfig) -> Strin
         bc.max_active_stickies
     ));
     lines.push(format!(
+        "pub const STICKY_IGNORE_ENABLED: bool = {};",
+        bc.sticky_ignore_enabled
+    ));
+    lines.push(format!(
         "pub const DEFAULT_STICKY_WAIT_TIMEOUT_MS: u16 = {};",
         rmk_config::resolved::behavior::DEFAULT_STICKY_WAIT_TIMEOUT_MS
     ));

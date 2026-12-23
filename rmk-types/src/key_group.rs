@@ -135,22 +135,23 @@ impl BuiltinKeyGroup {
         }
         match action {
             Action::Key(KeyCode::Hid(hid)) => {
-                if (HidKeyCode::A..=HidKeyCode::Z).contains(&hid) {
+                let code = hid as u16;
+                if (HidKeyCode::A as u16..=HidKeyCode::Z as u16).contains(&code) {
                     self.alpha()
-                } else if (HidKeyCode::Kc1..=HidKeyCode::Kc0).contains(&hid) {
+                } else if (HidKeyCode::Kc1 as u16..=HidKeyCode::Kc0 as u16).contains(&code) {
                     self.number()
-                } else if (HidKeyCode::Minus..=HidKeyCode::Slash).contains(&hid) || hid == HidKeyCode::NonusBackslash {
+                } else if (HidKeyCode::Minus as u16..=HidKeyCode::Slash as u16).contains(&code)
+                    || hid == HidKeyCode::NonusBackslash
+                {
                     self.symbol()
-                } else if (HidKeyCode::Insert..=HidKeyCode::Up).contains(&hid) {
+                } else if (HidKeyCode::Insert as u16..=HidKeyCode::Up as u16).contains(&code) {
                     self.navigation()
                 } else if hid.is_modifier() {
                     self.modifier()
                 } else if hid.is_mouse_key() {
                     self.mouse()
-                } else if hid.process_as_consumer().is_some() {
-                    self.media()
                 } else {
-                    false
+                    self.media() && hid.process_as_consumer().is_some()
                 }
             }
             Action::Key(KeyCode::Consumer(_)) => self.media(),

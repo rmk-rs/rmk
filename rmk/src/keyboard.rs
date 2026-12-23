@@ -20,7 +20,7 @@ use crate::keyboard::fork::ActiveFork;
 use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
 use crate::keyboard::morse::MorseDecision;
 use crate::keyboard::mouse::MouseState;
-use crate::keyboard::sticky::{StickyEdge, StickyState};
+use crate::keyboard::sticky::{StickyEdge, StickyReleaseReport, StickyState};
 use crate::keymap::KeyMap;
 use crate::sleep::report_activity;
 use crate::{MAX_FORKS, boot};
@@ -69,6 +69,11 @@ impl Keyboard<'_> {
                     .ok(),
                 None => Some(self.keyboard_event_subscriber.next_message_pure().await),
             };
+            let now = Instant::now();
+            if self.mark_expired_stickies(now) {
+                self.input_time = now;
+                self.release_stickies(StickyReleaseReport::Resolved(false)).await;
+            }
             if event.is_none() {
                 self.fire_expired().await;
             }
@@ -233,7 +238,6 @@ impl<'a> Keyboard<'a> {
     /// Handle every deadline that is due. Each step checks its own deadline, so
     /// calling this too early does nothing.
     async fn fire_expired(&mut self) {
-        self.expire_stickies(Instant::now()).await;
         #[cfg(feature = "_ble")]
         self.fire_user_hold().await;
         self.update_mouse(None).await;
@@ -242,6 +246,11 @@ impl<'a> Keyboard<'a> {
 
     /// Process an input source's press or release.
     pub async fn process_inner(&mut self, event: KeyboardEvent) {
+        let now = Instant::now();
+        if self.mark_expired_stickies(now) {
+            self.input_time = now;
+            self.release_stickies(StickyReleaseReport::Resolved(false)).await;
+        }
         self.process_queued(Some(event)).await;
     }
 
@@ -292,16 +301,14 @@ impl<'a> Keyboard<'a> {
     /// Replay buffered inputs in order once the earlier key is decided.
     async fn process_queued(&mut self, event: Option<KeyboardEvent>) {
         let mut step = if let Some(e) = event {
-            let event_time = Instant::now();
-            self.expire_stickies(event_time).await;
-            match self.receive_input(e, event_time) {
+            match self.receive_input(e, Instant::now()) {
                 Some(InputStep::Dispatch(action)) => Some(QueueStep::dispatch(action)),
-                Some(InputStep::Overflow(mut key)) => {
-                    while self.prepare_before_press(&mut key) {
-                        self.release_stickies(None).await;
+                Some(InputStep::Overflow(mut key)) => loop {
+                    match self.resolve_key(&mut key) {
+                        Ok(s) => break s,
+                        Err(()) => self.release_stickies(StickyReleaseReport::Resolved(false)).await,
                     }
-                    self.resolve_key(key)
-                }
+                },
                 None => None,
             }
         } else {
@@ -321,7 +328,7 @@ impl<'a> Keyboard<'a> {
             match work {
                 QueueWork::None => {}
                 QueueWork::ReleaseStickies => {
-                    self.release_stickies(None).await;
+                    self.release_stickies(StickyReleaseReport::Resolved(false)).await;
                 }
                 QueueWork::Dispatch(action) => {
                     self.dispatch_action(action, sticky_profile).await;
@@ -396,14 +403,8 @@ impl<'a> Keyboard<'a> {
                 self.input_time = at;
                 return Some(QueueStep::release_stickies());
             }
-            let key = if let Some(index) = next {
-                let mut key = self.held_buffer.keys[index];
-                if self.prepare_before_press(&mut key) {
-                    self.held_buffer.keys[index] = key;
-                    return Some(QueueStep::release_stickies());
-                }
-                self.held_buffer.keys.remove(index);
-                key
+            let mut key = if let Some(index) = next {
+                self.held_buffer.keys.remove(index)
             } else if head.is_some()
                 && let Some(index) = self.held_buffer.keys.iter().position(|k| {
                     matches!(k.state, KeyState::Queued { pressed: false, .. })
@@ -425,26 +426,59 @@ impl<'a> Keyboard<'a> {
             } else {
                 return None;
             };
-            if let Some(action) = self.resolve_key(key) {
-                return Some(action);
+            match self.resolve_key(&mut key) {
+                Ok(Some(action)) => return Some(action),
+                Ok(None) => {}
+                Err(()) => {
+                    self.held_buffer.push(key);
+                    return Some(QueueStep::release_stickies());
+                }
             }
         }
     }
 
-    /// Resolve a dequeued key press/release synchronously (forks, sticky edge, morse state).
-    /// Expects `prepare_before_press` to have already refreshed `key.action` for presses.
-    fn resolve_key(&mut self, mut key: HeldKey) -> Option<QueueStep> {
-        let KeyState::Queued { pressed, .. } = key.state else {
+    /// Resolve a dequeued key press/release synchronously (layer refresh, forks, before-press
+    /// stickies, sticky edge, morse state). Returns `Err(())` when waiting `before_next_press`
+    /// stickies were marked for release and must drain before retrying `key`.
+    fn resolve_key(&mut self, key: &mut HeldKey) -> Result<Option<QueueStep>, ()> {
+        let KeyState::Queued { pressed, reread_layer } = &mut key.state else {
             unreachable!()
         };
+        let pressed = *pressed;
         let source = key.source;
         let event = KeyboardEvent { source, pressed };
+        if pressed && *reread_layer && source.is_physical() {
+            key.action = self.keymap.get_action_with_layer_cache(event);
+            *reread_layer = false;
+        }
         let mut key_action = key.action;
         let mut hide_fork_mods = false;
         if pressed {
             let fork = self.resolve_fork(key_action, source);
             key_action = fork.map_or(key_action, |(_, active, _)| active.replacement);
-            if let Some(i) = self.previous_morse(&key, key_action) {
+            if !self.stickies.is_empty()
+                && !self
+                    .held_buffer
+                    .keys
+                    .iter()
+                    .any(|k| k.source == source && matches!(k.state, KeyState::Released(_)))
+                && let Some(action) = match key_action {
+                    KeyAction::Single(a) | KeyAction::Tap(a) => Some(a),
+                    KeyAction::Sticky(a, p) if !self.stickies.matches_sticky_press(source, a, p) => Some(a),
+                    _ => None,
+                }
+            {
+                let resolved = self.resolve_action(action, event);
+                if self.on_sticky_press(resolved, source, None) {
+                    key.state = KeyState::Queued {
+                        pressed: true,
+                        reread_layer: true,
+                    };
+                    self.input_time = key.time;
+                    return Err(());
+                }
+            }
+            if let Some(i) = self.previous_morse(key, key_action) {
                 // Finishing the old binding may change this press's layer.
                 let decision = self.decide_morse(i, Some(key.time));
                 self.held_buffer.remove_source(source);
@@ -452,11 +486,11 @@ impl<'a> Keyboard<'a> {
                     pressed: true,
                     reread_layer: true,
                 };
-                self.held_buffer.push(key);
-                return match decision {
+                self.held_buffer.push(*key);
+                return Ok(match decision {
                     MorseDecision::Dispatch(action) => Some(QueueStep::dispatch(action)),
                     _ => None,
-                };
+                });
             }
             let keys = &mut self.held_buffer.keys;
             if source.is_physical()
@@ -504,21 +538,21 @@ impl<'a> Keyboard<'a> {
             self.input_time = key.time;
             QueueWork::ReleaseStickies
         } else if hide_fork_mods || (!pressed && self.finish_fork(source)) {
-            return Some(QueueStep {
+            return Ok(Some(QueueStep {
                 send_before: true,
                 work: QueueWork::None,
                 sticky_profile: None,
                 finish_fork: None,
-            });
+            }));
         } else {
-            return None;
+            return Ok(None);
         };
-        Some(QueueStep {
+        Ok(Some(QueueStep {
             send_before: hide_fork_mods,
             work,
             sticky_profile,
             finish_fork,
-        })
+        }))
     }
 
     /// Resolve state-dependent keys and simplify empty or modifier-only actions.
@@ -577,8 +611,8 @@ impl<'a> Keyboard<'a> {
     ) -> Action {
         let mut resolved = self.resolve_action(action, event);
         let origin = event.source;
-        if event.pressed && self.on_sticky_press(resolved, origin, None) {
-            self.release_stickies(None).await;
+        while event.pressed && self.on_sticky_press(resolved, origin, None) {
+            self.release_stickies(StickyReleaseReport::Resolved(false)).await;
             resolved = self.resolve_action(action, event);
         }
         let sticky_slot = if let Some(profile) = sticky_profile {
@@ -594,7 +628,8 @@ impl<'a> Keyboard<'a> {
         } else {
             None
         };
-        if self.execute_action(resolved, event, origin).await {
+        let sent_keyboard_report = self.execute_action(resolved, event, origin).await;
+        if sent_keyboard_report {
             self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
         }
         if event.pressed {
@@ -605,7 +640,8 @@ impl<'a> Keyboard<'a> {
         } else {
             self.stickies.release_consumers(event.source);
         }
-        self.release_stickies(None).await;
+        self.release_stickies(StickyReleaseReport::Resolved(sent_keyboard_report && event.pressed))
+            .await;
         resolved
     }
 
@@ -954,18 +990,30 @@ impl<'a> Keyboard<'a> {
                     let action = Action::Key(KeyCode::Hid(key));
                     self.input_time = now;
                     if self.on_sticky_press(action, KeyboardEventSource::Macro, None) {
-                        self.release_stickies(None).await;
+                        self.release_stickies(StickyReleaseReport::ClearModifiers).await;
                     }
-                    self.update_output(press, Output::Key(key), ModifierCombination::new());
-                    self.send_keyboard_report(modifiers).await;
-                    if self.on_sticky_press(action, KeyboardEventSource::Macro, Some(KeyboardEventSource::Macro)) {
-                        self.release_stickies(Some(modifiers)).await;
-                    }
-                    Timer::after_millis(10).await;
-                    self.update_output(release, Output::Key(key), ModifierCombination::new());
-                    self.send_keyboard_report(modifiers).await;
-                    if self.stickies.release_consumers(KeyboardEventSource::Macro) {
-                        self.release_stickies(Some(modifiers)).await;
+                    for pressed in [true, false] {
+                        if !pressed {
+                            Timer::after_millis(10).await;
+                        }
+                        self.update_output(
+                            KeyboardEvent {
+                                source: KeyboardEventSource::Macro,
+                                pressed,
+                            },
+                            Output::Key(key),
+                            ModifierCombination::new(),
+                        );
+                        self.send_keyboard_report(modifiers).await;
+                        let release = if pressed {
+                            self.on_sticky_press(action, KeyboardEventSource::Macro, Some(KeyboardEventSource::Macro))
+                        } else {
+                            self.stickies.release_consumers(KeyboardEventSource::Macro)
+                        };
+                        if release {
+                            self.release_stickies(StickyReleaseReport::FixedModifiers(modifiers))
+                                .await;
+                        }
                     }
                 }
                 // The text ends here
