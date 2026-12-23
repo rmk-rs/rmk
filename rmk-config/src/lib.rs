@@ -911,17 +911,12 @@ pub(crate) struct BehaviorConfig {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct AutoShiftConfig {
-    /// Key group entries (built-in groups, actions, or `(row, col)` positions).
-    /// Omitted = `["Alpha", "Number", "Symbol"]`.
+    /// Key group entries; omitted defaults to `["Alpha", "Number", "Symbol"]`.
     pub keys: Option<Vec<String>>,
-    /// Hold duration before emitting the shifted key (e.g. `"175ms"`).
-    /// Omitted = `"175ms"`.
+    /// Hold duration before shifting; omitted defaults to `"175ms"`.
     pub timeout: Option<DurationMillis>,
-    /// Trigger Auto Shift even when non-Shift modifiers (Ctrl/Alt/Gui) are active.
     pub modifiers: bool,
-    /// Enable key repeat on timeout hold (unless `no_auto_repeat` is set) and tap-then-hold.
     pub repeat: bool,
-    /// Emit a single shifted tap on timeout instead of holding the key down to repeat.
     pub no_auto_repeat: bool,
 }
 

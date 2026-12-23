@@ -130,11 +130,8 @@ pub struct KeymapData<
     #[cfg(feature = "host")]
     pub(crate) auto_mouse_stored: [bool; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Runtime Auto Shift key group handle.
-    #[cfg(feature = "rynk")]
+    #[cfg(feature = "host")]
     pub(crate) auto_shift_keys: KeyGroupHandle,
-    /// Runtime Auto Shift built-in group flags.
-    #[cfg(feature = "vial")]
-    pub(crate) auto_shift_builtin: BuiltinKeyGroup,
     /// Whether Auto Shift keys were restored from flash; otherwise seeded from defaults.
     #[cfg(feature = "host")]
     pub(crate) auto_shift_stored: bool,
@@ -174,10 +171,8 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             auto_mouse_deactivate_except: [KeyGroupHandle::EMPTY; crate::MAX_AUTO_MOUSE_LAYERS],
             #[cfg(feature = "host")]
             auto_mouse_stored: [false; crate::MAX_AUTO_MOUSE_LAYERS],
-            #[cfg(feature = "rynk")]
+            #[cfg(feature = "host")]
             auto_shift_keys: KeyGroupHandle::EMPTY,
-            #[cfg(feature = "vial")]
-            auto_shift_builtin: BuiltinKeyGroup::EMPTY,
             #[cfg(feature = "host")]
             auto_shift_stored: false,
         }
@@ -211,10 +206,8 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             auto_mouse_deactivate_except: self.auto_mouse_deactivate_except,
             #[cfg(feature = "host")]
             auto_mouse_stored: self.auto_mouse_stored,
-            #[cfg(feature = "rynk")]
+            #[cfg(feature = "host")]
             auto_shift_keys: self.auto_shift_keys,
-            #[cfg(feature = "vial")]
-            auto_shift_builtin: self.auto_shift_builtin,
             #[cfg(feature = "host")]
             auto_shift_stored: self.auto_shift_stored,
         }
@@ -273,10 +266,8 @@ struct KeyMapInner<'a> {
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
     auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
-    #[cfg(feature = "rynk")]
+    #[cfg(feature = "host")]
     auto_shift_keys: KeyGroupHandle,
-    #[cfg(feature = "vial")]
-    auto_shift_builtin: BuiltinKeyGroup,
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
     matrix_state: MatrixState,
@@ -578,16 +569,11 @@ impl<'a> KeyMap<'a> {
                     *slot = pool.store(cfg.deactivate_except);
                 }
             }
-            #[cfg(feature = "rynk")]
             if !data.auto_shift_stored {
                 data.auto_shift_keys = pool.store(behavior.auto_shift.keys);
             }
             (pool, &mut data.auto_mouse_deactivate_except)
         };
-        #[cfg(feature = "vial")]
-        if !data.auto_shift_stored {
-            data.auto_shift_builtin = behavior.auto_shift.keys.builtin;
-        }
 
         KeyMap {
             inner: RefCell::new(KeyMapInner {
@@ -614,10 +600,8 @@ impl<'a> KeyMap<'a> {
                 key_groups,
                 #[cfg(feature = "host")]
                 auto_mouse_deactivate_except,
-                #[cfg(feature = "rynk")]
+                #[cfg(feature = "host")]
                 auto_shift_keys: data.auto_shift_keys,
-                #[cfg(feature = "vial")]
-                auto_shift_builtin: data.auto_shift_builtin,
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
             }),
@@ -874,10 +858,7 @@ impl<'a> KeyMap<'a> {
         let inner = self.inner.borrow();
         crate::storage::schema::BehaviorConfig::from_config(
             inner.behavior,
-            #[cfg(feature = "rynk")]
             inner.key_groups.read(inner.auto_shift_keys),
-            #[cfg(feature = "vial")]
-            inner.auto_shift_builtin,
         )
     }
 
@@ -959,21 +940,11 @@ impl<'a> KeyMap<'a> {
         let idx = inner.cache_index(pos.row as usize, pos.col as usize);
         let hand = inner.hand.get(idx).copied().unwrap_or(Hand::Unknown);
         let action = Action::Key(KeyCode::Hid(key));
-        #[cfg(feature = "rynk")]
+        #[cfg(feature = "host")]
         {
             inner
                 .key_groups
                 .matches(inner.auto_shift_keys, Some(action), Some(pos), hand)
-        }
-        #[cfg(feature = "vial")]
-        {
-            inner.auto_shift_builtin.matches_hand(hand)
-                || inner.auto_shift_builtin.matches_action(action)
-                || rmk_types::key_group::matches_items(
-                    inner.behavior.auto_shift.keys.keys.iter().copied(),
-                    Some(action),
-                    Some(pos),
-                )
         }
         #[cfg(not(feature = "host"))]
         {
@@ -987,19 +958,14 @@ impl<'a> KeyMap<'a> {
 
     #[cfg(feature = "vial")]
     pub(crate) fn auto_shift_builtin(&self) -> BuiltinKeyGroup {
-        self.inner.borrow().auto_shift_builtin
+        self.inner.borrow().auto_shift_keys.builtin
     }
 
     #[cfg(feature = "vial")]
     pub(crate) fn set_auto_shift_vial(&self, cfg: crate::config::AutoShiftConfig, builtin: BuiltinKeyGroup) {
         let mut inner = self.inner.borrow_mut();
         inner.behavior.auto_shift = cfg;
-        inner.auto_shift_builtin = builtin;
-    }
-
-    #[cfg(feature = "vial")]
-    pub(crate) fn set_auto_shift_timeout_ms(&self, timeout_ms: u16) {
-        self.inner.borrow_mut().behavior.auto_shift.timeout_ms = timeout_ms;
+        inner.auto_shift_keys.builtin = builtin;
     }
 
     #[cfg(feature = "rynk")]

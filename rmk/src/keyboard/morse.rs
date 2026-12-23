@@ -59,72 +59,70 @@ impl<'a> Keyboard<'a> {
             .position(|k| k.source == key.source && matches!(k.state, KeyState::Released(_)) && k.action != action)
     }
 
-    /// A morse key's own press. Its decision from other keys and timeouts is in `decide_morse`.
-    pub(super) fn press_morse(
+    /// A morse key's own press or release (and release of active Auto Shift entries).
+    /// Decisions from other keys and timeouts are in `decide_morse`.
+    pub(super) fn process_key_action_morse(
         &mut self,
         key_action: &KeyAction,
         event: KeyboardEvent,
         event_time: Instant,
         order: u8,
     ) -> Option<ResolvedAction> {
-        debug!("Processing morse press: {:?}", event);
-        let source = event.source;
-        let previous = self.held_buffer.find_source(source);
-        let prev_state = previous.map(|k| k.state);
-        let (pattern, after_tap) = match prev_state {
-            None => (MorsePattern::default(), false),
-            Some(KeyState::Released(p)) => (p, false),
-            Some(KeyState::QuickTap) => (TAP, true),
-            Some(KeyState::EarlyFired(p)) => (p, true),
-            _ => return None,
-        };
-        let within_quick = previous.is_some_and(|k| {
-            Self::quick_tap_window(self.keymap, key_action)
-                .is_some_and(|w| event_time.saturating_duration_since(k.time) < w)
-        });
-        let flow = (previous.is_none() || after_tap && !within_quick)
-            && Self::is_flow_tap_enabled(self.keymap, key_action)
-            && event_time
-                .checked_duration_since(self.last_press_time)
-                .is_some_and(|idle| idle < self.keymap.morse_prior_idle_time());
+        debug!("Processing morse keys: {:?}", event);
+        if event.pressed {
+            let source = event.source;
+            let previous = self.held_buffer.find_source(source);
+            let prev_state = previous.map(|k| k.state);
+            let (pattern, after_tap) = match prev_state {
+                None => (MorsePattern::default(), false),
+                Some(KeyState::Released(p)) => (p, false),
+                Some(KeyState::QuickTap) => (TAP, true),
+                Some(KeyState::EarlyFired(p)) => (p, true),
+                _ => return None,
+            };
+            let within_quick = previous.is_some_and(|k| {
+                Self::quick_tap_window(self.keymap, key_action)
+                    .is_some_and(|w| event_time.saturating_duration_since(k.time) < w)
+            });
+            let flow = (previous.is_none() || after_tap && !within_quick)
+                && Self::is_flow_tap_enabled(self.keymap, key_action)
+                && event_time
+                    .checked_duration_since(self.last_press_time)
+                    .is_some_and(|idle| idle < self.keymap.morse_prior_idle_time());
 
-        // Both flow tap and quick tap hold the resolved tap until release.
-        self.held_buffer.remove_source(source);
-        if flow || after_tap && within_quick && pattern == TAP {
-            let action = Self::action_from_pattern(self.keymap, key_action, TAP);
-            if flow || action != Action::No {
-                let state = KeyState::Held { action, is_tap: true };
-                self.held_buffer
-                    .push(HeldKey::new(source, *key_action, state, event_time, order));
-                return Some(ResolvedAction::Normal(action, event, event_time));
+            // Both flow tap and quick tap hold the resolved tap until release.
+            self.held_buffer.remove_source(source);
+            if flow || after_tap && within_quick && pattern == TAP {
+                let action = Self::action_from_pattern(self.keymap, key_action, TAP);
+                if flow || action != Action::No {
+                    let state = KeyState::Held { action, is_tap: true };
+                    self.held_buffer
+                        .push(HeldKey::new(source, *key_action, state, event_time, order));
+                    return Some(ResolvedAction::Normal(action, event, event_time));
+                }
             }
+
+            // Only an early-fired tap continues into hold-after-tap.
+            let pattern = if matches!(prev_state, Some(KeyState::QuickTap)) {
+                MorsePattern::default()
+            } else {
+                pattern
+            };
+            self.held_buffer.push(HeldKey::new(
+                source,
+                *key_action,
+                KeyState::Pressed(pattern),
+                event_time,
+                order,
+            ));
+            return None;
         }
 
-        // Only an early-fired tap continues into hold-after-tap.
-        let pattern = if matches!(prev_state, Some(KeyState::QuickTap)) {
-            MorsePattern::default()
-        } else {
-            pattern
-        };
-        self.held_buffer.push(HeldKey::new(
-            source,
-            *key_action,
-            KeyState::Pressed(pattern),
-            event_time,
-            order,
-        ));
-        None
-    }
-
-    /// Release the active (`!is_after_tap()`) held, morse, or auto-shift entry at `index`.
-    pub(super) fn release_held_key(
-        &mut self,
-        index: usize,
-        event: KeyboardEvent,
-        event_time: Instant,
-        order: u8,
-    ) -> Option<ResolvedAction> {
-        let k = &mut self.held_buffer.keys[index];
+        let k = self
+            .held_buffer
+            .find_source_mut(event.source)
+            .filter(|k| !k.state.is_after_tap())?;
+        let quick = Self::quick_tap_window(self.keymap, &k.action).is_some();
         let pressed_at = k.time;
         k.time = event_time;
         k.order = order;
@@ -134,7 +132,7 @@ impl<'a> Keyboard<'a> {
                 if self.keymap.auto_shift_config().repeat {
                     k.state = KeyState::AutoShiftRepeat(false);
                 } else {
-                    self.held_buffer.keys.remove(index);
+                    self.held_buffer.remove_source(event.source);
                 }
                 Some(ResolvedAction::Tap(
                     Action::Key(KeyCode::Hid(hid)),
@@ -145,22 +143,20 @@ impl<'a> Keyboard<'a> {
             }
             KeyState::Pressed(pattern) => {
                 // A hold or an interrupted press is decided in `decide_morse`, so this press is a tap.
-                let key_action = k.action;
-                let quick = Self::quick_tap_window(self.keymap, &key_action).is_some();
-                let pattern = Self::tap_pattern(self.keymap, &key_action, pattern);
-                let final_action = Self::try_predict_final_action(self.keymap, &key_action, pattern);
-                let early = Self::check_early_fire(self.keymap, &key_action, pattern);
+                let pattern = Self::tap_pattern(self.keymap, &k.action, pattern);
+                let final_action = Self::try_predict_final_action(self.keymap, &k.action, pattern);
+                let early = Self::check_early_fire(self.keymap, &k.action, pattern);
                 if let Some(action) = final_action.or(early) {
                     if final_action.is_none() {
-                        self.held_buffer.keys[index].state = KeyState::EarlyFired(pattern);
+                        k.state = KeyState::EarlyFired(pattern);
                     } else if quick && pattern == TAP && action != Action::No {
-                        self.held_buffer.keys[index].state = KeyState::QuickTap;
+                        k.state = KeyState::QuickTap;
                     } else {
-                        self.held_buffer.keys.remove(index);
+                        self.held_buffer.remove_source(event.source);
                     }
                     Some(ResolvedAction::Tap(action, press_event, pressed_at, event_time))
                 } else {
-                    self.held_buffer.keys[index].state = KeyState::Released(pattern);
+                    k.state = KeyState::Released(pattern);
                     self.released_prior_press = pressed_at;
                     None
                 }
@@ -176,12 +172,12 @@ impl<'a> Keyboard<'a> {
                     if self.keymap.auto_shift_config().repeat {
                         k.state = KeyState::AutoShiftRepeat(!matches!(action, Action::Key(_)));
                     } else {
-                        self.held_buffer.keys.remove(index);
+                        self.held_buffer.remove_source(event.source);
                     }
-                } else if is_tap && action != Action::No && Self::quick_tap_window(self.keymap, &k.action).is_some() {
+                } else if is_tap && quick && action != Action::No {
                     k.state = KeyState::QuickTap;
                 } else {
-                    self.held_buffer.keys.remove(index);
+                    self.held_buffer.remove_source(event.source);
                 }
                 (action != Action::No).then_some(ResolvedAction::Normal(action, event, event_time))
             }

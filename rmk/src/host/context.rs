@@ -222,8 +222,55 @@ impl<'a> KeyboardContext<'a> {
         self.keymap.auto_shift_builtin()
     }
 
+    pub async fn set_combo_timeout(&self, ms: u16) -> Result<(), ()> {
+        self.keymap.set_combo_timeout(Duration::from_millis(ms as u64));
+        #[cfg(feature = "storage")]
+        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        Ok(())
+    }
+
+    pub async fn set_one_shot_timeout(&self, ms: u16) -> Result<(), ()> {
+        self.keymap.set_one_shot_timeout(Duration::from_millis(ms as u64));
+        #[cfg(feature = "storage")]
+        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        Ok(())
+    }
+
+    pub async fn set_tap_interval(&self, ms: u16) -> Result<(), ()> {
+        self.keymap.set_tap_interval(ms);
+        #[cfg(feature = "storage")]
+        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        Ok(())
+    }
+
+    pub async fn set_tap_capslock_interval(&self, ms: u16) -> Result<(), ()> {
+        self.keymap.set_tap_capslock_interval(ms);
+        #[cfg(feature = "storage")]
+        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        Ok(())
+    }
+
+    pub async fn set_morse_default_profile(&self, profile: MorseProfile) -> Result<(), ()> {
+        self.keymap.set_morse_default_profile(profile);
+        #[cfg(feature = "storage")]
+        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        Ok(())
+    }
+
+    pub async fn set_morse_prior_idle_time(&self, ms: u16) -> Result<(), ()> {
+        self.keymap.set_morse_prior_idle_time(Duration::from_millis(ms as u64));
+        #[cfg(feature = "storage")]
+        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        Ok(())
+    }
+
     #[cfg(feature = "vial")]
-    pub async fn save_behavior_config(&self) -> Result<(), ()> {
+    pub async fn set_auto_shift_vial(
+        &self,
+        cfg: crate::config::AutoShiftConfig,
+        builtin: BuiltinKeyGroup,
+    ) -> Result<(), ()> {
+        self.keymap.set_auto_shift_vial(cfg, builtin);
         #[cfg(feature = "storage")]
         store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
         Ok(())

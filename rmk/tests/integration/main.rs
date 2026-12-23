@@ -116,83 +116,42 @@ fn auto_shift_toggle_persists_across_restart() {
 
     use crate::simulator::SimKeyboard;
 
-    let layout = || {
-        [[[
-            k!(A),
-            kbctrl!(AutoShiftToggle),
-            kbctrl!(AutoShiftOn),
-            kbctrl!(AutoShiftOff),
-        ]]]
-    };
-    let behavior = |enabled| BehaviorConfig {
-        auto_shift: AutoShiftConfig {
-            enabled,
-            timeout_ms: 80,
-            ..AutoShiftConfig::default()
-        },
-        ..BehaviorConfig::default()
-    };
-
     test_block_on(async {
         let flash = crate::simulator::Flash::new();
-        // Boot 1: AutoShiftToggle disables Auto Shift and persists it.
-        {
-            let mut keyboard = SimKeyboard::builder(layout())
-                .behavior_config(behavior(true))
-                .build_with_flash(flash.clone())
-                .await;
-            keyboard
-                .tap(0, 1, 10)
-                .tap(0, 0, 100)
-                .expect_keys([HidKeyCode::A])
-                .expect_keys([])
-                .run()
-                .await;
-        }
-        // Boot 2: disabled state survives reboot even when compiled default is enabled; AutoShiftOn re-enables and persists.
-        {
-            let mut keyboard = SimKeyboard::builder(layout())
-                .behavior_config(behavior(true))
-                .build_with_flash(flash.clone())
-                .await;
-            keyboard
-                .tap(0, 0, 100)
-                .expect_keys([HidKeyCode::A])
-                .expect_keys([])
-                .tap(0, 2, 10)
-                .tap(0, 0, 100)
-                .expect_keys_with_mods(0x02, [HidKeyCode::A])
-                .expect_keys([])
-                .run()
-                .await;
-        }
-        // Boot 3: enabled state survives reboot even when compiled default is disabled; AutoShiftOff disables and persists.
-        {
-            let mut keyboard = SimKeyboard::builder(layout())
-                .behavior_config(behavior(false))
-                .build_with_flash(flash.clone())
-                .await;
-            keyboard
-                .tap(0, 0, 100)
-                .expect_keys_with_mods(0x02, [HidKeyCode::A])
-                .expect_keys([])
-                .tap(0, 3, 10)
-                .tap(0, 0, 100)
-                .expect_keys([HidKeyCode::A])
-                .expect_keys([])
-                .run()
-                .await;
-        }
-        // Boot 4: AutoShiftOff state survives reboot.
-        let mut keyboard = SimKeyboard::builder(layout())
-            .behavior_config(behavior(true))
-            .build_with_flash(flash)
+        // Each step boots with `default_enabled`, verifies held `A` matches `before_mods`,
+        // optionally taps `action_col` (1=Toggle, 2=On, 3=Off), and verifies `after_mods`.
+        for (default_enabled, before_mods, action_col, after_mods) in [
+            (true, 0x02, Some(1), 0x00),  // Toggle off
+            (true, 0x00, Some(2), 0x02),  // Survives off; AutoShiftOn re-enables
+            (false, 0x02, Some(3), 0x00), // Survives on; AutoShiftOff disables
+            (true, 0x00, None, 0x00),     // Survives off
+        ] {
+            let mut kb = SimKeyboard::builder([[[
+                k!(A),
+                kbctrl!(AutoShiftToggle),
+                kbctrl!(AutoShiftOn),
+                kbctrl!(AutoShiftOff),
+            ]]])
+            .behavior_config(BehaviorConfig {
+                auto_shift: AutoShiftConfig {
+                    enabled: default_enabled,
+                    timeout_ms: 80,
+                    ..AutoShiftConfig::default()
+                },
+                ..BehaviorConfig::default()
+            })
+            .build_with_flash(flash.clone())
             .await;
-        keyboard
-            .tap(0, 0, 100)
-            .expect_keys([HidKeyCode::A])
-            .expect_keys([])
-            .run()
-            .await;
+            kb.tap(0, 0, 100)
+                .expect_keys_with_mods(before_mods, [HidKeyCode::A])
+                .expect_keys([]);
+            if let Some(col) = action_col {
+                kb.tap(0, col, 10)
+                    .tap(0, 0, 100)
+                    .expect_keys_with_mods(after_mods, [HidKeyCode::A])
+                    .expect_keys([]);
+            }
+            kb.run().await;
+        }
     });
 }

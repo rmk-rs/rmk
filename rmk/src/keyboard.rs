@@ -468,60 +468,48 @@ impl<'a> Keyboard<'a> {
                 hide_fork_mods = self.activate_fork(binding);
             } else if let Some(hid) = self.auto_shift_key(key_action, source) {
                 let cfg = self.keymap.auto_shift_config();
-                let repeat_action = cfg
-                    .repeat
-                    .then(|| {
-                        self.held_buffer.find_source(source).and_then(|k| {
-                            let KeyState::AutoShiftRepeat(shifted) = k.state else {
-                                return None;
-                            };
-                            (key.time.saturating_duration_since(k.time) < Duration::from_millis(cfg.timeout_ms as u64))
-                                .then_some(if shifted {
-                                    Action::KeyWithModifier(hid, ModifierCombination::LSHIFT)
-                                } else {
-                                    Action::Key(KeyCode::Hid(hid))
-                                })
-                        })
+                let repeat = if cfg.repeat
+                    && let Some(k) = self.held_buffer.find_source(source)
+                    && let KeyState::AutoShiftRepeat(shifted) = k.state
+                    && key.time.saturating_duration_since(k.time) < Duration::from_millis(cfg.timeout_ms as u64)
+                {
+                    Some(if shifted {
+                        Action::KeyWithModifier(hid, ModifierCombination::LSHIFT)
+                    } else {
+                        Action::Key(KeyCode::Hid(hid))
                     })
-                    .flatten();
+                } else {
+                    None
+                };
                 self.held_buffer.remove_source(source);
-                if let Some(action) = repeat_action {
-                    self.held_buffer.push(HeldKey::new(
-                        source,
-                        key_action,
+                let (state, out) = match repeat {
+                    Some(action) => (
                         KeyState::Held { action, is_tap: true },
-                        key.time,
-                        key.order,
-                    ));
-                    return Some(QueueAction::dispatch(ResolvedAction::Normal(action, event, key.time)));
-                }
-                self.held_buffer.push(HeldKey::new(
-                    source,
-                    key_action,
-                    KeyState::AutoShift(hid),
-                    key.time,
-                    key.order,
-                ));
-                return None;
+                        Some(QueueAction::dispatch(ResolvedAction::Normal(action, event, key.time))),
+                    ),
+                    None => (KeyState::AutoShift(hid), None),
+                };
+                self.held_buffer
+                    .push(HeldKey::new(source, key_action, state, key.time, key.order));
+                return out;
             }
         } else if let Some(fork) = self.active_fork(source) {
             key_action = fork.replacement;
         }
 
         let action = if !pressed
-            && let Some(i) = self
+            && self
                 .held_buffer
-                .source_index(source)
-                .filter(|&i| !self.held_buffer.keys[i].state.is_after_tap())
+                .find_source(source)
+                .is_some_and(|k| !k.state.is_after_tap())
         {
-            self.release_held_key(i, event, key.time, key.order)
+            self.process_key_action_morse(&key_action, event, key.time, key.order)
         } else {
             match key_action {
                 KeyAction::No | KeyAction::Transparent => None,
                 KeyAction::Single(action) => Some(ResolvedAction::Normal(action, event, key.time)),
                 KeyAction::Tap(action) => pressed.then_some(ResolvedAction::Tap(action, event, key.time, key.time)),
-                _ if pressed => self.press_morse(&key_action, event, key.time, key.order),
-                _ => None,
+                _ => self.process_key_action_morse(&key_action, event, key.time, key.order),
             }
         };
         if let Some(action) = action {

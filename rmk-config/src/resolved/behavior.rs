@@ -317,6 +317,7 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
+        let mut pool_used = 0usize;
         let mut auto_mouse_layer = Vec::new();
         for a in toml_behavior.auto_mouse_layer.unwrap_or_default() {
             let deactivate_except = match a.deactivate_except {
@@ -328,6 +329,9 @@ impl crate::KeyboardTomlConfig {
                     self.parse_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?
                 }
             };
+            if !deactivate_except.items.is_empty() {
+                pool_used += deactivate_except.items.len() + 1;
+            }
             auto_mouse_layer.push(AutoMouseLayer {
                 device_id: a.device_id,
                 target_layer: a.target_layer,
@@ -358,7 +362,13 @@ impl crate::KeyboardTomlConfig {
                     Some(raw_items) if raw_items.is_empty() => {
                         return Err("keyboard.toml: behavior.auto_shift.keys is empty".to_string());
                     }
-                    Some(raw_items) => Some(self.parse_key_group(raw_items, "behavior.auto_shift.keys")?),
+                    Some(raw_items) => {
+                        let g = self.parse_key_group(raw_items, "behavior.auto_shift.keys")?;
+                        if !g.items.is_empty() {
+                            pool_used += g.items.len() + 1;
+                        }
+                        Some(g)
+                    }
                 };
                 Some(AutoShift {
                     keys,
@@ -370,6 +380,13 @@ impl crate::KeyboardTomlConfig {
             }
             None => None,
         };
+        if let Some(pool_size) = self.rmk.key_group_pool_size
+            && pool_used > pool_size
+        {
+            return Err(format!(
+                "keyboard.toml: configured key groups need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
+            ));
+        }
 
         Ok(Behavior {
             mouse_key: toml_behavior.mouse_key,
@@ -739,48 +756,58 @@ deactivate_except = []
         assert!(err.contains("outside the 2x2 matrix"), "unexpected error: {err}");
     }
 
-    const AUTO_SHIFT_BASE: &str = r#"
-[layout]
-rows = 2
-cols = 2
-map = """
-(0,0) (0,1)
-(1,0) (1,1)
-"""
-
-[keymap]
-layers = 1
-
-[[keymap.layer]]
-keys = """
-A B
-C D
-"""
-"#;
+    #[test]
+    fn auto_mouse_layer_rejects_groups_exceeding_the_key_group_pool() {
+        let toml = |pool: usize| {
+            format!(
+                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
+            )
+        };
+        // Two custom items plus the terminator need three entries.
+        let config: KeyboardTomlConfig = toml::from_str(&toml(3)).unwrap();
+        assert!(config.behavior().is_ok());
+        let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
+        let err = config.behavior().err().unwrap();
+        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
+        let with_as = format!("{}\n[behavior.auto_shift]\nkeys = [\"Alpha\", \"Tab\"]\n", toml(3));
+        assert!(
+            toml::from_str::<KeyboardTomlConfig>(&with_as)
+                .unwrap()
+                .behavior()
+                .is_err()
+        );
+    }
 
     #[test]
     fn auto_shift_config_resolution() {
-        let default_cfg: KeyboardTomlConfig =
-            toml::from_str(&format!("{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\n")).unwrap();
-        let a = default_cfg.behavior().unwrap().auto_shift.unwrap();
-        assert_eq!(a.keys, None);
-        assert_eq!(a.timeout_ms, 175);
-        assert!(!a.modifiers && !a.repeat && !a.no_auto_repeat);
+        let parse = |body: &str| {
+            toml::from_str::<KeyboardTomlConfig>(&format!(
+                "[layout]\nrows = 2\ncols = 2\nmap = \"(0,0)\"\n[behavior.auto_shift]\n{body}\n"
+            ))
+            .unwrap()
+            .behavior()
+        };
+        let a = parse("").unwrap().auto_shift.unwrap();
+        assert_eq!(
+            (a.keys, a.timeout_ms, a.modifiers, a.repeat, a.no_auto_repeat),
+            (None, 175, false, false, false)
+        );
 
-        let custom_cfg: KeyboardTomlConfig = toml::from_str(&format!(
-            "{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\ntimeout = \"210ms\"\nkeys = [\"Alpha\", \"LeftHand\", \"Tab\", \"(1, 0)\"]\nmodifiers = true\nrepeat = true\nno_auto_repeat = true\n"
-        ))
-        .unwrap();
-        let a = custom_cfg.behavior().unwrap().auto_shift.unwrap();
+        let a = parse("timeout = \"210ms\"\nkeys = [\"Alpha\", \"LeftHand\", \"Tab\", \"(1, 0)\"]\nmodifiers = true\nrepeat = true\nno_auto_repeat = true")
+            .unwrap()
+            .auto_shift
+            .unwrap();
         assert_eq!(
             a.keys,
             Some(KeyGroup {
                 builtins: vec!["ALPHA", "LEFT_HAND"],
-                items: vec![KeyGroupItem::Action("Tab".into()), KeyGroupItem::Pos { row: 1, col: 0 },],
+                items: vec![KeyGroupItem::Action("Tab".into()), KeyGroupItem::Pos { row: 1, col: 0 }],
             })
         );
-        assert_eq!(a.timeout_ms, 210);
-        assert!(a.modifiers && a.repeat && a.no_auto_repeat);
+        assert_eq!(
+            (a.timeout_ms, a.modifiers, a.repeat, a.no_auto_repeat),
+            (210, true, true, true)
+        );
 
         for (snippet, expected) in [
             ("timeout = \"0ms\"", "behavior.auto_shift.timeout"),
@@ -788,12 +815,7 @@ C D
             ("keys = []", "behavior.auto_shift.keys"),
             ("keys = [\"(3, 0)\"]", "outside the 2x2 matrix"),
         ] {
-            let err =
-                toml::from_str::<KeyboardTomlConfig>(&format!("{AUTO_SHIFT_BASE}\n[behavior.auto_shift]\n{snippet}\n"))
-                    .unwrap()
-                    .behavior()
-                    .err()
-                    .unwrap();
+            let err = parse(snippet).err().unwrap();
             assert!(err.contains(expected), "unexpected error: {err}");
         }
     }

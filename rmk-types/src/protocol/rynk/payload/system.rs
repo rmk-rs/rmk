@@ -331,16 +331,12 @@ mod tests {
         // Max-width case. The profile's setters top out at bit 45, so it is built
         // from raw bits: a host decodes `MorseProfile` from a bare u64, and only
         // the reserved high bits reach the 10-byte varint `MaxSize` counts.
+        let max_item = KeyGroupItem::Action(Action::KeyWithModifier(
+            HidKeyCode::RGui,
+            ModifierCombination::from_bits(u8::MAX),
+        ));
         let mut full_keys = KeyGroup::from_builtin(BuiltinKeyGroup::from_bits(u16::MAX));
-        for _ in 0..KEY_GROUP_ITEMS {
-            full_keys
-                .keys
-                .push(KeyGroupItem::Action(Action::KeyWithModifier(
-                    HidKeyCode::RGui,
-                    ModifierCombination::from_bits(u8::MAX),
-                )))
-                .unwrap();
-        }
+        full_keys.keys.resize(KEY_GROUP_ITEMS, max_item).unwrap();
         let cfg = BehaviorConfig {
             combo_timeout_ms: u16::MAX,
             oneshot_timeout_ms: u16::MAX,

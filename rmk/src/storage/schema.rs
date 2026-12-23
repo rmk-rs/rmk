@@ -8,9 +8,7 @@ use rmk_types::connection::ConnectionType;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
 #[cfg(feature = "host")]
 use rmk_types::fork::Fork;
-#[cfg(feature = "vial")]
-use rmk_types::key_group::BuiltinKeyGroup;
-#[cfg(feature = "rynk")]
+#[cfg(feature = "host")]
 use rmk_types::key_group::KeyGroup;
 #[cfg(feature = "host")]
 use rmk_types::morse::Morse;
@@ -296,7 +294,7 @@ pub(crate) enum StorageValue {
 impl<'a> PostcardValue<'a> for StorageValue {}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, MaxSize)]
-#[cfg_attr(not(feature = "rynk"), derive(Copy))]
+#[cfg_attr(not(feature = "host"), derive(Copy))]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) struct BehaviorConfig {
     // Timeouts and intervals are stored as milliseconds.
@@ -312,17 +310,14 @@ pub(crate) struct BehaviorConfig {
     pub(crate) auto_shift_modifiers: bool,
     pub(crate) auto_shift_repeat: bool,
     pub(crate) auto_shift_no_auto_repeat: bool,
-    #[cfg(feature = "rynk")]
+    #[cfg(feature = "host")]
     pub(crate) auto_shift_keys: KeyGroup,
-    #[cfg(feature = "vial")]
-    pub(crate) auto_shift_builtin: BuiltinKeyGroup,
 }
 
 impl BehaviorConfig {
     pub(crate) fn from_config(
         behavior: &config::BehaviorConfig,
-        #[cfg(feature = "rynk")] auto_shift_keys: KeyGroup,
-        #[cfg(feature = "vial")] auto_shift_builtin: BuiltinKeyGroup,
+        #[cfg(feature = "host")] auto_shift_keys: KeyGroup,
     ) -> Self {
         // default_layer persists under its own key (restored in `KeymapData::read_from_storage`), not here.
         Self {
@@ -337,10 +332,8 @@ impl BehaviorConfig {
             auto_shift_modifiers: behavior.auto_shift.modifiers,
             auto_shift_repeat: behavior.auto_shift.repeat,
             auto_shift_no_auto_repeat: behavior.auto_shift.no_auto_repeat,
-            #[cfg(feature = "rynk")]
+            #[cfg(feature = "host")]
             auto_shift_keys,
-            #[cfg(feature = "vial")]
-            auto_shift_builtin,
         }
     }
 }

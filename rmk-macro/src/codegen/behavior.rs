@@ -475,34 +475,30 @@ fn expand_auto_shift(auto_shift: &Option<AutoShift>) -> proc_macro2::TokenStream
     let Some(cfg) = auto_shift else {
         return quote! { ::core::default::Default::default() };
     };
-    let timeout_ms = cfg.timeout_ms;
-    let modifiers = cfg.modifiers;
-    let repeat = cfg.repeat;
-    let no_auto_repeat = cfg.no_auto_repeat;
-    match &cfg.keys {
-        Some(group) => {
-            let group = expand_key_group(group);
-            quote! {
-                ::rmk::config::AutoShiftConfig {
-                    enabled: true,
-                    keys: #group,
-                    timeout_ms: #timeout_ms,
-                    modifiers: #modifiers,
-                    repeat: #repeat,
-                    no_auto_repeat: #no_auto_repeat,
-                }
-            }
+    let (timeout_ms, modifiers, repeat, no_auto_repeat) = (
+        cfg.timeout_ms,
+        cfg.modifiers,
+        cfg.repeat,
+        cfg.no_auto_repeat,
+    );
+    let keys = cfg.keys.as_ref().map(|group| {
+        let group = expand_key_group(group);
+        quote! { keys: #group, }
+    });
+    let rest = cfg
+        .keys
+        .is_none()
+        .then(|| quote! { ..::core::default::Default::default() });
+    quote! {
+        ::rmk::config::AutoShiftConfig {
+            enabled: true,
+            #keys
+            timeout_ms: #timeout_ms,
+            modifiers: #modifiers,
+            repeat: #repeat,
+            no_auto_repeat: #no_auto_repeat,
+            #rest
         }
-        None => quote! {
-            ::rmk::config::AutoShiftConfig {
-                enabled: true,
-                timeout_ms: #timeout_ms,
-                modifiers: #modifiers,
-                repeat: #repeat,
-                no_auto_repeat: #no_auto_repeat,
-                ..::core::default::Default::default()
-            }
-        },
     }
 }
 

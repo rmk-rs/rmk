@@ -54,20 +54,13 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 behavior.auto_shift.modifiers = c.auto_shift_modifiers;
                 behavior.auto_shift.repeat = c.auto_shift_repeat;
                 behavior.auto_shift.no_auto_repeat = c.auto_shift_no_auto_repeat;
-                #[cfg(feature = "rynk")]
-                {
-                    // `fetch_all_items` may yield superseded records; `update` reuses the slot in place.
-                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
-                    let mut keys = c.auto_shift_keys;
-                    if !pool.update(&mut self.auto_shift_keys, &keys) {
-                        warn!("Key group pool exhausted; custom key group items dropped");
-                        keys.keys.clear();
-                        let _ = pool.update(&mut self.auto_shift_keys, &keys);
-                    }
-                }
-                #[cfg(feature = "vial")]
-                {
-                    self.auto_shift_builtin = c.auto_shift_builtin;
+                // `fetch_all_items` may yield superseded records; `update` reuses the slot in place.
+                let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+                let mut keys = c.auto_shift_keys;
+                if !pool.update(&mut self.auto_shift_keys, &keys) {
+                    warn!("Key group pool exhausted; custom key group items dropped");
+                    keys.keys.clear();
+                    let _ = pool.update(&mut self.auto_shift_keys, &keys);
                 }
                 self.auto_shift_stored = true;
             }
@@ -114,13 +107,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
         };
         put(StorageItem::BehaviorConfig(
-            crate::storage::schema::BehaviorConfig::from_config(
-                behavior,
-                #[cfg(feature = "rynk")]
-                behavior.auto_shift.keys.clone(),
-                #[cfg(feature = "vial")]
-                behavior.auto_shift.keys.builtin,
-            ),
+            crate::storage::schema::BehaviorConfig::from_config(behavior, behavior.auto_shift.keys.clone()),
         ))
         .await;
         put(StorageItem::DefaultLayer(0)).await;

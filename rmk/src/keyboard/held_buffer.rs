@@ -30,7 +30,7 @@ impl HeldBuffer {
     }
 
     /// Index of the active (non-pending) entry for `source`.
-    pub(super) fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
+    fn source_index(&self, source: KeyboardEventSource) -> Option<usize> {
         self.keys
             .iter()
             .position(|key| key.source == source && !key.state.is_pending())

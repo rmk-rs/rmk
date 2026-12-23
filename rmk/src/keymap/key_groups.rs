@@ -8,7 +8,7 @@ use rmk_types::key_position::{Hand, KeyPos};
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) struct KeyGroupHandle {
-    builtin: BuiltinKeyGroup,
+    pub(crate) builtin: BuiltinKeyGroup,
     slot: Option<u8>,
 }
 

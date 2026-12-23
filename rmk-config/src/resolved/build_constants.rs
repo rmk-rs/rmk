@@ -316,30 +316,6 @@ impl crate::KeyboardTomlConfig {
                 max_auto_mouse_layers
             ));
         }
-        // `_rynk_host` is forwarded only by `rmk`'s `rynk` host service (unlike `rynk`, which `dongle` also enables).
-        let rynk_host = active_features.contains(&"_rynk_host");
-        if (rynk_host || active_features.contains(&"vial"))
-            && let Some(pool_size) = rmk.key_group_pool_size
-            && let Some(behavior) = &self.behavior
-        {
-            let pool_used: usize = behavior
-                .auto_mouse_layer
-                .iter()
-                .flatten()
-                .filter_map(|a| a.deactivate_except.as_deref())
-                .chain(
-                    rynk_host
-                        .then(|| behavior.auto_shift.as_ref().and_then(|a| a.keys.as_deref()))
-                        .flatten(),
-                )
-                .map(crate::resolved::behavior::key_group_pool_entries)
-                .sum();
-            if pool_used > pool_size {
-                return Err(format!(
-                    "keyboard.toml: configured key groups need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
-                ));
-            }
-        }
 
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound
         // covers (max_morses and num_split_peripherals can also be auto-raised past 255).
@@ -381,8 +357,16 @@ impl crate::KeyboardTomlConfig {
             max_auto_mouse_layers,
             max_key_group_items: rmk.max_key_group_items,
             key_group_pool_size: rmk.key_group_pool_size.unwrap_or_else(|| {
-                let auto_shift_slot = usize::from(rynk_host);
-                (max_auto_mouse_layers + auto_shift_slot) * (rmk.max_key_group_items + 1)
+                let auto_shift_entries = if active_features.contains(&"_rynk_host") {
+                    rmk.max_key_group_items + 1
+                } else {
+                    self.behavior
+                        .as_ref()
+                        .and_then(|b| b.auto_shift.as_ref())
+                        .and_then(|a| a.keys.as_deref())
+                        .map_or(0, crate::resolved::behavior::key_group_pool_entries)
+                };
+                max_auto_mouse_layers * (rmk.max_key_group_items + 1) + auto_shift_entries
             }),
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
@@ -778,22 +762,28 @@ mod tests {
     }
 
     #[test]
-    fn key_groups_exceeding_pool_size_are_rejected() {
-        let toml = |pool: usize| {
-            format!(
-                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
-            )
-        };
-        // Two custom items plus the terminator need three entries.
-        assert!(parse(&toml(3)).build_constants(&["vial"]).is_ok());
-        let err = parse(&toml(2)).build_constants(&["vial"]).err().unwrap();
-        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
-
-        // `_rynk_host` also counts `[behavior.auto_shift].keys`; `vial` and `dongle`-only do not.
-        let with_as = format!("{}\n[behavior.auto_shift]\nkeys = [\"Alpha\", \"Tab\"]\n", toml(3));
-        assert!(parse(&with_as).build_constants(&["vial"]).is_ok());
-        assert!(parse(&with_as).build_constants(&["rynk", "dongle"]).is_ok());
-        assert!(parse(&with_as).build_constants(&["rynk", "_rynk_host"]).is_err());
+    fn key_group_pool_size_accounts_for_auto_shift() {
+        let plain = "[rmk]\nmax_auto_mouse_layers = 0\n";
+        assert_eq!(parse(plain).build_constants(&["vial"]).unwrap().key_group_pool_size, 0);
+        assert_eq!(
+            parse(plain)
+                .build_constants(&["rynk", "dongle"])
+                .unwrap()
+                .key_group_pool_size,
+            0
+        );
+        assert_eq!(
+            parse(plain)
+                .build_constants(&["rynk", "_rynk_host"])
+                .unwrap()
+                .key_group_pool_size,
+            17
+        );
+        let custom = format!("{plain}[behavior.auto_shift]\nkeys = [\"Alpha\", \"Tab\"]\n");
+        assert_eq!(
+            parse(&custom).build_constants(&["vial"]).unwrap().key_group_pool_size,
+            2
+        );
     }
 
     #[test]

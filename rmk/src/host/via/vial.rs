@@ -1,5 +1,4 @@
 use byteorder::{BigEndian, ByteOrder, LittleEndian};
-use embassy_time::Duration;
 use rmk_types::action::KeyAction;
 use rmk_types::constants::{MAX_COMBO_KEYS, MAX_COMBOS, MAX_MORSES};
 use rmk_types::key_group::BuiltinKeyGroup;
@@ -109,18 +108,12 @@ pub(crate) async fn process_vial<'a>(
             report.input_data.fill(0xFF);
             let value = u16::from_le_bytes([report.output_data[2], report.output_data[3]]);
             if value <= 8 {
-                LittleEndian::write_u16(&mut report.input_data[0..2], 0x02);
-                LittleEndian::write_u16(&mut report.input_data[2..4], 0x03);
-                LittleEndian::write_u16(&mut report.input_data[4..6], 0x04);
-                LittleEndian::write_u16(&mut report.input_data[6..8], 0x06);
-                LittleEndian::write_u16(&mut report.input_data[8..10], 0x07);
-                LittleEndian::write_u16(&mut report.input_data[10..12], 0x12);
-                LittleEndian::write_u16(&mut report.input_data[12..14], 0x13);
-                LittleEndian::write_u16(&mut report.input_data[14..16], 0x16);
-                LittleEndian::write_u16(&mut report.input_data[16..18], 0x17);
-                LittleEndian::write_u16(&mut report.input_data[18..20], 0x19);
-                LittleEndian::write_u16(&mut report.input_data[20..22], 0x1A);
-                LittleEndian::write_u16(&mut report.input_data[22..24], 0x1B);
+                for (i, qsid) in [0x02, 0x03, 0x04, 0x06, 0x07, 0x12, 0x13, 0x16, 0x17, 0x19, 0x1A, 0x1B]
+                    .into_iter()
+                    .enumerate()
+                {
+                    LittleEndian::write_u16(&mut report.input_data[i * 2..i * 2 + 2], qsid);
+                }
             }
         }
         VialCommand::GetBehaviorSetting => {
@@ -203,13 +196,11 @@ pub(crate) async fn process_vial<'a>(
         }
         VialCommand::SetBehaviorSetting => {
             let key = u16::from_le_bytes([report.output_data[2], report.output_data[3]]);
-            let mut save_behavior = true;
             match key.into() {
-                SettingKey::None => save_behavior = false,
+                SettingKey::None => (),
                 SettingKey::ComboTimeout => {
                     let combo_timeout = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    ctx.keymap
-                        .set_combo_timeout(Duration::from_millis(combo_timeout as u64));
+                    let _ = ctx.set_combo_timeout(combo_timeout).await;
                 }
                 SettingKey::AutoShift => {
                     let flags = report.output_data[4];
@@ -226,33 +217,32 @@ pub(crate) async fn process_vial<'a>(
                     cfg.modifiers = flags & (1 << 1) != 0;
                     cfg.repeat = flags & (1 << 5) != 0;
                     cfg.no_auto_repeat = flags & (1 << 6) != 0;
-                    ctx.keymap.set_auto_shift_vial(cfg, builtin);
+                    let _ = ctx.set_auto_shift_vial(cfg, builtin).await;
                 }
                 SettingKey::AutoShiftTimeout => {
-                    let auto_shift_timeout = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    if auto_shift_timeout == 0 {
-                        save_behavior = false;
-                    } else {
-                        ctx.keymap.set_auto_shift_timeout_ms(auto_shift_timeout);
+                    let timeout = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
+                    if timeout != 0 {
+                        let mut cfg = ctx.auto_shift_config();
+                        cfg.timeout_ms = timeout;
+                        let _ = ctx.set_auto_shift_vial(cfg, ctx.auto_shift_builtin()).await;
                     }
                 }
                 SettingKey::MorseTimeout => {
                     let timeout_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
                     let new_profile = ctx.morse_default_profile().with_hold_timeout_ms(Some(timeout_time));
-                    ctx.keymap.set_morse_default_profile(new_profile);
+                    let _ = ctx.set_morse_default_profile(new_profile).await;
                 }
                 SettingKey::OneShotTimeout => {
                     let timeout_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    ctx.keymap
-                        .set_one_shot_timeout(Duration::from_millis(timeout_time as u64));
+                    let _ = ctx.set_one_shot_timeout(timeout_time).await;
                 }
                 SettingKey::TapInterval => {
                     let tap_interval = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    ctx.keymap.set_tap_interval(tap_interval);
+                    let _ = ctx.set_tap_interval(tap_interval).await;
                 }
                 SettingKey::TapCapslockInterval => {
                     let tap_capslock_interval = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    ctx.keymap.set_tap_capslock_interval(tap_capslock_interval);
+                    let _ = ctx.set_tap_capslock_interval(tap_capslock_interval).await;
                 }
 
                 SettingKey::PermissiveHold => {
@@ -274,7 +264,7 @@ pub(crate) async fn process_vial<'a>(
                             old.mode() // Keep current mode unchanged
                         }
                     };
-                    ctx.keymap.set_morse_default_profile(old.with_mode(new_mode));
+                    let _ = ctx.set_morse_default_profile(old.with_mode(new_mode)).await;
                 }
                 SettingKey::HoldOnOtherKeyPress => {
                     let enabled = report.output_data[4] == 1;
@@ -290,29 +280,25 @@ pub(crate) async fn process_vial<'a>(
                             old.mode() // Keep current mode unchanged
                         }
                     };
-                    ctx.keymap.set_morse_default_profile(old.with_mode(new_mode));
+                    let _ = ctx.set_morse_default_profile(old.with_mode(new_mode)).await;
                 }
                 SettingKey::QuickTapTerm => {
                     let timeout_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
                     let new_profile = ctx
                         .morse_default_profile()
                         .with_quick_tap_timeout_ms(Some(timeout_time));
-                    ctx.keymap.set_morse_default_profile(new_profile);
+                    let _ = ctx.set_morse_default_profile(new_profile).await;
                 }
                 SettingKey::UnilateralTap => {
                     let new_profile = ctx
                         .morse_default_profile()
                         .with_unilateral_tap(Some(report.output_data[4] == 1));
-                    ctx.keymap.set_morse_default_profile(new_profile);
+                    let _ = ctx.set_morse_default_profile(new_profile).await;
                 }
                 SettingKey::PriorIdleTime => {
                     let prior_idle_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    ctx.keymap
-                        .set_morse_prior_idle_time(Duration::from_millis(prior_idle_time as u64));
+                    let _ = ctx.set_morse_prior_idle_time(prior_idle_time).await;
                 }
-            }
-            if save_behavior {
-                let _ = ctx.save_behavior_config().await;
             }
         }
         VialCommand::DynamicEntryOp => {

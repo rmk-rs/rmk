@@ -1,19 +1,13 @@
 # Auto shift: plain matrix keys in `[behavior.auto_shift]` shift when held for `timeout`.
 # Own keyboard because the shared board has few plain keycodes.
-# Layer 0:
-#   (0,0) A       (0,1) Kc1        (0,2) Comma           (0,3) Tab
-#   (1,0) LCtrl   (1,1) OSM(LCtrl) (1,2) AutoShiftToggle (1,3) RShift
-#   (2,0) V       (2,1) B          (2,2) MO(1)           (2,3) Enter
-#   (3,0) LShift  (3,1) Again
-
 [layout]
 rows = 4
 cols = 4
 map = """
-(0,0,L)  (0,1,R)  (0,2,R)  (0,3,R)
-(1,0,L)  (1,1,L)  (1,2,R)  (1,3,R)
-(2,0,L)  (2,1,L)  (2,2,R)  (2,3,R)
-(3,0,L)  (3,1,L)  (3,2,R)  (3,3,R)
+(0,0,L) (0,1,R) (0,2,R) (0,3,R)
+(1,0,L) (1,1,L) (1,2,R) (1,3,R)
+(2,0,L) (2,1,L) (2,2,R) (2,3,R)
+(3,0,L) (3,1,L) (3,2,R) (3,3,R)
 """
 
 [[keymap.layer]]
@@ -42,36 +36,21 @@ combos = [{ actions = ["V", "B"], output = "Escape" }]
 [[test]]
 name = "tap_hold_modifiers_and_toggle"
 steps = [
-  # Hold past 175ms shifts (no report before timeout); short tap stays plain.
-  { press = [0, 0] },
-  { no_report = 150 },
-  { delay = 50 },
-  { release = [0, 0] },
+  # Hold past 175ms shifts (silent before timeout); short tap stays plain; default groups skip Tab.
+  { press = [0, 0] }, { no_report = 150 }, { delay = 50 }, { release = [0, 0] },
   { tap = { pos = [0, 0], duration = 50 } },
-  # Default Alpha | Number | Symbol shifts Comma; outside-group Tab stays plain.
   { tap = { pos = [0, 2], duration = 200 } },
   { tap = { pos = [0, 3], duration = 200 } },
   # Active one-shot modifier skips Auto Shift.
-  { tap = { pos = [1, 1], duration = 10 } },
-  { tap = { pos = [0, 0], duration = 200 } },
-  # AutoShiftToggle disables; AutoShiftOn re-enables, and releasing MO(1) preserves press layer.
-  { tap = { pos = [1, 2], duration = 10 } },
-  { tap = { pos = [0, 0], duration = 200 } },
-  { press = [2, 2] },
-  { tap = { pos = [0, 1], duration = 10 } },
-  { press = [0, 0] },
-  { release = [2, 2] },
-  { delay = 200 },
-  { release = [0, 0] },
+  { tap = { pos = [1, 1], duration = 10 } }, { tap = { pos = [0, 0], duration = 200 } },
+  # Toggle off, re-enable via AutoShiftOn on layer 1, and release MO(1) while holding D.
+  { tap = { pos = [1, 2], duration = 10 } }, { tap = { pos = [0, 0], duration = 200 } },
+  { press = [2, 2] }, { tap = { pos = [0, 1], duration = 10 } },
+  { press = [0, 0] }, { release = [2, 2] }, { delay = 200 }, { release = [0, 0] },
 ]
 expect = [
-  ["LShift", "A"], [],
-  ["A"], [],
-  ["LShift", "Comma"], [],
-  ["Tab"], [],
-  ["LCtrl", "A"], [],
-  ["A"], [],
-  ["LShift", "D"], [],
+  ["LShift", "A"], [], ["A"], [], ["LShift", "Comma"], [], ["Tab"], [],
+  ["LCtrl", "A"], [], ["A"], [], ["LShift", "D"], [],
 ]
 
 [[test]]
@@ -80,37 +59,22 @@ behavior.auto_shift = { keys = ["Alpha", "Symbol", "(2, 3)"], repeat = true }
 behavior.morse = { permissive_hold = true, enable_flow_tap = true, prior_idle_time = "500ms", unilateral_tap = true, hold_timeout = "400ms" }
 behavior.fork = { forks = [{ trigger = "Comma", negative_output = "Semicolon", positive_output = "Comma", match_any = "LCtrl" }] }
 steps = [
-  # Custom KeyGroup skips Kc1 and shifts matrix pos (2, 3) (Enter).
-  # Same-hand nested tap of Tab (R) inside Enter (R) ignores unilateral_tap, flow_tap, and 400ms morse timeout.
+  # Custom KeyGroup skips Kc1 and shifts (2,3) Enter; ignores morse unilateral_tap, flow_tap, permissive_hold, and 400ms timeout.
   { tap = { pos = [0, 1], duration = 200 } },
-  { press = [2, 3] },
-  { press = [0, 3] },
-  { release = [0, 3] },
-  { delay = 200 },
-  { release = [2, 3] },
-  # Opposite-hand nested tap of Tab (R) inside short A (L) ignores permissive_hold and preserves press order.
-  { press = [0, 0] },
-  { press = [0, 3] },
-  { release = [0, 3] },
-  { release = [0, 0] },
+  { press = [2, 3] }, { press = [0, 3] }, { release = [0, 3] }, { delay = 200 }, { release = [2, 3] },
+  { press = [0, 0] }, { press = [0, 3] }, { release = [0, 3] }, { release = [0, 0] },
   # Combos and forks precede Auto Shift.
-  { press = [2, 0] },
-  { press = [2, 1] },
-  { delay = 100 },
-  { release = [2, 0] },
-  { release = [2, 1] },
+  { press = [2, 0] }, { press = [2, 1] }, { delay = 100 }, { release = [2, 0] }, { release = [2, 1] },
   { tap = { pos = [0, 2], duration = 200 } },
 ]
 expect = [
   ["Kc1"], [],
   ["LShift", "Enter"], ["Enter", "Tab"], ["Enter"], [],
   ["A"], ["A", "Tab"], ["A"], [],
-  ["Escape"], [],
-  ["Semicolon"], [],
+  ["Escape"], [], ["Semicolon"], [],
 ]
 
-# `Again` aliases `SpecialKey::Repeat`: even when its hand/position matches `keys`,
-# holding it must not emit a stray `LShift` (when nothing was typed yet) or shift the repeated key.
+# `Again` aliases `SpecialKey::Repeat`: never auto-shifted even when its hand matches `keys`.
 [[test]]
 name = "again_skips_auto_shift"
 behavior.auto_shift = { keys = ["LeftHand"] }
@@ -118,55 +82,26 @@ steps = [
   { tap = { pos = [3, 1], duration = 200 } },
   { tap = { pos = [0, 3], duration = 20 } },
   { tap = { pos = [3, 1], duration = 200 } },
-  # Control: a real key on LeftHand still shifts.
   { tap = { pos = [0, 0], duration = 200 } },
 ]
-expect = [
-  [], [],
-  ["Tab"], [],
-  ["Tab"], [],
-  ["LShift", "A"], [],
-]
+expect = [[], [], ["Tab"], [], ["Tab"], [], ["LShift", "A"], []]
 
 [[test]]
 name = "rollover_between_two_auto_shift_keys"
 steps = [
-  # Fast rollover within timeout keeps both plain and preserves press order.
-  { press = [0, 0] },
-  { press = [0, 1] },
-  { release = [0, 0] },
-  { release = [0, 1] },
-  # Rollover where the second key holds past timeout: first stays plain, second shifts.
-  { press = [0, 0] },
-  { press = [0, 1] },
-  { release = [0, 0] },
-  { delay = 200 },
-  { release = [0, 1] },
+  { press = [0, 0] }, { press = [0, 1] }, { release = [0, 0] }, { release = [0, 1] },
+  { press = [0, 0] }, { press = [0, 1] }, { release = [0, 0] }, { delay = 200 }, { release = [0, 1] },
 ]
-expect = [
-  ["A"], [], ["Kc1"], [],
-  ["A"], [], ["LShift", "Kc1"], [],
-]
+expect = [["A"], [], ["Kc1"], [], ["A"], [], ["LShift", "Kc1"], []]
 
 [[test]]
 name = "modifiers_shift_non_shift_and_skip_shift"
 behavior.auto_shift = { modifiers = true }
 steps = [
-  # Non-Shift modifier still enters Auto Shift when `modifiers = true`.
-  { press = [1, 0] },
-  { tap = { pos = [0, 0], duration = 200 } },
-  { release = [1, 0] },
-  # RShift skips Auto Shift (no extra LShift, stays held until release).
-  { press = [1, 3] },
-  { tap = { pos = [0, 0], duration = 200 } },
-  { release = [1, 3] },
-  # LShift skips Auto Shift: releasing LShift before timeout leaves plain A held instead of deferring A.
-  { press = [3, 0] },
-  { press = [0, 0] },
-  { delay = 50 },
-  { release = [3, 0] },
-  { delay = 200 },
-  { release = [0, 0] },
+  # Non-Shift modifier still enters Auto Shift; RShift and LShift skip it (releasing LShift early keeps plain A held).
+  { press = [1, 0] }, { tap = { pos = [0, 0], duration = 200 } }, { release = [1, 0] },
+  { press = [1, 3] }, { tap = { pos = [0, 0], duration = 200 } }, { release = [1, 3] },
+  { press = [3, 0] }, { press = [0, 0] }, { delay = 50 }, { release = [3, 0] }, { delay = 200 }, { release = [0, 0] },
 ]
 expect = [
   ["LCtrl"], ["LCtrl", "LShift", "A"], ["LCtrl"], [],
@@ -178,63 +113,30 @@ expect = [
 name = "repeat_tap_then_hold"
 behavior.auto_shift = { repeat = true }
 steps = [
-  # Hold past timeout keeps shifted A held until release (Tab presses while A is still down).
-  { press = [0, 0] },
-  { delay = 200 },
-  { tap = { pos = [0, 3], duration = 10 } },
-  { release = [0, 0] },
-  # With `no_auto_repeat = false`, releasing an uninterrupted held shift does not arm repeat;
-  # a quick short tap afterwards stays plain and arms plain repeat.
-  { tap = { pos = [0, 0], duration = 200 } },
-  { delay = 50 },
-  { tap = { pos = [0, 0], duration = 50 } },
-  # Re-pressing within timeout holds plain A past timeout without shifting.
-  { delay = 50 },
-  { press = [0, 0] },
-  { delay = 200 },
-  { release = [0, 0] },
-  # After the repeat window expires, holding shifts again.
-  { delay = 200 },
-  { tap = { pos = [0, 0], duration = 200 } },
+  # Timeout keeps shifted A held until release; uninterrupted shift does not arm repeat, while plain tap does.
+  { press = [0, 0] }, { delay = 200 }, { tap = { pos = [0, 3], duration = 10 } }, { release = [0, 0] },
+  { tap = { pos = [0, 0], duration = 200 } }, { delay = 50 }, { tap = { pos = [0, 0], duration = 50 } },
+  { delay = 50 }, { press = [0, 0] }, { delay = 200 }, { release = [0, 0] },
+  { delay = 200 }, { tap = { pos = [0, 0], duration = 200 } },
 ]
 expect = [
   ["LShift", "A"], ["A", "Tab"], ["A"], [],
-  ["LShift", "A"], [],
-  ["A"], [],
-  ["A"], [],
-  ["LShift", "A"], [],
+  ["LShift", "A"], [], ["A"], [], ["A"], [], ["LShift", "A"], [],
 ]
 
 [[test]]
 name = "repeat_with_no_auto_repeat"
 behavior.auto_shift = { repeat = true, no_auto_repeat = true }
 steps = [
-  # Timeout taps shifted A before release, so Tab pressed while A is still down arrives alone.
-  { press = [0, 0] },
-  { delay = 200 },
-  { tap = { pos = [0, 3], duration = 10 } },
-  { release = [0, 0] },
-  # Uninterrupted shifted timeout tap arms shifted repeat: re-pressing within timeout immediately holds shifted A.
-  { press = [0, 0] },
-  { delay = 200 },
-  { release = [0, 0] },
-  { delay = 50 },
-  { press = [0, 0] },
-  { delay = 50 },
-  { tap = { pos = [0, 3], duration = 10 } },
-  { release = [0, 0] },
-  # Plain tap arms plain repeat: re-pressing within timeout holds plain A past timeout without shifting.
+  # Timeout taps shifted A before release; uninterrupted shifted or plain tap arms tap-then-hold repeat.
+  { press = [0, 0] }, { delay = 200 }, { tap = { pos = [0, 3], duration = 10 } }, { release = [0, 0] },
+  { press = [0, 0] }, { delay = 200 }, { release = [0, 0] },
+  { delay = 50 }, { press = [0, 0] }, { delay = 50 }, { tap = { pos = [0, 3], duration = 10 } }, { release = [0, 0] },
   { tap = { pos = [0, 0], duration = 50 } },
-  { delay = 50 },
-  { press = [0, 0] },
-  { delay = 200 },
-  { tap = { pos = [0, 3], duration = 10 } },
-  { release = [0, 0] },
+  { delay = 50 }, { press = [0, 0] }, { delay = 200 }, { tap = { pos = [0, 3], duration = 10 } }, { release = [0, 0] },
 ]
 expect = [
   ["LShift", "A"], [], ["Tab"], [],
-  ["LShift", "A"], [],
-  ["LShift", "A"], ["A", "Tab"], ["A"], [],
-  ["A"], [],
-  ["A"], ["A", "Tab"], ["A"], [],
+  ["LShift", "A"], [], ["LShift", "A"], ["A", "Tab"], ["A"], [],
+  ["A"], [], ["A"], ["A", "Tab"], ["A"], [],
 ]
