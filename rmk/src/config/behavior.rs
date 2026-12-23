@@ -221,7 +221,7 @@ pub struct OneShotModifiersConfig {
 
 /// Configuration for one sticky key profile.
 #[derive(Clone, Copy, Debug)]
-pub struct StickyProfileConfig {
+pub struct StickyProfile {
     /// Release conditions after source release; the first match wins.
     pub release_on: StickyReleaseConditions,
     /// Key group excluded from consumption and hold detection; presses restart the wait timer.
@@ -233,7 +233,7 @@ pub struct StickyProfileConfig {
     pub hold_timeout_ms: u16,
 }
 
-impl Default for StickyProfileConfig {
+impl Default for StickyProfile {
     fn default() -> Self {
         Self {
             release_on: StickyReleaseConditions::default(),
@@ -247,10 +247,10 @@ impl Default for StickyProfileConfig {
 /// Configuration for sticky keys (`SK`).
 #[derive(Clone, Debug, Default)]
 pub struct StickyKeyConfig {
-    pub default_profile: StickyProfileConfig,
+    pub default_profile: StickyProfile,
     /// Named sticky profiles (`[behavior.sticky_key.profiles]`), indexed by
     /// `KeyAction::Sticky(_, idx)`. A missing index resolves to [`Self::default_profile`].
-    pub profiles: Vec<StickyProfileConfig, MAX_STICKY_PROFILES>,
+    pub profiles: Vec<StickyProfile, MAX_STICKY_PROFILES>,
 }
 
 /// A combo slot in the board's behavior configuration.

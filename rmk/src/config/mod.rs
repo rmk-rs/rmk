@@ -12,7 +12,7 @@ mod vial;
 
 pub use behavior::{
     AutoMouseLayerConfig, BehaviorConfig, CombosConfig, ForksConfig, MorsesConfig, MouseKeyConfig, OneShotConfig,
-    OneShotModifiersConfig, StickyKeyConfig, StickyProfileConfig, TapConfig,
+    OneShotModifiersConfig, StickyKeyConfig, StickyProfile, TapConfig,
 };
 #[cfg(feature = "_ble")]
 pub use ble_battery::BleBatteryConfig;

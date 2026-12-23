@@ -64,7 +64,7 @@ fn expand_sticky_profile(
     let hold_timeout_ms = profile.hold_timeout_ms;
 
     quote! {
-        ::rmk::config::StickyProfileConfig {
+        ::rmk::config::StickyProfile {
             release_on: ::rmk::types::sticky::StickyReleaseConditions::new()
                 .with_next_key(#next_key)
                 .with_layer_enter(#layer_enter)

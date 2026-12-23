@@ -1022,14 +1022,14 @@ pub(crate) struct StickyKeyConfig {
     pub ignore: Option<Vec<String>>,
     pub wait_timeout: Option<DurationMillis>,
     pub hold_timeout: Option<DurationMillis>,
-    pub profiles: BTreeMap<String, StickyProfileTomlConfig>,
+    pub profiles: BTreeMap<String, StickyProfile>,
 }
 
 /// Per-profile overrides under `[behavior.sticky_key.profiles.<name>]`.
 /// Omitted fields inherit from `[behavior.sticky_key]`; supplied arrays replace inherited arrays.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct StickyProfileTomlConfig {
+pub(crate) struct StickyProfile {
     pub release_on: Option<Vec<String>>,
     pub ignore: Option<Vec<String>>,
     pub wait_timeout: Option<DurationMillis>,

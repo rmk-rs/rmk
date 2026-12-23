@@ -238,7 +238,7 @@ impl crate::KeyboardTomlConfig {
         let one_shot_timeout_ms = toml_behavior.one_shot.and_then(|o| o.timeout.map(|t| t.0));
 
         let s = toml_behavior.sticky_key;
-        let default_raw = crate::StickyProfileTomlConfig {
+        let default_raw = crate::StickyProfile {
             release_on: s.release_on,
             ignore: s.ignore,
             wait_timeout: s.wait_timeout,
@@ -452,7 +452,7 @@ impl crate::KeyboardTomlConfig {
 
     fn resolve_sticky_profile(
         &self,
-        raw: crate::StickyProfileTomlConfig,
+        raw: crate::StickyProfile,
         base: &StickyProfile,
         context: &str,
     ) -> Result<StickyProfile, String> {
