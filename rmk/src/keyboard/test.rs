@@ -1446,6 +1446,11 @@ fn process_action_publishes_resolved_action_events() {
                 Action::No,
             ),
             (
+                Action::OneShotModifier(ModifierCombination::new()),
+                KeyboardEvent::key(0, 0, true),
+                Action::No,
+            ),
+            (
                 Action::Special(SpecialKey::Repeat),
                 KeyboardEvent::key(0, 0, true),
                 Action::No,

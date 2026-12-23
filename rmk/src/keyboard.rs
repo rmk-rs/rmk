@@ -506,6 +506,7 @@ impl<'a> Keyboard<'a> {
             }
             Action::Modifier(mods) => mods,
             Action::LayerOnWithModifier(layer, mods) if mods.into_bits() == 0 => return Action::LayerOn(layer),
+            Action::OneShotModifier(mods) if mods.into_bits() == 0 => return Action::No,
             other => return other,
         };
         if mods.into_bits() == 0 {
