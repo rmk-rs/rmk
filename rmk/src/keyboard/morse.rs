@@ -279,12 +279,12 @@ impl<'a> Keyboard<'a> {
         if keys[..own]
             .iter()
             .skip(h + 1)
-            .any(|k| matches!(k.state, KeyState::WaitingCombo))
+            .any(|k| matches!(k.state, KeyState::WaitingCombo { .. }))
         {
             return None;
         }
         if matches!(keys[h].state, KeyState::Released(_))
-            && !front.is_some_and(|i| matches!(keys[i].state, KeyState::Queued(true)))
+            && !front.is_some_and(|i| matches!(keys[i].state, KeyState::Queued { pressed: true, .. }))
         {
             return front;
         }
@@ -313,7 +313,7 @@ impl<'a> Keyboard<'a> {
             if deadline.is_some_and(|d| k.time >= d) {
                 break;
             }
-            let KeyState::Queued(k_pressed) = k.state else {
+            let KeyState::Queued { pressed: k_pressed, .. } = k.state else {
                 continue;
             };
             let source = k.source;
@@ -391,12 +391,18 @@ impl<'a> Keyboard<'a> {
         let is_tap = pattern == TAP && action != Action::No;
         // A tapped toggle takes effect on the stroke that completes the pattern.
         if released || !pattern.last_is_hold() && matches!(action, Action::LayerToggle(_)) {
-            let overlap = released && keys[..h].iter().any(|k| matches!(k.state, KeyState::Queued(false)));
+            let overlap = released
+                && keys[..h]
+                    .iter()
+                    .any(|k| matches!(k.state, KeyState::Queued { pressed: false, .. }));
             let mut stroke = self.held_buffer.keys.remove(h);
             if overlap {
                 // The gap consumed our release. Put it back behind the older releases.
                 self.held_buffer.push(HeldKey {
-                    state: KeyState::Queued(false),
+                    state: KeyState::Queued {
+                        pressed: false,
+                        reread_layer: false,
+                    },
                     action: KeyAction::Single(action),
                     ..stroke
                 });

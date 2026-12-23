@@ -41,7 +41,7 @@ impl Keyboard<'_> {
             state.is_triggered = true;
             // The output replays at its last key's press
             self.held_buffer.keys.retain(|key| {
-                let consumed = matches!(key.state, KeyState::WaitingCombo) && state.member(key.source).is_some();
+                let consumed = matches!(key.state, KeyState::WaitingCombo { .. }) && state.member(key.source).is_some();
                 if consumed {
                     (at, order) = key.seq();
                 }
@@ -63,8 +63,16 @@ impl Keyboard<'_> {
             return;
         };
         let source = KeyboardEventSource::Combo(idx as u8);
-        self.held_buffer
-            .push(HeldKey::new(source, output, KeyState::Queued(true), at, order));
+        self.held_buffer.push(HeldKey::new(
+            source,
+            output,
+            KeyState::Queued {
+                pressed: true,
+                reread_layer: false,
+            },
+            at,
+            order,
+        ));
     }
 
     /// Match an input on its arrival layer. Returns true when the combo handler took the input.
@@ -88,14 +96,14 @@ impl Keyboard<'_> {
                     .iter()
                     .filter_map(|k| {
                         let (action, at) = match k.state {
-                            KeyState::Queued(true) => (
+                            KeyState::Queued { pressed: true, .. } => (
                                 match k.action {
                                     KeyAction::TapHold(..) | KeyAction::Morse(_) => {
                                         let hold = Self::morse_timeout(self.keymap, &k.action, true);
                                         keys.iter()
                                             .filter(|r| {
                                                 r.source == k.source
-                                                    && matches!(r.state, KeyState::Queued(false))
+                                                    && matches!(r.state, KeyState::Queued { pressed: false, .. })
                                                     && r.seq() > k.seq()
                                             })
                                             .min_by_key(|r| r.seq())
@@ -145,8 +153,8 @@ impl Keyboard<'_> {
         });
         // Hold matched presses in WaitingCombo; fire immediately if no longer chord can match.
         if size > 0 {
-            key.state = KeyState::WaitingCombo;
-            key.reread_layer |= self.macro_holds_queue || self.held_buffer.keys.iter().any(|k| k.state.is_pending());
+            let reread_layer = self.macro_holds_queue || self.held_buffer.keys.iter().any(|k| k.state.is_pending());
+            key.state = KeyState::WaitingCombo { reread_layer };
             self.held_buffer.push(key);
             if let Some(i) = triggered {
                 self.fire_combo(i, key.time);
@@ -158,7 +166,7 @@ impl Keyboard<'_> {
         let waiting = !pressed
             && keys
                 .iter()
-                .any(|k| k.source == source && matches!(k.state, KeyState::WaitingCombo));
+                .any(|k| k.source == source && matches!(k.state, KeyState::WaitingCombo { .. }));
         if waiting || !duplicate {
             if pressed {
                 self.trigger_delayed_combo(None, key.time);
@@ -204,8 +212,13 @@ impl Keyboard<'_> {
             return;
         }
         for key in &mut self.held_buffer.keys {
-            if matches!(key.state, KeyState::WaitingCombo) && expired.is_none_or(|k| k.source == key.source) {
-                key.state = KeyState::Queued(true);
+            if let KeyState::WaitingCombo { reread_layer } = key.state
+                && expired.is_none_or(|k| k.source == key.source)
+            {
+                key.state = KeyState::Queued {
+                    pressed: true,
+                    reread_layer,
+                };
             }
         }
         self.keymap.with_combo_states(|combos, states| {

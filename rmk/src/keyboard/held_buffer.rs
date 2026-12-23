@@ -82,10 +82,12 @@ impl HeldBuffer {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum KeyState {
     /// Queued press or release waiting for its turn in press order.
-    Queued(bool),
+    /// When `reread_layer` is true on a physical press, dequeue re-reads the active layer.
+    Queued { pressed: bool, reread_layer: bool },
 
     /// A combo candidate that still needs its partners.
-    WaitingCombo,
+    /// `reread_layer` carries over to [`Self::Queued`] if the combo does not fire.
+    WaitingCombo { reread_layer: bool },
 
     /// Morse key held down before hold timeout; the pattern excludes the current press.
     Pressed(MorsePattern),
@@ -113,7 +115,7 @@ pub enum KeyState {
 
 impl KeyState {
     pub(super) fn is_pending(self) -> bool {
-        matches!(self, Self::Queued(_) | Self::WaitingCombo)
+        matches!(self, Self::Queued { .. } | Self::WaitingCombo { .. })
     }
 
     pub(super) fn is_undecided(self) -> bool {
@@ -136,8 +138,6 @@ pub struct HeldKey {
     pub state: KeyState,
     /// Event time for queued/combo entries, or last transition time for morse entries.
     pub time: Instant,
-    /// Re-read a physical press that waited for an earlier decision.
-    pub(super) reread_layer: bool,
     /// Tie-breaker preserving arrival order within the same `time` tick.
     pub(super) order: u8,
 }
@@ -150,12 +150,20 @@ impl HeldKey {
             state,
             time,
             order,
-            reread_layer: false,
         }
     }
 
     pub(super) fn input(event: KeyboardEvent, action: KeyAction, at: Instant) -> Self {
-        Self::new(event.source, action, KeyState::Queued(event.pressed), at, u8::MAX)
+        Self::new(
+            event.source,
+            action,
+            KeyState::Queued {
+                pressed: event.pressed,
+                reread_layer: false,
+            },
+            at,
+            u8::MAX,
+        )
     }
 
     /// Sort key ordering entries by `time`, then `order` within the same tick.
@@ -164,6 +172,6 @@ impl HeldKey {
     }
 
     pub(super) fn queued_from(&self, source: KeyboardEventSource) -> bool {
-        matches!(self.state, KeyState::Queued(_)) && self.source == source
+        matches!(self.state, KeyState::Queued { .. }) && self.source == source
     }
 }
