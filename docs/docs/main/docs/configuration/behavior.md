@@ -619,9 +619,7 @@ Entries that share the same `target_layer` cooperate: the layer stays active unt
 Some keys cannot be classified; they never trigger immediate deactivation (only `timeout` clears the layer) and extend the deadline when `reset_timeout_on_key` is set:
 
 - **Keys that emit no keycode**: layer keys (`MO`, `TG`, `TO`, `DF`, `TT`, `LM`, ...), one-shot modifiers/layers (`OSM`, `OSL`), user keys, and keyboard control keys (bootloader, reboot, ...).
-- **Macros**: keycodes emitted while a macro runs bypass action resolution; the trigger key itself is also unclassifiable.
-- **`Again` / `Repeat`**: the repeated keycode is unknown at classification time.
-- **`GraveEscape`**: resolves to Escape or Grave after classification.
+- **Macros**: text macro characters bypass action resolution; the trigger key itself is also unclassifiable.
 
 :::
 

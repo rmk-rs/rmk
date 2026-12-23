@@ -85,6 +85,22 @@ steps = [
 ]
 expect = [["LCtrl", "A"], []]
 
+# A separate `up` of GraveEscape releases the key its `down` chose, though the
+# one-shot Shift that chose Grave is spent by then.
+[[test]]
+name = "macro_grave_escape_up_releases_the_key_its_down_chose"
+behavior.macro = { macros = [
+  { operations = [
+    { operation = "tap", keycode = "OSM(LShift)" },
+    { operation = "down", keycode = "GraveEscape" },
+    { operation = "up", keycode = "GraveEscape" },
+  ] },
+] }
+steps = [
+  { tap = { pos = [0, 6], duration = 100 } },
+]
+expect = [["LShift", "Grave"], []]
+
 # A layer action is a layer key held for the macro: layer 1 stays on from the
 # `down` until the `up` after the pause.
 [[test]]
