@@ -172,22 +172,16 @@ impl crate::KeyboardTomlConfig {
                 let unlock_keys = d.unlock_keys.clone().unwrap_or_default();
                 validate_unlock_keys(section, &unlock_keys, self.layout.as_ref())?;
                 let external_flash = if let Some(ef) = &d.external_flash {
-                    let init_fn = if matches!(ef.driver, ExternalFlashDriver::Custom) {
-                        let path = ef
-                            .init_fn
-                            .as_ref()
-                            .ok_or("[dfu.external_flash] init_fn is required when driver = \"custom\"")?;
-                        Some(path.clone())
-                    } else {
-                        ef.init_fn.clone()
-                    };
+                    if matches!(ef.driver, ExternalFlashDriver::Custom) && ef.init_fn.is_none() {
+                        return Err("[dfu.external_flash] init_fn is required when driver = \"custom\"".into());
+                    }
                     let dfu_partition_size = ef.dfu_partition_size.unwrap_or(ef.flash_size);
                     validate_dfu_partition_size(ef.flash_size, dfu_partition_size)?;
                     Some(ExternalFlashConfig {
                         driver: ef.driver.clone(),
                         flash_size: ef.flash_size,
                         dfu_partition_size,
-                        init_fn,
+                        init_fn: ef.init_fn.clone(),
                         spi: ef.spi.clone(),
                     })
                 } else {
