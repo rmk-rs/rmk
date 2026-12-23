@@ -276,7 +276,7 @@ The `layer.keys` string follows several rules:
    5. `LT(n, key, <profile_name>)` — activate layer `n` on hold, or tap `key` (tap/hold). `key` is an RMK [`KeyCode`](./keymap_configuration/keycodes); the optional `profile_name` sets the key's [profile](./behavior#per-key-profiles-for-morse-tapdance-tap-hold-fine-tuning).
    6. `OSL(n, <profile_name>)` — sticky (one-shot) layer `n`, shorthand for `SK(MO(n), <profile_name>)`. The optional `profile_name` selects a [sticky key profile](./behavior#sticky-key).
    7. `OSM(modifier, <profile_name>)` — sticky (one-shot) modifier, shorthand for `SK(MOD(modifier), <profile_name>)`. The modifier chains like `WM`; the optional `profile_name` selects a [sticky key profile](./behavior#sticky-key).
-   8. `SK(action, <profile_name>)` — generic sticky key wrapping any single action (for example `SK(WM(Tab, LAlt), alt_tab)` or `SK(A)`). Composite tap-hold, morse, and sticky forms cannot be nested inside `SK`.
+   8. `SK(action, <profile_name>)` — generic sticky key wrapping any single action (for example `SK(LM(1, LShift))` or `SK(A)`). Composite tap-hold, morse, and sticky forms cannot be nested inside `SK`.
    9. `TT(n)` — activate layer `n`, or tap-toggle it.
    10. `TG(n)` — toggle layer `n`.
    11. `TO(n)` — activate layer `n` and deactivate all other layers.

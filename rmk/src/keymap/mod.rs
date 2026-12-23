@@ -505,8 +505,9 @@ impl KeyMapInner<'_> {
         if self.check_layer(layer_num).is_none() {
             return;
         }
+        let evict_macro = event.pressed && !matches!(event.source, KeyboardEventSource::Sticky(_));
         self.held_layers.retain(|&(source, layer)| {
-            layer != layer_num || (source != event.source && (!event.pressed || source != KeyboardEventSource::Macro))
+            layer != layer_num || (source != event.source && (!evict_macro || source != KeyboardEventSource::Macro))
         });
         if event.pressed && self.held_layers.push((event.source, layer_num)).is_err() {
             warn!("Layer holder table full, dropped layer {}", layer_num);

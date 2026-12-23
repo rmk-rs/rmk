@@ -34,24 +34,19 @@ impl Keyboard<'_> {
             if forks.is_empty() {
                 return None;
             }
-            let leds = LedIndicator::from_bits(LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed));
+            let held = self.held_modifiers();
+            let mut state = StateBits {
+                modifiers: held,
+                leds: LedIndicator::from_bits(LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed)),
+                mouse: MouseButtons::from_bits(self.mouse.buttons),
+            };
             let layer = 1u32.checked_shl(self.keymap.pressed_layer(source).into()).unwrap_or(0);
             let mut used = [false; MAX_FORKS];
             let mut first = None;
             let mut replacement = trigger;
             let mut keep = self.fork_keep_mask;
             let mut suppress = ModifierCombination::default();
-            let mut done = false;
-            let held = 'chain: loop {
-                let (held, mouse) = self.fork_held_state(replacement, source);
-                if done {
-                    break held;
-                }
-                let state = StateBits {
-                    modifiers: held & !suppress,
-                    leds,
-                    mouse,
-                };
+            'chain: loop {
                 for (i, fork) in forks.iter().enumerate() {
                     if used[i]
                         || self.fork_states[i].is_some()
@@ -71,18 +66,22 @@ impl Keyboard<'_> {
                         fork.negative_output
                     };
                     first.get_or_insert(i);
-                    suppress |= fork.match_any.modifiers & !fork.kept_modifiers;
+                    let hidden = fork.match_any.modifiers & !fork.kept_modifiers;
+                    suppress |= hidden;
                     keep = (keep & !fork.match_any.modifiers) | fork.kept_modifiers;
-                    done = !fork.bindable;
+                    if !fork.bindable {
+                        break 'chain;
+                    }
                     used[i] = true;
+                    state.modifiers &= !hidden;
                     continue 'chain;
                 }
-                break held;
-            };
+                break;
+            }
             let index = first?;
             let active = ActiveFork {
                 replacement,
-                suppress: held & suppress,
+                suppress,
                 source,
                 hidden: held & suppress & !keep,
             };
