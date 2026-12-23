@@ -214,6 +214,8 @@ fn stock_shapes() -> HashMap<String, Shape> {
     m
 }
 
+pub(crate) type GridCoordinate = (u8, u8);
+
 /// One token of the `[layout].map` grammar. The single shared representation:
 /// keymap resolution takes the `Key` write-order + `hand`, the render walk
 /// takes every token (and ignores `hand`).
@@ -260,15 +262,15 @@ fn shape_name_of(pair: pest::iterators::Pair<Rule>) -> String {
         .unwrap_or_default()
 }
 
-/// Parse the `[layout].map` string into its token stream, validating that every
-/// key coordinate is in bounds and unique. This is the single source of truth for
+/// Parse `[layout].map` into ordered tokens and the set of unique, in-bounds
+/// key coordinates. This is the single source of truth for
 /// both keymap resolution (`get_keymap_config`) and the render walk, so the two
 /// can never disagree on which positions are keys or in what order.
-pub(crate) fn parse_map(map: &str, rows: u8, cols: u8) -> Result<Vec<MapToken>, String> {
+pub(crate) fn parse_map(map: &str, rows: u8, cols: u8) -> Result<(Vec<MapToken>, HashSet<GridCoordinate>), String> {
     let pairs =
         ConfigParser::parse(Rule::layout_map, map).map_err(|e| format!("keyboard.toml: Error in `layout.map`: {e}"))?;
     let mut tokens = Vec::new();
-    let mut seen: HashSet<(u8, u8)> = HashSet::new();
+    let mut seen = HashSet::new();
     for pair in pairs {
         if pair.as_rule() != Rule::layout_map {
             continue;
@@ -345,7 +347,7 @@ pub(crate) fn parse_map(map: &str, rows: u8, cols: u8) -> Result<Vec<MapToken>, 
             }
         }
     }
-    Ok(tokens)
+    Ok((tokens, seen))
 }
 
 /// Cursor state. A row's baseline `y` is the TOP of the row; a key stores its
@@ -398,8 +400,8 @@ fn resolve_shape(name: Option<&str>, shapes: &HashMap<String, Shape>) -> Result<
 fn walk(
     tokens: &[MapToken],
     shapes: &HashMap<String, Shape>,
-    overrides: &HashMap<(u8, u8), String>,
-    hidden: &HashSet<(u8, u8)>,
+    overrides: &HashMap<GridCoordinate, String>,
+    hidden: &HashSet<GridCoordinate>,
 ) -> Result<(Vec<Key>, Vec<Encoder>), String> {
     let mut w = Walker::new();
     let mut keys = Vec::new();
@@ -492,7 +494,7 @@ fn walk(
 }
 
 /// Parse a quoted `"(r,c)"` overlay key into `(row, col)`.
-fn parse_rc(s: &str) -> Result<(u8, u8), String> {
+fn parse_rc(s: &str) -> Result<GridCoordinate, String> {
     let inner = s.trim().trim_start_matches('(').trim_end_matches(')');
     let mut it = inner.split(',');
     let r = parse_u8(it.next().unwrap_or("").trim(), "variant target row")?;
@@ -516,16 +518,7 @@ fn build_layout_info(
     let Some(map) = &layout.map else {
         return Ok(None);
     };
-    let tokens = parse_map(map, layout.rows, layout.cols)?;
-
-    // Variant overlays must target real map keys.
-    let key_coords: HashSet<(u8, u8)> = tokens
-        .iter()
-        .filter_map(|tok| match tok {
-            MapToken::Key { row, col, .. } => Some((*row, *col)),
-            _ => None,
-        })
-        .collect();
+    let (tokens, key_coords) = parse_map(map, layout.rows, layout.cols)?;
 
     let mut shapes = stock_shapes();
     if let Some(user) = &layout.shapes {
@@ -699,7 +692,7 @@ mod tests {
     fn layout_map_accepts_alignment_whitespace() {
         for ws in ["", " ", "  ", "\t", " \t\t "] {
             let map = format!("({ws}5{ws},{ws}5{ws},{ws}R{ws},{ws}@2u{ws})");
-            let tokens = parse_map(&map, 6, 6).unwrap();
+            let (tokens, _) = parse_map(&map, 6, 6).unwrap();
             assert!(matches!(
                 tokens.as_slice(),
                 [MapToken::Key { row: 5, col: 5, hand: 'R', shape: Some(shape) }] if shape == "2u"
