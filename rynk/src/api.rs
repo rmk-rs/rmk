@@ -564,7 +564,11 @@ impl Client {
                             retries += 1;
                             continue;
                         }
-                        page => page?,
+                        Ok(page) => page,
+                        Err(e) => {
+                            next.store(total, Ordering::Relaxed);
+                            break 'lane Err(e);
+                        }
                     };
                     // Only a start past the device's last item pages empty.
                     let len = page.len();
