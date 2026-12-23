@@ -127,8 +127,8 @@ pub(crate) fn expand_adc_device(
                         let mut adc_device = {
                             use ::esp_hal::analog::adc::{Adc, AdcConfig, AdcCalLine, Attenuation};
                             let mut config = AdcConfig::new();
-                            let pin = config.enable_pin_with_cal::<_, AdcCalLine<_>>(p.#pin, Attenuation::_11dB);
-                            let adc = Adc::new(p.ADC1, config).into_async();
+                            let pin = config.enable_pin_with_cal::<_, AdcCalLine<_>>(p.#pin, Attenuation::_11dB).unwrap();
+                            let adc = Adc::new(p.ADC1, config).unwrap().into_async();
                             ::rmk::input_device::adc::esp32::Esp32BatteryAdc::new(
                                 adc, pin, ::rmk::embassy_time::Duration::from_secs(30),
                             )
@@ -145,5 +145,34 @@ pub(crate) fn expand_adc_device(
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+    use rmk_config::resolved::hardware::{BatteryAdcConfig, ChipSeries};
+
+    use super::expand_adc_device;
+
+    #[test]
+    fn esp32_battery_adc_unwraps_pin_and_adc_init() {
+        let battery = BatteryAdcConfig {
+            pin: "GPIO0".to_string(),
+            divider_measured: 1,
+            divider_total: 2,
+        };
+        let generated = expand_adc_device(&[], Some(&battery), &ChipSeries::Esp32)
+            .expect("ESP32 battery ADC should expand")
+            .initializer
+            .to_string();
+        assert!(generated.contains(
+            &quote! { config.enable_pin_with_cal::<_, AdcCalLine<_>>(p.GPIO0, Attenuation::_11dB).unwrap() }
+                .to_string()
+        ));
+        assert!(
+            generated
+                .contains(&quote! { Adc::new(p.ADC1, config).unwrap().into_async() }.to_string())
+        );
     }
 }

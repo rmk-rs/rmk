@@ -32,8 +32,12 @@ impl<'d, P: AdcChannel> Esp32BatteryAdc<'d, P> {
     }
 
     async fn read_battery_adc_event(&mut self) -> BatteryAdcEvent {
-        Timer::after(self.interval).await;
-        let input_mv = self.adc.read_oneshot(&mut self.pin).await;
-        BatteryAdcEvent(input_mv)
+        loop {
+            Timer::after(self.interval).await;
+            match self.adc.read_oneshot(&mut self.pin).await {
+                Ok(input_mv) => return BatteryAdcEvent(input_mv),
+                Err(_) => warn!("Battery ADC read failed"),
+            }
+        }
     }
 }

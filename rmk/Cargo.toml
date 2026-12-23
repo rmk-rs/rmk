@@ -197,7 +197,8 @@ steno = ["rmk-types/steno", "rmk-macro/steno"]
 _no_usb = []
 
 ## Internal marker for 480 Mbps USB chips; activates 512-byte bulk packets.
-_usb_high_speed = []
+## embassy-usb panics on a high-speed driver unless its `high-speed` feature is enabled.
+_usb_high_speed = ["embassy-usb/high-speed"]
 
 ## Internal marker for chips without SAADC; compiles out `NrfAdc`.
 _no_saadc = []
@@ -304,9 +305,9 @@ embedded-storage-async = { version = "0.4", optional = true }
 
 embassy-embedded-hal = { version = "0.6", optional = true }
 embassy-futures = { version = "0.1" }
-embassy-sync = { version = "0.8" }
+embassy-sync = { version = "0.9" }
 embassy-time = { version = "0.5" }
-embassy-usb = { version = "0.6", features = [
+embassy-usb = { version = "0.7", features = [
     "max-interface-count-8",
     "max-handler-count-8",
 ] }
@@ -341,10 +342,10 @@ ssd1306 = { version = "0.10", optional = true, features = ["async"] }
 # Optional dependencies
 # BLE dependencies
 bt-hci = { version = "0.11", optional = true }
-embassy-crypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "bd35bd7a7d19147c8bcae9c2eda99b25e597294c", optional = true }
-embassy-crypto-rustcrypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "bd35bd7a7d19147c8bcae9c2eda99b25e597294c", optional = true, features = ["embassy-crypto-aes128-ecb", "embassy-crypto-aes128-cmac"] }
-rand_chacha = { version = "0.9", default-features = false, optional = true }
-trouble-host = { git = "https://github.com/HaoboGu/trouble", rev = "e2d049648820e8c007a9471de26bcd52a6fc8ebb", default-features = false, features = [
+embassy-crypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a", optional = true }
+embassy-crypto-rustcrypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a", optional = true, features = ["embassy-crypto-aes128-ecb", "embassy-crypto-aes128-cmac"] }
+rand_chacha = { version = "0.10", default-features = false, optional = true }
+trouble-host = { git = "https://github.com/embassy-rs/trouble", rev = "a146dcfcf4bc89d8e61f1720cebb9ff77ec016f3", default-features = false, features = [
     "peripheral",
     "gatt",
     "derive",
@@ -368,7 +369,7 @@ embassy-rp = { version = "0.10", optional = true }
 pio = { version = "0.4.0", optional = true }
 
 # ESP32 dependencies
-esp-hal = { version = "1.2.0-rc.0", optional = true }
+esp-hal = { version = "1.3", optional = true }
 
 # Document feature
 document-features = "0.2"
@@ -376,11 +377,12 @@ document-features = "0.2"
 # Architecture specific dependencies
 [target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
 cortex-m = { version = "0.7" }
+mutex = { version = "1.0.2", default-features = false, features = ["impl-unsafe-cortex-m-single-core"] }
 p256-cortex-m4 = { version = "0.1.0-alpha.6", default-features = false, optional = true }
 zeroize = { version = "1", default-features = false, optional = true }
 
 [dev-dependencies]
-embassy-crypto-rustcrypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "bd35bd7a7d19147c8bcae9c2eda99b25e597294c", features = ["embassy-crypto-p256-ecdh"] }
+embassy-crypto-rustcrypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a", features = ["embassy-crypto-p256-ecdh"] }
 critical-section = { version = "1.2", features = ["std"] }
 embedded-hal-mock = { version = "0.11.1", features = ["embedded-hal-async"] }
 # A hack for enabling 'std' feature in testing, ref: https://github.com/rust-lang/cargo/issues/2911
@@ -388,26 +390,25 @@ rmk = { path = ".", default-features = false, features = ["std", "log"] }
 # Same unification hack: turn on the `run_tests!` scenario macro for tests only
 rmk-macro = { path = "../rmk-macro", features = ["_simulator"] }
 # Scenario files spell Rynk payloads as data; `run_tests!` forwards them as JSON
-# for the test to deserialize into the real request type. Alloc-only: enabling
-# `serde/std` here would break `ssmarshal`, which implements `serde::de::Error`
-# without a `StdError` impl.
+# for the test to deserialize into the real request type.
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
 
-# RMK uses the USB class layout and watchdog API added after the Embassy releases.
+# Patch the Embassy HALs and shared USB crates until the HAL releases use
+# embassy-usb-driver 0.3 and expose the watchdog API RMK uses.
 # Dependents need the same patch (patches only apply in the root workspace).
 [patch.crates-io]
-embassy-boot                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-boot-rp              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-hal-internal         = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-nrf                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-rp                   = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-usb-logger           = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
-embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "153b9b2cb44f7bdc4ea3b3af85eb31b8950624f3" }
+embassy-boot                 = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-boot-rp              = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-embedded-hal         = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-futures              = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-hal-internal         = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-nrf                  = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-rp                   = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-sync                 = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-time                 = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-time-driver          = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-time-queue-utils     = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-usb                  = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-usb-driver           = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-usb-logger           = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-executor-timer-queue = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
