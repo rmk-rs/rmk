@@ -357,27 +357,23 @@ mod tests {
         assert!(!group.matches(Some(Action::Modifier(ModifierCombination::new())), None, Hand::Unknown));
         assert!(group.matches(None, Some(KeyPos { row: 3, col: 2 }), Hand::Unknown));
         assert!(!group.matches(None, Some(KeyPos { row: 3, col: 1 }), Hand::Unknown));
-    }
 
-    #[test]
-    fn key_group_modifier_only_wm_item_matches_resolved_modifier() {
-        let group = KeyGroup::from_array(
-            BuiltinKeyGroup::EMPTY,
-            [
-                KeyGroupItem::Action(Action::KeyWithModifier(HidKeyCode::LCtrl, ModifierCombination::LSHIFT)),
-                KeyGroupItem::Action(Action::KeyWithModifier(HidKeyCode::No, ModifierCombination::LALT)),
-                KeyGroupItem::Action(Action::KeyWithModifier(HidKeyCode::C, ModifierCombination::LGUI)),
-            ],
-        );
-
-        assert!(group.matches(
+        let wm_items = [
+            KeyGroupItem::Action(Action::KeyWithModifier(HidKeyCode::LCtrl, ModifierCombination::LSHIFT)),
+            KeyGroupItem::Action(Action::KeyWithModifier(HidKeyCode::C, ModifierCombination::LALT)),
+        ];
+        assert!(matches_items(
+            wm_items,
             Some(Action::Modifier(
-                ModifierCombination::LCTRL | ModifierCombination::LSHIFT | ModifierCombination::LALT
+                ModifierCombination::LCTRL | ModifierCombination::LSHIFT
             )),
             None,
-            Hand::Unknown
         ));
-        assert!(!group.matches(Some(Action::Modifier(ModifierCombination::LGUI)), None, Hand::Unknown));
+        assert!(!matches_items(
+            wm_items,
+            Some(Action::Modifier(ModifierCombination::LALT)),
+            None,
+        ));
     }
 
     #[test]

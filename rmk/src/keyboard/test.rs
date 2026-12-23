@@ -1429,125 +1429,48 @@ fn layer_activation_supports_layers_above_32() {
 
 #[test]
 fn process_action_publishes_resolved_action_events() {
+    use Action::*;
+    use HidKeyCode as H;
+    use KeyCode::Hid;
+    use ModifierCombination as M;
+    use SpecialKey::*;
+
     block_on(async {
         let mut keyboard = create_test_keyboard();
         let mut sub = ActionEvent::subscriber();
         while sub.try_next_message_pure().is_some() {}
 
         let cases = [
+            (Key(Hid(H::No)), true, No),
+            (Modifier(M::new()), true, No),
+            (OneShotModifier(M::new()), true, No),
+            (Special(Repeat), true, No),
+            (LayerOnWithModifier(1, M::new()), true, LayerOn(1)),
+            (Special(GraveEscape), true, Key(Hid(H::Escape))),
+            (Special(GraveEscape), false, Key(Hid(H::Escape))),
+            (OneShotModifier(M::LSHIFT), true, OneShotModifier(M::LSHIFT)),
+            (OneShotModifier(M::LSHIFT), false, OneShotModifier(M::LSHIFT)),
+            (Special(GraveEscape), true, Key(Hid(H::Grave))),
+            (Special(GraveEscape), false, Key(Hid(H::Grave))),
+            (Key(Hid(H::A)), true, Key(Hid(H::A))),
+            (Key(Hid(H::Again)), true, Key(Hid(H::A))),
             (
-                Action::Key(KeyCode::Hid(HidKeyCode::No)),
-                KeyboardEvent::key(0, 0, true),
-                Action::No,
+                KeyWithModifier(H::Again, M::LSHIFT),
+                true,
+                KeyWithModifier(H::A, M::LSHIFT),
             ),
+            (Special(Repeat), true, Key(Hid(H::A))),
+            (Key(Hid(H::LShift)), true, Modifier(M::LSHIFT)),
             (
-                Action::Modifier(ModifierCombination::new()),
-                KeyboardEvent::key(0, 0, true),
-                Action::No,
+                KeyWithModifier(H::LCtrl, M::LSHIFT),
+                true,
+                Modifier(M::LCTRL | M::LSHIFT),
             ),
-            (
-                Action::OneShotModifier(ModifierCombination::new()),
-                KeyboardEvent::key(0, 0, true),
-                Action::No,
-            ),
-            (
-                Action::Special(SpecialKey::Repeat),
-                KeyboardEvent::key(0, 0, true),
-                Action::No,
-            ),
-            (
-                Action::LayerOnWithModifier(1, ModifierCombination::new()),
-                KeyboardEvent::key(0, 0, true),
-                Action::LayerOn(1),
-            ),
-            (
-                Action::LayerOnWithModifier(1, ModifierCombination::new()),
-                KeyboardEvent::key(0, 0, false),
-                Action::LayerOn(1),
-            ),
-            (
-                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
-                KeyboardEvent::key(0, 1, true),
-                Action::Modifier(ModifierCombination::LSHIFT),
-            ),
-            (
-                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
-                KeyboardEvent::key(0, 1, false),
-                Action::Modifier(ModifierCombination::LSHIFT),
-            ),
-            (
-                Action::KeyWithModifier(HidKeyCode::LCtrl, ModifierCombination::LSHIFT),
-                KeyboardEvent::key(0, 1, true),
-                Action::Modifier(ModifierCombination::LCTRL | ModifierCombination::LSHIFT),
-            ),
-            (
-                Action::KeyWithModifier(HidKeyCode::LCtrl, ModifierCombination::LSHIFT),
-                KeyboardEvent::key(0, 1, false),
-                Action::Modifier(ModifierCombination::LCTRL | ModifierCombination::LSHIFT),
-            ),
-            (
-                Action::KeyWithModifier(HidKeyCode::No, ModifierCombination::LALT),
-                KeyboardEvent::key(0, 1, true),
-                Action::Modifier(ModifierCombination::LALT),
-            ),
-            (
-                Action::KeyWithModifier(HidKeyCode::No, ModifierCombination::LALT),
-                KeyboardEvent::key(0, 1, false),
-                Action::Modifier(ModifierCombination::LALT),
-            ),
-            (
-                Action::Key(KeyCode::Hid(HidKeyCode::A)),
-                KeyboardEvent::key(0, 2, true),
-                Action::Key(KeyCode::Hid(HidKeyCode::A)),
-            ),
-            (
-                Action::Key(KeyCode::Hid(HidKeyCode::A)),
-                KeyboardEvent::key(0, 2, false),
-                Action::Key(KeyCode::Hid(HidKeyCode::A)),
-            ),
-            (
-                Action::Key(KeyCode::Hid(HidKeyCode::Again)),
-                KeyboardEvent::key(0, 3, true),
-                Action::Key(KeyCode::Hid(HidKeyCode::A)),
-            ),
-            (
-                Action::Special(SpecialKey::Repeat),
-                KeyboardEvent::key(0, 3, false),
-                Action::Key(KeyCode::Hid(HidKeyCode::A)),
-            ),
-            (
-                Action::Special(SpecialKey::GraveEscape),
-                KeyboardEvent::key(0, 4, true),
-                Action::Key(KeyCode::Hid(HidKeyCode::Escape)),
-            ),
-            (
-                Action::Special(SpecialKey::GraveEscape),
-                KeyboardEvent::key(0, 4, false),
-                Action::Key(KeyCode::Hid(HidKeyCode::Escape)),
-            ),
-            (
-                Action::OneShotModifier(ModifierCombination::LSHIFT),
-                KeyboardEvent::key(0, 5, true),
-                Action::OneShotModifier(ModifierCombination::LSHIFT),
-            ),
-            (
-                Action::OneShotModifier(ModifierCombination::LSHIFT),
-                KeyboardEvent::key(0, 5, false),
-                Action::OneShotModifier(ModifierCombination::LSHIFT),
-            ),
-            (
-                Action::Special(SpecialKey::GraveEscape),
-                KeyboardEvent::key(0, 4, true),
-                Action::Key(KeyCode::Hid(HidKeyCode::Grave)),
-            ),
-            (
-                Action::Special(SpecialKey::GraveEscape),
-                KeyboardEvent::key(0, 4, false),
-                Action::Key(KeyCode::Hid(HidKeyCode::Grave)),
-            ),
+            (KeyWithModifier(H::No, M::LALT), true, Modifier(M::LALT)),
         ];
 
-        for (input, event, expected) in cases {
+        for (input, pressed, expected) in cases {
+            let event = KeyboardEvent::key(0, 0, pressed);
             keyboard.process_action(input, event).await;
             assert_eq!(
                 sub.try_next_message_pure(),

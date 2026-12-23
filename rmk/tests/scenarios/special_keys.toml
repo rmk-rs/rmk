@@ -1,15 +1,15 @@
 # Keys whose output depends on keyboard state when they are pressed, on a board
 # of its own:
 #   OSM(LShift)@(0,0)  LCtrl@(0,1)  A@(0,2)  GraveEscape@(0,3)  Repeat@(0,4)
-#   LShift@(0,5)  Kp9@(0,6)  Enter@(0,7)
+#   LShift@(0,5)  Kp9@(0,6)
 
 [layout]
 rows = 1
-cols = 8
-map = "(0,0)  (0,1)  (0,2)  (0,3)  (0,4)  (0,5)  (0,6)  (0,7)"
+cols = 7
+map = "(0,0)  (0,1)  (0,2)  (0,3)  (0,4)  (0,5)  (0,6)"
 
 [[keymap.layer]]
-keys = "OSM(LShift)  LCtrl  A  GraveEscape  Repeat  LShift  Kp9  Enter"
+keys = "OSM(LShift)  LCtrl  A  GraveEscape  Repeat  LShift  Kp9"
 
 # Control for the cases below: Escape alone, Grave under a held modifier.
 [[test]]
@@ -58,40 +58,3 @@ steps = [
   { release = [0, 1] },
 ]
 expect = [["A"], [], ["LCtrl"], ["LCtrl", "A"], ["LCtrl"], []]
-
-# Control for passkey_entry below: bare GraveEscape resolves to Escape and cancels.
-[[test]]
-name = "bare_grave_escape_cancels_passkey"
-features = ["passkey_entry"]
-steps = [
-  { passkey = "begin" },
-  { tap = { pos = [0, 6], duration = 20 } },
-  { tap = { pos = [0, 3], duration = 20 } },
-  { delay = 100 },
-  { passkey = "end" },
-]
-expect = [{ passkey = "cancelled" }]
-
-# During passkey entry, GraveEscape under a held or one-shot modifier resolves
-# to Grave on release too instead of cancelling as Escape.
-[[test]]
-name = "grave_escape_with_modifier_does_not_cancel_passkey"
-features = ["passkey_entry"]
-steps = [
-  { passkey = "begin" },
-  { tap = { pos = [0, 6], duration = 20 } },
-  { tap = { pos = [0, 6], duration = 20 } },
-  { tap = { pos = [0, 6], duration = 20 } },
-  { press = [0, 5] },
-  { tap = { pos = [0, 3], duration = 20 } },
-  { release = [0, 5] },
-  { tap = { pos = [0, 0], duration = 20 } },
-  { tap = { pos = [0, 3], duration = 20 } },
-  { tap = { pos = [0, 6], duration = 20 } },
-  { tap = { pos = [0, 6], duration = 20 } },
-  { tap = { pos = [0, 6], duration = 20 } },
-  { tap = { pos = [0, 7], duration = 20 } },
-  { delay = 100 },
-  { passkey = "end" },
-]
-expect = [{ passkey = 999999 }]

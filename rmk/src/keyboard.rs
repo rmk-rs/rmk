@@ -473,27 +473,21 @@ impl<'a> Keyboard<'a> {
             }
             Action::KeyWithModifier(HidKeyCode::Again, mods) => Action::KeyWithModifier(self.last_key_code, mods),
             Action::Special(SpecialKey::GraveEscape) => {
+                let active_mods = |pressed| {
+                    (self.resolve_explicit_modifiers(pressed) & !self.suppressed_modifiers()).into_bits() != 0
+                };
                 let grave = if event.pressed {
-                    (self.resolve_explicit_modifiers(true) & !self.suppressed_modifiers()).into_bits() != 0
+                    active_mods(true)
                 } else {
-                    self.registered
+                    let registered_grave = self
+                        .registered
                         .iter()
-                        .rev()
-                        .filter(|k| k.source == event.source)
-                        .find_map(|k| {
-                            let key = match k.output {
-                                Output::Key(key) => key,
-                                #[cfg(feature = "passkey_entry")]
-                                Output::Passkey(key) => key,
-                                _ => return None,
-                            };
-                            match key {
-                                HidKeyCode::Grave => Some(true),
-                                HidKeyCode::Escape => Some(false),
-                                _ => None,
-                            }
-                        })
-                        .unwrap_or(false)
+                        .any(|k| k.source == event.source && k.output == Output::Key(HidKeyCode::Grave));
+                    #[cfg(feature = "passkey_entry")]
+                    let passkey_grave = self.passkey_entry_state.is_active() && active_mods(false);
+                    #[cfg(not(feature = "passkey_entry"))]
+                    let passkey_grave = false;
+                    registered_grave || passkey_grave
                 };
                 Action::Key(KeyCode::Hid(if grave { HidKeyCode::Grave } else { HidKeyCode::Escape }))
             }
@@ -704,11 +698,8 @@ impl<'a> Keyboard<'a> {
             use crate::channel::PASSKEY_RESPONSE;
             use crate::keyboard::passkey::PasskeyAction;
 
-            // In passkey mode: record presses as `Passkey` (excluded from HID reports) so release
-            // resolution sees them, and capture on release only (prevents Enter release leaking).
-            if event.pressed {
-                self.update_output(event, Output::Passkey(key), ModifierCombination::new());
-            } else {
+            // In passkey mode: capture on release only (prevents Enter release leaking)
+            if !event.pressed {
                 self.update_output(event, Output::Key(key), mods);
                 match self.passkey_entry_state.handle_key(key) {
                     PasskeyAction::Submitted(passkey) => {
@@ -953,12 +944,7 @@ impl<'a> Keyboard<'a> {
         }
         // A macro's keys have no physical owner. Any event on the same key can release them.
         self.registered.retain(|k| match k.source {
-            KeyboardEventSource::Macro => match (k.output, output) {
-                (Output::Modifier, Output::Modifier) => k.mods != mods,
-                #[cfg(feature = "passkey_entry")]
-                (Output::Passkey(a), Output::Key(b)) => a != b,
-                (a, b) => a != b,
-            },
+            KeyboardEventSource::Macro => k.output != output || output == Output::Modifier && k.mods != mods,
             _ => k.source != source,
         });
         if event.pressed {
@@ -966,7 +952,7 @@ impl<'a> Keyboard<'a> {
             // Other reports can release in queue order. Never drop a keyboard key for one.
             if !full
                 && self.registered.is_full()
-                && matches!(output, Output::Key(_) | Output::Modifier)
+                && output != Output::Other
                 && let Some(i) = self.registered.iter().position(|k| k.output == Output::Other)
             {
                 self.registered.remove(i);
@@ -975,7 +961,7 @@ impl<'a> Keyboard<'a> {
                 warn!("Report full, dropped {:?}", output);
                 return;
             }
-            if matches!(output, Output::Key(_) | Output::Modifier) {
+            if output != Output::Other {
                 for k in self.registered.iter_mut().filter(|k| k.is_key()) {
                     k.mods = ModifierCombination::new();
                 }
@@ -1061,9 +1047,6 @@ enum Output {
     Modifier,
     /// A consumer, system or pointer report without a keyboard slot.
     Other,
-    /// A key pressed during BLE passkey entry, hidden from host keyboard reports.
-    #[cfg(feature = "passkey_entry")]
-    Passkey(HidKeyCode),
 }
 
 #[derive(Clone, Copy, Debug)]
