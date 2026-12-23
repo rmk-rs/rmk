@@ -784,11 +784,15 @@ mod tests {
 
     #[test]
     fn keypress_step_keeps_layer_active_for_unclassifiable_actions() {
+        use rmk_types::keycode::SpecialKey;
         let configs = [deactivate_cfg(3, KeyGroup::empty())];
         for action in [
+            Action::No,
             Action::LayerOn(2),
             Action::TriggerMacro(0),
             Action::OneShotModifier(ModifierCombination::LCTRL),
+            Action::Special(SpecialKey::Repeat),
+            Action::Special(SpecialKey::GraveEscape),
         ] {
             let mut deadlines = [Some(at(1000))];
             let released = step_key(&configs, &mut deadlines, action, None, Hand::Unknown, at(2000));

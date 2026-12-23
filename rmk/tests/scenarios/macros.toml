@@ -86,7 +86,9 @@ steps = [
 expect = [["LCtrl", "A"], []]
 
 # A separate `up` of GraveEscape releases the key its `down` chose, though the
-# one-shot Shift that chose Grave is spent by then.
+# one-shot Shift that chose Grave is spent by then. GraveEscape used to ignore
+# the one-shot Shift, and an `up` re-picked its key from the modifiers held at
+# release, so a Grave chosen at `down` could stay stuck.
 [[test]]
 name = "macro_grave_escape_up_releases_the_key_its_down_chose"
 behavior.macro = { macros = [
