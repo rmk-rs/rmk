@@ -1165,14 +1165,17 @@ fn paused_combo_release_unwinds_on_full_held_buffer() {
         kb.held_buffer.push(HeldKey::new(
             KeyboardEvent::key(0, 3, true).source,
             k!(C),
-            KeyState::WaitingCombo,
+            KeyState::WaitingCombo { reread_layer: false },
             now,
             1,
         ));
         kb.held_buffer.push(HeldKey::new(
             KeyboardEvent::key(0, 0, false).source,
             KeyAction::Morse(0),
-            KeyState::Queued(false),
+            KeyState::Queued {
+                pressed: false,
+                reread_layer: false,
+            },
             now,
             2,
         ));

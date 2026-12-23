@@ -207,7 +207,7 @@ impl<'a> Keyboard<'a> {
             .enumerate()
             .filter_map(|(i, key)| {
                 let deadline = match key.state {
-                    KeyState::WaitingCombo => key.time + self.keymap.combo_timeout(),
+                    KeyState::WaitingCombo { .. } => key.time + self.keymap.combo_timeout(),
                     _ => self.morse_deadline(key)?,
                 };
                 Some((i, deadline))
@@ -289,7 +289,10 @@ impl<'a> Keyboard<'a> {
             // Resolve releases and plain keys directly when the buffer is full.
             self.resolve_key(key)
         } else {
-            key.reread_layer = event.pressed;
+            key.state = KeyState::Queued {
+                pressed: event.pressed,
+                reread_layer: event.pressed,
+            };
             self.held_buffer.push(key);
             None
         }
@@ -340,12 +343,19 @@ impl<'a> Keyboard<'a> {
             if self.macro_holds_queue && (head.is_some() || keys.is_full() || !self.keymap.macros(|m| m.is_playing())) {
                 self.macro_holds_queue = false;
             }
-            let front = keys.iter().position(|k| matches!(k.state, KeyState::Queued(_)));
+            let front = keys.iter().position(|k| matches!(k.state, KeyState::Queued { .. }));
             let next = if self.macro_holds_queue {
                 None
             } else if let Some(h) = head {
                 for key in &mut self.held_buffer.keys[h + 1..] {
-                    key.reread_layer = true;
+                    if let KeyState::Queued {
+                        pressed: true,
+                        reread_layer,
+                    }
+                    | KeyState::WaitingCombo { reread_layer } = &mut key.state
+                    {
+                        *reread_layer = true;
+                    }
                 }
                 match self.decide_morse(h, None) {
                     MorseDecision::Pending => self.next_morse_input(h, front),
@@ -360,7 +370,7 @@ impl<'a> Keyboard<'a> {
             if let Some((i, deadline)) = self.next_buffered_key().filter(|&(_, d)| d <= at) {
                 let expired = keys[i];
                 match expired.state {
-                    KeyState::WaitingCombo => self.dispatch_combos(Some(expired), deadline),
+                    KeyState::WaitingCombo { .. } => self.dispatch_combos(Some(expired), deadline),
                     KeyState::QuickTap | KeyState::EarlyFired(_) => {
                         self.held_buffer.keys.remove(i);
                     }
@@ -380,7 +390,7 @@ impl<'a> Keyboard<'a> {
                 keys.remove(index)
             } else if head.is_some()
                 && let Some(index) = keys.iter().position(|k| {
-                    matches!(k.state, KeyState::Queued(false))
+                    matches!(k.state, KeyState::Queued { pressed: false, .. })
                         && self
                             .registered
                             .iter()
@@ -406,7 +416,7 @@ impl<'a> Keyboard<'a> {
 
     /// Resolve a dequeued key press/release synchronously (layer reread, forks, morse state).
     fn resolve_key(&mut self, mut key: HeldKey) -> Option<QueueAction> {
-        let KeyState::Queued(pressed) = key.state else {
+        let KeyState::Queued { pressed, reread_layer } = key.state else {
             unreachable!()
         };
         let source = key.source;
@@ -414,7 +424,7 @@ impl<'a> Keyboard<'a> {
         let mut key_action = key.action;
         let mut hide_fork_mods = false;
         if pressed {
-            if key.reread_layer && source.is_physical() {
+            if reread_layer && source.is_physical() {
                 key_action = self.keymap.get_action_with_layer_cache(event);
             }
             let fork = self.resolve_fork(key_action, source);
@@ -423,7 +433,10 @@ impl<'a> Keyboard<'a> {
                 // Finishing the old binding may change this press's layer.
                 let decision = self.decide_morse(i, Some(key.time));
                 self.held_buffer.remove_source(source);
-                key.reread_layer = true;
+                key.state = KeyState::Queued {
+                    pressed: true,
+                    reread_layer: true,
+                };
                 self.held_buffer.push(key);
                 return match decision {
                     MorseDecision::Dispatch(action) => Some(QueueAction::dispatch(action)),
@@ -433,7 +446,7 @@ impl<'a> Keyboard<'a> {
             let keys = &mut self.held_buffer.keys;
             if source.is_physical()
                 && let Some(next) = keys.iter_mut().find(|k| k.queued_from(source) && k.seq() > key.seq())
-                && matches!(next.state, KeyState::Queued(false))
+                && matches!(next.state, KeyState::Queued { pressed: false, .. })
             {
                 next.action = key_action;
             }
