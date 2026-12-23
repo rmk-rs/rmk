@@ -2,6 +2,9 @@ use embassy_time::Duration;
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
+#[cfg(feature = "rynk")]
+use rmk_types::key_group::KeyGroup;
+#[cfg(feature = "rynk")]
 use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 
 use super::key_groups::KeyGroupPool;
@@ -47,7 +50,8 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 behavior.morse.prior_idle_time = Duration::from_millis(c.prior_idle_time as u64);
                 behavior.morse.default_profile = c.morse_default_profile;
                 behavior.combo.timeout = Duration::from_millis(c.combo_timeout as u64);
-                if !self.sticky_default_stored {
+                #[cfg(feature = "vial")]
+                {
                     behavior.sticky_key.default_profile.wait_timeout_ms = c.one_shot_timeout;
                 }
                 behavior.tap.tap_interval = c.tap_interval;
@@ -79,24 +83,32 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     self.auto_mouse_stored[idx] = true;
                 }
             }
+            #[cfg(feature = "rynk")]
             (StorageKey::StickyProfile(idx), StorageValue::StickyProfile(saved)) => {
-                if idx == STICKY_PROFILE_DEFAULT {
-                    behavior.sticky_key.default_profile.update_from(&saved);
-                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
-                    if !pool.update(&mut self.sticky_default_ignore, &saved.ignore) {
-                        warn!("sticky_key: key group pool exhausted; default ignore ignored");
-                    }
-                    self.sticky_default_stored = true;
+                let target = if idx == STICKY_PROFILE_DEFAULT {
+                    Some((
+                        &mut behavior.sticky_key.default_profile,
+                        &mut self.sticky_default_ignore,
+                        &mut self.sticky_default_stored,
+                    ))
                 } else {
                     let idx = idx as usize;
-                    if let Some(slot) = behavior.sticky_key.profiles.get_mut(idx) {
-                        slot.update_from(&saved);
-                        let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
-                        if !pool.update(&mut self.sticky_profile_ignores[idx], &saved.ignore) {
-                            warn!("sticky_key: key group pool exhausted; profile ignore ignored");
-                        }
-                        self.sticky_profiles_stored[idx] = true;
+                    behavior.sticky_key.profiles.get_mut(idx).map(|slot| {
+                        (
+                            slot,
+                            &mut self.sticky_profile_ignores[idx],
+                            &mut self.sticky_profiles_stored[idx],
+                        )
+                    })
+                };
+                if let Some((slot, handle, stored)) = target {
+                    slot.update_from(&saved);
+                    let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
+                    if !pool.update(handle, &saved.ignore) {
+                        warn!("sticky_key: key group pool exhausted; custom ignore items dropped");
+                        let _ = pool.update(handle, &KeyGroup::from_builtin(saved.ignore.builtin));
                     }
+                    *stored = true;
                 }
             }
             _ => {}
@@ -168,20 +180,23 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             })
             .await;
         }
-        put(StorageItem::StickyProfile {
-            idx: STICKY_PROFILE_DEFAULT,
-            profile: behavior
-                .sticky_key
-                .default_profile
-                .to_sticky_profile(behavior.sticky_key.default_profile.ignore.cloned().unwrap_or_default()),
-        })
-        .await;
-        for (idx, cfg) in behavior.sticky_key.profiles.iter().enumerate() {
+        #[cfg(feature = "rynk")]
+        {
             put(StorageItem::StickyProfile {
-                idx: idx as u8,
-                profile: cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default()),
+                idx: STICKY_PROFILE_DEFAULT,
+                profile: behavior
+                    .sticky_key
+                    .default_profile
+                    .to_sticky_profile(behavior.sticky_key.default_profile.ignore.cloned().unwrap_or_default()),
             })
             .await;
+            for (idx, cfg) in behavior.sticky_key.profiles.iter().enumerate() {
+                put(StorageItem::StickyProfile {
+                    idx: idx as u8,
+                    profile: cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default()),
+                })
+                .await;
+            }
         }
         // Write the whole buffer, so a macro written over the host protocol is reset to its
         // default or cleared.
@@ -275,6 +290,7 @@ mod tests {
         assert_eq!(decoded, entry);
     }
 
+    #[cfg(feature = "rynk")]
     #[test]
     fn sticky_profile_round_trips_through_a_storage_value() {
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};

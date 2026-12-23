@@ -26,7 +26,7 @@ steps = [
     { Single = { Key = { Hid = "A" } } },
     { Single = { Key = { Hid = "B" } } },
   ], output = { Single = { Key = { Hid = "C" } } } } } } },
-  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 80, oneshot_timeout_ms = 1000, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = {}, morse_prior_idle_time_ms = 120 } } },
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 80, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = {}, morse_prior_idle_time_ms = 120 } } },
   # One combo key alone stays silent until the written timeout expires, which is
   # what proves the timeout came from the wire and not the compiled default.
   { press = [0, 0] },
@@ -98,8 +98,8 @@ expect = [["C"], [], ["A"], ["A", "B"], ["B"], []]
 [[test]]
 name = "behavior_config_read_returns_what_was_written"
 steps = [
-  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 42, oneshot_timeout_ms = 900, tap_interval_ms = 180, tap_capslock_interval_ms = 240, morse_default_profile = { unilateral_tap = true, mode = "PermissiveHold", hold_timeout_ms = 210, gap_timeout_ms = 160, quick_tap_timeout_ms = 110 }, morse_prior_idle_time_ms = 95 } } },
-  { rynk = { cmd = "GetBehaviorConfig", reply = { combo_timeout_ms = 42, oneshot_timeout_ms = 900, tap_interval_ms = 180, tap_capslock_interval_ms = 240, morse_default_profile = { unilateral_tap = true, mode = "PermissiveHold", hold_timeout_ms = 210, gap_timeout_ms = 160, quick_tap_timeout_ms = 110 }, morse_prior_idle_time_ms = 95 } } },
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 42, tap_interval_ms = 180, tap_capslock_interval_ms = 240, morse_default_profile = { unilateral_tap = true, mode = "PermissiveHold", hold_timeout_ms = 210, gap_timeout_ms = 160, quick_tap_timeout_ms = 110 }, morse_prior_idle_time_ms = 95 } } },
+  { rynk = { cmd = "GetBehaviorConfig", reply = { combo_timeout_ms = 42, tap_interval_ms = 180, tap_capslock_interval_ms = 240, morse_default_profile = { unilateral_tap = true, mode = "PermissiveHold", hold_timeout_ms = 210, gap_timeout_ms = 160, quick_tap_timeout_ms = 110 }, morse_prior_idle_time_ms = 95 } } },
 ]
 
 # Flow tap resolves through the default profile, so turning it on over the wire
@@ -109,12 +109,12 @@ steps = [
 [[test]]
 name = "flow_tap_written_to_the_default_profile_forces_a_tap"
 steps = [
-  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, oneshot_timeout_ms = 1000, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = { enable_flow_tap = true }, morse_prior_idle_time_ms = 120 } } },
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = { enable_flow_tap = true }, morse_prior_idle_time_ms = 120 } } },
   { delay = 200 },
   { tap = { pos = [0, 0], duration = 30 } },
   { delay = 50 },
   { tap = { pos = [0, 2], duration = 400 } },
-  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, oneshot_timeout_ms = 1000, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = {}, morse_prior_idle_time_ms = 120 } } },
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = {}, morse_prior_idle_time_ms = 120 } } },
   { delay = 200 },
   { tap = { pos = [0, 0], duration = 30 } },
   { delay = 50 },
@@ -237,9 +237,9 @@ steps = [
   { rynk = { cmd = "GetMorse", payload = 0, reply = { profile = { mode = "Normal", hold_timeout_ms = 80, gap_timeout_ms = 80 }, actions = [[2, { Key = { Hid = "A" } }]] } } },
 ]
 
-# All three tables are filled to their compiled capacity, so slot 8 of an 8-slot
-# table is the first one that does not exist. A slot past the end is refused
-# rather than wrapping onto slot 0 or growing the table.
+# All four tables are filled to their compiled capacity (8 for combos/morses/forks,
+# 4 for sticky profiles), so the slot right past each table's end is the first one
+# that does not exist and must be refused rather than wrapping onto slot 0 or growing.
 [[test]]
 name = "out_of_range_slots_are_refused"
 steps = [
@@ -249,8 +249,8 @@ steps = [
   { rynk = { cmd = "SetMorse", payload = { index = 8, config = { profile = { mode = "Normal", hold_timeout_ms = 80, gap_timeout_ms = 80 }, actions = [[2, { Key = { Hid = "A" } }]] } }, error = "Invalid" } },
   { rynk = { cmd = "GetFork", payload = 8, error = "Invalid" } },
   { rynk = { cmd = "SetFork", payload = { index = 8, config = { trigger = { Single = { Key = { Hid = "A" } } }, negative_output = { Single = { Key = { Hid = "B" } } }, positive_output = { Single = { Key = { Hid = "C" } } }, match_any = { modifiers = { left_shift = true }, leds = {}, mouse = {} }, match_none = { modifiers = {}, leds = {}, mouse = {} }, kept_modifiers = {}, bindable = true, layers = 0xFFFFFFFF } }, error = "Invalid" } },
-  { rynk = { cmd = "GetStickyProfile", payload = 8, error = "Invalid" } },
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 8, config = { release_on = { next_key = "AfterRelease" }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } }, error = "Invalid" } },
+  { rynk = { cmd = "GetStickyProfile", payload = 4, error = "Invalid" } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 4, config = { release_on = { next_key = "AfterRelease" }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } }, error = "Invalid" } },
 ]
 
 [[test]]

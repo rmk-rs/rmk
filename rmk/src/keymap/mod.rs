@@ -14,7 +14,7 @@ use rmk_types::fork::Fork;
 use rmk_types::key_group::KeyGroupItem;
 use rmk_types::key_position::{Hand, KeyPos};
 use rmk_types::morse::{Morse, MorseProfile};
-#[cfg(feature = "host")]
+#[cfg(feature = "rynk")]
 use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
@@ -127,16 +127,16 @@ pub struct KeymapData<
     #[cfg(feature = "host")]
     pub(crate) auto_mouse_stored: [bool; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Runtime `ignore` handle for the default sticky key profile.
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     pub(crate) sticky_default_ignore: KeyGroupHandle,
     /// Whether the default sticky profile was restored from flash; otherwise seeded from defaults.
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     pub(crate) sticky_default_stored: bool,
     /// Runtime `ignore` handles for each named sticky key profile slot.
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     pub(crate) sticky_profile_ignores: [KeyGroupHandle; crate::MAX_STICKY_PROFILES],
     /// Whether each named sticky profile slot was restored from flash; otherwise seeded from defaults.
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     pub(crate) sticky_profiles_stored: [bool; crate::MAX_STICKY_PROFILES],
 }
 
@@ -174,13 +174,13 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             auto_mouse_deactivate_except: [KeyGroupHandle::EMPTY; crate::MAX_AUTO_MOUSE_LAYERS],
             #[cfg(feature = "host")]
             auto_mouse_stored: [false; crate::MAX_AUTO_MOUSE_LAYERS],
-            #[cfg(feature = "host")]
+            #[cfg(feature = "rynk")]
             sticky_default_ignore: KeyGroupHandle::EMPTY,
-            #[cfg(feature = "host")]
+            #[cfg(feature = "rynk")]
             sticky_default_stored: false,
-            #[cfg(feature = "host")]
+            #[cfg(feature = "rynk")]
             sticky_profile_ignores: [KeyGroupHandle::EMPTY; crate::MAX_STICKY_PROFILES],
-            #[cfg(feature = "host")]
+            #[cfg(feature = "rynk")]
             sticky_profiles_stored: [false; crate::MAX_STICKY_PROFILES],
         }
     }
@@ -213,13 +213,13 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             auto_mouse_deactivate_except: self.auto_mouse_deactivate_except,
             #[cfg(feature = "host")]
             auto_mouse_stored: self.auto_mouse_stored,
-            #[cfg(feature = "host")]
+            #[cfg(feature = "rynk")]
             sticky_default_ignore: self.sticky_default_ignore,
-            #[cfg(feature = "host")]
+            #[cfg(feature = "rynk")]
             sticky_default_stored: self.sticky_default_stored,
-            #[cfg(feature = "host")]
+            #[cfg(feature = "rynk")]
             sticky_profile_ignores: self.sticky_profile_ignores,
-            #[cfg(feature = "host")]
+            #[cfg(feature = "rynk")]
             sticky_profiles_stored: self.sticky_profiles_stored,
         }
     }
@@ -277,11 +277,9 @@ struct KeyMapInner<'a> {
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
     auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     sticky_default_ignore: &'a mut KeyGroupHandle,
-    #[cfg(all(feature = "storage", feature = "host"))]
-    sticky_default_stored: &'a mut bool,
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     sticky_profile_ignores: &'a mut [KeyGroupHandle; crate::MAX_STICKY_PROFILES],
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
@@ -588,7 +586,7 @@ impl<'a> KeyMap<'a> {
         #[cfg(not(feature = "host"))]
         let macros = Macros::new(behavior.keyboard_macros, &mut [], false);
         #[cfg(feature = "host")]
-        let (key_groups, auto_mouse_deactivate_except, sticky_default_ignore, sticky_profile_ignores) = {
+        let (key_groups, auto_mouse_deactivate_except) = {
             let mut pool = KeyGroupPool::new(&mut data.key_group_pool);
             for ((slot, &stored), cfg) in data
                 .auto_mouse_deactivate_except
@@ -600,29 +598,27 @@ impl<'a> KeyMap<'a> {
                     *slot = pool.store(cfg.deactivate_except);
                 }
             }
-            if !data.sticky_default_stored {
-                data.sticky_default_ignore = behavior
-                    .sticky_key
-                    .default_profile
-                    .ignore
-                    .map_or(KeyGroupHandle::EMPTY, |g| pool.store(g));
-            }
-            for ((slot, &stored), cfg) in data
-                .sticky_profile_ignores
-                .iter_mut()
-                .zip(data.sticky_profiles_stored.iter())
-                .zip(behavior.sticky_key.profiles.iter())
+            #[cfg(feature = "rynk")]
             {
-                if !stored {
-                    *slot = cfg.ignore.map_or(KeyGroupHandle::EMPTY, |g| pool.store(g));
+                if !data.sticky_default_stored {
+                    data.sticky_default_ignore = behavior
+                        .sticky_key
+                        .default_profile
+                        .ignore
+                        .map_or(KeyGroupHandle::EMPTY, |g| pool.store(g));
+                }
+                for ((slot, &stored), cfg) in data
+                    .sticky_profile_ignores
+                    .iter_mut()
+                    .zip(data.sticky_profiles_stored.iter())
+                    .zip(behavior.sticky_key.profiles.iter())
+                {
+                    if !stored {
+                        *slot = cfg.ignore.map_or(KeyGroupHandle::EMPTY, |g| pool.store(g));
+                    }
                 }
             }
-            (
-                pool,
-                &mut data.auto_mouse_deactivate_except,
-                &mut data.sticky_default_ignore,
-                &mut data.sticky_profile_ignores,
-            )
+            (pool, &mut data.auto_mouse_deactivate_except)
         };
 
         KeyMap {
@@ -650,12 +646,10 @@ impl<'a> KeyMap<'a> {
                 key_groups,
                 #[cfg(feature = "host")]
                 auto_mouse_deactivate_except,
-                #[cfg(feature = "host")]
-                sticky_default_ignore,
-                #[cfg(all(feature = "storage", feature = "host"))]
-                sticky_default_stored: &mut data.sticky_default_stored,
-                #[cfg(feature = "host")]
-                sticky_profile_ignores,
+                #[cfg(feature = "rynk")]
+                sticky_default_ignore: &mut data.sticky_default_ignore,
+                #[cfg(feature = "rynk")]
+                sticky_profile_ignores: &mut data.sticky_profile_ignores,
                 #[cfg(feature = "host_lock")]
                 matrix_state: MatrixState::new(ROW, COL),
             }),
@@ -676,6 +670,7 @@ impl<'a> KeyMap<'a> {
     ) -> Self {
         fill_vec(&mut behavior.fork.forks);
         fill_vec(&mut behavior.morse.morses);
+        #[cfg(feature = "rynk")]
         fill_vec(&mut behavior.sticky_key.profiles);
         Self::build(data, behavior, positional_config)
     }
@@ -696,6 +691,7 @@ impl<'a> KeyMap<'a> {
     ) -> Self {
         fill_vec(&mut behavior.fork.forks);
         fill_vec(&mut behavior.morse.morses);
+        #[cfg(feature = "rynk")]
         fill_vec(&mut behavior.sticky_key.profiles);
 
         // Read from storage BEFORE flattening (storage expects typed arrays).
@@ -953,7 +949,7 @@ impl<'a> KeyMap<'a> {
 
     pub(crate) fn matches_sticky_ignore(&self, profile: u8, action: Action, pos: Option<KeyPos>, hand: Hand) -> bool {
         let inner = self.inner.borrow();
-        #[cfg(feature = "host")]
+        #[cfg(feature = "rynk")]
         {
             let handle = inner
                 .sticky_profile_ignores
@@ -962,7 +958,7 @@ impl<'a> KeyMap<'a> {
                 .unwrap_or(*inner.sticky_default_ignore);
             inner.key_groups.matches(handle, Some(action), pos, hand)
         }
-        #[cfg(not(feature = "host"))]
+        #[cfg(not(feature = "rynk"))]
         {
             let sk = &inner.behavior.sticky_key;
             let cfg = sk.profiles.get(profile as usize).unwrap_or(&sk.default_profile);
@@ -970,12 +966,7 @@ impl<'a> KeyMap<'a> {
         }
     }
 
-    #[cfg(all(feature = "storage", feature = "host"))]
-    pub(crate) fn sticky_default_stored(&self) -> bool {
-        *self.inner.borrow().sticky_default_stored
-    }
-
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     pub(crate) fn get_sticky_profile(&self, idx: u8) -> Option<StickyProfile> {
         let inner = self.inner.borrow();
         let (cfg, handle) = if idx == STICKY_PROFILE_DEFAULT {
@@ -990,39 +981,33 @@ impl<'a> KeyMap<'a> {
         Some(cfg.to_sticky_profile(inner.key_groups.read(handle)))
     }
 
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     pub(crate) fn set_sticky_profile(&self, idx: u8, profile: &StickyProfile) -> bool {
-        if !profile.release_on.is_valid() {
+        if !profile.release_on.is_valid() || !profile.ignore.builtin.is_valid() {
             return false;
         }
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
-        let (slot, handle, is_default) = if idx == STICKY_PROFILE_DEFAULT {
+        let (slot, handle) = if idx == STICKY_PROFILE_DEFAULT {
             (
                 &mut inner.behavior.sticky_key.default_profile,
                 &mut *inner.sticky_default_ignore,
-                true,
             )
         } else {
             let idx = idx as usize;
             let Some(slot) = inner.behavior.sticky_key.profiles.get_mut(idx) else {
                 return false;
             };
-            (slot, &mut inner.sticky_profile_ignores[idx], false)
+            (slot, &mut inner.sticky_profile_ignores[idx])
         };
         if !inner.key_groups.update(handle, &profile.ignore) {
             return false;
         }
         slot.update_from(profile);
-        #[cfg(feature = "storage")]
-        if is_default {
-            *inner.sticky_default_stored = true;
-        }
-        #[cfg(not(feature = "storage"))]
-        let _ = is_default;
         true
     }
 
+    #[cfg(feature = "vial")]
     pub(crate) fn one_shot_timeout(&self) -> u16 {
         self.inner.borrow().behavior.sticky_key.default_profile.wait_timeout_ms
     }
@@ -1071,6 +1056,7 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().behavior.combo.timeout = timeout;
     }
 
+    #[cfg(feature = "vial")]
     pub(crate) fn set_one_shot_timeout(&self, ms: u16) {
         self.inner
             .borrow_mut()
@@ -1371,7 +1357,7 @@ mod test {
         );
     }
 
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     #[test]
     fn set_sticky_profile_updates_ignore_and_rejects_invalid_inputs() {
         use rmk_types::action::Action;
@@ -1445,6 +1431,11 @@ mod test {
         let mut reserved = updated.clone();
         reserved.release_on = StickyReleaseConditions::from_bits(0x40);
         assert!(!keymap.set_sticky_profile(0, &reserved));
+        assert_eq!(keymap.get_sticky_profile(0), Some(updated.clone()));
+
+        let mut reserved_builtin = updated.clone();
+        reserved_builtin.ignore.builtin = BuiltinKeyGroup::from_bits(0x0200);
+        assert!(!keymap.set_sticky_profile(0, &reserved_builtin));
         assert_eq!(keymap.get_sticky_profile(0), Some(updated));
 
         // Out-of-range named slot (below STICKY_PROFILE_DEFAULT) is rejected.

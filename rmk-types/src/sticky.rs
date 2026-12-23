@@ -80,7 +80,7 @@ impl<'de> Deserialize<'de> for StickyReleaseConditions {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         if deserializer.is_human_readable() {
             #[derive(Deserialize)]
-            #[serde(default)]
+            #[serde(default, deny_unknown_fields)]
             struct Repr {
                 next_key: StickyNextKeyRelease,
                 layer_enter: bool,

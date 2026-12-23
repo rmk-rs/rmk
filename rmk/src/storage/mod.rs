@@ -726,6 +726,8 @@ mod tests {
             StorageKey::UserData(11),
             #[cfg(feature = "host")]
             StorageKey::AutoMouseLayer(12),
+            #[cfg(feature = "rynk")]
+            StorageKey::StickyProfile(13),
         ];
         let mut buffer = [0u8; 64];
         for (tag, key) in keys.iter().enumerate() {
@@ -764,6 +766,8 @@ mod tests {
                 &crate::config::AutoMouseLayerConfig::default(),
                 rmk_types::key_group::KeyGroup::mouse().clone(),
             )),
+            #[cfg(feature = "rynk")]
+            StorageValue::StickyProfile(rmk_types::sticky::StickyProfile::default()),
         ];
         let mut buffer = [0u8; BUFFER_SIZE];
         for (tag, item) in data.iter().enumerate() {
@@ -1001,7 +1005,7 @@ mod tests {
         });
     }
 
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     #[test]
     fn max_size_sticky_profile_fits_in_storage_buffer() {
         use rmk_types::action::Action;
@@ -1045,7 +1049,7 @@ mod tests {
         });
     }
 
-    #[cfg(feature = "host")]
+    #[cfg(feature = "rynk")]
     #[test]
     fn sticky_profile_and_ignore_persist_across_reboot_and_clear_layout() {
         use rmk_types::action::Action;
@@ -1108,8 +1112,7 @@ mod tests {
         let part = Part::new();
         let positional = PositionalConfig { hand: [[Hand::Left]] };
 
-        // Boot 1: edit default + named sticky profiles, then update legacy one_shot_timeout
-        // to verify both StorageKey::BehaviorConfig and StorageKey::StickyProfile stay in sync.
+        // Boot 1: edit default + named sticky profiles over KeyboardContext.
         with_storage_task(part.clone(), async {
             let mut data = KeymapData::new([[[KeyAction::No]]]);
             let mut behavior = default_behavior();
@@ -1122,10 +1125,9 @@ mod tests {
                     .unwrap()
             );
             assert!(ctx.set_sticky_profile(0, cleared_named.clone()).await.unwrap());
-            ctx.set_one_shot_timeout(650).await.unwrap();
         });
 
-        // Boot 2: reboot with fresh RAM + compiled defaults; edits, synced timeout, and cleared ignore survive.
+        // Boot 2: reboot with fresh RAM + compiled defaults; edits and cleared ignore survive.
         block_on(async {
             let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
             let mut data = KeymapData::new([[[KeyAction::No]]]);
@@ -1133,10 +1135,7 @@ mod tests {
             let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
 
             let def = keymap.get_sticky_profile(STICKY_PROFILE_DEFAULT).unwrap();
-            assert_eq!(def.release_on, edited_default.release_on);
-            assert_eq!(def.ignore, edited_default.ignore);
-            assert_eq!(def.wait_timeout_ms, 650);
-            assert_eq!(def.hold_timeout_ms, 90);
+            assert_eq!(def, edited_default);
             assert!(keymap.matches_sticky_ignore(
                 STICKY_PROFILE_DEFAULT,
                 Action::Key(KeyCode::Hid(HidKeyCode::Space)),

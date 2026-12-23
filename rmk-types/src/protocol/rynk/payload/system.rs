@@ -20,7 +20,7 @@ pub struct ProtocolVersion {
 impl ProtocolVersion {
     /// Current protocol version for this firmware release.
     /// Before 1.0, a minor version change may reshape messages.
-    pub const CURRENT: Self = Self { major: 0, minor: 4 };
+    pub const CURRENT: Self = Self { major: 0, minor: 5 };
 }
 
 /// Device capabilities discovered during the connection handshake.
@@ -142,7 +142,6 @@ pub enum StorageResetMode {
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub struct BehaviorConfig {
     pub combo_timeout_ms: u16,
-    pub oneshot_timeout_ms: u16,
     pub tap_interval_ms: u16,
     pub tap_capslock_interval_ms: u16,
     /// Default profile for morse/tap-hold keys; per-key profiles override it.
@@ -293,7 +292,6 @@ mod tests {
     fn round_trip_behavior_config() {
         round_trip(&BehaviorConfig {
             combo_timeout_ms: 50,
-            oneshot_timeout_ms: 500,
             tap_interval_ms: 200,
             tap_capslock_interval_ms: 20,
             morse_default_profile: MorseProfile::new(
@@ -311,7 +309,6 @@ mod tests {
         // the reserved high bits reach the 10-byte varint `MaxSize` counts.
         let cfg = BehaviorConfig {
             combo_timeout_ms: u16::MAX,
-            oneshot_timeout_ms: u16::MAX,
             tap_interval_ms: u16::MAX,
             tap_capslock_interval_ms: u16::MAX,
             morse_default_profile: MorseProfile::from(u64::MAX),

@@ -276,7 +276,6 @@ fn exemplars() -> Exemplars {
     // long-varint encoding.
     let behavior = BehaviorConfig {
         combo_timeout_ms: 50,
-        oneshot_timeout_ms: 60,
         tap_interval_ms: 70,
         tap_capslock_interval_ms: 80,
         morse_default_profile: MorseProfile::new(Some(true), Some(MorseMode::HoldOnOtherPress), Some(90), Some(100))

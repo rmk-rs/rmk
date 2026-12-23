@@ -374,14 +374,6 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
-        let mut pool_used = 0usize;
-        for group in
-            core::iter::once(&sticky_key.default_profile.ignore).chain(sticky_key.profiles.values().map(|p| &p.ignore))
-        {
-            if !group.items.is_empty() {
-                pool_used += group.items.len() + 1;
-            }
-        }
         let mut auto_mouse_layer = Vec::new();
         for a in toml_behavior.auto_mouse_layer.unwrap_or_default() {
             let deactivate_except = match a.deactivate_except {
@@ -390,12 +382,7 @@ impl crate::KeyboardTomlConfig {
                     items: Vec::new(),
                 },
                 Some(raw_items) => {
-                    let group = self.resolve_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?;
-                    // A non-empty group also takes one terminator entry in the shared pool.
-                    if !group.items.is_empty() {
-                        pool_used += group.items.len() + 1;
-                    }
-                    group
+                    self.resolve_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?
                 }
             };
             auto_mouse_layer.push(AutoMouseLayer {
@@ -407,13 +394,6 @@ impl crate::KeyboardTomlConfig {
                 deactivate_except,
                 reset_timeout_on_key: a.reset_timeout_on_key,
             });
-        }
-        if let Some(pool_size) = self.rmk.key_group_pool_size
-            && pool_used > pool_size
-        {
-            return Err(format!(
-                "keyboard.toml: configured key group lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
-            ));
         }
 
         Ok(Behavior {
@@ -515,6 +495,15 @@ fn resolve_sticky_duration(duration: Option<crate::DurationMillis>, context: &st
             u16::try_from(d.0).map_err(|_| format!("keyboard.toml: {context} ({}ms) must be at most 65535ms", d.0))
         })
         .transpose()
+}
+
+/// Number of `KeyGroupPool` entries a raw key-group list needs (`custom + 1` when non-empty).
+pub(crate) fn key_group_pool_entries(raw_items: &[String]) -> usize {
+    let custom = raw_items
+        .iter()
+        .filter(|raw| parse_builtin_key_group(raw.trim()).is_none())
+        .count();
+    if custom == 0 { 0 } else { custom + 1 }
 }
 
 fn is_valid_profile_name(name: &str) -> bool {
@@ -876,21 +865,6 @@ deactivate_except = []
     }
 
     #[test]
-    fn auto_mouse_layer_rejects_groups_exceeding_the_key_group_pool() {
-        let toml = |pool: usize| {
-            format!(
-                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
-            )
-        };
-        // Two custom items plus the terminator need three entries.
-        let config: KeyboardTomlConfig = toml::from_str(&toml(3)).unwrap();
-        assert!(config.behavior().is_ok());
-        let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
-        let err = config.behavior().err().unwrap();
-        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
-    }
-
-    #[test]
     fn sticky_key_resolves_defaults_inheritance_and_key_group_ignore() {
         let parse = |s| toml::from_str::<KeyboardTomlConfig>(s).unwrap().behavior().unwrap();
         let sticky = parse(
@@ -998,30 +972,5 @@ deactivate_except = []
             .unwrap()
             .to_string();
         assert!(err.contains("max_sticky_profiles"), "unexpected error: {err}");
-    }
-
-    #[test]
-    fn sticky_key_rejects_groups_exceeding_the_key_group_pool() {
-        let toml = |pool: usize| {
-            format!(
-                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n\
-                 [[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"LCtrl\"]\n\
-                 [behavior.sticky_key]\nignore = [\"Tab\"]\n\
-                 [behavior.sticky_key.profiles.inherit]\nhold_timeout = \"0ms\"\n"
-            )
-        };
-        // Three non-empty lists (auto_mouse + sticky default + inherited named profile) need 2 + 2 + 2 = 6 entries.
-        assert!(
-            toml::from_str::<KeyboardTomlConfig>(&toml(6))
-                .unwrap()
-                .behavior()
-                .is_ok()
-        );
-        let err = toml::from_str::<KeyboardTomlConfig>(&toml(5))
-            .unwrap()
-            .behavior()
-            .err()
-            .unwrap();
-        assert!(err.contains("key_group_pool_size (5)"), "unexpected error: {err}");
     }
 }
