@@ -466,7 +466,6 @@ impl HidKeyCode {
     }
 
     /// Some hid keycodes are processed as consumer keys, for compatibility
-    #[inline(never)]
     pub fn process_as_consumer(&self) -> Option<ConsumerKey> {
         match self {
             HidKeyCode::AudioMute => Some(ConsumerKey::Mute),

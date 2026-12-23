@@ -347,5 +347,5 @@ The following key names are accepted in `keyboard.toml` but not implemented yet 
 | ------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `No`          |                                                                      | Ignore this key                                                             |
 | `TRNS`        | `_`, `__`, ... (you can repeat underscore as many times as you like) | Use the next lowest non-transparent key                                     |
-| `GraveEscape` |                                                                      | `Escape`, or `Grave` while any modifier is held                             |
+| `GraveEscape` |                                                                      | `Escape`, or `Grave` while a held or one-shot modifier is active, unless a fork suppresses it |
 | `Repeat`      |                                                                      | Repeat the last key, see [Repeat/Again key](./special_keys#repeatagain-key) |

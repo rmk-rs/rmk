@@ -77,6 +77,8 @@ By default, one-shot modifiers do not activate on keypress and will be sent only
 
 If you press One-Shot Modifier again, it will be sent as a normal modifier key press and, therefore, released.
 
+Modifier keys don't use up a one-shot modifier: after tapping `OSM(LShift)`, holding `LCtrl` and pressing `A` sends `Ctrl+Shift+A`. Pressing any key, including a modifier key, while the One-Shot Modifier is still held turns it into a normal held modifier.
+
 The `quick_release` option controls when the one-shot modifier is released:
 
 - `false` (default): the modifier is included in the next key's press report and stays part of that report for as long as the key is held, including key repeat (chain mode, equivalent to ZMK `&skn`). No separate report is sent when the key is released.

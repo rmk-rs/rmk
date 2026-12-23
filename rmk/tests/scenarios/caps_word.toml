@@ -1,13 +1,17 @@
 # Caps Word shifts letters until a non-continuation key or 5 s of idle time,
-# on a two-key board of its own: CapsWordToggle@(0,0), A@(0,1).
+# on a board of its own: CapsWordToggle@(0,0), A@(0,1), MOD(LCtrl)@(0,2),
+# LM(1, LCtrl)@(0,3). Layer 1 is transparent.
 
 [layout]
 rows = 1
-cols = 2
-map = "(0,0)  (0,1)"
+cols = 4
+map = "(0,0)  (0,1)  (0,2)  (0,3)"
 
 [[keymap.layer]]
-keys = "CapsWordToggle  A"
+keys = "CapsWordToggle  A  MOD(LCtrl)  LM(1, LCtrl)"
+
+[[keymap.layer]]
+keys = "_  _  _  _"
 
 # The 5 s timeout leaves the state machine activated-but-inactive, so the next
 # press of the Caps Word key has to switch it back on rather than off.
@@ -24,5 +28,64 @@ expect = [
   ["LShift", "A"],
   [],
   ["LShift", "A"],
+  [],
+]
+
+# A modifier action ends Caps Word like a modifier keycode does. It used to
+# leave Caps Word on, so the A after it was still shifted.
+[[test]]
+name = "caps_word_ends_on_modifier_action"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+]
+expect = [
+  ["LShift", "A"],
+  [],
+  ["LCtrl"],
+  [],
+  ["A"],
+  [],
+]
+
+# A layer key with modifiers ends Caps Word too; it used to keep shifting A.
+[[test]]
+name = "caps_word_ends_on_layer_modifier_action"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+]
+expect = [
+  ["LShift", "A"],
+  [],
+  ["LCtrl"],
+  [],
+  ["A"],
+  [],
+]
+
+# A consumer keycode ends Caps Word like its HID alias does. TOML consumer names
+# are HID aliases, so Rynk writes the consumer keycode itself. It used to skip
+# Caps Word and leave the next A shifted.
+[[test]]
+name = "caps_word_ends_on_consumer_keycode"
+features = ["rynk"]
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 2 }, action = { Single = { Key = { Consumer = "VolumeIncrement" } } } } } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+]
+expect = [
+  ["LShift", "A"],
+  [],
+  { consumer = ["AudioVolUp"] },
+  { consumer = [] },
+  ["A"],
   [],
 ]

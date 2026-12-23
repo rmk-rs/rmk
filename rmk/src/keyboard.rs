@@ -513,6 +513,10 @@ impl<'a> Keyboard<'a> {
             Action::Modifier(mods) => {
                 if event.pressed {
                     self.caps_word.deactivate();
+                    // A held OSM key turns into a held modifier; a tapped OSM waits for a non-modifier key.
+                    if let OneShotState::Initial(m) = self.osm_state {
+                        self.osm_state = OneShotState::Held(m);
+                    }
                 }
                 self.update_output(event, Output::Modifier, mods);
                 self.update_osl(event);
@@ -750,13 +754,17 @@ impl<'a> Keyboard<'a> {
 
     /// Unified key execution pipeline for non-modifier `Action::Key` and `Action::KeyWithModifier`.
     async fn execute_key(&mut self, key: KeyCode, mods: ModifierCombination, event: KeyboardEvent) {
-        if event.pressed
-            && let KeyCode::Hid(hid) = key
-        {
-            self.last_key_code = hid;
-            // Macros play on their own schedule, so their keys don't update physical press timing.
-            if hid.is_simple_key() && event.source != KeyboardEventSource::Macro {
-                self.last_press_time = self.last_press_time.max(self.input_time);
+        if event.pressed {
+            match key {
+                KeyCode::Hid(hid) => {
+                    self.last_key_code = hid;
+                    // Macros play on their own schedule, so their keys don't update physical press timing.
+                    if hid.is_simple_key() && event.source != KeyboardEventSource::Macro {
+                        self.last_press_time = self.last_press_time.max(self.input_time);
+                    }
+                    self.caps_word.check(hid);
+                }
+                _ => self.caps_word.deactivate(),
             }
         }
         let key = match key {
@@ -767,12 +775,6 @@ impl<'a> Keyboard<'a> {
                 .unwrap_or(key),
             _ => key,
         };
-        if event.pressed {
-            match key {
-                KeyCode::Hid(hid) => self.caps_word.check(hid),
-                _ => self.caps_word.deactivate(),
-            }
-        }
 
         // `WM` modifiers on a consumer, system or mouse key can't ride in that key's
         // report, so they are a modifier action at this position, held around the key.
@@ -853,12 +855,15 @@ impl<'a> Keyboard<'a> {
             // else, so held modifiers never change what a text macro types.
             MacroOp::Char(c) => {
                 let (key, shift) = from_ascii(c);
-                let modifiers = ModifierCombination::new().with_left_shift(shift);
-                self.update_output(press, Output::Key(key), ModifierCombination::new());
-                self.send_keyboard_report(modifiers).await;
-                Timer::after_millis(10).await;
-                self.update_output(release, Output::Key(key), ModifierCombination::new());
-                self.send_keyboard_report(modifiers).await;
+                // `from_ascii` maps a byte it can't type to `No`: type nothing, but still end the text below.
+                if key != HidKeyCode::No {
+                    let modifiers = ModifierCombination::new().with_left_shift(shift);
+                    self.update_output(press, Output::Key(key), ModifierCombination::new());
+                    self.send_keyboard_report(modifiers).await;
+                    Timer::after_millis(10).await;
+                    self.update_output(release, Output::Key(key), ModifierCombination::new());
+                    self.send_keyboard_report(modifiers).await;
+                }
                 // The text ends here
                 if !matches!(self.keymap.macros(|m| m.peek_op()), Some(MacroOp::Char(_))) {
                     Timer::after_millis(10).await;
@@ -917,14 +922,13 @@ impl<'a> Keyboard<'a> {
 
     fn update_output(&mut self, event: KeyboardEvent, output: Output, mods: ModifierCombination) {
         let source = event.source;
-        // No-op keys never register, and WM already holds the source's modifiers around its non-keyboard report.
-        if output == Output::Key(HidKeyCode::No)
-            || (output == Output::Other
-                && (source == KeyboardEventSource::Macro
-                    || self
-                        .registered
-                        .iter()
-                        .any(|k| k.source == source && k.output == Output::Modifier)))
+        // WM already holds the source's modifiers around its non-keyboard report.
+        if output == Output::Other
+            && (source == KeyboardEventSource::Macro
+                || self
+                    .registered
+                    .iter()
+                    .any(|k| k.source == source && k.output == Output::Modifier))
         {
             return;
         }

@@ -8,6 +8,8 @@ The following keys are supported (some further keys might work, but are not docu
 
 [Similar to QMK](https://docs.qmk.fm/features/repeat_key), pressing this key repeats the last key pressed. RMK binds this function both to the standard `Again` keycode and to a dedicated `Repeat` special key. Binding `Again` ensures better compatibility with Vial, which features the `Again` key as a dedicated key (unlike the `RepeatKey`, which doesn't exist in Vial). Although some old keyboards might have a key for `Again`, it is not used in modern operating systems anymore.
 
+Modifier keys are not remembered, so holding `LCtrl` and pressing Repeat after `A` sends `Ctrl+A`.
+
 In QMK an `AlternativeRepeatKey` is supported. This functionality is not implemented in RMK.
 
 ## Caps Word
