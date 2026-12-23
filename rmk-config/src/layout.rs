@@ -135,6 +135,7 @@ impl Default for Shape {
 
 impl From<&crate::ShapeToml> for Shape {
     fn from(t: &crate::ShapeToml) -> Self {
+        let d = Self::default();
         let rect2 = t.w2.map(|w2| Rect {
             w: w2,
             h: t.h2.unwrap_or(1.0),
@@ -142,11 +143,11 @@ impl From<&crate::ShapeToml> for Shape {
             y: t.y2.unwrap_or(0.0),
         });
         Shape {
-            w: t.w.unwrap_or(1.0),
-            h: t.h.unwrap_or(1.0),
-            x: t.x.unwrap_or(0.0),
-            y: t.y.unwrap_or(0.0),
-            r: t.r.unwrap_or(0.0),
+            w: t.w.unwrap_or(d.w),
+            h: t.h.unwrap_or(d.h),
+            x: t.x.unwrap_or(d.x),
+            y: t.y.unwrap_or(d.y),
+            r: t.r.unwrap_or(d.r),
             rect2,
         }
     }
