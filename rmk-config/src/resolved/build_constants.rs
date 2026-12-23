@@ -228,43 +228,7 @@ impl crate::KeyboardTomlConfig {
         }
 
         // Build event channels
-        macro_rules! event_channels {
-            ($($field:ident),* $(,)?) => {
-                vec![$(
-                    EventChannel {
-                        name: stringify!($field).to_string(),
-                        channel_size: event_config.$field.channel_size,
-                        pubs: event_config.$field.pubs,
-                        subs: event_config.$field.subs,
-                    },
-                )*]
-            };
-        }
-
-        let mut events = event_channels!(
-            connection_status_change,
-            modifier,
-            keyboard,
-            layer_change,
-            wpm_update,
-            led_indicator,
-            sleep_state,
-            battery_status,
-            battery_adc,
-            charging_state,
-            pointing,
-            touch,
-            peripheral_connected,
-            central_connected,
-            peripheral_battery,
-            clear_peer,
-            dongle_state,
-            dfu_status,
-            dfu_cmd,
-            action,
-            custom_message,
-            custom_message_out,
-        );
+        let mut events = event_config.into_channels();
 
         // Auto-bump subscriber counts based on enabled feature flags.
         // Declarations live in subscriber_default.toml.

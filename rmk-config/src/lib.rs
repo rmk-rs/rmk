@@ -5,6 +5,8 @@ use config::{Config, File, FileFormat};
 use serde::{Deserialize, de};
 use serde_inline_default::serde_inline_default;
 
+use crate::resolved::build_constants::EventChannel;
+
 /// Event channel default configuration
 const EVENT_DEFAULT_CONFIG: &str = include_str!("default_config/event_default.toml");
 
@@ -513,6 +515,19 @@ macro_rules! define_event_config {
         impl Default for EventConfig {
             fn default() -> Self {
                 EVENT_CONFIG_DEFAULTS.clone()
+            }
+        }
+
+        impl EventConfig {
+            fn into_channels(self) -> Vec<EventChannel> {
+                vec![$(
+                    EventChannel {
+                        name: stringify!($field).to_string(),
+                        channel_size: self.$field.channel_size,
+                        pubs: self.$field.pubs,
+                        subs: self.$field.subs,
+                    },
+                )*]
             }
         }
     };
