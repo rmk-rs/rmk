@@ -616,14 +616,14 @@ pub(crate) fn expand_peripheral_input_device_config(
     let board = &hardware.board;
     let chip = &hardware.chip;
     let battery = &hardware.peripheral_batteries[id];
-    let joystick = match board {
+    let input_device = match board {
         BoardConfig::Split(split) => split.peripheral[id]
             .input_device
-            .as_ref()
-            .and_then(|input| input.joystick.as_deref())
+            .clone()
             .unwrap_or_default(),
-        _ => &[],
+        BoardConfig::UniBody(_) => InputDeviceConfig::default(),
     };
+    let joystick = input_device.joystick.as_deref().unwrap_or_default();
     let adc_device = expand_adc_device(joystick, battery.adc.as_ref(), &chip.series);
     let (battery_devices, battery_processors) = expand_battery_devices(chip, battery);
 
@@ -643,19 +643,11 @@ pub(crate) fn expand_peripheral_input_device_config(
     let num_encoders = hardware.board.get_num_encoder();
     // The num_encoders[0] is always the number of encoders on the central, so the offset is the sum of num_encoders[0..id + 1], where id is the index of the peripheral
     let encoder_id_offset = num_encoders[0..id + 1].iter().sum::<usize>();
-    let encoder_devices = match board {
-        BoardConfig::Split(split_config) => expand_encoder_device(
-            encoder_id_offset,
-            split_config.peripheral[id]
-                .input_device
-                .clone()
-                .unwrap_or(InputDeviceConfig::default())
-                .encoder
-                .unwrap_or(Vec::new()),
-            chip,
-        ),
-        _ => vec![],
-    };
+    let encoder_devices = expand_encoder_device(
+        encoder_id_offset,
+        input_device.encoder.unwrap_or_default(),
+        chip,
+    );
 
     for initializer in encoder_devices {
         initializations.extend(initializer.initializer);
@@ -664,18 +656,8 @@ pub(crate) fn expand_peripheral_input_device_config(
     }
 
     // generate PMW3610 configuration
-    let (pmw3610_devices, _pmw3610_processors) = match board {
-        BoardConfig::Split(split_config) => expand_pmw3610_device(
-            split_config.peripheral[id]
-                .input_device
-                .clone()
-                .unwrap_or(InputDeviceConfig::default())
-                .pmw3610
-                .unwrap_or(Vec::new()),
-            chip,
-        ),
-        _ => (vec![], vec![]),
-    };
+    let (pmw3610_devices, _) =
+        expand_pmw3610_device(input_device.pmw3610.unwrap_or_default(), chip);
 
     for initializer in pmw3610_devices {
         initializations.extend(initializer.initializer);
@@ -684,18 +666,8 @@ pub(crate) fn expand_peripheral_input_device_config(
     }
 
     // generate PMW33xx configuration
-    let (pmw33xx_devices, _pmw33xx_processors) = match board {
-        BoardConfig::Split(split_config) => expand_pmw33xx_device(
-            split_config.peripheral[id]
-                .input_device
-                .clone()
-                .unwrap_or(InputDeviceConfig::default())
-                .pmw33xx
-                .unwrap_or(Vec::new()),
-            chip,
-        ),
-        _ => (vec![], vec![]),
-    };
+    let (pmw33xx_devices, _) =
+        expand_pmw33xx_device(input_device.pmw33xx.unwrap_or_default(), chip);
 
     for initializer in pmw33xx_devices {
         initializations.extend(initializer.initializer);
@@ -704,18 +676,7 @@ pub(crate) fn expand_peripheral_input_device_config(
     }
 
     // generate IQS5xx configuration
-    let (iqs5xx_devices, _iqs5xx_processors) = match board {
-        BoardConfig::Split(split_config) => expand_iqs5xx_device(
-            split_config.peripheral[id]
-                .input_device
-                .clone()
-                .unwrap_or(InputDeviceConfig::default())
-                .iqs5xx
-                .unwrap_or(Vec::new()),
-            chip,
-        ),
-        _ => (vec![], vec![]),
-    };
+    let (iqs5xx_devices, _) = expand_iqs5xx_device(input_device.iqs5xx.unwrap_or_default(), chip);
 
     for initializer in iqs5xx_devices {
         initializations.extend(initializer.initializer);
