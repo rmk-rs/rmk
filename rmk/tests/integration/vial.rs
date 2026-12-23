@@ -625,10 +625,16 @@ fn auto_shift_settings_round_trip_and_survive_restart() {
             .union(BuiltinKeyGroup::SYMBOL),
         [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
     );
-    let behavior = || BehaviorConfig {
+    static AUTO_SHIFT_WITH_ENTER: KeyGroup = KeyGroup::from_array(
+        BuiltinKeyGroup::ALPHA
+            .union(BuiltinKeyGroup::NUMBER)
+            .union(BuiltinKeyGroup::SYMBOL),
+        [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Enter)))],
+    );
+    let behavior = |keys: &'static KeyGroup| BehaviorConfig {
         auto_shift: AutoShiftConfig {
             enabled: true,
-            keys: &AUTO_SHIFT_WITH_TAB,
+            keys,
             ..Default::default()
         },
         ..Default::default()
@@ -660,8 +666,8 @@ fn auto_shift_settings_round_trip_and_survive_restart() {
     test_block_on(async {
         let flash = crate::simulator::Flash::new();
         {
-            let mut kb = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(Tab), k!(LCtrl)]]])
-                .behavior_config(behavior())
+            let mut kb = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(Tab), k!(LCtrl), k!(Enter)]]])
+                .behavior_config(behavior(&AUTO_SHIFT_WITH_TAB))
                 .build_with_flash(flash.clone())
                 .await;
             kb.host_exchange(vial(VialCommand::BehaviorSettingQuery), query_reply);
@@ -688,8 +694,10 @@ fn auto_shift_settings_round_trip_and_survive_restart() {
                 .run()
                 .await;
         }
-        let mut kb = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(Tab), k!(LCtrl)]]])
-            .behavior_config(behavior())
+        // Reboot with updated compiled-in custom items over the same flash: Vial's saved
+        // flags and timeout survive, while the new custom Enter replaces Tab.
+        let mut kb = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(Tab), k!(LCtrl), k!(Enter)]]])
+            .behavior_config(behavior(&AUTO_SHIFT_WITH_ENTER))
             .build_with_flash(flash)
             .await;
         kb.host_exchange(get_req(SettingKey::AutoShift), reply(&[FLAGS]));
@@ -698,7 +706,10 @@ fn auto_shift_settings_round_trip_and_survive_restart() {
             .expect_keys([HidKeyCode::A])
             .expect_keys([])
             .tap(0, 2, 100)
-            .expect_keys_with_mods(0x02, [HidKeyCode::Tab])
+            .expect_keys([HidKeyCode::Tab])
+            .expect_keys([])
+            .tap(0, 4, 100)
+            .expect_keys_with_mods(0x02, [HidKeyCode::Enter])
             .expect_keys([])
             .delay(100)
             .run()

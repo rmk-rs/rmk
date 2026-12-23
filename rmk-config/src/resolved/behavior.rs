@@ -64,7 +64,7 @@ pub struct AutoMouseLayer {
 }
 
 /// Maps a case-insensitive built-in group name to its `BuiltinKeyGroup` constant.
-fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
+pub(super) fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
     match s.trim().to_ascii_lowercase().as_str() {
         "alpha" => Some("ALPHA"),
         "number" => Some("NUMBER"),
@@ -77,15 +77,6 @@ fn parse_builtin_key_group(s: &str) -> Option<&'static str> {
         "right_hand" | "righthand" => Some("RIGHT_HAND"),
         _ => None,
     }
-}
-
-/// Pool entries consumed by a raw `KeyGroup` list (custom items plus one terminator when non-empty).
-pub(super) fn key_group_pool_entries(raw_items: &[String]) -> usize {
-    let custom = raw_items
-        .iter()
-        .filter(|raw| parse_builtin_key_group(raw).is_none())
-        .count();
-    if custom > 0 { custom + 1 } else { 0 }
 }
 
 /// Parses a matrix coordinate formatted as `(row, col)`.
@@ -317,7 +308,6 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
-        let mut pool_used = 0usize;
         let mut auto_mouse_layer = Vec::new();
         for a in toml_behavior.auto_mouse_layer.unwrap_or_default() {
             let deactivate_except = match a.deactivate_except {
@@ -329,9 +319,6 @@ impl crate::KeyboardTomlConfig {
                     self.parse_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?
                 }
             };
-            if !deactivate_except.items.is_empty() {
-                pool_used += deactivate_except.items.len() + 1;
-            }
             auto_mouse_layer.push(AutoMouseLayer {
                 device_id: a.device_id,
                 target_layer: a.target_layer,
@@ -362,13 +349,7 @@ impl crate::KeyboardTomlConfig {
                     Some(raw_items) if raw_items.is_empty() => {
                         return Err("keyboard.toml: behavior.auto_shift.keys is empty".to_string());
                     }
-                    Some(raw_items) => {
-                        let g = self.parse_key_group(raw_items, "behavior.auto_shift.keys")?;
-                        if !g.items.is_empty() {
-                            pool_used += g.items.len() + 1;
-                        }
-                        Some(g)
-                    }
+                    Some(raw_items) => Some(self.parse_key_group(raw_items, "behavior.auto_shift.keys")?),
                 };
                 Some(AutoShift {
                     keys,
@@ -380,13 +361,6 @@ impl crate::KeyboardTomlConfig {
             }
             None => None,
         };
-        if let Some(pool_size) = self.rmk.key_group_pool_size
-            && pool_used > pool_size
-        {
-            return Err(format!(
-                "keyboard.toml: configured key groups need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
-            ));
-        }
 
         Ok(Behavior {
             mouse_key: toml_behavior.mouse_key,
@@ -754,28 +728,6 @@ deactivate_except = []
             .err()
             .unwrap();
         assert!(err.contains("outside the 2x2 matrix"), "unexpected error: {err}");
-    }
-
-    #[test]
-    fn auto_mouse_layer_rejects_groups_exceeding_the_key_group_pool() {
-        let toml = |pool: usize| {
-            format!(
-                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
-            )
-        };
-        // Two custom items plus the terminator need three entries.
-        let config: KeyboardTomlConfig = toml::from_str(&toml(3)).unwrap();
-        assert!(config.behavior().is_ok());
-        let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
-        let err = config.behavior().err().unwrap();
-        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
-        let with_as = format!("{}\n[behavior.auto_shift]\nkeys = [\"Alpha\", \"Tab\"]\n", toml(3));
-        assert!(
-            toml::from_str::<KeyboardTomlConfig>(&with_as)
-                .unwrap()
-                .behavior()
-                .is_err()
-        );
     }
 
     #[test]

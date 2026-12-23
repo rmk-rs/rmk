@@ -1054,7 +1054,7 @@ fn full_buffer_combo_candidate_press_is_not_dropped() {
                 k!(A),
                 KeyState::Held {
                     action: Action::No,
-                    is_tap: false,
+                    repeat: HeldRepeat::None,
                 },
                 now,
                 i,
@@ -1096,7 +1096,7 @@ fn paused_combo_release_unwinds_on_full_held_buffer() {
                     k!(A),
                     KeyState::Held {
                         action: Action::No,
-                        is_tap: false,
+                        repeat: HeldRepeat::None,
                     },
                     now,
                     i,
@@ -1242,7 +1242,7 @@ fn paused_combo_release_preserves_original_timestamp() {
                 k!(A),
                 KeyState::Held {
                     action: Action::No,
-                    is_tap: false,
+                    repeat: HeldRepeat::None,
                 },
                 now,
                 i,
@@ -1295,7 +1295,7 @@ fn full_buffer_waiting_combo_during_macro_holds_queue_rereads_layer() {
                 k!(A),
                 KeyState::Held {
                     action: Action::No,
-                    is_tap: false,
+                    repeat: HeldRepeat::None,
                 },
                 now,
                 i,
@@ -1358,7 +1358,7 @@ fn previous_morse_on_full_buffer_does_not_drop_press_and_rereads_layer() {
                 k!(A),
                 KeyState::Held {
                     action: Action::No,
-                    is_tap: false,
+                    repeat: HeldRepeat::None,
                 },
                 now,
                 i,

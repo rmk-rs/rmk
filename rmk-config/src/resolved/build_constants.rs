@@ -316,6 +316,36 @@ impl crate::KeyboardTomlConfig {
                 max_auto_mouse_layers
             ));
         }
+        let has_rynk_host = active_features.contains(&"_rynk_host");
+        let has_host = has_rynk_host || active_features.contains(&"vial");
+        if has_host
+            && let Some(pool_size) = rmk.key_group_pool_size
+            && let Some(behavior) = &self.behavior
+        {
+            let count_entries = |items: &[String]| {
+                let n = items
+                    .iter()
+                    .filter(|raw| crate::resolved::behavior::parse_builtin_key_group(raw).is_none())
+                    .count();
+                if n > 0 { n + 1 } else { 0 }
+            };
+            let mut pool_used: usize = behavior
+                .auto_mouse_layer
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|a| a.deactivate_except.as_deref())
+                .map(count_entries)
+                .sum();
+            if has_rynk_host && let Some(items) = behavior.auto_shift.as_ref().and_then(|a| a.keys.as_deref()) {
+                pool_used += count_entries(items);
+            }
+            if pool_used > pool_size {
+                return Err(format!(
+                    "keyboard.toml: configured key groups need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
+                ));
+            }
+        }
 
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound
         // covers (max_morses and num_split_peripherals can also be auto-raised past 255).
@@ -357,16 +387,11 @@ impl crate::KeyboardTomlConfig {
             max_auto_mouse_layers,
             max_key_group_items: rmk.max_key_group_items,
             key_group_pool_size: rmk.key_group_pool_size.unwrap_or_else(|| {
-                let auto_shift_entries = if active_features.contains(&"_rynk_host") {
-                    rmk.max_key_group_items + 1
+                if has_host {
+                    (max_auto_mouse_layers + usize::from(has_rynk_host)) * (rmk.max_key_group_items + 1)
                 } else {
-                    self.behavior
-                        .as_ref()
-                        .and_then(|b| b.auto_shift.as_ref())
-                        .and_then(|a| a.keys.as_deref())
-                        .map_or(0, crate::resolved::behavior::key_group_pool_entries)
-                };
-                max_auto_mouse_layers * (rmk.max_key_group_items + 1) + auto_shift_entries
+                    0
+                }
             }),
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
@@ -762,7 +787,7 @@ mod tests {
     }
 
     #[test]
-    fn key_group_pool_size_accounts_for_auto_shift() {
+    fn key_group_pool_size_resolution_and_validation() {
         let plain = "[rmk]\nmax_auto_mouse_layers = 0\n";
         assert_eq!(parse(plain).build_constants(&["vial"]).unwrap().key_group_pool_size, 0);
         assert_eq!(
@@ -779,10 +804,42 @@ mod tests {
                 .key_group_pool_size,
             17
         );
+        // Non-host builds never allocate the pool even when auto-mouse layers are present.
+        assert_eq!(parse("").build_constants(&[]).unwrap().key_group_pool_size, 0);
+        assert_eq!(parse("").build_constants(&["vial"]).unwrap().key_group_pool_size, 34);
+
+        // Custom Auto Shift items stay in `.rodata` on Vial and only consume pool entries on Rynk.
         let custom = format!("{plain}[behavior.auto_shift]\nkeys = [\"Alpha\", \"Tab\"]\n");
         assert_eq!(
             parse(&custom).build_constants(&["vial"]).unwrap().key_group_pool_size,
-            2
+            0
+        );
+
+        let explicit = |pool: usize, extra: &str| {
+            format!(
+                "[rmk]\nkey_group_pool_size = {pool}\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n{extra}"
+            )
+        };
+        // Two custom auto-mouse items plus terminator need three entries on host builds, zero without host.
+        assert!(parse(&explicit(3, "")).build_constants(&["vial"]).is_ok());
+        assert!(
+            parse(&explicit(2, ""))
+                .build_constants(&["vial"])
+                .err()
+                .unwrap()
+                .contains("key_group_pool_size (2)")
+        );
+        assert!(parse(&explicit(0, "")).build_constants(&[]).is_ok());
+
+        // Adding custom Auto Shift items requires two more entries on Rynk, but zero on Vial.
+        let with_as = explicit(3, "[behavior.auto_shift]\nkeys = [\"Alpha\", \"Tab\"]\n");
+        assert!(parse(&with_as).build_constants(&["vial"]).is_ok());
+        assert!(
+            parse(&with_as)
+                .build_constants(&["rynk", "_rynk_host"])
+                .err()
+                .unwrap()
+                .contains("key_group_pool_size (3)")
         );
     }
 

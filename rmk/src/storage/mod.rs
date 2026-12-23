@@ -747,8 +747,10 @@ mod tests {
             StorageValue::LayoutOption(0),
             StorageValue::BehaviorConfig(schema::BehaviorConfig::from_config(
                 &RuntimeBehaviorConfig::default(),
-                #[cfg(feature = "host")]
+                #[cfg(feature = "rynk")]
                 rmk_types::key_group::KeyGroup::new(),
+                #[cfg(feature = "vial")]
+                rmk_types::key_group::BuiltinKeyGroup::EMPTY,
             )),
             StorageValue::ConnectionType(ConnectionType::Usb),
             #[cfg(feature = "host")]

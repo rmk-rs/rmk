@@ -280,29 +280,57 @@ impl<'a> KeyboardContext<'a> {
     /// Returns `Ok(false)` when validation fails or the key group pool is full (leaving RAM unchanged).
     #[cfg(feature = "rynk")]
     pub async fn set_behavior_config(&self, cfg: BehaviorConfig) -> Result<bool, ()> {
-        if cfg.auto_shift_timeout_ms == 0 {
+        let BehaviorConfig {
+            combo_timeout_ms,
+            oneshot_timeout_ms,
+            tap_interval_ms,
+            tap_capslock_interval_ms,
+            morse_default_profile,
+            morse_prior_idle_time_ms,
+            auto_shift_enabled,
+            auto_shift_timeout_ms,
+            auto_shift_modifiers,
+            auto_shift_repeat,
+            auto_shift_no_auto_repeat,
+            auto_shift_keys,
+        } = cfg;
+        if auto_shift_timeout_ms == 0 {
             return Ok(false);
         }
         let mut auto_shift = self.keymap.auto_shift_config();
-        auto_shift.enabled = cfg.auto_shift_enabled;
-        auto_shift.timeout_ms = cfg.auto_shift_timeout_ms;
-        auto_shift.modifiers = cfg.auto_shift_modifiers;
-        auto_shift.repeat = cfg.auto_shift_repeat;
-        auto_shift.no_auto_repeat = cfg.auto_shift_no_auto_repeat;
-        if !self.keymap.set_auto_shift(auto_shift, &cfg.auto_shift_keys) {
+        auto_shift.enabled = auto_shift_enabled;
+        auto_shift.timeout_ms = auto_shift_timeout_ms;
+        auto_shift.modifiers = auto_shift_modifiers;
+        auto_shift.repeat = auto_shift_repeat;
+        auto_shift.no_auto_repeat = auto_shift_no_auto_repeat;
+        if !self.keymap.set_auto_shift(auto_shift, &auto_shift_keys) {
             return Ok(false);
         }
         self.keymap
-            .set_combo_timeout(Duration::from_millis(cfg.combo_timeout_ms as u64));
+            .set_combo_timeout(Duration::from_millis(combo_timeout_ms as u64));
         self.keymap
-            .set_one_shot_timeout(Duration::from_millis(cfg.oneshot_timeout_ms as u64));
-        self.keymap.set_tap_interval(cfg.tap_interval_ms);
-        self.keymap.set_tap_capslock_interval(cfg.tap_capslock_interval_ms);
-        self.keymap.set_morse_default_profile(cfg.morse_default_profile);
+            .set_one_shot_timeout(Duration::from_millis(oneshot_timeout_ms as u64));
+        self.keymap.set_tap_interval(tap_interval_ms);
+        self.keymap.set_tap_capslock_interval(tap_capslock_interval_ms);
+        self.keymap.set_morse_default_profile(morse_default_profile);
         self.keymap
-            .set_morse_prior_idle_time(Duration::from_millis(cfg.morse_prior_idle_time_ms as u64));
+            .set_morse_prior_idle_time(Duration::from_millis(morse_prior_idle_time_ms as u64));
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        store(StorageItem::BehaviorConfig(crate::storage::schema::BehaviorConfig {
+            prior_idle_time: morse_prior_idle_time_ms,
+            morse_default_profile,
+            combo_timeout: combo_timeout_ms,
+            one_shot_timeout: oneshot_timeout_ms,
+            tap_interval: tap_interval_ms,
+            tap_capslock_interval: tap_capslock_interval_ms,
+            auto_shift_enabled,
+            auto_shift_timeout: auto_shift_timeout_ms,
+            auto_shift_modifiers,
+            auto_shift_repeat,
+            auto_shift_no_auto_repeat,
+            auto_shift_keys,
+        }))
+        .await?;
         Ok(true)
     }
 

@@ -17,7 +17,7 @@ use crate::event::{
 use crate::hid::{KeyboardReport, Report};
 use crate::keyboard::caps_word::CapsWordState;
 use crate::keyboard::fork::ActiveFork;
-use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
+use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, HeldRepeat, KeyState};
 use crate::keyboard::morse::MorseDecision;
 use crate::keyboard::mouse::MouseState;
 use crate::keyboard::oneshot::OneShotState;
@@ -404,8 +404,12 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Return the plain matrix HID keycode if this press should enter Auto Shift.
-    fn auto_shift_key(&self, action: KeyAction, source: KeyboardEventSource) -> Option<HidKeyCode> {
+    /// Return the plain matrix HID keycode and Auto Shift config if this press should enter Auto Shift.
+    fn auto_shift_key(
+        &self,
+        action: KeyAction,
+        source: KeyboardEventSource,
+    ) -> Option<(HidKeyCode, crate::config::AutoShiftConfig)> {
         let KeyboardEventSource::Key(pos) = source else {
             return None;
         };
@@ -414,21 +418,21 @@ impl<'a> Keyboard<'a> {
         };
         // Non-modifier HID keyboard keys are the contiguous range `A..=Exsel` (0x04..=0xA4),
         // excluding `Again` which aliases `SpecialKey::Repeat`.
-        if HidKeyCode::A > key
-            || key > HidKeyCode::Exsel
-            || key == HidKeyCode::Again
-            || self.held_buffer.keys.is_full()
-            || !self.keymap.matches_auto_shift_key(key, pos)
+        if HidKeyCode::A > key || key > HidKeyCode::Exsel || key == HidKeyCode::Again || self.held_buffer.keys.is_full()
         {
             return None;
         }
+        let cfg = self.keymap.auto_shift_config();
+        if !cfg.enabled {
+            return None;
+        }
         let mods = self.resolve_explicit_modifiers(true);
-        let mods_ok = if self.keymap.auto_shift_config().modifiers {
+        let mods_ok = if cfg.modifiers {
             !mods.left_shift() && !mods.right_shift()
         } else {
             mods.into_bits() == 0
         };
-        mods_ok.then_some(key)
+        (mods_ok && self.keymap.matches_auto_shift_key(key, pos)).then_some((key, cfg))
     }
 
     /// Resolve a dequeued key press/release synchronously (layer reread, forks, auto shift, morse state).
@@ -466,25 +470,27 @@ impl<'a> Keyboard<'a> {
             }
             if let Some(binding) = fork {
                 hide_fork_mods = self.activate_fork(binding);
-            } else if let Some(hid) = self.auto_shift_key(key_action, source) {
-                let cfg = self.keymap.auto_shift_config();
+            } else if let Some((hid, cfg)) = self.auto_shift_key(key_action, source) {
                 let repeat = if cfg.repeat
                     && let Some(k) = self.held_buffer.find_source(source)
                     && let KeyState::AutoShiftRepeat(shifted) = k.state
                     && key.time.saturating_duration_since(k.time) < Duration::from_millis(cfg.timeout_ms as u64)
                 {
                     Some(if shifted {
-                        Action::KeyWithModifier(hid, ModifierCombination::LSHIFT)
+                        (
+                            Action::KeyWithModifier(hid, ModifierCombination::LSHIFT),
+                            HeldRepeat::AutoShiftShifted,
+                        )
                     } else {
-                        Action::Key(KeyCode::Hid(hid))
+                        (Action::Key(KeyCode::Hid(hid)), HeldRepeat::AutoShiftPlain)
                     })
                 } else {
                     None
                 };
                 self.held_buffer.remove_source(source);
                 let (state, out) = match repeat {
-                    Some(action) => (
-                        KeyState::Held { action, is_tap: true },
+                    Some((action, repeat)) => (
+                        KeyState::Held { action, repeat },
                         Some(QueueAction::dispatch(ResolvedAction::Normal(action, event, key.time))),
                     ),
                     None => (KeyState::AutoShift(hid), None),
