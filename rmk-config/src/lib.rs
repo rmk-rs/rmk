@@ -1286,11 +1286,9 @@ fn parse_duration_millis<'de, D: de::Deserializer<'de>>(deserializer: D) -> Resu
 
 /// Host authorization local to one split board. Coordinates do not include offsets.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct SplitHostConfig {
-    #[serde(default)]
     pub unlock_keys: Vec<[u8; 2]>,
-    #[serde(default)]
     pub insecure: bool,
 }
 

@@ -69,6 +69,20 @@ impl HostSession for crate::host::HostService<'_> {
     }
 }
 
+#[cfg(all(feature = "rynk", feature = "split"))]
+impl HostSession for crate::host::rynk::PeripheralRynkService<'_> {
+    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
+        self.run(rx, tx).await
+    }
+}
+
+#[cfg(all(feature = "vial", feature = "host_lock", feature = "split"))]
+impl HostSession for crate::host::via::PeripheralVialService<'_> {
+    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
+        self.run(rx, tx).await
+    }
+}
+
 #[cfg(feature = "dongle")]
 impl HostSession for crate::dongle::DongleRouter {
     async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
@@ -627,33 +641,61 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
     ::embassy_futures::join::join(usb_device.run(), logger_fut).await;
 }
 
+#[cfg(all(feature = "split", any(feature = "vial", feature = "rynk"), feature = "host_lock"))]
+struct PeripheralHostUsb<D: Driver<'static>> {
+    device: UsbDevice<'static, D>,
+    reader: host_usb::HostUsbReader<D>,
+    writer: host_usb::HostUsbWriter<D>,
+    #[cfg(feature = "usb_log")]
+    logger: CdcAcmClass<'static, D>,
+}
+
+// Not inlined: building the USB device needs large temporaries, which would otherwise stay
+// in the caller's poll frame, under every later poll of the peripheral.
+#[cfg(all(feature = "split", any(feature = "vial", feature = "rynk"), feature = "host_lock"))]
+#[inline(never)]
+fn build_peripheral_host_usb<D: Driver<'static>>(
+    driver: D,
+    device_config: DeviceConfig<'static>,
+) -> PeripheralHostUsb<D> {
+    const SIZE: usize = 64 * (1 + cfg!(feature = "usb_log") as usize) * CONFIG_DESC_COPIES;
+    static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
+    let composite = cfg!(feature = "usb_log");
+    let mut builder = new_usb_builder(driver, device_config, DESCRIPTORS.init_with(|| [0; SIZE]), composite);
+    let (reader, writer) = host_usb::build_host_usb(&mut builder, composite);
+    #[cfg(feature = "usb_log")]
+    let logger = add_usb_logger!(&mut builder);
+    PeripheralHostUsb {
+        device: builder.build(),
+        reader,
+        writer,
+        #[cfg(feature = "usb_log")]
+        logger,
+    }
+}
+
 /// Run the peripheral's update-only host interface alongside optional USB logging.
 /// The split link still owns the peripheral's view of the central's host connection.
 #[cfg(all(feature = "split", any(feature = "vial", feature = "rynk"), feature = "host_lock"))]
 pub async fn run_peripheral_usb_with_host<D: Driver<'static>>(
     driver: D,
-    config: crate::config::RmkConfig<'static>,
+    device_config: DeviceConfig<'static>,
+    #[cfg(feature = "vial")] vial_config: crate::config::VialConfig<'static>,
+    #[cfg(feature = "rynk")] lock_config: crate::config::LockConfig,
     matrix: &crate::host::peripheral::PeripheralMatrix,
 ) {
-    let service = crate::host::HostService::new_peripheral(matrix, &config);
-    const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE * CONFIG_DESC_COPIES;
-    static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
-    let composite = cfg!(feature = "usb_log");
-    let mut builder = new_usb_builder(
-        driver,
-        config.device_config,
-        DESCRIPTORS.init_with(|| [0; SIZE]),
-        composite,
-    );
-    let (mut reader, mut writer) = host_usb::build_host_usb(&mut builder, composite);
+    #[cfg(feature = "rynk")]
+    let service = crate::host::rynk::PeripheralRynkService::new(matrix, device_config.clone(), lock_config);
+    #[cfg(feature = "vial")]
+    let service = crate::host::via::PeripheralVialService::new(matrix, vial_config);
+    let mut usb = build_peripheral_host_usb(driver, device_config);
     #[cfg(feature = "usb_log")]
-    let logger = run_usb_logger(add_usb_logger!(&mut builder));
+    let logger = run_usb_logger(usb.logger);
     #[cfg(not(feature = "usb_log"))]
     let logger = core::future::pending::<()>();
-    let mut device = builder.build();
     embassy_futures::join::join3(
-        device.run(),
-        host_usb::run_host_usb(&mut reader, &mut writer, &service),
+        usb.device.run(),
+        host_usb::run_host_usb(&mut usb.reader, &mut usb.writer, &service),
         logger,
     )
     .await;

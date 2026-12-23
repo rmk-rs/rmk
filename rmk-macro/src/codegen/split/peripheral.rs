@@ -386,36 +386,6 @@ fn expand_bind_interrupt_for_split_peripheral(
                 quote! {}
             }
         }
-        ChipSeries::Stm32 => {
-            let usb_int = if usb_enabled {
-                communication.get_usb_info().map(|usb_info| {
-                    let interrupt_name = format_ident!("{}", usb_info.interrupt_name);
-                    let peripheral_name = format_ident!("{}", usb_info.peripheral_name);
-                    quote! {
-                        #interrupt_name => ::embassy_stm32::usb::InterruptHandler<::embassy_stm32::peripherals::#peripheral_name>;
-                    }
-                })
-            } else {
-                None
-            };
-            if usb_int.is_some()
-                || !gpio_interrupts.is_empty()
-                || !display_interrupt.is_empty()
-                || !iqs5xx_interrupt.is_empty()
-            {
-                quote! {
-                    use ::embassy_stm32::bind_interrupts;
-                    bind_interrupts!(struct Irqs {
-                        #usb_int
-                        #gpio_interrupts
-                        #iqs5xx_interrupt
-                        #display_interrupt
-                    });
-                }
-            } else {
-                quote! {}
-            }
-        }
         _ => quote! {},
     }
 }
@@ -463,22 +433,12 @@ fn expand_split_peripheral(
         chip_init.extend(quote! { #flash_init });
     }
 
-    let host_init = host.map(|host| {
-        let protocol_config = if host.vial_enabled {
-            quote! { vial_config: VIAL_CONFIG, }
-        } else {
-            quote! { lock_config: LOCK_CONFIG, }
-        };
+    let host_init = host.map(|_| {
         let rows = peripheral_config.rows as u8;
         let cols = peripheral_config.cols as u8;
         let row_offset = peripheral_config.row_offset as u8;
         let col_offset = peripheral_config.col_offset as u8;
         quote! {
-            let peripheral_config = ::rmk::config::RmkConfig {
-                device_config: keyboard_device_config,
-                #protocol_config
-                ..Default::default()
-            };
             let peripheral_matrix = ::rmk::host::peripheral::PeripheralMatrix::new(::rmk::split::PeripheralMatrixConfig {
                 rows: #rows, cols: #cols, row_offset: #row_offset, col_offset: #col_offset,
             });
@@ -496,8 +456,13 @@ fn expand_split_peripheral(
             None
         };
         (
-            Some(if host.is_some() {
-                quote! { ::rmk::usb::run_peripheral_usb_with_host(driver, peripheral_config, &peripheral_matrix) }
+            Some(if let Some(host) = host {
+                let protocol_config = if host.vial_enabled {
+                    quote! { VIAL_CONFIG }
+                } else {
+                    quote! { LOCK_CONFIG }
+                };
+                quote! { ::rmk::usb::run_peripheral_usb_with_host(driver, keyboard_device_config, #protocol_config, &peripheral_matrix) }
             } else {
                 quote! { ::rmk::usb::run_peripheral_usb(driver, keyboard_device_config) }
             }),
@@ -926,46 +891,6 @@ joystick = [
                 assert!(!generated.contains("mpsl"));
             }
         }
-    }
-
-    #[test]
-    fn stm32_peripheral_binds_usb_interrupt_when_host_enabled() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../examples/use_config/rp2040_split/keyboard.toml");
-        let mut hardware = rmk_config::KeyboardTomlConfig::new_from_toml_path(&path)
-            .hardware()
-            .unwrap();
-        hardware.chip = ChipModel {
-            series: ChipSeries::Stm32,
-            chip: "stm32f303cb".into(),
-            board: None,
-        };
-        hardware.communication = rmk_config::resolved::hardware::CommunicationConfig::Usb(
-            rmk_config::resolved::hardware::UsbInfo::new("PA11", "PA12", "USB", "USB_LP_CAN_RX0"),
-        );
-        hardware.dfu = None;
-
-        let disabled = expand_bind_interrupt_for_split_peripheral(
-            &hardware,
-            0,
-            &None,
-            &TokenStream2::new(),
-            false,
-        )
-        .to_string();
-        assert!(disabled.is_empty());
-
-        let enabled = expand_bind_interrupt_for_split_peripheral(
-            &hardware,
-            0,
-            &None,
-            &TokenStream2::new(),
-            true,
-        )
-        .to_string();
-        assert!(enabled.contains("embassy_stm32 :: bind_interrupts"));
-        assert!(enabled.contains("USB_LP_CAN_RX0"));
-        assert!(enabled.contains("embassy_stm32 :: usb :: InterruptHandler"));
     }
 
     #[test]

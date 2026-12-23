@@ -158,7 +158,7 @@ rp2040 = [
 adafruit_bl = ["_nrf", "rmk-macro/_usb_bootloader"]
 
 ## Enable feature if you're using the ZSA Voyager ignition DFU bootloader
-zsa_voyager_bl = ["rmk-macro/_usb_bootloader"]
+zsa_voyager_bl = []
 
 ## **Experimental.** Enable DFU firmware update support (USB DFU interface).
 ## The flash layout, config, and API can change in any release.

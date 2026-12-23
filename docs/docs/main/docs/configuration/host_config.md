@@ -113,7 +113,7 @@ and hold the configured unlock keys when prompted. Edit, save, and restore
 keymaps on the central board. For a Rynk peripheral, follow the
 [native USB bootloader steps](../features/rynk#enter-a-split-peripherals-bootloader-over-usb).
 
-Each side stays unlocked until its MCU reboots or the host sends `Lock`.
-Protected requests and USB/BLE reconnects retain authorization.
+Each side unlocks independently per connection and relocks on disconnect or an
+explicit `Lock`.
 
 See `examples/use_config/nrf52840_ble_split` for a complete example.

@@ -2,9 +2,7 @@ use byteorder::{BigEndian, ByteOrder, LittleEndian};
 use rmk_types::action::KeyAction;
 use rmk_types::constants::{MAX_COMBO_KEYS, MAX_COMBOS, MAX_MORSES};
 use rmk_types::morse::{DOUBLE_TAP, HOLD, HOLD_AFTER_TAP, Morse, MorseMode, TAP};
-use rmk_types::protocol::vial::{
-    SettingKey, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, ViaCommand, VialCommand, VialDynamic,
-};
+use rmk_types::protocol::vial::{SettingKey, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, VialCommand, VialDynamic};
 
 use crate::config::VialConfig;
 use crate::config::behavior::Combo;
@@ -12,13 +10,13 @@ use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
 
-/// Note: vial uses little endian, while via uses big endian
-pub(crate) async fn process_vial(
+/// Synchronous Vial commands shared by full keyboards and split peripherals.
+/// Returns `true` when `report` was answered.
+pub(crate) fn process_vial_common(
     report: &mut ViaReport,
     vial_config: &VialConfig<'_>,
-    #[cfg(feature = "host_lock")] locker: &crate::host::lock::HostLock<'_>,
-    ctx: Option<&KeyboardContext<'_>>,
-) {
+    #[cfg(feature = "host_lock")] locker: &crate::host::lock::HostLock<'_, impl crate::host::lock::UnlockKeyState>,
+) -> bool {
     // report.output_data[0] == 0xFE -> vial commands
     let vial_command = report.output_data[1].into();
     debug!("Received vial command: {:?}", vial_command);
@@ -28,11 +26,11 @@ pub(crate) async fn process_vial(
             LittleEndian::write_u32(&mut report.input_data[0..4], VIAL_PROTOCOL_VERSION);
             report.input_data[4..12].clone_from_slice(vial_config.vial_keyboard_id);
             debug!("Vial return: {:?}", report.input_data);
-            return;
+            true
         }
         VialCommand::GetSize => {
             LittleEndian::write_u32(&mut report.input_data[0..4], vial_config.vial_keyboard_def.len() as u32);
-            return;
+            true
         }
         VialCommand::GetKeyboardDef => {
             let page = LittleEndian::read_u16(&report.output_data[2..4]) as usize;
@@ -40,7 +38,7 @@ pub(crate) async fn process_vial(
             let mut end = start + VIAL_EP_SIZE;
             let vial_keyboard_def = &vial_config.vial_keyboard_def;
             if end < start || start >= vial_keyboard_def.len() {
-                return;
+                return true;
             }
             if end > vial_keyboard_def.len() {
                 end = vial_keyboard_def.len();
@@ -52,7 +50,7 @@ pub(crate) async fn process_vial(
                 "Vial return: page:{} start:{} end: {}, data: {:?}",
                 page, start, end, report.input_data
             );
-            return;
+            true
         }
         VialCommand::GetUnlockStatus => {
             // Reset all data to 0xFF(it's required!)
@@ -77,14 +75,14 @@ pub(crate) async fn process_vial(
                 report.input_data[1] = 0;
                 warn!("Vial lock feature is not enabled");
             }
-            return;
+            true
         }
         VialCommand::UnlockStart => {
             #[cfg(feature = "host_lock")]
             locker.unlocking();
             #[cfg(not(feature = "host_lock"))]
             error!("Vial lock feature is not enabled");
-            return;
+            true
         }
         VialCommand::UnlockPoll => {
             #[cfg(feature = "host_lock")]
@@ -96,30 +94,35 @@ pub(crate) async fn process_vial(
             }
             #[cfg(not(feature = "host_lock"))]
             error!("Vial lock feature is not enabled");
-            return;
+            true
         }
         VialCommand::Lock => {
             #[cfg(feature = "host_lock")]
             locker.lock();
             #[cfg(not(feature = "host_lock"))]
             error!("Vial lock feature is not enabled");
-            return;
+            true
         }
-        _ => {}
+        _ => false,
     }
-    let Some(ctx) = ctx else {
-        match vial_command {
-            VialCommand::BehaviorSettingQuery => report.input_data.fill(0xFF),
-            VialCommand::DynamicEntryOp
-                if report.output_data[2] == VialDynamic::DynamicVialGetNumberOfEntries as u8 =>
-            {
-                report.input_data.fill(0);
-            }
-            VialCommand::GetEncoder => report.input_data[..4].fill(0),
-            _ => report.input_data[0] = ViaCommand::Unhandled as u8,
-        }
+}
+
+/// Note: vial uses little endian, while via uses big endian
+pub(crate) async fn process_vial(
+    report: &mut ViaReport,
+    vial_config: &VialConfig<'_>,
+    #[cfg(feature = "host_lock")] locker: &crate::host::lock::HostLock<'_>,
+    ctx: &KeyboardContext<'_>,
+) {
+    if process_vial_common(
+        report,
+        vial_config,
+        #[cfg(feature = "host_lock")]
+        locker,
+    ) {
         return;
-    };
+    }
+    let vial_command = report.output_data[1].into();
     match vial_command {
         VialCommand::BehaviorSettingQuery => {
             report.input_data.fill(0xFF);

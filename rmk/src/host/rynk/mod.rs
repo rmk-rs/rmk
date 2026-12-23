@@ -1,22 +1,21 @@
 //! Rynk host service — RMK-native protocol server.
 //!
-//! `RynkService` owns keyboard state, dispatch policy and boot-lifetime authorization.
-//! Each [`run`](RynkService::run) keeps its own unlock attempt,
-//! frame buffer, handshake and topic subscriptions.
+//! `RynkService` owns the global keyboard state and dispatch policy. Each
+//! [`run`](RynkService::run) keeps its own authorization, frame buffer,
+//! handshake and topic subscriptions.
 
 mod handlers;
 mod topics;
-
-use core::cell::Cell;
 
 use embassy_futures::select::{Either, select};
 use embedded_io_async::{Read, Write};
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::constants::RYNK_BUFFER_SIZE;
 use rmk_types::protocol::rynk::{
-    Cmd, Deframer, DeviceCapabilities, RYNK_HEADER_SIZE, RYNK_MAX_PAYLOAD_SIZE, RynkError, RynkMessage, command,
-    encode_frame, max_wire_size,
+    Cmd, Deframer, RYNK_HEADER_SIZE, RynkError, RynkMessage, command, encode_frame, max_wire_size,
 };
+#[cfg(all(feature = "split", any(not(feature = "_no_usb"), test)))]
+use rmk_types::protocol::rynk::{DeviceCapabilities, RYNK_MAX_PAYLOAD_SIZE};
 
 use self::handlers::{serve, serve_bulk};
 use self::topics::TopicSubscribers;
@@ -30,9 +29,8 @@ const RYNK_UNLOCK_WINDOW: embassy_time::Duration = embassy_time::Duration::from_
 
 /// Transport-agnostic Rynk service.
 pub struct RynkService<'a> {
-    ctx: Option<KeyboardContext<'a>>,
-    keys: &'a dyn UnlockKeyState,
-    unlocked: Cell<bool>,
+    ctx: KeyboardContext<'a>,
+    /// Opaque physical-layout blob served by `GetLayout`.
     layout_blob: &'static [u8],
     /// Device identity served by `GetDeviceInfo`.
     device: DeviceConfig<'static>,
@@ -43,21 +41,7 @@ pub struct RynkService<'a> {
 impl<'a> RynkService<'a> {
     pub fn new(keymap: &'a KeyMap<'a>, config: &RmkConfig<'static>) -> Self {
         Self {
-            ctx: Some(KeyboardContext::new(keymap)),
-            keys: keymap,
-            unlocked: Cell::new(false),
-            layout_blob: config.layout_blob,
-            device: config.device_config.clone(),
-            lock_config: config.lock_config,
-        }
-    }
-
-    #[cfg(all(feature = "split", any(not(feature = "_no_usb"), test)))]
-    pub(crate) fn new_peripheral(keys: &'a dyn UnlockKeyState, config: &RmkConfig<'static>) -> Self {
-        Self {
-            ctx: None,
-            keys,
-            unlocked: Cell::new(false),
+            ctx: KeyboardContext::new(keymap),
             layout_blob: config.layout_blob,
             device: config.device_config.clone(),
             lock_config: config.lock_config,
@@ -82,7 +66,7 @@ impl<'a> RynkService<'a> {
         )
     }
 
-    /// Whether `cmd` needs an unlocked device.
+    /// Whether `cmd` needs an unlocked connection.
     fn requires_unlock(&self, cmd: Cmd) -> bool {
         match cmd {
             Cmd::BootloaderJump | Cmd::StorageReset | Cmd::GetMatrixState => true,
@@ -97,34 +81,14 @@ impl<'a> RynkService<'a> {
     /// payload in place; on error the caller answers with the error envelope.
     async fn dispatch(&self, locker: &HostLock<'_>, msg: &mut RynkMessage<'_>) -> Result<(), RynkError> {
         let cmd = msg.header().cmd;
-        if (self.ctx.is_some() || cmd == Cmd::BootloaderJump) && self.requires_unlock(cmd) && !locker.is_unlocked() {
+        if self.requires_unlock(cmd) && !locker.is_unlocked() {
             return Err(RynkError::Locked);
         }
 
-        match cmd {
-            Cmd::GetVersion => return serve::<command::GetVersion, _>(&self.device, msg).await,
-            Cmd::GetDeviceInfo => return serve::<command::GetDeviceInfo, _>(&self.device, msg).await,
-            Cmd::GetLayout => return serve::<command::GetLayout, _>(&self.layout_blob, msg).await,
-            Cmd::GetLockStatus => return serve::<command::GetLockStatus, _>(locker, msg).await,
-            Cmd::UnlockPoll => return serve::<command::UnlockPoll, _>(locker, msg).await,
-            Cmd::Lock => return serve::<command::Lock, _>(locker, msg).await,
-            Cmd::Reboot => return serve::<command::Reboot, _>(&self.device, msg).await,
-            Cmd::BootloaderJump => return serve::<command::BootloaderJump, _>(&self.device, msg).await,
-            _ => {}
+        if let Some(res) = dispatch_common(&self.device, self.layout_blob, locker, msg).await {
+            return res;
         }
-        let Some(ctx) = &self.ctx else {
-            return match cmd {
-                Cmd::GetCapabilities => {
-                    msg.decode_request::<()>()?;
-                    msg.encode_response(&DeviceCapabilities {
-                        is_split: true,
-                        max_payload_size: RYNK_MAX_PAYLOAD_SIZE as u16,
-                        ..Default::default()
-                    })
-                }
-                _ => Err(RynkError::UnknownCmd),
-            };
-        };
+        let ctx = &self.ctx;
         match cmd {
             Cmd::GetCapabilities => serve::<command::GetCapabilities, _>(ctx, msg).await,
             Cmd::StorageReset => serve::<command::StorageReset, _>(ctx, msg).await,
@@ -177,46 +141,17 @@ impl<'a> RynkService<'a> {
         }
     }
 
-    /// Write one reply. A protocol rejection keeps the session open and returns `false`.
-    async fn serve_request<W: Write>(
-        &self,
-        locker: &HostLock<'_>,
-        msg: &mut RynkMessage<'_>,
-        tx: &mut W,
-    ) -> Result<bool, W::Error> {
-        match self.dispatch(locker, msg).await {
-            Ok(()) => {
-                tx.write_all(msg.frame()).await?;
-                Ok(true)
-            }
-            Err(error) => {
-                // Pipelined frames can leave too little room for the reply.
-                let error = if msg.capacity() < RYNK_BUFFER_SIZE && error == RynkError::Internal {
-                    RynkError::Busy
-                } else {
-                    error
-                };
-                let mut frame =
-                    [0u8; max_wire_size(RYNK_HEADER_SIZE + <Result<(), RynkError> as MaxSize>::POSTCARD_MAX_SIZE)];
-                let len = encode_frame(&mut frame, msg.header(), &Err::<(), RynkError>(error)).unwrap_or(0);
-                tx.write_all(&frame[..len]).await?;
-                Ok(false)
-            }
-        }
-    }
-
     /// Serve requests and topic updates until the connection ends.
     pub async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
         let mut buf = [0u8; RYNK_BUFFER_SIZE];
         let mut handshaked = false;
         let locker = HostLock::new(
-            &self.unlocked,
             self.lock_config.unlock_keys,
-            self.keys,
+            self.ctx.keymap,
             self.lock_config.insecure,
             RYNK_UNLOCK_WINDOW,
         );
-        let mut topics = self.ctx.is_some().then(TopicSubscribers::new);
+        let mut topics = TopicSubscribers::new();
         let mut df = Deframer::new();
 
         loop {
@@ -233,7 +168,8 @@ impl<'a> RynkService<'a> {
                     // Hosts never send topic-range cmds; drop without a reply.
                     warn!("Rynk: dropping topic-range request {:?}", cmd);
                 } else {
-                    let Ok(served) = self.serve_request(&locker, &mut msg, tx).await else {
+                    let result = self.dispatch(&locker, &mut msg).await;
+                    let Ok(served) = write_reply(result, &msg, tx).await else {
                         return;
                     };
                     handshaked |= served && cmd == Cmd::GetCapabilities;
@@ -243,9 +179,12 @@ impl<'a> RynkService<'a> {
 
             // A half-received frame must be finished first.
             // If the buffer is empty, race a read against the next topic.
-            if !df.has_pending()
-                && let Some(topics) = topics.as_mut()
-            {
+            if df.has_pending() {
+                match rx.read(df.tail(&mut buf)).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => df.commit(n),
+                }
+            } else {
                 match select(rx.read(df.tail(&mut buf)), topics.next_event()).await {
                     Either::First(Ok(0)) | Either::First(Err(_)) => return,
                     Either::First(Ok(n)) => df.commit(n),
@@ -265,11 +204,135 @@ impl<'a> RynkService<'a> {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Dispatch endpoints shared by full keyboards and split peripherals.
+async fn dispatch_common<K: UnlockKeyState>(
+    device: &DeviceConfig<'static>,
+    layout_blob: &'static [u8],
+    locker: &HostLock<'_, K>,
+    msg: &mut RynkMessage<'_>,
+) -> Option<Result<(), RynkError>> {
+    let res = match msg.header().cmd {
+        Cmd::GetVersion => serve::<command::GetVersion, _>(&(), msg).await,
+        Cmd::GetDeviceInfo => serve::<command::GetDeviceInfo, _>(device, msg).await,
+        Cmd::GetLayout => serve::<command::GetLayout, _>(&layout_blob, msg).await,
+        Cmd::GetLockStatus => serve::<command::GetLockStatus, _>(locker, msg).await,
+        Cmd::UnlockPoll => serve::<command::UnlockPoll, _>(locker, msg).await,
+        Cmd::Lock => serve::<command::Lock, _>(locker, msg).await,
+        Cmd::Reboot => serve::<command::Reboot, _>(&(), msg).await,
+        Cmd::BootloaderJump => serve::<command::BootloaderJump, _>(&(), msg).await,
+        _ => return None,
+    };
+    Some(res)
+}
+
+/// Write one reply. A protocol rejection keeps the session open and returns `false`.
+async fn write_reply<W: Write>(
+    result: Result<(), RynkError>,
+    msg: &RynkMessage<'_>,
+    tx: &mut W,
+) -> Result<bool, W::Error> {
+    match result {
+        Ok(()) => {
+            tx.write_all(msg.frame()).await?;
+            Ok(true)
+        }
+        Err(error) => {
+            // Pipelined frames can leave too little room for the reply.
+            let error = if msg.capacity() < RYNK_BUFFER_SIZE && error == RynkError::Internal {
+                RynkError::Busy
             } else {
-                match rx.read(df.tail(&mut buf)).await {
-                    Ok(0) | Err(_) => return,
-                    Ok(n) => df.commit(n),
+                error
+            };
+            let mut frame =
+                [0u8; max_wire_size(RYNK_HEADER_SIZE + <Result<(), RynkError> as MaxSize>::POSTCARD_MAX_SIZE)];
+            let len = encode_frame(&mut frame, msg.header(), &Err::<(), RynkError>(error)).unwrap_or(0);
+            tx.write_all(&frame[..len]).await?;
+            Ok(false)
+        }
+    }
+}
+
+/// Update-only Rynk service for a split peripheral without a keymap or topics.
+#[cfg(all(feature = "split", any(not(feature = "_no_usb"), test)))]
+pub(crate) struct PeripheralRynkService<'a> {
+    keys: &'a crate::host::peripheral::PeripheralMatrix,
+    device: DeviceConfig<'static>,
+    lock_config: LockConfig,
+}
+
+#[cfg(all(feature = "split", any(not(feature = "_no_usb"), test)))]
+impl<'a> PeripheralRynkService<'a> {
+    pub(crate) fn new(
+        keys: &'a crate::host::peripheral::PeripheralMatrix,
+        device: DeviceConfig<'static>,
+        lock_config: LockConfig,
+    ) -> Self {
+        Self {
+            keys,
+            device,
+            lock_config,
+        }
+    }
+
+    async fn dispatch(
+        &self,
+        locker: &HostLock<'_, crate::host::peripheral::PeripheralMatrix>,
+        msg: &mut RynkMessage<'_>,
+    ) -> Result<(), RynkError> {
+        let cmd = msg.header().cmd;
+        if cmd == Cmd::BootloaderJump && !locker.is_unlocked() {
+            return Err(RynkError::Locked);
+        }
+        if let Some(res) = dispatch_common(&self.device, rmk_types::constants::LAYOUT_BLOB, locker, msg).await {
+            return res;
+        }
+        match cmd {
+            Cmd::GetCapabilities => {
+                msg.decode_request::<()>()?;
+                msg.encode_response(&DeviceCapabilities {
+                    is_split: true,
+                    max_payload_size: RYNK_MAX_PAYLOAD_SIZE as u16,
+                    ..Default::default()
+                })
+            }
+            _ => Err(RynkError::UnknownCmd),
+        }
+    }
+
+    pub(crate) async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
+        let mut buf = [0u8; RYNK_BUFFER_SIZE];
+        let locker = HostLock::new(
+            self.lock_config.unlock_keys,
+            self.keys,
+            self.lock_config.insecure,
+            RYNK_UNLOCK_WINDOW,
+        );
+        let mut df = Deframer::new();
+
+        loop {
+            while let Some(req_len) = df.next(&mut buf) {
+                let parked = df.park_pending(&mut buf);
+                let reply_capacity = buf.len() - parked;
+                let mut msg = RynkMessage::from_decoded(&mut buf[..reply_capacity], req_len);
+                if msg.header().cmd.is_topic() {
+                    warn!("Rynk: dropping topic-range request {:?}", msg.header().cmd);
+                } else {
+                    let result = self.dispatch(&locker, &mut msg).await;
+                    if write_reply(result, &msg, tx).await.is_err() {
+                        return;
+                    }
                 }
+                df.unpark_pending(&mut buf, parked);
+            }
+
+            match rx.read(df.tail(&mut buf)).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => df.commit(n),
             }
         }
     }
@@ -448,94 +511,210 @@ mod tests {
         }
     }
 
+    /// Session-scoped lock state: unlocking a session allows protected commands
+    /// in that session, while a fresh session starts locked again.
     #[test]
-    fn unlock_survives_sessions_until_explicit_lock() {
-        use core::sync::atomic::Ordering;
+    fn a_new_session_starts_locked_again() {
+        let mut behavior = BehaviorConfig::default();
+        let positional: PositionalConfig<2, 2> = PositionalConfig::default();
+        let mut data: KeymapData<2, 2, 1, 0> =
+            KeymapData::new([[[KeyAction::No, KeyAction::No], [KeyAction::No, KeyAction::No]]]);
+        let keymap = block_on(KeyMap::new(&mut data, &mut behavior, &positional));
 
-        fn exchange(service: &RynkService<'_>, commands: &[Cmd]) -> Vec<(u16, u8, Vec<u8>)> {
-            let mut rx = ChunkRead {
-                chunks: commands.iter().map(|cmd| req(cmd.raw(), 0)).collect(),
-            };
-            let mut tx = VecWrite { captured: Vec::new() };
-            block_on(service.run(&mut rx, &mut tx));
-            decode_frames(&tx.captured)
-        }
+        const UNLOCK_KEYS: &[(u8, u8)] = &[(0, 0)];
+        let config = RmkConfig {
+            lock_config: LockConfig {
+                unlock_keys: UNLOCK_KEYS,
+                insecure: false,
+                write_requires_unlock: false,
+            },
+            ..Default::default()
+        };
+        let service = RynkService::new(&keymap, &config);
 
-        fn check(service: &RynkService<'_>) {
-            let before = crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed);
-            let replies = exchange(
-                service,
-                &[
-                    Cmd::BootloaderJump,
-                    Cmd::UnlockPoll,
-                    Cmd::BootloaderJump,
-                    Cmd::BootloaderJump,
-                ],
-            );
-            assert_eq!(
-                postcard::from_bytes::<Result<(), RynkError>>(&replies[0].2).unwrap(),
-                Err(RynkError::Locked),
-                "a new MCU starts locked"
-            );
-            for reply in &replies[2..] {
-                assert_eq!(postcard::from_bytes::<Result<(), RynkError>>(&reply.2).unwrap(), Ok(()));
-            }
-            let replies = exchange(service, &[Cmd::BootloaderJump]);
-            assert_eq!(
-                postcard::from_bytes::<Result<(), RynkError>>(&replies[0].2).unwrap(),
-                Ok(()),
-                "reconnecting retains authorization"
-            );
-            assert_eq!(crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 3);
-        }
+        // Hold the challenge key throughout, so only the session boundary can
+        // account for the second session being locked.
+        keymap.update_matrix_state(&KeyboardEvent::key(0, 0, true));
+
+        let mut chunks = VecDeque::new();
+        chunks.push_back(req(Cmd::UnlockPoll.raw(), 0));
+        chunks.push_back(req(Cmd::GetMatrixState.raw(), 1));
+        let mut rx = ChunkRead { chunks };
+        let mut tx = VecWrite { captured: Vec::new() };
+        block_on(service.run(&mut rx, &mut tx));
+
+        let resp = decode_frames(&tx.captured);
+        assert!(
+            postcard::from_bytes::<Result<MatrixState, RynkError>>(&resp[1].2)
+                .unwrap()
+                .is_ok(),
+            "gated command served once unlocked"
+        );
+
+        let mut chunks2 = VecDeque::new();
+        chunks2.push_back(req(Cmd::GetMatrixState.raw(), 0));
+        let mut rx2 = ChunkRead { chunks: chunks2 };
+        let mut tx2 = VecWrite { captured: Vec::new() };
+        block_on(service.run(&mut rx2, &mut tx2));
+
+        let resp2 = decode_frames(&tx2.captured);
+        assert_eq!(resp2.len(), 1);
+        assert_eq!(
+            postcard::from_bytes::<Result<MatrixState, RynkError>>(&resp2[0].2).unwrap(),
+            Err(RynkError::Locked),
+            "a fresh session has independent locked state"
+        );
+    }
+
+    #[test]
+    fn sessions_authorize_independently() {
+        use embassy_futures::join::join;
 
         let mut behavior = BehaviorConfig::default();
-        let positional = PositionalConfig::<1, 1>::default();
-        let mut data: KeymapData<1, 1, 1, 0> = KeymapData::new([[[KeyAction::No]]]);
+        let positional: PositionalConfig<2, 2> = PositionalConfig::default();
+        let mut data: KeymapData<2, 2, 1, 0> =
+            KeymapData::new([[[KeyAction::No, KeyAction::No], [KeyAction::No, KeyAction::No]]]);
         let keymap = block_on(KeyMap::new(&mut data, &mut behavior, &positional));
-        keymap.update_matrix_state(&KeyboardEvent::key(0, 0, true));
+
+        const UNLOCK_KEYS: &[(u8, u8)] = &[(0, 0)];
         let mut config = RmkConfig::default();
-        config.lock_config.unlock_keys = &[(0, 0)];
+        config.lock_config.unlock_keys = UNLOCK_KEYS;
         let service = RynkService::new(&keymap, &config);
-        check(&service);
-        let rebooted = RynkService::new(&keymap, &config);
-        let replies = exchange(&rebooted, &[Cmd::BootloaderJump]);
+        keymap.update_matrix_state(&KeyboardEvent::key(0, 0, true));
+
+        let mut chunks_a = VecDeque::new();
+        chunks_a.push_back(req(Cmd::UnlockPoll.raw(), 0x11));
+        chunks_a.push_back(req(Cmd::GetLockStatus.raw(), 0x12));
+        chunks_a.push_back(req(Cmd::Lock.raw(), 0x13));
+        chunks_a.push_back(req(Cmd::GetMatrixState.raw(), 0x14));
+        let mut rx_a = ChunkRead { chunks: chunks_a };
+        let mut tx_a = VecWrite { captured: Vec::new() };
+
+        let mut chunks_b = VecDeque::new();
+        chunks_b.push_back(req(Cmd::GetLockStatus.raw(), 0x21));
+        chunks_b.push_back(req(Cmd::UnlockPoll.raw(), 0x22));
+        chunks_b.push_back(req(Cmd::GetMatrixState.raw(), 0x23));
+        let mut rx_b = ChunkRead { chunks: chunks_b };
+        let mut tx_b = VecWrite { captured: Vec::new() };
+
+        block_on(join(
+            service.run(&mut rx_a, &mut tx_a),
+            service.run(&mut rx_b, &mut tx_b),
+        ));
+
+        let responses_a = decode_frames(&tx_a.captured);
+        assert_eq!(responses_a.len(), 4);
+        let unlocked_a = postcard::from_bytes::<Result<LockStatus, RynkError>>(&responses_a[0].2)
+            .unwrap()
+            .unwrap();
+        assert!(!unlocked_a.locked);
+        let status_a = postcard::from_bytes::<Result<LockStatus, RynkError>>(&responses_a[1].2)
+            .unwrap()
+            .unwrap();
+        assert!(!status_a.locked);
         assert_eq!(
-            postcard::from_bytes::<Result<(), RynkError>>(&replies[0].2).unwrap(),
-            Err(RynkError::Locked)
+            postcard::from_bytes::<Result<(), RynkError>>(&responses_a[2].2).unwrap(),
+            Ok(())
+        );
+        assert_eq!(
+            postcard::from_bytes::<Result<MatrixState, RynkError>>(&responses_a[3].2).unwrap(),
+            Err(RynkError::Locked),
         );
 
-        #[cfg(feature = "split")]
-        let keys = crate::host::peripheral::tests::scanned_matrix();
-        #[cfg(feature = "split")]
-        let peripheral = {
-            config.lock_config.unlock_keys = &[(2, 3)];
-            let peripheral = RynkService::new_peripheral(&keys, &config);
-            check(&peripheral);
-            peripheral
-        };
+        let responses_b = decode_frames(&tx_b.captured);
+        assert_eq!(responses_b.len(), 3);
+        let locked_b = postcard::from_bytes::<Result<LockStatus, RynkError>>(&responses_b[0].2)
+            .unwrap()
+            .unwrap();
+        assert!(locked_b.locked, "session A does not unlock session B");
+        let unlocked_b = postcard::from_bytes::<Result<LockStatus, RynkError>>(&responses_b[1].2)
+            .unwrap()
+            .unwrap();
+        assert!(!unlocked_b.locked);
+        assert!(
+            postcard::from_bytes::<Result<MatrixState, RynkError>>(&responses_b[2].2)
+                .unwrap()
+                .is_ok(),
+            "locking session A does not relock session B"
+        );
+    }
 
-        let replies = exchange(&service, &[Cmd::Lock, Cmd::GetMatrixState]);
+    #[cfg(feature = "split")]
+    #[test]
+    fn peripheral_unlock_gates_bootloader_and_resets_per_session() {
+        use core::sync::atomic::Ordering;
+
+        let keys = crate::host::peripheral::tests::scanned_matrix();
+        let lock_config = LockConfig {
+            unlock_keys: &[(2, 3)],
+            ..Default::default()
+        };
+        let peripheral = PeripheralRynkService::new(&keys, DeviceConfig::default(), lock_config);
+
+        let before = crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+        let mut rx = ChunkRead {
+            chunks: [
+                Cmd::GetCapabilities,
+                Cmd::GetMatrixState,
+                Cmd::BootloaderJump,
+                Cmd::UnlockPoll,
+                Cmd::BootloaderJump,
+                Cmd::Lock,
+                Cmd::BootloaderJump,
+            ]
+            .into_iter()
+            .map(|cmd| req(cmd.raw(), 0))
+            .collect(),
+        };
+        let mut tx = VecWrite { captured: Vec::new() };
+        block_on(peripheral.run(&mut rx, &mut tx));
+
+        let replies = decode_frames(&tx.captured);
+        let caps = postcard::from_bytes::<Result<DeviceCapabilities, RynkError>>(&replies[0].2)
+            .unwrap()
+            .unwrap();
+        assert!(caps.is_split && caps.num_layers == 0);
         assert_eq!(
             postcard::from_bytes::<Result<MatrixState, RynkError>>(&replies[1].2).unwrap(),
-            Err(RynkError::Locked),
-            "explicit Lock relocks the MCU"
+            Err(RynkError::UnknownCmd)
         );
-        #[cfg(feature = "split")]
-        {
-            let replies = exchange(&peripheral, &[Cmd::GetLockStatus, Cmd::Lock, Cmd::BootloaderJump]);
-            assert!(
-                !postcard::from_bytes::<Result<LockStatus, RynkError>>(&replies[0].2)
-                    .unwrap()
-                    .unwrap()
-                    .locked,
-                "locking the central does not relock the peripheral"
-            );
-            assert_eq!(
-                postcard::from_bytes::<Result<(), RynkError>>(&replies[2].2).unwrap(),
-                Err(RynkError::Locked)
-            );
-        }
+        assert_eq!(
+            postcard::from_bytes::<Result<(), RynkError>>(&replies[2].2).unwrap(),
+            Err(RynkError::Locked)
+        );
+        assert!(
+            !postcard::from_bytes::<Result<LockStatus, RynkError>>(&replies[3].2)
+                .unwrap()
+                .unwrap()
+                .locked
+        );
+        assert_eq!(
+            postcard::from_bytes::<Result<(), RynkError>>(&replies[4].2).unwrap(),
+            Ok(())
+        );
+        assert_eq!(
+            postcard::from_bytes::<Result<(), RynkError>>(&replies[6].2).unwrap(),
+            Err(RynkError::Locked)
+        );
+        assert_eq!(crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 1);
+
+        // Unlocking in one session does not persist into the next session.
+        let mut rx = ChunkRead {
+            chunks: [Cmd::UnlockPoll].into_iter().map(|cmd| req(cmd.raw(), 0)).collect(),
+        };
+        let mut tx = VecWrite { captured: Vec::new() };
+        block_on(peripheral.run(&mut rx, &mut tx));
+
+        let mut rx2 = ChunkRead {
+            chunks: [Cmd::BootloaderJump].into_iter().map(|cmd| req(cmd.raw(), 0)).collect(),
+        };
+        let mut tx2 = VecWrite { captured: Vec::new() };
+        block_on(peripheral.run(&mut rx2, &mut tx2));
+        let replies2 = decode_frames(&tx2.captured);
+        assert_eq!(
+            postcard::from_bytes::<Result<(), RynkError>>(&replies2[0].2).unwrap(),
+            Err(RynkError::Locked)
+        );
     }
 
     /// A read carrying more than one frame serves them all, in order: the

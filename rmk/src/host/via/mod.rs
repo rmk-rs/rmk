@@ -1,10 +1,9 @@
-#[cfg(feature = "host_lock")]
-use core::cell::Cell;
-
 use byteorder::{BigEndian, ByteOrder, LittleEndian};
 use embassy_time::Instant;
 use embedded_io_async::{Read, Write};
 use rmk_types::protocol::vial::{VIA_FIRMWARE_VERSION, VIA_PROTOCOL_VERSION, ViaCommand, ViaKeyboardInfo};
+#[cfg(all(feature = "host_lock", feature = "split", any(not(feature = "_no_usb"), test)))]
+use rmk_types::protocol::vial::{VialCommand, VialDynamic};
 use vial::process_vial;
 
 use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
@@ -31,11 +30,7 @@ pub enum VialCustomCommand {
 pub type VialCustomHandler = fn(VialCustomCommand, &[u8], &mut [u8]) -> bool;
 
 pub struct VialService<'a> {
-    ctx: Option<KeyboardContext<'a>>,
-    #[cfg(feature = "host_lock")]
-    keys: &'a dyn crate::host::lock::UnlockKeyState,
-    #[cfg(feature = "host_lock")]
-    unlocked: Cell<bool>,
+    ctx: KeyboardContext<'a>,
     vial_config: VialConfig<'static>,
     custom_handler: Option<VialCustomHandler>,
 }
@@ -43,22 +38,7 @@ pub struct VialService<'a> {
 impl<'a> VialService<'a> {
     pub fn new(keymap: &'a KeyMap<'a>, config: &RmkConfig<'static>) -> Self {
         Self {
-            ctx: Some(KeyboardContext::new(keymap)),
-            #[cfg(feature = "host_lock")]
-            keys: keymap,
-            #[cfg(feature = "host_lock")]
-            unlocked: Cell::new(false),
-            vial_config: config.vial_config,
-            custom_handler: None,
-        }
-    }
-
-    #[cfg(all(feature = "host_lock", feature = "split", any(not(feature = "_no_usb"), test)))]
-    pub(crate) fn new_peripheral(keys: &'a dyn crate::host::lock::UnlockKeyState, config: &RmkConfig<'static>) -> Self {
-        Self {
-            ctx: None,
-            keys,
-            unlocked: Cell::new(false),
+            ctx: KeyboardContext::new(keymap),
             vial_config: config.vial_config,
             custom_handler: None,
         }
@@ -76,17 +56,20 @@ impl<'a> VialService<'a> {
         #[cfg(feature = "host_lock")] locker: &crate::host::lock::HostLock<'_>,
     ) {
         let command = report.output_data[0].into();
+        let ctx = &self.ctx;
+
+        // Caller pre-fills `input_data` from `output_data`, so individual arms
+        // only need to overwrite the bytes they actually change.
         match command {
             ViaCommand::GetProtocolVersion => {
                 BigEndian::write_u16(&mut report.input_data[1..3], VIA_PROTOCOL_VERSION);
-                return;
             }
-            ViaCommand::BootloaderJump => {
+            ViaCommand::BootloaderJump =>
+            {
                 #[cfg(feature = "host_lock")]
                 if !locker.is_unlocked() {
                     report.input_data[0] = ViaCommand::Unhandled as u8;
                 }
-                return;
             }
             ViaCommand::Vial => {
                 process_vial(
@@ -94,33 +77,10 @@ impl<'a> VialService<'a> {
                     &self.vial_config,
                     #[cfg(feature = "host_lock")]
                     locker,
-                    self.ctx.as_ref(),
+                    ctx,
                 )
                 .await;
-                return;
             }
-            _ => {}
-        }
-        let Some(ctx) = &self.ctx else {
-            // Vial's editor reads layer 0 even on an update-only peripheral.
-            let reply = &mut report.input_data;
-            match command {
-                ViaCommand::DynamicKeymapGetLayerCount => reply[1] = 1,
-                ViaCommand::DynamicKeymapGetKeyCode | ViaCommand::DynamicKeymapGetBuffer => reply[4..].fill(0),
-                ViaCommand::GetKeyboardValue if report.output_data[1] == ViaKeyboardInfo::LayoutOptions as u8 => {
-                    reply[2..6].fill(0);
-                }
-                ViaCommand::DynamicKeymapMacroGetCount | ViaCommand::DynamicKeymapMacroGetBufferSize => {
-                    reply[1..3].fill(0);
-                }
-                _ => reply[0] = ViaCommand::Unhandled as u8,
-            }
-            return;
-        };
-
-        // Caller pre-fills `input_data` from `output_data`, so individual arms
-        // only need to overwrite the bytes they actually change.
-        match command {
             ViaCommand::GetKeyboardValue => {
                 // Check the second u8
                 match report.output_data[1].try_into() {
@@ -311,7 +271,7 @@ impl<'a> VialService<'a> {
             ViaCommand::DynamicKeymapSetEncoder => {
                 warn!("Keymap set encoder -- not supported");
             }
-            ViaCommand::Unhandled | ViaCommand::GetProtocolVersion | ViaCommand::BootloaderJump | ViaCommand::Vial => {
+            ViaCommand::Unhandled => {
                 info!("Unknown cmd: {:?}", report.output_data);
                 report.input_data[0] = ViaCommand::Unhandled as u8
             }
@@ -322,9 +282,8 @@ impl<'a> VialService<'a> {
     pub async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
         #[cfg(feature = "host_lock")]
         let locker = crate::host::lock::HostLock::new(
-            &self.unlocked,
             self.vial_config.unlock_keys,
-            self.keys,
+            self.ctx.keymap,
             self.vial_config.insecure,
             embassy_time::Duration::from_millis(100),
         );
@@ -343,17 +302,104 @@ impl<'a> VialService<'a> {
                 &locker,
             )
             .await;
-            let bootloader_jump = report.output_data[0] == ViaCommand::BootloaderJump as u8
-                && report.input_data[0] == report.output_data[0];
-            let reply_written = tx.write_all(&report.input_data).await.is_ok();
-            if bootloader_jump {
-                if reply_written {
-                    // The HID endpoint may have only queued the reply for the host.
-                    embassy_time::Timer::after_millis(100).await;
-                }
-                crate::boot::jump_to_bootloader();
+            if !write_via_reply(&report, tx).await {
+                return;
             }
-            if !reply_written {
+        }
+    }
+}
+
+/// Write a 32-byte Vial reply, delaying before bootloader reset when an
+/// accepted `BootloaderJump` was sent. Returns `false` if writing failed.
+async fn write_via_reply<T: Write>(report: &ViaReport, tx: &mut T) -> bool {
+    let bootloader_jump =
+        report.output_data[0] == ViaCommand::BootloaderJump as u8 && report.input_data[0] == report.output_data[0];
+    let reply_written = tx.write_all(&report.input_data).await.is_ok();
+    if bootloader_jump {
+        if reply_written {
+            // The HID endpoint may have only queued the reply for the host.
+            embassy_time::Timer::after_millis(100).await;
+        }
+        crate::boot::jump_to_bootloader();
+    }
+    reply_written
+}
+
+/// Update-only Vial service for a split peripheral without a keymap.
+#[cfg(all(feature = "host_lock", feature = "split", any(not(feature = "_no_usb"), test)))]
+pub(crate) struct PeripheralVialService<'a> {
+    keys: &'a crate::host::peripheral::PeripheralMatrix,
+    vial_config: VialConfig<'static>,
+}
+
+#[cfg(all(feature = "host_lock", feature = "split", any(not(feature = "_no_usb"), test)))]
+impl<'a> PeripheralVialService<'a> {
+    pub(crate) fn new(keys: &'a crate::host::peripheral::PeripheralMatrix, vial_config: VialConfig<'static>) -> Self {
+        Self { keys, vial_config }
+    }
+
+    fn process_packet(
+        &self,
+        report: &mut ViaReport,
+        locker: &crate::host::lock::HostLock<'_, crate::host::peripheral::PeripheralMatrix>,
+    ) {
+        let command = report.output_data[0].into();
+        match command {
+            ViaCommand::GetProtocolVersion => {
+                BigEndian::write_u16(&mut report.input_data[1..3], VIA_PROTOCOL_VERSION);
+            }
+            ViaCommand::BootloaderJump => {
+                if !locker.is_unlocked() {
+                    report.input_data[0] = ViaCommand::Unhandled as u8;
+                }
+            }
+            ViaCommand::Vial => {
+                if !vial::process_vial_common(report, &self.vial_config, locker) {
+                    match report.output_data[1].into() {
+                        VialCommand::BehaviorSettingQuery => report.input_data.fill(0xFF),
+                        VialCommand::DynamicEntryOp
+                            if report.output_data[2] == VialDynamic::DynamicVialGetNumberOfEntries as u8 =>
+                        {
+                            report.input_data.fill(0);
+                        }
+                        VialCommand::GetEncoder => report.input_data[..4].fill(0),
+                        _ => report.input_data[0] = ViaCommand::Unhandled as u8,
+                    }
+                }
+            }
+            // Vial's editor reads layer 0 even on an update-only peripheral.
+            ViaCommand::DynamicKeymapGetLayerCount => report.input_data[1] = 1,
+            ViaCommand::DynamicKeymapGetKeyCode | ViaCommand::DynamicKeymapGetBuffer => {
+                report.input_data[4..].fill(0);
+            }
+            ViaCommand::GetKeyboardValue if report.output_data[1] == ViaKeyboardInfo::LayoutOptions as u8 => {
+                report.input_data[2..6].fill(0);
+            }
+            ViaCommand::DynamicKeymapMacroGetCount | ViaCommand::DynamicKeymapMacroGetBufferSize => {
+                report.input_data[1..3].fill(0);
+            }
+            _ => report.input_data[0] = ViaCommand::Unhandled as u8,
+        }
+    }
+
+    pub(crate) async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
+        let locker = crate::host::lock::HostLock::new(
+            self.vial_config.unlock_keys,
+            self.keys,
+            self.vial_config.insecure,
+            embassy_time::Duration::from_millis(100),
+        );
+        let mut buf = [0u8; 32];
+        loop {
+            if rx.read_exact(&mut buf).await.is_err() {
+                return;
+            }
+            let mut report = ViaReport {
+                input_data: buf,
+                output_data: buf,
+            };
+            self.process_packet(&mut report, &locker);
+            if !write_via_reply(&report, tx).await {
                 return;
             }
         }
@@ -444,7 +490,7 @@ mod tests {
     #[test]
     fn peripheral_vial_discovery_exposes_a_blank_read_only_layer() {
         let keys = crate::host::peripheral::tests::scanned_matrix();
-        let service = VialService::new_peripheral(&keys, &RmkConfig::default());
+        let service = PeripheralVialService::new(&keys, VialConfig::default());
 
         for (request, expected) in [
             (&[0xfe, 0x09][..], &[0xff; 32][..]),
@@ -468,7 +514,7 @@ mod tests {
 
     #[cfg(feature = "host_lock")]
     #[test]
-    fn unlock_survives_sessions_until_explicit_lock() {
+    fn unlock_is_per_session_and_acknowledges_bootloader_before_reset() {
         use core::sync::atomic::Ordering;
 
         use embassy_sync::blocking_mutex::raw::NoopRawMutex;
@@ -478,7 +524,10 @@ mod tests {
         use crate::event::KeyboardEvent;
         use crate::test_support::test_block_on;
 
-        fn exchange<const N: usize>(service: &VialService<'_>, commands: [[u8; 2]; N]) -> [[u8; 32]; N] {
+        fn exchange<const N: usize>(
+            commands: [[u8; 2]; N],
+            run: impl AsyncFnOnce(&mut &[u8], &mut embassy_sync::pipe::Writer<'_, NoopRawMutex, 32>),
+        ) -> [[u8; 32]; N] {
             let input = commands.map(|cmd| {
                 let mut packet = [0u8; 32];
                 packet[..2].copy_from_slice(&cmd);
@@ -489,7 +538,10 @@ mod tests {
             let (mut reader, mut writer) = pipe.split();
             let mut expected_jumps = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
             test_block_on(embassy_futures::join::join(
-                service.run(&mut input.as_flattened(), &mut writer),
+                async {
+                    let mut slice = input.as_flattened();
+                    run(&mut slice, &mut writer).await;
+                },
                 async {
                     for reply in &mut replies {
                         reader.read_exact(reply).await.unwrap();
@@ -507,18 +559,6 @@ mod tests {
             replies
         }
 
-        fn check(service: &VialService<'_>) {
-            let before = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
-            let replies = exchange(service, [[0x0b, 0], [0xfe, 7], [0x0b, 0], [0x0b, 0]]);
-            assert_eq!(replies[0][0], 0xff, "a new MCU starts locked");
-            assert_eq!(replies[2][0], 0x0b);
-            assert_eq!(replies[3][0], 0x0b, "protected commands retain authorization");
-            let replies = exchange(service, [[0x0b, 0], [0xfe, 5]]);
-            assert_eq!(replies[0][0], 0x0b, "reconnecting retains authorization");
-            assert_eq!(replies[1][0], 1);
-            assert_eq!(BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 3);
-        }
-
         let mut data = KeymapData::new([[[KeyAction::No; 4]; 3]]);
         let mut behavior = BehaviorConfig::default();
         let positional = PositionalConfig::<3, 4>::default();
@@ -527,31 +567,54 @@ mod tests {
         config.vial_config.unlock_keys = &[(2, 3)];
         let service = VialService::new(&keymap, &config);
         keymap.update_matrix_state(&KeyboardEvent::key(2, 3, true));
-        check(&service);
-        let replies = exchange(&service, [[0x02, 0x03], [0x02, 0x03]]);
-        assert_eq!(replies[0][4], 8);
-        assert_eq!(replies[1][4], 8, "matrix polling retains authorization");
-        let rebooted = VialService::new(&keymap, &config);
-        assert_eq!(exchange(&rebooted, [[0x0b, 0]])[0][0], 0xff);
 
-        #[cfg(feature = "split")]
-        let keys = crate::host::peripheral::tests::scanned_matrix();
-        #[cfg(feature = "split")]
-        let peripheral = VialService::new_peripheral(&keys, &config);
-        #[cfg(feature = "split")]
-        check(&peripheral);
+        let before = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+        let replies = exchange(
+            [
+                [0x0b, 0],
+                [0xfe, 7],
+                [0x02, 0x03],
+                [0x02, 0x03],
+                [0x0b, 0],
+                [0xfe, 8],
+                [0x0b, 0],
+                [0xfe, 5],
+            ],
+            async |rx, tx| service.run(rx, tx).await,
+        );
+        assert_eq!(replies[0][0], 0xff, "a new session starts locked");
+        assert_eq!(replies[2][4], 8);
+        assert_eq!(
+            replies[3][4], 8,
+            "matrix polling retains authorization within a session"
+        );
+        assert_eq!(replies[4][0], 0x0b, "unlocked session permits bootloader jump");
+        assert_eq!(replies[6][0], 0xff, "explicit Lock relocks the session");
+        assert_eq!(replies[7][0], 0);
+        assert_eq!(BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 1);
 
-        let replies = exchange(&service, [[0xfe, 8], [0x0b, 0], [0xfe, 5]]);
-        assert_eq!(replies[1][0], 0xff, "explicit Lock relocks the MCU");
-        assert_eq!(replies[2][0], 0);
+        // Reconnecting starts locked again even while challenge keys remain held.
+        let replies = exchange([[0xfe, 7]], async |rx, tx| service.run(rx, tx).await);
+        assert_eq!(replies[0][2], 0);
+        let replies = exchange([[0x0b, 0]], async |rx, tx| service.run(rx, tx).await);
+        assert_eq!(replies[0][0], 0xff, "reconnecting starts locked again");
+
         #[cfg(feature = "split")]
         {
-            assert_eq!(
-                exchange(&peripheral, [[0x0b, 0]])[0][0],
-                0x0b,
-                "locking the central does not relock the peripheral"
+            let keys = crate::host::peripheral::tests::scanned_matrix();
+            let peripheral = PeripheralVialService::new(&keys, config.vial_config);
+            let before = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+            let replies = exchange(
+                [[0x0b, 0], [0xfe, 7], [0x0b, 0], [0xfe, 8], [0x0b, 0]],
+                async |rx, tx| peripheral.run(rx, tx).await,
             );
-            assert_eq!(exchange(&peripheral, [[0xfe, 8], [0x0b, 0]])[1][0], 0xff);
+            assert_eq!(replies[0][0], 0xff, "peripheral starts locked");
+            assert_eq!(replies[2][0], 0x0b, "peripheral permits bootloader jump once unlocked");
+            assert_eq!(replies[4][0], 0xff, "explicit Lock relocks the peripheral");
+            assert_eq!(BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 1);
+
+            let replies = exchange([[0x0b, 0]], async |rx, tx| peripheral.run(rx, tx).await);
+            assert_eq!(replies[0][0], 0xff, "peripheral reconnect starts locked again");
         }
     }
 

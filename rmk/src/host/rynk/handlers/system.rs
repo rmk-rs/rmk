@@ -12,7 +12,7 @@ use rmk_types::{DEVICE_INFO_STRING_MAX_LEN, constants};
 use super::Handle;
 use crate::config::DeviceConfig;
 use crate::host::context::KeyboardContext;
-use crate::host::lock::HostLock;
+use crate::host::lock::{HostLock, UnlockKeyState};
 
 /// The `rmk` crate version baked into the firmware, so hosts can key
 /// version-specific behavior off the library release, not the user's app.
@@ -35,7 +35,7 @@ const RMK_VERSION: FirmwareVersion = {
     }
 };
 
-impl Handle<GetVersion> for DeviceConfig<'_> {
+impl Handle<GetVersion> for () {
     async fn handle(&self, _: ()) -> Result<ProtocolVersion, RynkError> {
         Ok(ProtocolVersion::CURRENT)
     }
@@ -89,7 +89,7 @@ impl Handle<GetCapabilities> for KeyboardContext<'_> {
     }
 }
 
-impl Handle<Reboot> for DeviceConfig<'_> {
+impl Handle<Reboot> for () {
     async fn handle(&self, _: ()) -> Result<(), RynkError> {
         // Fire-and-forget: synchronous reset never returns on real hardware.
         crate::boot::reboot_keyboard();
@@ -97,7 +97,7 @@ impl Handle<Reboot> for DeviceConfig<'_> {
     }
 }
 
-impl Handle<BootloaderJump> for DeviceConfig<'_> {
+impl Handle<BootloaderJump> for () {
     async fn handle(&self, _: ()) -> Result<(), RynkError> {
         // Fire-and-forget, same reasoning as `Reboot`.
         crate::boot::jump_to_bootloader();
@@ -119,19 +119,19 @@ impl Handle<StorageReset> for KeyboardContext<'_> {
 // Lock endpoints are served by the session's own gate, and stay dispatchable
 // while locked.
 
-impl Handle<GetLockStatus> for HostLock<'_> {
+impl<K: UnlockKeyState> Handle<GetLockStatus> for HostLock<'_, K> {
     async fn handle(&self, _: ()) -> Result<LockStatus, RynkError> {
         Ok(self.status())
     }
 }
 
-impl Handle<UnlockPoll> for HostLock<'_> {
+impl<K: UnlockKeyState> Handle<UnlockPoll> for HostLock<'_, K> {
     async fn handle(&self, _: ()) -> Result<LockStatus, RynkError> {
         Ok(self.poll())
     }
 }
 
-impl Handle<Lock> for HostLock<'_> {
+impl<K: UnlockKeyState> Handle<Lock> for HostLock<'_, K> {
     async fn handle(&self, _: ()) -> Result<(), RynkError> {
         self.lock();
         Ok(())
