@@ -509,22 +509,24 @@ fn test_modifier_key() {
         let mut keyboard = create_test_keyboard();
 
         // Press Shift key
-        assert!(keyboard.update_hid_keycode(
-            HidKeyCode::LShift,
-            ModifierCombination::new(),
-            KeyboardEvent::key(3, 0, true),
-        ));
+        keyboard
+            .process_action(
+                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
+                KeyboardEvent::key(3, 0, true),
+            )
+            .await;
         assert_eq!(
             keyboard.held_modifiers(),
             ModifierCombination::new().with_left_shift(true)
         ); // Left Shift's modifier bit is 0x02
 
         // Release Shift key
-        assert!(keyboard.update_hid_keycode(
-            HidKeyCode::LShift,
-            ModifierCombination::new(),
-            KeyboardEvent::key(3, 0, false),
-        ));
+        keyboard
+            .process_action(
+                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
+                KeyboardEvent::key(3, 0, false),
+            )
+            .await;
         assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
     };
     block_on(main);
@@ -1306,7 +1308,7 @@ fn full_buffer_waiting_combo_during_macro_holds_queue_rereads_layer() {
         }
         kb.held_buffer
             .push(HeldKey::input(KeyboardEvent::key(0, 1, true), mo!(1), now));
-        kb.process_key_action_normal(Action::TriggerMacro(0), KeyboardEvent::key(0, 0, true))
+        kb.process_action(Action::TriggerMacro(0), KeyboardEvent::key(0, 0, true))
             .await;
         assert!(kb.macro_holds_queue);
         assert_eq!(kb.held_buffer.keys.len(), 15);
@@ -1425,5 +1427,61 @@ fn layer_activation_supports_layers_above_32() {
         keymap.deactivate_layer(33);
         assert_eq!(keymap.active_layer(), 0);
         assert_eq!(sub.try_next_message_pure(), Some(crate::event::LayerChangeEvent(0)));
+    });
+}
+
+#[test]
+fn process_action_publishes_resolved_action_events() {
+    use Action::*;
+    use HidKeyCode as H;
+    use KeyCode::Hid;
+    use ModifierCombination as M;
+    use SpecialKey::*;
+
+    block_on(async {
+        let mut keyboard = create_test_keyboard();
+        let mut sub = ActionEvent::subscriber();
+        while sub.try_next_message_pure().is_some() {}
+
+        let cases = [
+            (Key(Hid(H::No)), true, No),
+            (Modifier(M::new()), true, No),
+            (OneShotModifier(M::new()), true, No),
+            (Special(Repeat), true, No),
+            (LayerOnWithModifier(1, M::new()), true, LayerOn(1)),
+            (Special(GraveEscape), true, Key(Hid(H::Escape))),
+            (Special(GraveEscape), false, Key(Hid(H::Escape))),
+            (OneShotModifier(M::LSHIFT), true, OneShotModifier(M::LSHIFT)),
+            (OneShotModifier(M::LSHIFT), false, OneShotModifier(M::LSHIFT)),
+            (Special(GraveEscape), true, Key(Hid(H::Grave))),
+            (Special(GraveEscape), false, Key(Hid(H::Grave))),
+            (Key(Hid(H::A)), true, Key(Hid(H::A))),
+            (Key(Hid(H::Again)), true, Key(Hid(H::A))),
+            (
+                KeyWithModifier(H::Again, M::LSHIFT),
+                true,
+                KeyWithModifier(H::A, M::LSHIFT),
+            ),
+            (Special(Repeat), true, Key(Hid(H::A))),
+            (Key(Hid(H::LShift)), true, Modifier(M::LSHIFT)),
+            (
+                KeyWithModifier(H::LCtrl, M::LSHIFT),
+                true,
+                Modifier(M::LCTRL | M::LSHIFT),
+            ),
+            (KeyWithModifier(H::No, M::LALT), true, Modifier(M::LALT)),
+        ];
+
+        for (input, pressed, expected) in cases {
+            let event = KeyboardEvent::key(0, 0, pressed);
+            keyboard.process_action(input, event).await;
+            assert_eq!(
+                sub.try_next_message_pure(),
+                Some(ActionEvent {
+                    action: expected,
+                    keyboard_event: event,
+                })
+            );
+        }
     });
 }

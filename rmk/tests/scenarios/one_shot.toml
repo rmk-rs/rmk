@@ -4,8 +4,8 @@
 #   Layer 0: OSM(LShift)          OSL(1)  A  TH(B, C)  OSM(LCtrl)  WM(B, LGui)
 #   Layer 1: OSM(LShift | LCtrl)  No      C  D         E           F
 #
-# Two more shared-board positions are used below: MouseWheelUp@(0,8) and
-# the plain layer key MO(1)@(3,0).
+# Three more shared-board positions are used below: MouseWheelUp@(0,8), the
+# plain layer key MO(1)@(3,0), and the plain modifier key LCtrl@(4,13).
 #
 # Tests inherit the one-shot defaults (timeout 1000ms, activate_on_keypress and
 # quick_release both false) unless they carry a `behavior.one_shot*` delta.
@@ -39,6 +39,32 @@ expect = [
   ["LShift"],  # Still holding LShift
   [],
 ]
+
+# A modifier key pressed while OSM is held turns OSM into a held modifier, the
+# same as any other key: LShift stays down until OSM is released and doesn't
+# shift the A typed afterwards.
+[[test]]
+name = "osm_held_across_modifier_key_acts_as_held_modifier"
+steps = [
+  { press = [0, 0] },    # Hold OSM(LShift)
+  { tap = { pos = [4, 13], duration = 10 } },
+  { release = [0, 0] },
+  { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [["LCtrl", "LShift"], ["LShift"], [], ["A"], []]
+
+# A modifier key doesn't spend a tapped OSM: both modifiers apply to the next
+# non-modifier key, and under the default activate_on_keypress = false the OSM
+# isn't sent until that key is pressed.
+[[test]]
+name = "tapped_osm_carries_over_modifier_key"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { press = [4, 13] },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { release = [4, 13] },
+]
+expect = [["LCtrl"], ["LCtrl", "LShift", "A"], ["LCtrl"], []]
 
 # Releasing one held OSM must leave another physically held OSM active.
 # Regression: the first release cleared the aggregate state and dropped both.
@@ -433,6 +459,18 @@ expect = [
   ["LShift", "A"],
   [],
 ]
+
+# activate_on_keypress: a tapped OSM carried over a modifier key stays reported
+# when that key is released, instead of dropping until A spends it.
+[[test]]
+name = "osm_activate_on_keypress_stays_reported_after_modifier_key"
+behavior.one_shot_modifiers = { activate_on_keypress = true }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [4, 13], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [["LShift"], ["LCtrl", "LShift"], ["LShift"], ["LShift", "A"], []]
 
 # activate_on_keypress with two OSMs: each one is reported as it is pressed.
 [[test]]

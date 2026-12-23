@@ -343,9 +343,9 @@ The following key names are accepted in `keyboard.toml` but not implemented yet 
 
 ## Special keys
 
-| Keycode       | Aliases                                                              | Usage                                                                       |
-| ------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `No`          |                                                                      | Ignore this key                                                             |
-| `TRNS`        | `_`, `__`, ... (you can repeat underscore as many times as you like) | Use the next lowest non-transparent key                                     |
-| `GraveEscape` |                                                                      | `Escape`, or `Grave` while any modifier is held                             |
-| `Repeat`      |                                                                      | Repeat the last key, see [Repeat/Again key](./special_keys#repeatagain-key) |
+| Keycode       | Aliases                                                              | Usage                                                                                         |
+| ------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `No`          |                                                                      | Ignore this key                                                                               |
+| `TRNS`        | `_`, `__`, ... (you can repeat underscore as many times as you like) | Use the next lowest non-transparent key                                                       |
+| `GraveEscape` |                                                                      | `Escape`, or `Grave` while a held or one-shot modifier is active, unless a fork suppresses it |
+| `Repeat`      |                                                                      | Repeat the last key, see [Repeat/Again key](./special_keys#repeatagain-key)                   |

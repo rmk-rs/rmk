@@ -51,8 +51,8 @@ pub struct AutoMouseLayerConfig {
     pub threshold: u16,
     /// When `true`, pressing a key outside [`Self::deactivate_except`] deactivates [`Self::target_layer`] immediately.
     ///
-    /// Layer switches, macros, one-shot modifiers, `Again`/`Repeat`, and `GraveEscape`
-    /// never trigger deactivation.
+    /// Layer switches, macro triggers, one-shot modifiers, and other actions that emit
+    /// no keycode or modifier never trigger deactivation.
     pub deactivate_on_key: bool,
     /// Key group (built-in groups, actions, or matrix positions) spared from deactivation
     /// when [`Self::deactivate_on_key`] is set. Defaults to [`KeyGroup::mouse()`].

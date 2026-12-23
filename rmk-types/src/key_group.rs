@@ -188,6 +188,9 @@ pub fn matches_items(
                 if let Some(Action::Modifier(_)) = action {
                     match a {
                         Action::Key(KeyCode::Hid(hid)) => covered_mods |= hid.to_hid_modifiers(),
+                        Action::KeyWithModifier(hid, m) if hid == HidKeyCode::No || hid.is_modifier() => {
+                            covered_mods |= m | hid.to_hid_modifiers();
+                        }
                         Action::Modifier(m) => covered_mods |= m,
                         _ => {}
                     }
@@ -354,6 +357,23 @@ mod tests {
         assert!(!group.matches(Some(Action::Modifier(ModifierCombination::new())), None, Hand::Unknown));
         assert!(group.matches(None, Some(KeyPos { row: 3, col: 2 }), Hand::Unknown));
         assert!(!group.matches(None, Some(KeyPos { row: 3, col: 1 }), Hand::Unknown));
+
+        let wm_items = [
+            KeyGroupItem::Action(Action::KeyWithModifier(HidKeyCode::LCtrl, ModifierCombination::LSHIFT)),
+            KeyGroupItem::Action(Action::KeyWithModifier(HidKeyCode::C, ModifierCombination::LALT)),
+        ];
+        assert!(matches_items(
+            wm_items,
+            Some(Action::Modifier(
+                ModifierCombination::LCTRL | ModifierCombination::LSHIFT
+            )),
+            None,
+        ));
+        assert!(!matches_items(
+            wm_items,
+            Some(Action::Modifier(ModifierCombination::LALT)),
+            None,
+        ));
     }
 
     #[test]

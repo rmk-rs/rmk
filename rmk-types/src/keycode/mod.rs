@@ -19,7 +19,7 @@ pub use system_control::SystemControlKey;
 #[non_exhaustive]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub enum SpecialKey {
-    /// Sends `Esc`, or `` ` `` when any modifier is held
+    /// Sends `Esc`, or `` ` `` while a held or one-shot modifier is active and not suppressed by a fork
     GraveEscape,
     /// Repeats the last pressed key
     Repeat,
@@ -33,14 +33,4 @@ pub enum KeyCode {
     Hid(HidKeyCode),
     Consumer(ConsumerKey),
     SystemControl(SystemControlKey),
-}
-
-impl KeyCode {
-    pub fn is_basic_keyboard_key(&self) -> bool {
-        matches!(self,
-            KeyCode::Hid(hid) if hid.process_as_consumer().is_none()
-                && hid.process_as_system_control().is_none()
-                && !hid.is_mouse_key()
-        )
-    }
 }

@@ -665,7 +665,7 @@ macro_rules! light {
 /// but are commonly used.
 ///
 /// # Available Actions
-/// - GraveEscape: Acts as Grave when pressed alone, Escape when pressed with Shift/Ctrl/Alt/GUI
+/// - GraveEscape: Escape when pressed alone, Grave while a held or one-shot modifier is active
 /// - Repeat: Repeats the last key pressed
 ///
 /// # Example (internal use only)

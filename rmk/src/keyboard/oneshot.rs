@@ -45,9 +45,13 @@ impl<T> OneShotState<T> {
 
 impl<'a> Keyboard<'a> {
     pub(super) fn one_shot_modifiers(&self, pressed: bool) -> ModifierCombination {
+        // With `activate_on_keypress` the host already holds a pending one-shot, so release reports keep it.
+        let pending_sent = pressed || self.keymap.one_shot_modifiers_config().activate_on_keypress;
         match self.osm_state {
             OneShotState::Held(mods) => mods,
-            OneShotState::Initial(mods) | OneShotState::Single(mods) | OneShotState::Armed(mods, _) if pressed => mods,
+            OneShotState::Initial(mods) | OneShotState::Single(mods) | OneShotState::Armed(mods, _) if pending_sent => {
+                mods
+            }
             _ => ModifierCombination::default(),
         }
     }
@@ -165,9 +169,8 @@ impl<'a> Keyboard<'a> {
                 self.osm_state = OneShotState::Held(m);
                 false
             }
-            // Consume on press so a key rolled over before this one releases doesn't
-            // also see the modifier (resolve_explicit_modifiers only applies `Single`/`Armed`
-            // on the pressed report anyway, so the release report is unaffected).
+            // Consume on press so a key rolled over before this one releases doesn't also see
+            // the modifier, and so this key's release report drops an `activate_on_keypress` OSM.
             OneShotState::Single(_) | OneShotState::Armed(_, _) if event.pressed => {
                 self.osm_state = OneShotState::None;
                 self.keymap.one_shot_modifiers_config().quick_release

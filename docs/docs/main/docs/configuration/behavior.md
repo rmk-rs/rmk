@@ -77,6 +77,8 @@ By default, one-shot modifiers do not activate on keypress and will be sent only
 
 If you press One-Shot Modifier again, it will be sent as a normal modifier key press and, therefore, released.
 
+Modifier keys don't use up a one-shot modifier: after tapping `OSM(LShift)`, holding `LCtrl` and pressing `A` sends `Ctrl+Shift+A`. Pressing a key that sends a keycode or modifier (including a modifier key or `LM`) while the One-Shot Modifier is still held turns it into a normal held modifier.
+
 The `quick_release` option controls when the one-shot modifier is released:
 
 - `false` (default): the modifier is included in the next key's press report and stays part of that report for as long as the key is held, including key repeat (chain mode, equivalent to ZMK `&skn`). No separate report is sent when the key is released.
@@ -608,6 +610,8 @@ reset_timeout_on_key = true
 | `deactivate_except`    | array of strings | `["Mouse"]` | Key group spared from `deactivate_on_key`: built-in groups (e.g. `"Mouse"`, `"Modifier"`, `"LeftHand"`), actions (e.g. `"LCtrl"`, `"Space"`), or matrix positions (e.g. `"(3, 2)"`). A matching built-in group, action, or position is sufficient.                      |
 | `reset_timeout_on_key` | bool             | `false`     | When `true`, key presses that do NOT deactivate `target_layer` push the `timeout` deadline forward (reset it to _now + `timeout`_). When `deactivate_on_key` is `false`, every key press extends the timeout.                                                         |
 
+`deactivate_except` actions are matched against the resolved action too: `GraveEscape` matches as `Escape` or `Grave`, `Repeat` as the key it repeats, and a modifier key or modifier-only `WM` as its modifiers.
+
 ::: warning
 Prefer a dedicated layer that is not bound to any manual keys (like `MO` or `TG`). The auto-mouse task releases its ownership when keyboard-driven changes deactivate the layer, so transient overlap is handled cleanly. Layer state is still a single boolean, however, so pressing `TG(target_layer)` while auto-mouse is active toggles the layer off instead of pinning it on.
 
@@ -619,9 +623,7 @@ Entries that share the same `target_layer` cooperate: the layer stays active unt
 Some keys cannot be classified; they never trigger immediate deactivation (only `timeout` clears the layer) and extend the deadline when `reset_timeout_on_key` is set:
 
 - **Keys that emit no keycode**: layer keys (`MO`, `TG`, `TO`, `DF`, `TT`, `LM`, ...), one-shot modifiers/layers (`OSM`, `OSL`), user keys, and keyboard control keys (bootloader, reboot, ...).
-- **Macros**: keycodes emitted while a macro runs bypass action resolution; the trigger key itself is also unclassifiable.
-- **`Again` / `Repeat`**: the repeated keycode is unknown at classification time.
-- **`GraveEscape`**: resolves to Escape or Grave after classification.
+- **Macros**: text macro characters bypass action resolution; the trigger key itself is also unclassifiable.
 
 :::
 

@@ -101,7 +101,7 @@ pub struct Keyboard<'a> {
     /// Last simple key press time, used for flow-tap and combo prior-idle windows.
     last_press_time: Instant,
 
-    /// Timestamp of the action being executed by `process_key_action_normal` (stored on `self`
+    /// Timestamp of the action being executed by `process_action` (stored on `self`
     /// rather than threaded through the nested async dispatch chain to keep task futures small).
     input_time: Instant,
 
@@ -478,36 +478,80 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    async fn process_key_action_normal(&mut self, action: Action, event: KeyboardEvent) {
+    /// Resolve state-dependent keys and simplify empty or modifier-only actions.
+    fn resolve_action(&self, action: Action, event: KeyboardEvent) -> Action {
+        let action = match action {
+            Action::Key(KeyCode::Hid(HidKeyCode::Again)) | Action::Special(SpecialKey::Repeat) => {
+                Action::Key(KeyCode::Hid(self.last_key_code))
+            }
+            Action::KeyWithModifier(HidKeyCode::Again, mods) => Action::KeyWithModifier(self.last_key_code, mods),
+            Action::Special(SpecialKey::GraveEscape) => {
+                let active_mods = |pressed| {
+                    (self.resolve_explicit_modifiers(pressed) & !self.suppressed_modifiers()).into_bits() != 0
+                };
+                let grave = if event.pressed {
+                    active_mods(true)
+                } else {
+                    let registered_grave = self
+                        .registered
+                        .iter()
+                        .any(|k| k.source == event.source && k.output == Output::Key(HidKeyCode::Grave));
+                    #[cfg(feature = "passkey_entry")]
+                    let passkey_grave = self.passkey_entry_state.is_active() && active_mods(false);
+                    #[cfg(not(feature = "passkey_entry"))]
+                    let passkey_grave = false;
+                    registered_grave || passkey_grave
+                };
+                Action::Key(KeyCode::Hid(if grave { HidKeyCode::Grave } else { HidKeyCode::Escape }))
+            }
+            other => other,
+        };
+        let mods = match action {
+            Action::Key(KeyCode::Hid(hid)) if hid == HidKeyCode::No || hid.is_modifier() => hid.to_hid_modifiers(),
+            Action::KeyWithModifier(hid, mods) if hid == HidKeyCode::No || hid.is_modifier() => {
+                mods | hid.to_hid_modifiers()
+            }
+            Action::Modifier(mods) => mods,
+            Action::LayerOnWithModifier(layer, mods) if mods.into_bits() == 0 => return Action::LayerOn(layer),
+            Action::OneShotModifier(mods) if mods.into_bits() == 0 => return Action::No,
+            other => return other,
+        };
+        if mods.into_bits() == 0 {
+            Action::No
+        } else {
+            Action::Modifier(mods)
+        }
+    }
+
+    async fn process_action(&mut self, action: Action, event: KeyboardEvent) {
+        let action = self.resolve_action(action, event);
         publish_event_async(ActionEvent {
             action,
             keyboard_event: event,
         })
         .await;
 
-        let mut report_mods = None;
+        let mut report_mods = false;
         match action {
             Action::No => {}
-            Action::Key(KeyCode::Hid(_)) | Action::KeyWithModifier(_, _) | Action::Special(SpecialKey::Repeat) => {
-                let (key, mods) = match action {
-                    Action::Key(KeyCode::Hid(key)) => (key, ModifierCombination::new()),
-                    Action::KeyWithModifier(key, mods) => (key, mods),
-                    _ => {
-                        debug!("Repeat last key code: {:?} , {:?}", self.last_key_code, event);
-                        (self.last_key_code, ModifierCombination::new())
+            Action::Modifier(mods) | Action::LayerOnWithModifier(_, mods) => {
+                if event.pressed {
+                    self.caps_word.deactivate();
+                    // A held OSM key turns into a held modifier; a tapped OSM waits for a non-modifier key.
+                    if let OneShotState::Initial(m) = self.osm_state {
+                        self.osm_state = OneShotState::Held(m);
                     }
-                };
-                self.process_action_key(key, mods, event).await;
-            }
-            // Consumer/system keys with no HID alias are dispatched directly here.
-            Action::Key(key) => {
-                if let Some(report) = other_report(key, event.pressed) {
-                    self.send_other_report(event, report).await;
-                    self.update_oneshot(event);
-                } else {
-                    warn!("KeyCode variant not supported: {:?}", key);
                 }
+                self.update_output(event, Output::Modifier, mods);
+                if let Action::LayerOnWithModifier(layer_num, _) = action {
+                    self.keymap.hold_layer(layer_num, event);
+                } else {
+                    self.update_osl(event);
+                }
+                report_mods = true;
             }
+            Action::Key(key) => self.execute_key(key, ModifierCombination::new(), event).await,
+            Action::KeyWithModifier(key, mods) => self.execute_key(KeyCode::Hid(key), mods, event).await,
             Action::LayerOn(layer_num) => self.keymap.hold_layer(layer_num, event),
             Action::LayerOff(layer_num) => {
                 // Turn off a layer temporarily when the key is pressed
@@ -550,16 +594,6 @@ impl<'a> Keyboard<'a> {
                     crate::storage::store_unchecked(crate::storage::schema::StorageItem::DefaultLayer(layer_num)).await;
                 }
             }
-            Action::Modifier(modifiers) => {
-                self.update_output(event, Output::Modifier, modifiers);
-                self.update_osl(event);
-                report_mods = Some(event.pressed);
-            }
-            Action::LayerOnWithModifier(layer_num, modifiers) => {
-                self.update_output(event, Output::Modifier, modifiers);
-                self.keymap.hold_layer(layer_num, event);
-                report_mods = Some(event.pressed);
-            }
             Action::TriggerMacro(idx) => {
                 let clear_osm = event.pressed
                     && self.osm_state.is_armed()
@@ -575,23 +609,13 @@ impl<'a> Keyboard<'a> {
                 } else if started && self.held_buffer.keys.iter().any(|k| k.state.is_pending()) {
                     self.macro_holds_queue = true;
                 }
-                report_mods = clear_osm.then_some(false);
+                report_mods = clear_osm;
             }
             Action::OneShotLayer(l) => self.process_action_osl(l, event),
             Action::OneShotModifier(m) => self.process_action_osm(m, event).await,
             Action::OneShotKey(_k) => warn!("One-shot key is not supported: {:?}", action),
             Action::Light(_light_action) => warn!("Light control is not supported"),
             Action::KeyboardControl(c) => self.process_action_keyboard_control(c, event).await,
-            Action::Special(SpecialKey::GraveEscape) => {
-                let hid_keycode = if self.held_modifiers().into_bits() == 0 {
-                    HidKeyCode::Escape
-                } else {
-                    HidKeyCode::Grave
-                };
-                report_mods = self
-                    .update_hid_keycode(hid_keycode, ModifierCombination::new(), event)
-                    .then_some(event.pressed);
-            }
             Action::Special(special_key) => warn!("SpecialKey variant not supported: {:?}", special_key),
             Action::User(id) => self.process_user(id, event).await,
             Action::TriLayerLower | Action::TriLayerUpper => {
@@ -603,8 +627,11 @@ impl<'a> Keyboard<'a> {
             Action::Steno(key) => crate::state::try_send_hid_report(self.steno.on_event(key, event.pressed)),
             _ => warn!("Action variant not supported: {:?}", action),
         }
-        if let Some(pressed) = report_mods {
-            self.send_keyboard_report_with_resolved_modifiers(pressed).await;
+        if report_mods {
+            // Pass `pressed = false` so a pending default OSM isn't reported prematurely on
+            // modifier press; held OSMs were already promoted to `Held`, and `activate_on_keypress`
+            // OSMs remain included.
+            self.send_keyboard_report_with_resolved_modifiers(false).await;
         }
     }
 
@@ -626,7 +653,7 @@ impl<'a> Keyboard<'a> {
             if is_tap {
                 debug!("TAP action: {:?}, {:?}", action, event);
             }
-            self.process_key_action_normal(action, event).await;
+            self.process_action(action, event).await;
             if is_tap {
                 // Wait 10ms, then send release
                 Timer::after_millis(10).await;
@@ -634,7 +661,7 @@ impl<'a> Keyboard<'a> {
                 // A one-shot it arms times out from when the tap was decided
                 self.input_time = released_at;
                 event.pressed = false;
-                self.process_key_action_normal(action, event).await;
+                self.process_action(action, event).await;
             }
         }
     }
@@ -659,7 +686,7 @@ impl<'a> Keyboard<'a> {
     /// - one-shot modifiers
     /// - `KeyWithModifier` modifiers, until the next press
     /// - possible fork related modifier suppressions
-    pub fn resolve_modifiers(&mut self, pressed: bool) -> ModifierCombination {
+    pub fn resolve_modifiers(&self, pressed: bool) -> ModifierCombination {
         let mut result = self.resolve_explicit_modifiers(pressed) & !self.suppressed_modifiers();
 
         // Apply the modifiers from registered [`Action::KeyWithModifiers`],
@@ -686,7 +713,7 @@ impl<'a> Keyboard<'a> {
 
             // In passkey mode: capture on release only (prevents Enter release leaking)
             if !event.pressed {
-                self.update_key(key, mods, event);
+                self.update_output(event, Output::Key(key), mods);
                 match self.passkey_entry_state.handle_key(key) {
                     PasskeyAction::Submitted(passkey) => {
                         info!("[passkey] Submitting passkey");
@@ -704,7 +731,7 @@ impl<'a> Keyboard<'a> {
             return false;
         }
 
-        self.update_key(key, mods, event);
+        self.update_output(event, Output::Key(key), mods);
         true
     }
 
@@ -748,60 +775,50 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Universal HID keyboard-key pipeline: `Again` resolution, last-key/caps-word
-    /// bookkeeping, dispatch (a `HidKeyCode` may alias to consumer/system/mouse), and one-shot post.
-    async fn process_action_key(&mut self, mut key: HidKeyCode, mods: ModifierCombination, event: KeyboardEvent) {
-        // Process `Again` key first.
-        // Not all platform support `Again` key, so we manually repeat it for users.
-        if key == HidKeyCode::Again {
-            debug!("Repeat(Again) last key code: {:?} , {:?}", self.last_key_code, event);
-            key = self.last_key_code;
-        }
-
-        // Pre-check
+    /// Unified key execution pipeline for non-modifier `Action::Key` and `Action::KeyWithModifier`.
+    async fn execute_key(&mut self, key: KeyCode, mods: ModifierCombination, event: KeyboardEvent) {
         if event.pressed {
-            // Record last press time, only for the simple key. A macro plays on its own schedule,
-            // so its output isn't a key press.
-            if key.is_simple_key() && event.source != KeyboardEventSource::Macro {
-                self.last_press_time = self.last_press_time.max(self.input_time);
+            match key {
+                KeyCode::Hid(hid) => {
+                    self.last_key_code = hid;
+                    // Macros play on their own schedule, so their keys don't update physical press timing.
+                    if hid.is_simple_key() && event.source != KeyboardEventSource::Macro {
+                        self.last_press_time = self.last_press_time.max(self.input_time);
+                    }
+                    self.caps_word.check(hid);
+                }
+                _ => self.caps_word.deactivate(),
             }
-
-            // Update last key code
-            if key != HidKeyCode::Again && self.last_key_code != key {
-                debug!(
-                    "Last key code changed from {:?} to {:?}(pressed: {:?})",
-                    self.last_key_code, key, event.pressed
-                );
-                self.last_key_code = key;
-            }
-
-            // Check Caps Word
-            self.caps_word.check(key);
         }
+        let key = match key {
+            KeyCode::Hid(hid) => hid
+                .process_as_consumer()
+                .map(KeyCode::Consumer)
+                .or_else(|| hid.process_as_system_control().map(KeyCode::SystemControl))
+                .unwrap_or(key),
+            _ => key,
+        };
 
         // `WM` modifiers on a consumer, system or mouse key can't ride in that key's
         // report, so they are a modifier action at this position, held around the key.
-        let is_basic_keyboard_key = key.is_keyboard_key();
+        let is_basic_keyboard_key = matches!(key, KeyCode::Hid(hid) if !hid.is_mouse_key());
         let hold_mods = !is_basic_keyboard_key && mods.into_bits() != 0;
         if hold_mods && event.pressed {
             self.update_output(event, Output::Modifier, mods);
             self.send_keyboard_report_with_resolved_modifiers(true).await;
         }
-        if let Some(report) = key
-            .process_as_consumer()
-            .map(KeyCode::Consumer)
-            .or_else(|| key.process_as_system_control().map(KeyCode::SystemControl))
-            .and_then(|k| other_report(k, event.pressed))
-        {
+        if let Some(report) = other_report(key, event.pressed) {
             self.send_other_report(event, report).await;
-        } else if key.is_mouse_key() {
-            // Skip `Output::Other` so a fork-observed mouse button's release stays ordered behind undecided morse keys.
-            if !self.fork_reads_mouse_button(key) {
-                self.update_output(event, Output::Other, ModifierCombination::new());
+        } else if let KeyCode::Hid(hid) = key {
+            if hid.is_mouse_key() {
+                // Skip `Output::Other` so a fork-observed mouse button's release stays ordered behind undecided morse keys.
+                if !self.fork_reads_mouse_button(hid) {
+                    self.update_output(event, Output::Other, ModifierCombination::new());
+                }
+                self.update_mouse(Some((hid, event))).await;
+            } else if self.update_hid_keycode(hid, mods, event) {
+                self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
             }
-            self.update_mouse(Some((key, event))).await;
-        } else if self.update_hid_keycode(key, mods, event) {
-            self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
         }
         let quick_release = self.update_oneshot(event);
         let post_report = if hold_mods && !event.pressed {
@@ -861,12 +878,15 @@ impl<'a> Keyboard<'a> {
             // else, so held modifiers never change what a text macro types.
             MacroOp::Char(c) => {
                 let (key, shift) = from_ascii(c);
-                let modifiers = ModifierCombination::new().with_left_shift(shift);
-                self.update_key(key, ModifierCombination::new(), press);
-                self.send_keyboard_report(modifiers).await;
-                Timer::after_millis(10).await;
-                self.update_key(key, ModifierCombination::new(), release);
-                self.send_keyboard_report(modifiers).await;
+                // `from_ascii` maps a byte it can't type to `No`: type nothing, but still end the text below.
+                if key != HidKeyCode::No {
+                    let modifiers = ModifierCombination::new().with_left_shift(shift);
+                    self.update_output(press, Output::Key(key), ModifierCombination::new());
+                    self.send_keyboard_report(modifiers).await;
+                    Timer::after_millis(10).await;
+                    self.update_output(release, Output::Key(key), ModifierCombination::new());
+                    self.send_keyboard_report(modifiers).await;
+                }
                 // The text ends here
                 if !matches!(self.keymap.macros(|m| m.peek_op()), Some(MacroOp::Char(_))) {
                     Timer::after_millis(10).await;
@@ -921,18 +941,6 @@ impl<'a> Keyboard<'a> {
             keycodes,
         };
         self.send_report(Report::KeyboardReport(report))
-    }
-
-    fn update_key(&mut self, key: HidKeyCode, mods: ModifierCombination, event: KeyboardEvent) {
-        if key == HidKeyCode::No && mods.into_bits() == 0 {
-            return;
-        }
-        let output = if key.is_modifier() || key == HidKeyCode::No {
-            Output::Modifier
-        } else {
-            Output::Key(key)
-        };
-        self.update_output(event, output, mods | key.to_hid_modifiers());
     }
 
     fn update_output(&mut self, event: KeyboardEvent, output: Output, mods: ModifierCombination) {

@@ -33,7 +33,7 @@ RMK provides built-in event types organized by category. All of them are exporte
 - `PointingEvent` - Pointing device events (mouse movement, scroll)
 - `PointingSetCpiEvent` - Request to set the CPI (resolution) of a pointing device by `device_id`
 - `PointingProcessorEvent` - Switch a pointing device's `PointingMode` (cursor, scroll, sniper, caret)
-- `ActionEvent` - The `Action` resolved from a key press/release, published before it is executed. `[event.action].subs` defaults to `0`; raise it in `keyboard.toml` before subscribing
+- `ActionEvent` - The `Action` resolved from a key press/release, published before it is executed. `Again`/`Repeat` and `GraveEscape` arrive as the key they send, modifier keycodes and modifier-only `WM` as `Action::Modifier`, and empty actions as `Action::No`. `[event.action].subs` defaults to `0`; raise it in `keyboard.toml` before subscribing
 
 **State Events**:
 
