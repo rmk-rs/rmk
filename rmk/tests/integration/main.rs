@@ -104,3 +104,95 @@ fn explicit_tap_osl_survives_earlier_release_without_queue() {
             .await;
     });
 }
+
+// Runtime Auto Shift toggle/on/off keycodes persist across restarts under both Vial and Rynk.
+#[cfg(all(feature = "storage", feature = "host"))]
+#[test]
+fn auto_shift_toggle_persists_across_restart() {
+    use rmk::config::{AutoShiftConfig, BehaviorConfig};
+    use rmk::test_support::test_block_on;
+    use rmk::types::keycode::HidKeyCode;
+    use rmk::{k, kbctrl};
+
+    use crate::simulator::SimKeyboard;
+
+    let layout = || {
+        [[[
+            k!(A),
+            kbctrl!(AutoShiftToggle),
+            kbctrl!(AutoShiftOn),
+            kbctrl!(AutoShiftOff),
+        ]]]
+    };
+    let behavior = |enabled| BehaviorConfig {
+        auto_shift: AutoShiftConfig {
+            enabled,
+            timeout_ms: 80,
+            ..AutoShiftConfig::default()
+        },
+        ..BehaviorConfig::default()
+    };
+
+    test_block_on(async {
+        let flash = crate::simulator::Flash::new();
+        // Boot 1: AutoShiftToggle disables Auto Shift and persists it.
+        {
+            let mut keyboard = SimKeyboard::builder(layout())
+                .behavior_config(behavior(true))
+                .build_with_flash(flash.clone())
+                .await;
+            keyboard
+                .tap(0, 1, 10)
+                .tap(0, 0, 100)
+                .expect_keys([HidKeyCode::A])
+                .expect_keys([])
+                .run()
+                .await;
+        }
+        // Boot 2: disabled state survives reboot even when compiled default is enabled; AutoShiftOn re-enables and persists.
+        {
+            let mut keyboard = SimKeyboard::builder(layout())
+                .behavior_config(behavior(true))
+                .build_with_flash(flash.clone())
+                .await;
+            keyboard
+                .tap(0, 0, 100)
+                .expect_keys([HidKeyCode::A])
+                .expect_keys([])
+                .tap(0, 2, 10)
+                .tap(0, 0, 100)
+                .expect_keys_with_mods(0x02, [HidKeyCode::A])
+                .expect_keys([])
+                .run()
+                .await;
+        }
+        // Boot 3: enabled state survives reboot even when compiled default is disabled; AutoShiftOff disables and persists.
+        {
+            let mut keyboard = SimKeyboard::builder(layout())
+                .behavior_config(behavior(false))
+                .build_with_flash(flash.clone())
+                .await;
+            keyboard
+                .tap(0, 0, 100)
+                .expect_keys_with_mods(0x02, [HidKeyCode::A])
+                .expect_keys([])
+                .tap(0, 3, 10)
+                .tap(0, 0, 100)
+                .expect_keys([HidKeyCode::A])
+                .expect_keys([])
+                .run()
+                .await;
+        }
+        // Boot 4: AutoShiftOff state survives reboot.
+        let mut keyboard = SimKeyboard::builder(layout())
+            .behavior_config(behavior(true))
+            .build_with_flash(flash)
+            .await;
+        keyboard
+            .tap(0, 0, 100)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}

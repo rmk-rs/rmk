@@ -217,6 +217,19 @@ operations = [
     { operation = "text", text = "Hello" }
 ]
 
+# Auto Shift configuration, see the Behavior documentation page
+[behavior.auto_shift]
+# Key group to auto shift, defaults to ["Alpha", "Number", "Symbol"]
+keys = ["Alpha", "Number", "Symbol", "Tab"]
+# Hold duration before emitting the shifted key, defaults to "175ms" (1ms..=65535ms)
+timeout = "175ms"
+# Trigger Auto Shift even when non-Shift modifiers (Ctrl/Alt/Gui) are active, defaults to false
+modifiers = false
+# Enable key repeat on timeout hold (unless no_auto_repeat is set) and tap-then-hold, defaults to false
+repeat = false
+# Emit a single shifted tap on timeout instead of holding to repeat when repeat = true, defaults to false
+no_auto_repeat = false
+
 # Fork configuration
 [behavior.fork]
 forks = [

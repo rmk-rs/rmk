@@ -412,9 +412,11 @@ impl<'a> Keyboard<'a> {
         let KeyAction::Single(Action::Key(KeyCode::Hid(key))) = action else {
             return None;
         };
-        // Non-modifier HID keyboard keys are the contiguous range `A..=Exsel` (0x04..=0xA4).
+        // Non-modifier HID keyboard keys are the contiguous range `A..=Exsel` (0x04..=0xA4),
+        // excluding `Again` which aliases `SpecialKey::Repeat`.
         if HidKeyCode::A > key
             || key > HidKeyCode::Exsel
+            || key == HidKeyCode::Again
             || self.held_buffer.keys.is_full()
             || !self.keymap.matches_auto_shift_key(key, pos)
         {

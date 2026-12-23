@@ -1013,4 +1013,165 @@ mod tests {
             assert_eq!(cfg1.deactivate_except, DEFAULT_CUSTOM);
         });
     }
+
+    #[cfg(feature = "rynk")]
+    #[test]
+    fn auto_shift_and_keys_persist_across_reboot_and_clear_layout() {
+        use rmk_types::action::Action;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::key_position::{Hand, KeyPos};
+        use rmk_types::keycode::{HidKeyCode, KeyCode};
+        use rmk_types::protocol::rynk::BehaviorConfig as WireBehaviorConfig;
+
+        use crate::config::{AutoShiftConfig, BehaviorConfig, PositionalConfig};
+        use crate::host::context::KeyboardContext;
+        use crate::keymap::{KeyMap, KeymapData};
+
+        static DEFAULT_KEYS: KeyGroup = KeyGroup::from_array(
+            BuiltinKeyGroup::ALPHA,
+            [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
+        );
+
+        let default_behavior = || BehaviorConfig {
+            auto_shift: AutoShiftConfig {
+                enabled: true,
+                timeout_ms: 175,
+                modifiers: false,
+                repeat: false,
+                no_auto_repeat: false,
+                keys: &DEFAULT_KEYS,
+            },
+            ..BehaviorConfig::default()
+        };
+
+        let wire_behavior = |keys: KeyGroup| WireBehaviorConfig {
+            combo_timeout_ms: 50,
+            oneshot_timeout_ms: 1000,
+            tap_interval_ms: 200,
+            tap_capslock_interval_ms: 250,
+            morse_default_profile: rmk_types::morse::MorseProfile::const_default(),
+            morse_prior_idle_time_ms: 0,
+            auto_shift_enabled: true,
+            auto_shift_timeout_ms: 140,
+            auto_shift_modifiers: true,
+            auto_shift_repeat: true,
+            auto_shift_no_auto_repeat: true,
+            auto_shift_keys: keys,
+        };
+
+        let edited_keys = KeyGroup::from_array(
+            BuiltinKeyGroup::NUMBER | BuiltinKeyGroup::LEFT_HAND,
+            [
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Space))),
+                KeyGroupItem::Pos(KeyPos { row: 0, col: 0 }),
+            ],
+        );
+
+        let part = Part::new();
+        let positional = PositionalConfig {
+            hand: [[Hand::Left, Hand::Right]],
+        };
+
+        // Boot 1: write custom Auto Shift settings and keys via KeyboardContext.
+        with_storage_task(part.clone(), async {
+            let mut data = KeymapData::new([[[KeyAction::No, KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let ctx = KeyboardContext::new(&keymap);
+            assert!(
+                ctx.set_behavior_config(wire_behavior(edited_keys.clone()))
+                    .await
+                    .unwrap()
+            );
+        });
+
+        // Boot 2: fresh RAM + compiled-in defaults must restore stored settings and keys.
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            let mut data = KeymapData::new([[[KeyAction::No, KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+
+            let cfg = keymap.auto_shift_config();
+            assert!(cfg.enabled);
+            assert_eq!(cfg.timeout_ms, 140);
+            assert!(cfg.modifiers);
+            assert!(cfg.repeat);
+            assert!(cfg.no_auto_repeat);
+            assert_eq!(keymap.auto_shift_keys(), edited_keys);
+            assert!(keymap.matches_auto_shift_key(HidKeyCode::Space, KeyPos { row: 0, col: 1 }));
+            assert!(keymap.matches_auto_shift_key(HidKeyCode::Kc1, KeyPos { row: 0, col: 1 }));
+            assert!(keymap.matches_auto_shift_key(HidKeyCode::B, KeyPos { row: 0, col: 0 }));
+            assert!(!keymap.matches_auto_shift_key(HidKeyCode::Tab, KeyPos { row: 0, col: 1 }));
+        });
+
+        // Pool exhaustion during restore drops custom items while preserving built-in flags.
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            let mut data = KeymapData::new([[[KeyAction::No, KeyAction::No]]]);
+            data.key_group_pool[..crate::KEY_GROUP_POOL_SIZE - 1]
+                .fill(Some(KeyGroupItem::Pos(KeyPos { row: 0, col: 1 })));
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+
+            assert_eq!(
+                keymap.auto_shift_keys(),
+                KeyGroup::from_builtin(BuiltinKeyGroup::NUMBER | BuiltinKeyGroup::LEFT_HAND)
+            );
+            assert!(keymap.matches_auto_shift_key(HidKeyCode::Kc1, KeyPos { row: 0, col: 1 }));
+            assert!(!keymap.matches_auto_shift_key(HidKeyCode::Space, KeyPos { row: 0, col: 1 }));
+        });
+
+        // Boot 3: explicitly clear `auto_shift_keys` to empty.
+        with_storage_task(part.clone(), async {
+            let mut data = KeymapData::new([[[KeyAction::No, KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let ctx = KeyboardContext::new(&keymap);
+            assert!(ctx.set_behavior_config(wire_behavior(KeyGroup::new())).await.unwrap());
+        });
+
+        // Boot 4: reboot must keep the explicitly emptied group instead of re-seeding defaults.
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            let mut data = KeymapData::new([[[KeyAction::No, KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+
+            assert!(keymap.auto_shift_keys().is_empty());
+            assert!(!keymap.matches_auto_shift_key(HidKeyCode::A, KeyPos { row: 0, col: 0 }));
+            assert!(!keymap.matches_auto_shift_key(HidKeyCode::Tab, KeyPos { row: 0, col: 0 }));
+        });
+
+        // Boot 5: `clear_layout` rewrites compiled-in defaults over the stored edits.
+        block_on(async {
+            let mut storage = new_storage_configured(
+                async_flash_wrapper(part.clone()),
+                &RuntimeStorageConfig {
+                    clear_layout: true,
+                    ..RuntimeStorageConfig::default()
+                },
+            )
+            .await;
+            let mut data = KeymapData::new([[[KeyAction::No, KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let _keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+        });
+
+        // Boot 6: normal boot after `clear_layout` sees the compiled-in defaults again.
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            let mut data = KeymapData::new([[[KeyAction::No, KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+
+            let cfg = keymap.auto_shift_config();
+            assert!(cfg.enabled);
+            assert_eq!(cfg.timeout_ms, 175);
+            assert!(!cfg.modifiers);
+            assert!(!cfg.repeat);
+            assert!(!cfg.no_auto_repeat);
+            assert_eq!(keymap.auto_shift_keys(), DEFAULT_KEYS);
+        });
+    }
 }
