@@ -1426,3 +1426,131 @@ fn layer_activation_supports_layers_above_32() {
         assert_eq!(sub.try_next_message_pure(), Some(crate::event::LayerChangeEvent(0)));
     });
 }
+
+#[test]
+fn process_action_publishes_resolved_action_events() {
+    block_on(async {
+        let mut keyboard = create_test_keyboard();
+        let mut sub = ActionEvent::subscriber();
+        while sub.try_next_message_pure().is_some() {}
+
+        let cases = [
+            (
+                Action::Key(KeyCode::Hid(HidKeyCode::No)),
+                KeyboardEvent::key(0, 0, true),
+                Action::No,
+            ),
+            (
+                Action::Modifier(ModifierCombination::new()),
+                KeyboardEvent::key(0, 0, true),
+                Action::No,
+            ),
+            (
+                Action::Special(SpecialKey::Repeat),
+                KeyboardEvent::key(0, 0, true),
+                Action::No,
+            ),
+            (
+                Action::LayerOnWithModifier(1, ModifierCombination::new()),
+                KeyboardEvent::key(0, 0, true),
+                Action::LayerOn(1),
+            ),
+            (
+                Action::LayerOnWithModifier(1, ModifierCombination::new()),
+                KeyboardEvent::key(0, 0, false),
+                Action::LayerOn(1),
+            ),
+            (
+                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
+                KeyboardEvent::key(0, 1, true),
+                Action::Modifier(ModifierCombination::LSHIFT),
+            ),
+            (
+                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
+                KeyboardEvent::key(0, 1, false),
+                Action::Modifier(ModifierCombination::LSHIFT),
+            ),
+            (
+                Action::KeyWithModifier(HidKeyCode::LCtrl, ModifierCombination::LSHIFT),
+                KeyboardEvent::key(0, 1, true),
+                Action::Modifier(ModifierCombination::LCTRL | ModifierCombination::LSHIFT),
+            ),
+            (
+                Action::KeyWithModifier(HidKeyCode::LCtrl, ModifierCombination::LSHIFT),
+                KeyboardEvent::key(0, 1, false),
+                Action::Modifier(ModifierCombination::LCTRL | ModifierCombination::LSHIFT),
+            ),
+            (
+                Action::KeyWithModifier(HidKeyCode::No, ModifierCombination::LALT),
+                KeyboardEvent::key(0, 1, true),
+                Action::Modifier(ModifierCombination::LALT),
+            ),
+            (
+                Action::KeyWithModifier(HidKeyCode::No, ModifierCombination::LALT),
+                KeyboardEvent::key(0, 1, false),
+                Action::Modifier(ModifierCombination::LALT),
+            ),
+            (
+                Action::Key(KeyCode::Hid(HidKeyCode::A)),
+                KeyboardEvent::key(0, 2, true),
+                Action::Key(KeyCode::Hid(HidKeyCode::A)),
+            ),
+            (
+                Action::Key(KeyCode::Hid(HidKeyCode::A)),
+                KeyboardEvent::key(0, 2, false),
+                Action::Key(KeyCode::Hid(HidKeyCode::A)),
+            ),
+            (
+                Action::Key(KeyCode::Hid(HidKeyCode::Again)),
+                KeyboardEvent::key(0, 3, true),
+                Action::Key(KeyCode::Hid(HidKeyCode::A)),
+            ),
+            (
+                Action::Special(SpecialKey::Repeat),
+                KeyboardEvent::key(0, 3, false),
+                Action::Key(KeyCode::Hid(HidKeyCode::A)),
+            ),
+            (
+                Action::Special(SpecialKey::GraveEscape),
+                KeyboardEvent::key(0, 4, true),
+                Action::Key(KeyCode::Hid(HidKeyCode::Escape)),
+            ),
+            (
+                Action::Special(SpecialKey::GraveEscape),
+                KeyboardEvent::key(0, 4, false),
+                Action::Key(KeyCode::Hid(HidKeyCode::Escape)),
+            ),
+            (
+                Action::OneShotModifier(ModifierCombination::LSHIFT),
+                KeyboardEvent::key(0, 5, true),
+                Action::OneShotModifier(ModifierCombination::LSHIFT),
+            ),
+            (
+                Action::OneShotModifier(ModifierCombination::LSHIFT),
+                KeyboardEvent::key(0, 5, false),
+                Action::OneShotModifier(ModifierCombination::LSHIFT),
+            ),
+            (
+                Action::Special(SpecialKey::GraveEscape),
+                KeyboardEvent::key(0, 4, true),
+                Action::Key(KeyCode::Hid(HidKeyCode::Grave)),
+            ),
+            (
+                Action::Special(SpecialKey::GraveEscape),
+                KeyboardEvent::key(0, 4, false),
+                Action::Key(KeyCode::Hid(HidKeyCode::Grave)),
+            ),
+        ];
+
+        for (input, event, expected) in cases {
+            keyboard.process_action(input, event).await;
+            assert_eq!(
+                sub.try_next_message_pure(),
+                Some(ActionEvent {
+                    action: expected,
+                    keyboard_event: event,
+                })
+            );
+        }
+    });
+}

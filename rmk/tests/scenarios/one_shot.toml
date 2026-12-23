@@ -80,7 +80,8 @@ expect = [
 ]
 
 # A modifier key doesn't spend a tapped OSM: both modifiers apply to the next
-# non-modifier key.
+# non-modifier key, and under the default activate_on_keypress = false the OSM
+# isn't sent until that key is pressed.
 [[test]]
 name = "tapped_osm_carries_over_modifier_key"
 steps = [
@@ -89,7 +90,22 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } },
   { release = [4, 13] },
 ]
-expect = [["LCtrl", "LShift"], ["LCtrl", "LShift", "A"], ["LCtrl"], []]
+expect = [["LCtrl"], ["LCtrl", "LShift", "A"], ["LCtrl"], []]
+
+# Under the default activate_on_keypress = false, holding a modifier key while a
+# tapped OSM is armed neither sends the OSM early nor leaves it stuck after it
+# times out.
+[[test]]
+name = "tapped_osm_timeout_while_holding_modifier_key_does_not_stick"
+behavior.one_shot = { timeout = "100ms" }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } },
+  { press = [4, 13] },
+  { delay = 150 },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { release = [4, 13] },
+]
+expect = [["LCtrl"], ["LCtrl", "A"], ["LCtrl"], []]
 
 # Releasing one held OSM must leave another physically held OSM active.
 # Regression: the first release cleared the aggregate state and dropped both.

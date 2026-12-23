@@ -465,7 +465,7 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Resolve state-dependent keys and reduce modifier-only actions to `Modifier`, or `No` if empty.
+    /// Resolve state-dependent keys and simplify empty or modifier-only actions.
     fn resolve_action(&self, action: Action, event: KeyboardEvent) -> Action {
         let action = match action {
             Action::Key(KeyCode::Hid(HidKeyCode::Again)) | Action::Special(SpecialKey::Repeat) => {
@@ -478,7 +478,22 @@ impl<'a> Keyboard<'a> {
                 } else {
                     self.registered
                         .iter()
-                        .any(|k| k.source == event.source && k.output == Output::Key(HidKeyCode::Grave))
+                        .rev()
+                        .filter(|k| k.source == event.source)
+                        .find_map(|k| {
+                            let key = match k.output {
+                                Output::Key(key) => key,
+                                #[cfg(feature = "passkey_entry")]
+                                Output::Passkey(key) => key,
+                                _ => return None,
+                            };
+                            match key {
+                                HidKeyCode::Grave => Some(true),
+                                HidKeyCode::Escape => Some(false),
+                                _ => None,
+                            }
+                        })
+                        .unwrap_or(false)
                 };
                 Action::Key(KeyCode::Hid(if grave { HidKeyCode::Grave } else { HidKeyCode::Escape }))
             }
@@ -490,6 +505,7 @@ impl<'a> Keyboard<'a> {
                 mods | hid.to_hid_modifiers()
             }
             Action::Modifier(mods) => mods,
+            Action::LayerOnWithModifier(layer, mods) if mods.into_bits() == 0 => return Action::LayerOn(layer),
             other => return other,
         };
         if mods.into_bits() == 0 {
@@ -507,7 +523,7 @@ impl<'a> Keyboard<'a> {
         })
         .await;
 
-        let mut report_mods = None;
+        let mut report_mods = false;
         match action {
             Action::No => {}
             Action::Modifier(mods) | Action::LayerOnWithModifier(_, mods) => {
@@ -524,7 +540,7 @@ impl<'a> Keyboard<'a> {
                 } else {
                     self.update_osl(event);
                 }
-                report_mods = Some(event.pressed);
+                report_mods = true;
             }
             Action::Key(key) => self.execute_key(key, ModifierCombination::new(), event).await,
             Action::KeyWithModifier(key, mods) => self.execute_key(KeyCode::Hid(key), mods, event).await,
@@ -585,7 +601,7 @@ impl<'a> Keyboard<'a> {
                 } else if started && self.held_buffer.keys.iter().any(|k| k.state.is_pending()) {
                     self.macro_holds_queue = true;
                 }
-                report_mods = clear_osm.then_some(false);
+                report_mods = clear_osm;
             }
             Action::OneShotLayer(l) => self.process_action_osl(l, event),
             Action::OneShotModifier(m) => self.process_action_osm(m, event).await,
@@ -603,8 +619,11 @@ impl<'a> Keyboard<'a> {
             Action::Steno(key) => crate::state::try_send_hid_report(self.steno.on_event(key, event.pressed)),
             _ => warn!("Action variant not supported: {:?}", action),
         }
-        if let Some(pressed) = report_mods {
-            self.send_keyboard_report_with_resolved_modifiers(pressed).await;
+        if report_mods {
+            // Pass `pressed = false` so a pending default OSM isn't reported prematurely on
+            // modifier press; held OSMs were already promoted to `Held`, and `activate_on_keypress`
+            // OSMs remain included.
+            self.send_keyboard_report_with_resolved_modifiers(false).await;
         }
     }
 
@@ -684,8 +703,11 @@ impl<'a> Keyboard<'a> {
             use crate::channel::PASSKEY_RESPONSE;
             use crate::keyboard::passkey::PasskeyAction;
 
-            // In passkey mode: capture on release only (prevents Enter release leaking)
-            if !event.pressed {
+            // In passkey mode: record presses as `Passkey` (excluded from HID reports) so release
+            // resolution sees them, and capture on release only (prevents Enter release leaking).
+            if event.pressed {
+                self.update_output(event, Output::Passkey(key), ModifierCombination::new());
+            } else {
                 self.update_output(event, Output::Key(key), mods);
                 match self.passkey_entry_state.handle_key(key) {
                     PasskeyAction::Submitted(passkey) => {
@@ -930,7 +952,12 @@ impl<'a> Keyboard<'a> {
         }
         // A macro's keys have no physical owner. Any event on the same key can release them.
         self.registered.retain(|k| match k.source {
-            KeyboardEventSource::Macro => k.output != output || output == Output::Modifier && k.mods != mods,
+            KeyboardEventSource::Macro => match (k.output, output) {
+                (Output::Modifier, Output::Modifier) => k.mods != mods,
+                #[cfg(feature = "passkey_entry")]
+                (Output::Passkey(a), Output::Key(b)) => a != b,
+                (a, b) => a != b,
+            },
             _ => k.source != source,
         });
         if event.pressed {
@@ -938,7 +965,7 @@ impl<'a> Keyboard<'a> {
             // Other reports can release in queue order. Never drop a keyboard key for one.
             if !full
                 && self.registered.is_full()
-                && output != Output::Other
+                && matches!(output, Output::Key(_) | Output::Modifier)
                 && let Some(i) = self.registered.iter().position(|k| k.output == Output::Other)
             {
                 self.registered.remove(i);
@@ -947,7 +974,7 @@ impl<'a> Keyboard<'a> {
                 warn!("Report full, dropped {:?}", output);
                 return;
             }
-            if output != Output::Other {
+            if matches!(output, Output::Key(_) | Output::Modifier) {
                 for k in self.registered.iter_mut().filter(|k| k.is_key()) {
                     k.mods = ModifierCombination::new();
                 }
@@ -1033,6 +1060,9 @@ enum Output {
     Modifier,
     /// A consumer, system or pointer report without a keyboard slot.
     Other,
+    /// A key pressed during BLE passkey entry, hidden from host keyboard reports.
+    #[cfg(feature = "passkey_entry")]
+    Passkey(HidKeyCode),
 }
 
 #[derive(Clone, Copy, Debug)]
