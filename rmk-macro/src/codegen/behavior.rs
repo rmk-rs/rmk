@@ -6,7 +6,7 @@ use quote::{format_ident, quote};
 use rmk_config::resolved::Behavior;
 use rmk_config::resolved::behavior::{
     AutoMouseLayer, Combos, Forks, KeyGroup, KeyGroupItem, MacroOperation, Macros, Morse,
-    MorseActionPair, MorseKey, MorseProfile, StickyKey, StickyNextKeyRelease, StickyProfile,
+    MorseActionPair, MorseKey, MorseProfile, StickyKey, StickyOnKeyReleaseMode, StickyProfile,
 };
 
 use super::action_parser::{
@@ -46,16 +46,18 @@ fn expand_sticky_profile(
     profile: &StickyProfile,
     ignore: proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
-    let next_key = match profile.release_on.next_key {
-        StickyNextKeyRelease::None => quote! { ::rmk::types::sticky::StickyNextKeyRelease::None },
-        StickyNextKeyRelease::BeforePress => {
-            quote! { ::rmk::types::sticky::StickyNextKeyRelease::BeforePress }
+    let key = match profile.release_on.key {
+        StickyOnKeyReleaseMode::None => {
+            quote! { ::rmk::types::sticky::StickyOnKeyReleaseMode::None }
         }
-        StickyNextKeyRelease::AfterPress => {
-            quote! { ::rmk::types::sticky::StickyNextKeyRelease::AfterPress }
+        StickyOnKeyReleaseMode::BeforePress => {
+            quote! { ::rmk::types::sticky::StickyOnKeyReleaseMode::BeforePress }
         }
-        StickyNextKeyRelease::AfterRelease => {
-            quote! { ::rmk::types::sticky::StickyNextKeyRelease::AfterRelease }
+        StickyOnKeyReleaseMode::AfterPress => {
+            quote! { ::rmk::types::sticky::StickyOnKeyReleaseMode::AfterPress }
+        }
+        StickyOnKeyReleaseMode::AfterRelease => {
+            quote! { ::rmk::types::sticky::StickyOnKeyReleaseMode::AfterRelease }
         }
     };
     let layer_enter = profile.release_on.layer_enter;
@@ -66,7 +68,7 @@ fn expand_sticky_profile(
     quote! {
         ::rmk::config::StickyProfile {
             release_on: ::rmk::types::sticky::StickyReleaseConditions::new()
-                .with_next_key(#next_key)
+                .with_key(#key)
                 .with_layer_enter(#layer_enter)
                 .with_layer_exit(#layer_exit),
             ignore: #ignore,

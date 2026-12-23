@@ -13,7 +13,7 @@
 //! - [`fork`] — `Fork`, `StateBits`: key-override configuration
 //! - [`key_group`] — `BuiltinKeyGroup`, `KeyGroupItem`, `KeyGroup`: key grouping
 //! - [`morse`] — `Morse`, `MorsePattern`, `MorseProfile`, `MorseMode`: tap-dance/tap-hold
-//! - [`sticky`] — `StickyNextKeyRelease`, `StickyReleaseConditions`: sticky key release configuration
+//! - [`sticky`] — `StickyOnKeyReleaseMode`, `StickyReleaseConditions`: sticky key release configuration
 //! - [`keyboard_macros`] — `MacroOp`, `Macro`: keyboard macro steps
 //!
 //! ### Hardware state

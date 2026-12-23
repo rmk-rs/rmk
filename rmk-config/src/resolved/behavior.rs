@@ -106,7 +106,7 @@ pub const DEFAULT_MAX_STICKY_PROFILES: usize = 4;
 pub const DEFAULT_MAX_ACTIVE_STICKIES: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum StickyNextKeyRelease {
+pub enum StickyOnKeyReleaseMode {
     None,
     BeforePress,
     AfterPress,
@@ -116,7 +116,7 @@ pub enum StickyNextKeyRelease {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StickyReleaseConditions {
-    pub next_key: StickyNextKeyRelease,
+    pub key: StickyOnKeyReleaseMode,
     pub layer_enter: bool,
     pub layer_exit: bool,
 }
@@ -529,15 +529,15 @@ fn is_valid_profile_name(name: &str) -> bool {
 
 fn parse_sticky_release_conditions(entries: &[String], context: &str) -> Result<StickyReleaseConditions, String> {
     let mut cond = StickyReleaseConditions {
-        next_key: StickyNextKeyRelease::None,
+        key: StickyOnKeyReleaseMode::None,
         layer_enter: false,
         layer_exit: false,
     };
     for entry in entries {
-        let next_key = match entry.trim() {
-            "before_next_press" => Some(StickyNextKeyRelease::BeforePress),
-            "after_next_press" => Some(StickyNextKeyRelease::AfterPress),
-            "after_next_release" => Some(StickyNextKeyRelease::AfterRelease),
+        let key = match entry.trim() {
+            "before_next_press" => Some(StickyOnKeyReleaseMode::BeforePress),
+            "after_next_press" => Some(StickyOnKeyReleaseMode::AfterPress),
+            "after_next_release" => Some(StickyOnKeyReleaseMode::AfterRelease),
             "layer_enter" => {
                 cond.layer_enter = true;
                 None
@@ -552,13 +552,13 @@ fn parse_sticky_release_conditions(entries: &[String], context: &str) -> Result<
                 ));
             }
         };
-        if let Some(mode) = next_key {
-            if cond.next_key != StickyNextKeyRelease::None && cond.next_key != mode {
+        if let Some(mode) = key {
+            if cond.key != StickyOnKeyReleaseMode::None && cond.key != mode {
                 return Err(format!(
                     "keyboard.toml: {context} may specify at most one of before_next_press, after_next_press, after_next_release"
                 ));
             }
-            cond.next_key = mode;
+            cond.key = mode;
         }
     }
     Ok(cond)
@@ -596,7 +596,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        KeyGroup, KeyGroupItem, StickyKey, StickyNextKeyRelease, StickyReleaseConditions, parse_builtin_key_group,
+        KeyGroup, KeyGroupItem, StickyKey, StickyOnKeyReleaseMode, StickyReleaseConditions, parse_builtin_key_group,
         parse_key_pos,
     };
     use crate::{BehaviorConfig, KeyboardTomlConfig};
@@ -914,13 +914,13 @@ deactivate_except = []
 
         let def = &sticky.default_profile;
         assert_eq!((def.wait_timeout_ms, def.hold_timeout_ms), (2000, 150));
-        assert_eq!(def.release_on.next_key, StickyNextKeyRelease::AfterPress);
+        assert_eq!(def.release_on.key, StickyOnKeyReleaseMode::AfterPress);
         assert!(!def.release_on.layer_enter && !def.release_on.layer_exit);
         assert_eq!(def.ignore.builtins, ["MODIFIER"]);
         assert_eq!(def.ignore.items, [KeyGroupItem::Action("Tab".into())]);
 
         let alt = &sticky.profiles["alt_tab"];
-        assert_eq!(alt.release_on.next_key, StickyNextKeyRelease::BeforePress);
+        assert_eq!(alt.release_on.key, StickyOnKeyReleaseMode::BeforePress);
         assert!(!alt.release_on.layer_enter && alt.release_on.layer_exit);
         assert_eq!((alt.wait_timeout_ms, alt.hold_timeout_ms), (0, 150));
         assert!(alt.ignore.builtins.is_empty());
@@ -945,7 +945,7 @@ deactivate_except = []
         assert_eq!(
             empty_release,
             StickyReleaseConditions {
-                next_key: StickyNextKeyRelease::None,
+                key: StickyOnKeyReleaseMode::None,
                 layer_enter: false,
                 layer_exit: false,
             }

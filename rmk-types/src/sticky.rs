@@ -6,7 +6,7 @@ use bitfield_struct::bitfield;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[repr(u8)]
-pub enum StickyNextKeyRelease {
+pub enum StickyOnKeyReleaseMode {
     /// Do not end on subsequent input actions (timeout, layer change, or cancel only).
     None = 0,
     /// End before the next non-ignored input action executes.
@@ -18,7 +18,7 @@ pub enum StickyNextKeyRelease {
     AfterRelease = 3,
 }
 
-impl StickyNextKeyRelease {
+impl StickyOnKeyReleaseMode {
     const fn into_bits(self) -> u8 {
         self as u8
     }
@@ -40,7 +40,7 @@ impl StickyNextKeyRelease {
 pub struct StickyReleaseConditions {
     /// Whether and when the next non-ignored input action ends the sticky key.
     #[bits(2)]
-    pub next_key: StickyNextKeyRelease,
+    pub key: StickyOnKeyReleaseMode,
     /// End when a layer becomes active (observed on keyboard events and sticky deadlines).
     #[bits(1)]
     pub layer_enter: bool,
@@ -53,7 +53,7 @@ pub struct StickyReleaseConditions {
 
 impl Default for StickyReleaseConditions {
     fn default() -> Self {
-        Self::new().with_next_key(StickyNextKeyRelease::AfterRelease)
+        Self::new().with_key(StickyOnKeyReleaseMode::AfterRelease)
     }
 }
 
@@ -67,25 +67,25 @@ mod tests {
     #[test]
     fn default_releases_after_next_release_only() {
         let cond = StickyReleaseConditions::default();
-        assert_eq!(cond.next_key(), StickyNextKeyRelease::AfterRelease);
+        assert_eq!(cond.key(), StickyOnKeyReleaseMode::AfterRelease);
         assert!(!cond.layer_enter());
         assert!(!cond.layer_exit());
     }
 
     #[test]
-    fn next_key_and_layer_bits_round_trip_independently() {
-        for next_key in [
-            StickyNextKeyRelease::None,
-            StickyNextKeyRelease::BeforePress,
-            StickyNextKeyRelease::AfterPress,
-            StickyNextKeyRelease::AfterRelease,
+    fn key_and_layer_bits_round_trip_independently() {
+        for key in [
+            StickyOnKeyReleaseMode::None,
+            StickyOnKeyReleaseMode::BeforePress,
+            StickyOnKeyReleaseMode::AfterPress,
+            StickyOnKeyReleaseMode::AfterRelease,
         ] {
             let cond = StickyReleaseConditions::new()
-                .with_next_key(next_key)
+                .with_key(key)
                 .with_layer_enter(true)
                 .with_layer_exit(false);
             let round = StickyReleaseConditions::from_bits(cond.into_bits());
-            assert_eq!(round.next_key(), next_key);
+            assert_eq!(round.key(), key);
             assert!(round.layer_enter());
             assert!(!round.layer_exit());
         }
