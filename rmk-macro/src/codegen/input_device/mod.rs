@@ -8,7 +8,9 @@ use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 use rmk_config::PointingAccelerationConfig;
 use rmk_config::resolved::Hardware;
-use rmk_config::resolved::hardware::{BoardConfig, ChipSeries, InputDeviceConfig};
+use rmk_config::resolved::hardware::{
+    BoardConfig, ChipSeries, InputDeviceConfig, SplitBoardConfig,
+};
 
 pub(crate) mod adc;
 pub(crate) mod battery;
@@ -50,11 +52,11 @@ pub(crate) fn expand_input_device_config(
     let board = &hardware.board;
     let chip = &hardware.chip;
     let battery = &hardware.battery;
-    let (input_device, peripherals) = match board {
-        BoardConfig::UniBody(board) => (board.input_device.clone(), &[][..]),
+    let (input_device, peripherals): (InputDeviceConfig, &[SplitBoardConfig]) = match board {
+        BoardConfig::UniBody(board) => (board.input_device.clone(), &[]),
         BoardConfig::Split(split) => (
             split.central.input_device.clone().unwrap_or_default(),
-            split.peripheral.as_slice(),
+            &split.peripheral,
         ),
     };
     let joysticks = input_device.joystick.as_deref().unwrap_or_default();
@@ -126,24 +128,16 @@ pub(crate) fn expand_input_device_config(
 
     // For split keyboards, also generate processors for PMW3610 devices on peripherals
     // The devices run on peripherals, but processors need to run on central to handle the events
-    if let BoardConfig::Split(split_config) = board {
-        for peripheral in &split_config.peripheral {
-            let peripheral_pmw3610_config = peripheral
-                .input_device
-                .clone()
-                .unwrap_or(InputDeviceConfig::default())
-                .pmw3610
-                .unwrap_or(Vec::new());
-
-            // Only generate processors (not devices) for peripheral PMW3610
-            let (_, peripheral_pmw3610_processors) =
-                expand_pmw3610_device(peripheral_pmw3610_config, chip);
-
-            for initializer in peripheral_pmw3610_processors {
-                initialization.extend(initializer.initializer);
-                let processor_name = initializer.var_name;
-                processors.push(quote! { #processor_name });
-            }
+    for sensors in peripherals
+        .iter()
+        .filter_map(|p| p.input_device.as_ref()?.pmw3610.clone())
+    {
+        // Only generate processors (not devices) for peripheral PMW3610
+        let (_, peripheral_processors) = expand_pmw3610_device(sensors, chip);
+        for initializer in peripheral_processors {
+            initialization.extend(initializer.initializer);
+            let processor_name = initializer.var_name;
+            processors.push(quote! { #processor_name });
         }
     }
 
@@ -165,24 +159,16 @@ pub(crate) fn expand_input_device_config(
 
     // For split keyboards, also generate processors for PMW33xx devices on peripherals
     // The devices run on peripherals, but processors need to run on central to handle the events
-    if let BoardConfig::Split(split_config) = board {
-        for peripheral in &split_config.peripheral {
-            let peripheral_pmw33xx_config = peripheral
-                .input_device
-                .clone()
-                .unwrap_or(InputDeviceConfig::default())
-                .pmw33xx
-                .unwrap_or(Vec::new());
-
-            // Only generate processors (not devices) for peripheral PMW33xx
-            let (_, peripheral_pmw33xx_processors) =
-                expand_pmw33xx_device(peripheral_pmw33xx_config, chip);
-
-            for initializer in peripheral_pmw33xx_processors {
-                initialization.extend(initializer.initializer);
-                let processor_name = initializer.var_name;
-                processors.push(quote! { #processor_name });
-            }
+    for sensors in peripherals
+        .iter()
+        .filter_map(|p| p.input_device.as_ref()?.pmw33xx.clone())
+    {
+        // Only generate processors (not devices) for peripheral PMW33xx
+        let (_, peripheral_processors) = expand_pmw33xx_device(sensors, chip);
+        for initializer in peripheral_processors {
+            initialization.extend(initializer.initializer);
+            let processor_name = initializer.var_name;
+            processors.push(quote! { #processor_name });
         }
     }
 
@@ -204,24 +190,16 @@ pub(crate) fn expand_input_device_config(
 
     // For split keyboards, also generate processors for IQS5xx devices on peripherals
     // The devices run on peripherals, but processors need to run on central to handle the events
-    if let BoardConfig::Split(split_config) = board {
-        for peripheral in &split_config.peripheral {
-            let peripheral_iqs5xx_config = peripheral
-                .input_device
-                .clone()
-                .unwrap_or(InputDeviceConfig::default())
-                .iqs5xx
-                .unwrap_or(Vec::new());
-
-            // Only generate processors (not devices) for peripheral IQS5xx
-            let (_, peripheral_iqs5xx_processors) =
-                expand_iqs5xx_device(peripheral_iqs5xx_config, chip);
-
-            for initializer in peripheral_iqs5xx_processors {
-                initialization.extend(initializer.initializer);
-                let processor_name = initializer.var_name;
-                processors.push(quote! { #processor_name });
-            }
+    for sensors in peripherals
+        .iter()
+        .filter_map(|p| p.input_device.as_ref()?.iqs5xx.clone())
+    {
+        // Only generate processors (not devices) for peripheral IQS5xx
+        let (_, peripheral_processors) = expand_iqs5xx_device(sensors, chip);
+        for initializer in peripheral_processors {
+            initialization.extend(initializer.initializer);
+            let processor_name = initializer.var_name;
+            processors.push(quote! { #processor_name });
         }
     }
 
