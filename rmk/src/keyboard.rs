@@ -465,9 +465,9 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Resolve dynamic keys (`Again`, `Repeat`, `GraveEscape`) and collapse empty or modifier-only actions.
+    /// Resolve state-dependent keys and reduce modifier-only actions to `Modifier`, or `No` if empty.
     fn resolve_action(&self, action: Action, event: KeyboardEvent) -> Action {
-        let resolved = match action {
+        let action = match action {
             Action::Key(KeyCode::Hid(HidKeyCode::Again)) | Action::Special(SpecialKey::Repeat) => {
                 Action::Key(KeyCode::Hid(self.last_key_code))
             }
@@ -480,23 +480,22 @@ impl<'a> Keyboard<'a> {
                         .iter()
                         .any(|k| k.source == event.source && k.output == Output::Key(HidKeyCode::Grave))
                 };
-                return Action::Key(KeyCode::Hid(if grave { HidKeyCode::Grave } else { HidKeyCode::Escape }));
+                Action::Key(KeyCode::Hid(if grave { HidKeyCode::Grave } else { HidKeyCode::Escape }))
             }
             other => other,
         };
-        match resolved {
-            Action::Key(KeyCode::Hid(HidKeyCode::No)) => Action::No,
+        let mods = match action {
+            Action::Key(KeyCode::Hid(hid)) if hid == HidKeyCode::No || hid.is_modifier() => hid.to_hid_modifiers(),
             Action::KeyWithModifier(hid, mods) if hid == HidKeyCode::No || hid.is_modifier() => {
-                let mods = mods | hid.to_hid_modifiers();
-                if mods.into_bits() == 0 {
-                    Action::No
-                } else {
-                    Action::Modifier(mods)
-                }
+                mods | hid.to_hid_modifiers()
             }
-            Action::Modifier(mods) | Action::OneShotModifier(mods) if mods.into_bits() == 0 => Action::No,
-            Action::LayerOnWithModifier(layer_num, mods) if mods.into_bits() == 0 => Action::LayerOn(layer_num),
-            other => other,
+            Action::Modifier(mods) => mods,
+            other => return other,
+        };
+        if mods.into_bits() == 0 {
+            Action::No
+        } else {
+            Action::Modifier(mods)
         }
     }
 
@@ -511,26 +510,16 @@ impl<'a> Keyboard<'a> {
         let mut report_mods = None;
         match action {
             Action::No => {}
-            Action::Modifier(_) | Action::Key(_) | Action::KeyWithModifier(_, _) => {
-                let target = match action {
-                    Action::Modifier(mods) => Ok(mods),
-                    Action::Key(KeyCode::Hid(hid)) if hid.is_modifier() => Ok(hid.to_hid_modifiers()),
-                    Action::Key(key) => Err((key, ModifierCombination::new())),
-                    Action::KeyWithModifier(hid, mods) => Err((KeyCode::Hid(hid), mods)),
-                    _ => unreachable!(),
-                };
-                match target {
-                    Ok(modifiers) => {
-                        if event.pressed {
-                            self.caps_word.deactivate();
-                        }
-                        self.update_output(event, Output::Modifier, modifiers);
-                        self.update_osl(event);
-                        report_mods = Some(event.pressed);
-                    }
-                    Err((key, mods)) => self.execute_key(key, mods, event).await,
+            Action::Modifier(mods) => {
+                if event.pressed {
+                    self.caps_word.deactivate();
                 }
+                self.update_output(event, Output::Modifier, mods);
+                self.update_osl(event);
+                report_mods = Some(event.pressed);
             }
+            Action::Key(key) => self.execute_key(key, ModifierCombination::new(), event).await,
+            Action::KeyWithModifier(key, mods) => self.execute_key(KeyCode::Hid(key), mods, event).await,
             Action::LayerOn(layer_num) => self.keymap.hold_layer(layer_num, event),
             Action::LayerOff(layer_num) => {
                 // Turn off a layer temporarily when the key is pressed

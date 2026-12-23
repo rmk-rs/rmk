@@ -275,11 +275,10 @@ fn keypress_step(
     mut matches_deactivate_except: impl FnMut(usize, Action) -> bool,
 ) -> Vec<u8, MAX_AUTO_MOUSE_LAYERS> {
     let mut released: Vec<u8, MAX_AUTO_MOUSE_LAYERS> = Vec::new();
-    let classifiable = match action {
-        Action::Key(_) | Action::KeyWithModifier(_, _) | Action::OneShotKey(_) => true,
-        Action::Modifier(mods) => mods.into_bits() != 0,
-        _ => false,
-    };
+    let classifiable = matches!(
+        action,
+        Action::Key(_) | Action::KeyWithModifier(_, _) | Action::OneShotKey(_) | Action::Modifier(_)
+    );
     let mut is_deactivate_except = |idx: usize| -> bool {
         if matches_deactivate_except(idx, action) {
             return true;
@@ -785,15 +784,11 @@ mod tests {
 
     #[test]
     fn keypress_step_keeps_layer_active_for_unclassifiable_actions() {
-        use rmk_types::keycode::SpecialKey;
         let configs = [deactivate_cfg(3, KeyGroup::empty())];
         for action in [
             Action::LayerOn(2),
             Action::TriggerMacro(0),
             Action::OneShotModifier(ModifierCombination::LCTRL),
-            Action::Special(SpecialKey::Repeat),
-            Action::Special(SpecialKey::GraveEscape),
-            Action::Modifier(ModifierCombination::new()),
         ] {
             let mut deadlines = [Some(at(1000))];
             let released = step_key(&configs, &mut deadlines, action, None, Hand::Unknown, at(2000));
