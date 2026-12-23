@@ -274,22 +274,12 @@ pub(crate) async fn process_vial<'a>(
                     let morse_idx = report.output_data[3];
                     if let Some(morse) = ctx.get_morse(morse_idx) {
                         // Pack morse data into report
-                        LittleEndian::write_u16(
-                            &mut report.input_data[1..3],
-                            to_via_keycode(morse.get(TAP).map_or(KeyAction::No, KeyAction::Single)),
-                        );
-                        LittleEndian::write_u16(
-                            &mut report.input_data[3..5],
-                            to_via_keycode(morse.get(HOLD).map_or(KeyAction::No, KeyAction::Single)),
-                        );
-                        LittleEndian::write_u16(
-                            &mut report.input_data[5..7],
-                            to_via_keycode(morse.get(DOUBLE_TAP).map_or(KeyAction::No, KeyAction::Single)),
-                        );
-                        LittleEndian::write_u16(
-                            &mut report.input_data[7..9],
-                            to_via_keycode(morse.get(HOLD_AFTER_TAP).map_or(KeyAction::No, KeyAction::Single)),
-                        );
+                        let patterns = [TAP, HOLD, DOUBLE_TAP, HOLD_AFTER_TAP];
+                        let (slots, _) = report.input_data[1..9].as_chunks_mut::<2>();
+                        for (pattern, slot) in patterns.into_iter().zip(slots) {
+                            let action = morse.get(pattern).map_or(KeyAction::No, KeyAction::Single);
+                            *slot = to_via_keycode(action).to_le_bytes();
+                        }
                         let timeout_ms = morse.profile.hold_timeout_ms().unwrap_or(250);
                         LittleEndian::write_u16(&mut report.input_data[9..11], timeout_ms);
                     } else {
