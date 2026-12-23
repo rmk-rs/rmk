@@ -77,7 +77,7 @@ By default, one-shot modifiers do not activate on keypress and will be sent only
 
 If you press One-Shot Modifier again, it will be sent as a normal modifier key press and, therefore, released.
 
-Modifier keys don't use up a one-shot modifier: after tapping `OSM(LShift)`, holding `LCtrl` and pressing `A` sends `Ctrl+Shift+A`. Pressing a key that sends a keycode or modifier, including a modifier key, while the One-Shot Modifier is still held turns it into a normal held modifier. Layer keys and other keys that send nothing don't.
+Modifier keys don't use up a one-shot modifier: after tapping `OSM(LShift)`, holding `LCtrl` and pressing `A` sends `Ctrl+Shift+A`. Pressing a key that sends a keycode or modifier (including a modifier key or `LM`) while the One-Shot Modifier is still held turns it into a normal held modifier.
 
 The `quick_release` option controls when the one-shot modifier is released:
 
@@ -609,6 +609,8 @@ reset_timeout_on_key = true
 | `deactivate_on_key`    | bool             | `false`     | When `true`, pressing a key outside `deactivate_except` immediately deactivates `target_layer` (ignoring `timeout`). Keys are classified by their **resolved** action; see the limitation note below.                                                                 |
 | `deactivate_except`    | array of strings | `["Mouse"]` | Key group spared from `deactivate_on_key`: built-in groups (e.g. `"Mouse"`, `"Modifier"`, `"LeftHand"`), actions (e.g. `"LCtrl"`, `"Space"`), or matrix positions (e.g. `"(3, 2)"`). A matching built-in group, action, or position is sufficient.                      |
 | `reset_timeout_on_key` | bool             | `false`     | When `true`, key presses that do NOT deactivate `target_layer` push the `timeout` deadline forward (reset it to _now + `timeout`_). When `deactivate_on_key` is `false`, every key press extends the timeout.                                                         |
+
+`deactivate_except` actions are matched against the resolved action too: `GraveEscape` matches as `Escape` or `Grave`, `Repeat` as the key it repeats, and a modifier key or modifier-only `WM` as its modifiers.
 
 ::: warning
 Prefer a dedicated layer that is not bound to any manual keys (like `MO` or `TG`). The auto-mouse task releases its ownership when keyboard-driven changes deactivate the layer, so transient overlap is handled cleanly. Layer state is still a single boolean, however, so pressing `TG(target_layer)` while auto-mouse is active toggles the layer off instead of pinning it on.
