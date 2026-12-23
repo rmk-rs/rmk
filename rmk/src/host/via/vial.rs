@@ -139,34 +139,19 @@ pub(crate) async fn process_vial<'a>(
                     LittleEndian::write_u16(&mut report.input_data[1..3], tap_capslock_interval);
                 }
                 SettingKey::PermissiveHold => {
-                    if let Some(m) = ctx.morse_default_profile().mode()
-                        && m == MorseMode::PermissiveHold
-                    {
-                        report.input_data[1] = 1
-                    } else {
-                        report.input_data[1] = 0
-                    }
+                    report.input_data[1] =
+                        u8::from(ctx.morse_default_profile().mode() == Some(MorseMode::PermissiveHold));
                 }
                 SettingKey::HoldOnOtherKeyPress => {
-                    if let Some(m) = ctx.morse_default_profile().mode()
-                        && m == MorseMode::HoldOnOtherPress
-                    {
-                        report.input_data[1] = 1
-                    } else {
-                        report.input_data[1] = 0
-                    }
+                    report.input_data[1] =
+                        u8::from(ctx.morse_default_profile().mode() == Some(MorseMode::HoldOnOtherPress));
                 }
                 SettingKey::QuickTapTerm => {
                     let quick_tap_term = ctx.morse_default_profile().quick_tap_timeout_ms().unwrap_or(0);
                     LittleEndian::write_u16(&mut report.input_data[1..3], quick_tap_term);
                 }
                 SettingKey::UnilateralTap => {
-                    let unilateral_tap = ctx.morse_default_profile().unilateral_tap().unwrap_or(false);
-                    if unilateral_tap {
-                        report.input_data[1] = 1;
-                    } else {
-                        report.input_data[1] = 0;
-                    };
+                    report.input_data[1] = u8::from(ctx.morse_default_profile().unilateral_tap().unwrap_or(false));
                 }
                 SettingKey::PriorIdleTime => {
                     let prior_idle_time = ctx.morse_prior_idle_time().as_millis() as u16;
