@@ -26,6 +26,10 @@ pub enum KeyAction {
     TapHold(Action, Action, u8),
     /// Morse action, references a morse configuration by index.
     Morse(u8),
+    /// Sticky action. The `u8` indexes the sticky profile table; an index
+    /// with no table entry (e.g. [`crate::sticky::STICKY_PROFILE_DEFAULT`])
+    /// falls back to the default profile.
+    Sticky(Action, u8),
 }
 
 impl KeyAction {
@@ -50,7 +54,7 @@ impl KeyAction {
 }
 
 /// Combo and fork trigger matching compares key actions by their "identity" —
-/// the tap/hold actions — ignoring the profile-table index.
+/// the tap/hold or sticky actions — ignoring the profile-table index.
 ///
 /// This is intentional: a combo or fork may store a trigger with one profile
 /// index, but if the user later rebinds the key's profile, the trigger should
@@ -65,7 +69,27 @@ impl PartialEq for KeyAction {
             (KeyAction::Tap(a), KeyAction::Tap(b)) => a == b,
             (KeyAction::TapHold(a, b, _), KeyAction::TapHold(c, d, _)) => a == c && b == d,
             (KeyAction::Morse(a), KeyAction::Morse(b)) => a == b,
+            (KeyAction::Sticky(a, _), KeyAction::Sticky(b, _)) => a == b,
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modifier::ModifierCombination;
+
+    #[test]
+    fn sticky_eq_ignores_profile_index_and_to_action_is_no() {
+        let a = KeyAction::Sticky(Action::Modifier(ModifierCombination::LSHIFT), 0);
+        let b = KeyAction::Sticky(
+            Action::Modifier(ModifierCombination::LSHIFT),
+            crate::sticky::STICKY_PROFILE_DEFAULT,
+        );
+        let c = KeyAction::Sticky(Action::LayerOn(1), 0);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a.to_action(), Action::No);
     }
 }

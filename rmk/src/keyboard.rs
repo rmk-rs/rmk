@@ -461,7 +461,13 @@ impl<'a> Keyboard<'a> {
             KeyAction::No | KeyAction::Transparent => None,
             KeyAction::Single(action) => Some(ResolvedAction::Normal(action, event, key.time)),
             KeyAction::Tap(action) => pressed.then_some(ResolvedAction::Tap(action, event, key.time, key.time)),
-            _ => self.process_key_action_morse(&key_action, event, key.time, key.order),
+            KeyAction::TapHold(..) | KeyAction::Morse(..) => {
+                self.process_key_action_morse(&key_action, event, key.time, key.order)
+            }
+            _ => {
+                warn!("KeyAction variant not supported: {:?}", key_action);
+                None
+            }
         };
         if let Some(action) = action {
             Some(QueueAction::Dispatch {

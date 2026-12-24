@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// Resolved behavioral configuration.
 pub struct Behavior {
@@ -6,6 +6,7 @@ pub struct Behavior {
     pub tri_layer: Option<[u8; 3]>,
     pub one_shot_timeout_ms: Option<u64>,
     pub one_shot_modifiers: OneShot,
+    pub sticky_key: StickyKey,
     pub combos: Option<Combos>,
     pub macros: Option<Macros>,
     pub forks: Option<Forks>,
@@ -91,6 +92,59 @@ pub const DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD: u16 = 1;
 pub const DEFAULT_MAX_AUTO_MOUSE_LAYERS: usize = 2;
 
 pub type OneShot = crate::OneShotModifiersConfig;
+
+/// Default waiting timeout after source release, in milliseconds.
+pub const DEFAULT_STICKY_WAIT_TIMEOUT_MS: u16 = 1000;
+
+/// Default hold duration threshold, in milliseconds.
+pub const DEFAULT_STICKY_HOLD_TIMEOUT_MS: u16 = 250;
+
+/// Fallback for `max_sticky_profiles` when no `keyboard.toml` is loaded.
+pub const DEFAULT_MAX_STICKY_PROFILES: usize = 4;
+
+/// Default number of simultaneously active sticky keys.
+pub const DEFAULT_MAX_ACTIVE_STICKIES: usize = 8;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StickyOnKeyReleaseMode {
+    None,
+    BeforePress,
+    AfterPress,
+    #[default]
+    AfterRelease,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StickyReleaseConditions {
+    pub key: StickyOnKeyReleaseMode,
+    pub layer_enter: bool,
+    pub layer_exit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StickyProfile {
+    pub release_on: StickyReleaseConditions,
+    pub ignore: KeyGroup,
+    pub wait_timeout_ms: u16,
+    pub hold_timeout_ms: u16,
+}
+
+impl Default for StickyProfile {
+    fn default() -> Self {
+        Self {
+            release_on: StickyReleaseConditions::default(),
+            ignore: KeyGroup::default(),
+            wait_timeout_ms: DEFAULT_STICKY_WAIT_TIMEOUT_MS,
+            hold_timeout_ms: DEFAULT_STICKY_HOLD_TIMEOUT_MS,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StickyKey {
+    pub default_profile: StickyProfile,
+    pub profiles: BTreeMap<String, StickyProfile>,
+}
 
 pub struct Combos {
     pub combos: Vec<Combo>,
@@ -182,6 +236,35 @@ impl crate::KeyboardTomlConfig {
         let tri_layer = toml_behavior.tri_layer.map(|t| [t.upper, t.lower, t.adjust]);
 
         let one_shot_timeout_ms = toml_behavior.one_shot.and_then(|o| o.timeout.map(|t| t.0));
+
+        let s = toml_behavior.sticky_key;
+        let default_raw = crate::StickyProfile {
+            release_on: s.release_on,
+            ignore: s.ignore,
+            wait_timeout: s.wait_timeout,
+            hold_timeout: s.hold_timeout,
+        };
+        let default_profile =
+            self.resolve_sticky_profile(default_raw, &StickyProfile::default(), "[behavior.sticky_key]")?;
+
+        let mut profiles = BTreeMap::new();
+        for (name, p) in s.profiles {
+            if !is_valid_profile_name(&name) {
+                return Err(format!(
+                    "keyboard.toml: invalid sticky profile name `{name}` in [behavior.sticky_key.profiles] (must match [A-Za-z_][A-Za-z0-9_]*)"
+                ));
+            }
+            let context = format!("[behavior.sticky_key.profiles.{name}]");
+            let resolved = self.resolve_sticky_profile(p, &default_profile, &context)?;
+            profiles.insert(name, resolved);
+        }
+
+        self.validate_sticky_profile_capacity()?;
+
+        let sticky_key = StickyKey {
+            default_profile,
+            profiles,
+        };
 
         let combos = toml_behavior.combo.map(|c| Combos {
             combos: c
@@ -307,44 +390,12 @@ impl crate::KeyboardTomlConfig {
                     items: Vec::new(),
                 },
                 Some(raw_items) => {
-                    let mut builtins = Vec::new();
-                    let mut items = Vec::new();
-                    for raw in raw_items {
-                        if let Some(const_name) = parse_builtin_key_group(&raw) {
-                            if !builtins.contains(&const_name) {
-                                builtins.push(const_name);
-                            }
-                        } else if raw.trim().starts_with('(') {
-                            let Some((row, col)) = parse_key_pos(&raw) else {
-                                return Err(format!(
-                                    "keyboard.toml: invalid matrix position `{raw}` in [[behavior.auto_mouse_layer]].deactivate_except (expected `(row, col)`)"
-                                ));
-                            };
-                            if let Some(layout) = &self.layout
-                                && (row >= layout.rows || col >= layout.cols)
-                            {
-                                return Err(format!(
-                                    "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except position ({row}, {col}) is outside the {}x{} matrix",
-                                    layout.rows, layout.cols
-                                ));
-                            }
-                            items.push(KeyGroupItem::Pos { row, col });
-                        } else {
-                            items.push(KeyGroupItem::Action(raw));
-                        }
-                    }
-                    if items.len() > self.rmk.max_key_group_items {
-                        return Err(format!(
-                            "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except has {} custom items, exceeding [rmk] max_key_group_items ({})",
-                            items.len(),
-                            self.rmk.max_key_group_items
-                        ));
-                    }
+                    let group = self.resolve_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?;
                     // A non-empty group also takes one terminator entry in the shared pool.
-                    if !items.is_empty() {
-                        pool_used += items.len() + 1;
+                    if !group.items.is_empty() {
+                        pool_used += group.items.len() + 1;
                     }
-                    KeyGroup { builtins, items }
+                    group
                 }
             };
             auto_mouse_layer.push(AutoMouseLayer {
@@ -370,6 +421,7 @@ impl crate::KeyboardTomlConfig {
             tri_layer,
             one_shot_timeout_ms,
             one_shot_modifiers: toml_behavior.one_shot_modifiers,
+            sticky_key,
             combos,
             macros,
             forks,
@@ -377,6 +429,139 @@ impl crate::KeyboardTomlConfig {
             auto_mouse_layer,
         })
     }
+
+    pub(crate) fn validate_sticky_profile_capacity(&self) -> Result<usize, String> {
+        let max_sticky_profiles = self
+            .rmk
+            .max_sticky_profiles
+            .map_or(DEFAULT_MAX_STICKY_PROFILES, usize::from);
+        let count = self.behavior.as_ref().map_or(0, |b| b.sticky_key.profiles.len());
+        if count > u8::MAX as usize {
+            return Err(format!(
+                "behavior.sticky_key.profiles defines {count} profiles, exceeding the maximum of {}",
+                u8::MAX
+            ));
+        }
+        if count > max_sticky_profiles {
+            return Err(format!(
+                "behavior.sticky_key.profiles defines {count} profiles, but `[rmk] max_sticky_profiles` is {max_sticky_profiles}. Raise it in keyboard.toml"
+            ));
+        }
+        Ok(max_sticky_profiles)
+    }
+
+    fn resolve_sticky_profile(
+        &self,
+        raw: crate::StickyProfile,
+        base: &StickyProfile,
+        context: &str,
+    ) -> Result<StickyProfile, String> {
+        Ok(StickyProfile {
+            release_on: match raw.release_on {
+                Some(entries) => parse_sticky_release_conditions(&entries, &format!("{context}.release_on"))?,
+                None => base.release_on,
+            },
+            ignore: match raw.ignore {
+                Some(items) => self.resolve_key_group(items, &format!("{context}.ignore"))?,
+                None => base.ignore.clone(),
+            },
+            wait_timeout_ms: resolve_sticky_duration(raw.wait_timeout, &format!("{context}.wait_timeout"))?
+                .unwrap_or(base.wait_timeout_ms),
+            hold_timeout_ms: resolve_sticky_duration(raw.hold_timeout, &format!("{context}.hold_timeout"))?
+                .unwrap_or(base.hold_timeout_ms),
+        })
+    }
+
+    fn resolve_key_group(&self, raw_items: Vec<String>, context: &str) -> Result<KeyGroup, String> {
+        let mut builtins = Vec::new();
+        let mut items = Vec::new();
+        for raw in raw_items {
+            let trimmed = raw.trim();
+            if let Some(const_name) = parse_builtin_key_group(trimmed) {
+                if !builtins.contains(&const_name) {
+                    builtins.push(const_name);
+                }
+            } else if trimmed.starts_with('(') {
+                let Some((row, col)) = parse_key_pos(trimmed) else {
+                    return Err(format!(
+                        "keyboard.toml: invalid matrix position `{raw}` in {context} (expected `(row, col)`)"
+                    ));
+                };
+                if let Some(layout) = &self.layout
+                    && (row >= layout.rows || col >= layout.cols)
+                {
+                    return Err(format!(
+                        "keyboard.toml: {context} position ({row}, {col}) is outside the {}x{} matrix",
+                        layout.rows, layout.cols
+                    ));
+                }
+                items.push(KeyGroupItem::Pos { row, col });
+            } else {
+                items.push(KeyGroupItem::Action(trimmed.to_string()));
+            }
+        }
+        if items.len() > self.rmk.max_key_group_items {
+            return Err(format!(
+                "keyboard.toml: {context} has {} custom items, exceeding [rmk] max_key_group_items ({})",
+                items.len(),
+                self.rmk.max_key_group_items
+            ));
+        }
+        Ok(KeyGroup { builtins, items })
+    }
+}
+
+fn resolve_sticky_duration(duration: Option<crate::DurationMillis>, context: &str) -> Result<Option<u16>, String> {
+    duration
+        .map(|d| {
+            u16::try_from(d.0).map_err(|_| format!("keyboard.toml: {context} ({}ms) must be at most 65535ms", d.0))
+        })
+        .transpose()
+}
+
+fn is_valid_profile_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_') && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn parse_sticky_release_conditions(entries: &[String], context: &str) -> Result<StickyReleaseConditions, String> {
+    let mut cond = StickyReleaseConditions {
+        key: StickyOnKeyReleaseMode::None,
+        layer_enter: false,
+        layer_exit: false,
+    };
+    for entry in entries {
+        let key = match entry.trim() {
+            "before_next_press" => Some(StickyOnKeyReleaseMode::BeforePress),
+            "after_next_press" => Some(StickyOnKeyReleaseMode::AfterPress),
+            "after_next_release" => Some(StickyOnKeyReleaseMode::AfterRelease),
+            "layer_enter" => {
+                cond.layer_enter = true;
+                None
+            }
+            "layer_exit" => {
+                cond.layer_exit = true;
+                None
+            }
+            other => {
+                return Err(format!(
+                    "keyboard.toml: unknown release condition `{other}` in {context} (expected one of: before_next_press, after_next_press, after_next_release, layer_enter, layer_exit)"
+                ));
+            }
+        };
+        if let Some(mode) = key {
+            if cond.key != StickyOnKeyReleaseMode::None && cond.key != mode {
+                return Err(format!(
+                    "keyboard.toml: {context} may specify at most one of before_next_press, after_next_press, after_next_release"
+                ));
+            }
+            cond.key = mode;
+        }
+    }
+    Ok(cond)
 }
 
 fn resolve_macro_operation(op: crate::MacroOperation) -> MacroOperation {
@@ -410,7 +595,10 @@ mod tests {
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{KeyGroup, KeyGroupItem, parse_builtin_key_group, parse_key_pos};
+    use super::{
+        KeyGroup, KeyGroupItem, StickyKey, StickyOnKeyReleaseMode, StickyReleaseConditions, parse_builtin_key_group,
+        parse_key_pos,
+    };
     use crate::{BehaviorConfig, KeyboardTomlConfig};
 
     #[test]
@@ -707,5 +895,116 @@ deactivate_except = []
         let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
         let err = config.behavior().err().unwrap();
         assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn sticky_key_resolves_defaults_inheritance_and_key_group_ignore() {
+        let parse = |s| toml::from_str::<KeyboardTomlConfig>(s).unwrap().behavior().unwrap();
+        let sticky = parse(
+            "[layout]\nrows = 2\ncols = 4\nmap = \"(0,0)\"\n\
+             [behavior.sticky_key]\nwait_timeout = \"2s\"\nhold_timeout = \"150ms\"\n\
+             release_on = [\"after_next_press\"]\nignore = [\"Modifier\", \"Tab\"]\n\
+             [behavior.sticky_key.profiles.alt_tab]\nrelease_on = [\"before_next_press\", \"layer_exit\"]\n\
+             ignore = [\"Tab\", \"WM(Tab, LShift)\", \"(1, 2)\"]\nwait_timeout = \"0ms\"\n\
+             [behavior.sticky_key.profiles.inherit]\nhold_timeout = \"0ms\"\n\
+             [behavior.sticky_key.profiles.clear_ignore]\nignore = []\n",
+        )
+        .sticky_key;
+        assert_eq!(parse("").sticky_key, StickyKey::default());
+
+        let def = &sticky.default_profile;
+        assert_eq!((def.wait_timeout_ms, def.hold_timeout_ms), (2000, 150));
+        assert_eq!(def.release_on.key, StickyOnKeyReleaseMode::AfterPress);
+        assert!(!def.release_on.layer_enter && !def.release_on.layer_exit);
+        assert_eq!(def.ignore.builtins, ["MODIFIER"]);
+        assert_eq!(def.ignore.items, [KeyGroupItem::Action("Tab".into())]);
+
+        let alt = &sticky.profiles["alt_tab"];
+        assert_eq!(alt.release_on.key, StickyOnKeyReleaseMode::BeforePress);
+        assert!(!alt.release_on.layer_enter && alt.release_on.layer_exit);
+        assert_eq!((alt.wait_timeout_ms, alt.hold_timeout_ms), (0, 150));
+        assert!(alt.ignore.builtins.is_empty());
+        assert_eq!(
+            alt.ignore.items,
+            [
+                KeyGroupItem::Action("Tab".into()),
+                KeyGroupItem::Action("WM(Tab, LShift)".into()),
+                KeyGroupItem::Pos { row: 1, col: 2 },
+            ]
+        );
+
+        let inherit = &sticky.profiles["inherit"];
+        assert_eq!((inherit.wait_timeout_ms, inherit.hold_timeout_ms), (2000, 0));
+        assert_eq!((inherit.release_on, &inherit.ignore), (def.release_on, &def.ignore));
+        assert_eq!(sticky.profiles["clear_ignore"].ignore, KeyGroup::default());
+
+        let empty_release = parse("[behavior.sticky_key]\nrelease_on = []\n")
+            .sticky_key
+            .default_profile
+            .release_on;
+        assert_eq!(
+            empty_release,
+            StickyReleaseConditions {
+                key: StickyOnKeyReleaseMode::None,
+                layer_enter: false,
+                layer_exit: false,
+            }
+        );
+
+        let trimmed = parse("[behavior.sticky_key]\nignore = [\" Tab \", \" Modifier \", \" (0, 1) \"]\n")
+            .sticky_key
+            .default_profile
+            .ignore;
+        assert_eq!(trimmed.builtins, ["MODIFIER"]);
+        assert_eq!(
+            trimmed.items,
+            [KeyGroupItem::Action("Tab".into()), KeyGroupItem::Pos { row: 0, col: 1 }]
+        );
+    }
+
+    #[test]
+    fn sticky_key_rejects_invalid_release_condition_timeout_and_profile_overflow() {
+        for (src, expected) in [
+            ("[behavior.sticky_key]\nrelease_on = [\"bogus\"]\n", "unknown release"),
+            (
+                "[behavior.sticky_key]\nrelease_on = [\"before_next_press\", \"after_next_release\"]\n",
+                "at most one of",
+            ),
+            ("[behavior.sticky_key]\nwait_timeout = \"65536ms\"\n", "65535ms"),
+            ("[behavior.sticky_key]\nhold_timeout = \"70s\"\n", "65535ms"),
+            (
+                "[behavior.sticky_key.profiles.\"alt-tab\"]\nwait_timeout = \"500ms\"\n",
+                "invalid sticky profile name",
+            ),
+            (
+                "[behavior.sticky_key.profiles.\"1shot\"]\nwait_timeout = \"500ms\"\n",
+                "invalid sticky profile name",
+            ),
+            (
+                "[layout]\nrows = 1\ncols = 2\nmap = \"(0,0)\"\n[behavior.sticky_key]\nignore = [\"(1, 0)\"]\n",
+                "outside the 1x2 matrix",
+            ),
+            (
+                "[rmk]\nmax_key_group_items = 1\n[behavior.sticky_key]\nignore = [\"Tab\", \"A\"]\n",
+                "max_key_group_items",
+            ),
+            (
+                "[rmk]\nmax_sticky_profiles = 1\n[behavior.sticky_key.profiles.a]\nwait_timeout = \"500ms\"\n\
+                 [behavior.sticky_key.profiles.b]\nwait_timeout = \"500ms\"\n",
+                "max_sticky_profiles",
+            ),
+        ] {
+            let err = toml::from_str::<KeyboardTomlConfig>(src)
+                .unwrap()
+                .behavior()
+                .err()
+                .unwrap();
+            assert!(err.contains(expected), "unexpected error: {err}");
+        }
+        let err = toml::from_str::<KeyboardTomlConfig>("[rmk]\nmax_sticky_profiles = 256\n")
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("max_sticky_profiles"), "unexpected error: {err}");
     }
 }

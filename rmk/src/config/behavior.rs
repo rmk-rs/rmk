@@ -1,12 +1,14 @@
 use embassy_time::Duration;
 use heapless::Vec;
 use rmk_types::combo::Combo as ComboConfig;
+use rmk_types::constants::{DEFAULT_STICKY_HOLD_TIMEOUT_MS, DEFAULT_STICKY_WAIT_TIMEOUT_MS};
 use rmk_types::fork::Fork;
 use rmk_types::key_group::KeyGroup;
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::morse::{Morse, MorseMode, MorseProfile};
+use rmk_types::sticky::StickyReleaseConditions;
 
-use crate::{MAX_AUTO_MOUSE_LAYERS, MAX_COMBOS, MAX_FORKS, MAX_MORSE_PROFILES, MAX_MORSES};
+use crate::{MAX_AUTO_MOUSE_LAYERS, MAX_COMBOS, MAX_FORKS, MAX_MORSE_PROFILES, MAX_MORSES, MAX_STICKY_PROFILES};
 
 /// Config for configurable action behavior
 #[derive(Debug, Default)]
@@ -17,6 +19,7 @@ pub struct BehaviorConfig {
     pub tap: TapConfig,
     pub one_shot: OneShotConfig,
     pub one_shot_modifiers: OneShotModifiersConfig,
+    pub sticky_key: StickyKeyConfig,
     pub combo: CombosConfig,
     pub fork: ForksConfig,
     pub morse: MorsesConfig,
@@ -206,6 +209,7 @@ impl Default for OneShotConfig {
         }
     }
 }
+
 /// Config for one-shot behavior
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OneShotModifiersConfig {
@@ -213,6 +217,40 @@ pub struct OneShotModifiersConfig {
     pub activate_on_keypress: bool,
     /// If true, OSM releases on next key press (ZMK skq); if false, on next key release (ZMK skn)
     pub quick_release: bool,
+}
+
+/// Configuration for one sticky key profile.
+#[derive(Clone, Copy, Debug)]
+pub struct StickyProfile {
+    /// Release conditions after source release; the first match wins.
+    pub release_on: StickyReleaseConditions,
+    /// Key group excluded from consumption and hold detection; presses restart the wait timer.
+    /// Defaults to [`KeyGroup::empty()`] in `.rodata`.
+    pub ignore: &'static KeyGroup,
+    /// Milliseconds to wait after source release; `0` disables expiry.
+    pub wait_timeout_ms: u16,
+    /// Hold duration in milliseconds that ends the sticky on source release; `0` disables duration check.
+    pub hold_timeout_ms: u16,
+}
+
+impl Default for StickyProfile {
+    fn default() -> Self {
+        Self {
+            release_on: StickyReleaseConditions::default(),
+            ignore: KeyGroup::empty(),
+            wait_timeout_ms: DEFAULT_STICKY_WAIT_TIMEOUT_MS,
+            hold_timeout_ms: DEFAULT_STICKY_HOLD_TIMEOUT_MS,
+        }
+    }
+}
+
+/// Configuration for sticky keys (`SK`).
+#[derive(Clone, Debug, Default)]
+pub struct StickyKeyConfig {
+    pub default_profile: StickyProfile,
+    /// Named sticky profiles (`[behavior.sticky_key.profiles]`), indexed by
+    /// `KeyAction::Sticky(_, idx)`. A missing index resolves to [`Self::default_profile`].
+    pub profiles: Vec<StickyProfile, MAX_STICKY_PROFILES>,
 }
 
 /// A combo slot in the board's behavior configuration.

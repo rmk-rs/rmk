@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use config::{Config, File, FileFormat};
@@ -281,8 +281,14 @@ impl KeyboardTomlConfig {
 
             let auto_mouse_layers = behavior.auto_mouse_layer.as_deref().unwrap_or_default();
             self.rmk.max_auto_mouse_layers.get_or_insert(auto_mouse_layers.len());
+
+            let sticky_profiles = behavior.sticky_key.profiles.len();
+            self.rmk
+                .max_sticky_profiles
+                .get_or_insert(sticky_profiles.min(u8::MAX as usize) as u8);
         } else {
             self.rmk.max_auto_mouse_layers.get_or_insert(0);
+            self.rmk.max_sticky_profiles.get_or_insert(0);
         }
     }
 }
@@ -334,6 +340,12 @@ pub(crate) struct RmkConstantsConfig {
     pub split_central_sleep_timeout_seconds: u32,
     /// Maximum number of auto mouse layer entries; auto-derived from `[[behavior.auto_mouse_layer]]` if unset.
     pub max_auto_mouse_layers: Option<usize>,
+    /// Capacity of the sticky profile table (named profiles in `[behavior.sticky_key.profiles]`);
+    /// auto-derived from configured named profiles if unset.
+    pub max_sticky_profiles: Option<u8>,
+    /// Maximum number of simultaneously active sticky keys.
+    #[serde(deserialize_with = "check_max_active_stickies")]
+    pub max_active_stickies: usize,
     /// Maximum custom items in a single key group
     pub max_key_group_items: usize,
     /// Shared pool capacity (in entries, 3 bytes each) for custom key group items; defaults to a full group per
@@ -440,6 +452,19 @@ where
     Ok(value)
 }
 
+fn check_max_active_stickies<'de, D>(deserializer: D) -> Result<usize, D::Error>
+where
+    D: de::Deserializer<'de>,
+{
+    let value = Deserialize::deserialize(deserializer)?;
+    if !(1..=255).contains(&value) {
+        return Err(de::Error::custom(format!(
+            "max_active_stickies must be between 1 and 255, got {value}"
+        )));
+    }
+    Ok(value)
+}
+
 impl Default for RmkConstantsConfig {
     fn default() -> Self {
         Self {
@@ -461,6 +486,8 @@ impl Default for RmkConstantsConfig {
             num_ble_profiles: 3,
             split_central_sleep_timeout_seconds: 0,
             max_auto_mouse_layers: None,
+            max_sticky_profiles: None,
+            max_active_stickies: resolved::behavior::DEFAULT_MAX_ACTIVE_STICKIES,
             max_key_group_items: 16,
             key_group_pool_size: None,
             rynk_buffer_size: 488,
@@ -913,6 +940,7 @@ pub(crate) struct BehaviorConfig {
     pub tri_layer: Option<TriLayerConfig>,
     pub one_shot: Option<OneShotConfig>,
     pub one_shot_modifiers: OneShotModifiersConfig,
+    pub sticky_key: StickyKeyConfig,
     pub combo: Option<CombosConfig>,
     #[serde(alias = "macro")]
     pub macros: Option<MacrosConfig>,
@@ -999,6 +1027,28 @@ pub(crate) struct OneShotConfig {
 pub struct OneShotModifiersConfig {
     pub activate_on_keypress: bool,
     pub quick_release: bool,
+}
+
+/// Configurations for sticky keys (`SK`)
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct StickyKeyConfig {
+    pub release_on: Option<Vec<String>>,
+    pub ignore: Option<Vec<String>>,
+    pub wait_timeout: Option<DurationMillis>,
+    pub hold_timeout: Option<DurationMillis>,
+    pub profiles: BTreeMap<String, StickyProfile>,
+}
+
+/// Per-profile overrides under `[behavior.sticky_key.profiles.<name>]`.
+/// Omitted fields inherit from `[behavior.sticky_key]`; supplied arrays replace inherited arrays.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct StickyProfile {
+    pub release_on: Option<Vec<String>>,
+    pub ignore: Option<Vec<String>>,
+    pub wait_timeout: Option<DurationMillis>,
+    pub hold_timeout: Option<DurationMillis>,
 }
 
 /// Configurations for combos
