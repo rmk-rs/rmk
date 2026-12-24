@@ -68,16 +68,12 @@ impl HostSession for crate::host::HostService<'_> {
     }
 }
 
-#[cfg(all(feature = "dongle", feature = "host"))]
-impl HostSession for crate::dongle::DongleRouter {
-    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
-        self.run_session(rx, tx).await
-    }
-}
-
-#[cfg(all(feature = "dongle", not(feature = "host")))]
+#[cfg(feature = "dongle")]
 impl HostSession for crate::dongle::DongleRouter {
     async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, _rx: &mut R, _tx: &mut W) {
+        #[cfg(feature = "host")]
+        self.run_session(_rx, _tx).await;
+        #[cfg(not(feature = "host"))]
         core::future::pending().await
     }
 }
@@ -252,10 +248,11 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 
     const WINUSB: bool = cfg!(any(feature = "rynk", feature = "dongle"));
     const BOS_BUF_SIZE: usize = if WINUSB { 64 } else { 16 };
-    // Preserve space for custom MS OS descriptors. The DFU runtime's
-    // DeviceInterfaceGUIDs property adds 132 bytes on dongle builds.
+    // Preserve space for custom MS OS descriptors. Rynk and the dongle DFU
+    // runtime each write a 132-byte DeviceInterfaceGUIDs property; 256 bytes
+    // holds one, so only builds carrying both need the extra 132 bytes.
     const MSOS_BUF_SIZE: usize = if WINUSB {
-        256 + 132 * cfg!(feature = "dongle") as usize
+        256 + 132 * cfg!(all(feature = "rynk", feature = "dongle")) as usize
     } else {
         16
     };
