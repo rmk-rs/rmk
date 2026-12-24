@@ -5,7 +5,7 @@ use rmk_types::action::Action;
 use rmk_types::key_position::Hand;
 use rmk_types::keycode::{HidKeyCode, KeyCode};
 use rmk_types::modifier::ModifierCombination;
-use rmk_types::sticky::{StickyNextKeyRelease, StickyReleaseConditions};
+use rmk_types::sticky::{StickyOnKeyReleaseMode, StickyReleaseConditions};
 
 use crate::event::{KeyboardEvent, KeyboardEventSource};
 use crate::keyboard::Keyboard;
@@ -238,18 +238,18 @@ impl Keyboard<'_> {
                 continue;
             }
             let p = self.keymap.sticky_profile(sticky.profile);
-            let mode = p.release_on.next_key();
-            if holder.is_none() && mode != StickyNextKeyRelease::BeforePress {
+            let mode = p.release_on.key();
+            if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
             let ignored = STICKY_IGNORE_ENABLED && p.ignore.matches(Some(action), pos, hand);
             match (holder, waiting, ignored, mode) {
-                (None, true, false, StickyNextKeyRelease::BeforePress)
-                | (Some(_), true, false, StickyNextKeyRelease::AfterPress) => {
+                (None, true, false, StickyOnKeyReleaseMode::BeforePress)
+                | (Some(_), true, false, StickyOnKeyReleaseMode::AfterPress) => {
                     sticky.phase = Phase::Releasing;
                     released = true;
                 }
-                (Some(holder), true, false, StickyNextKeyRelease::AfterRelease) => {
+                (Some(holder), true, false, StickyOnKeyReleaseMode::AfterRelease) => {
                     sticky.phase = Phase::Consuming(holder);
                 }
                 (Some(_), true, true, _) => sticky.enter_waiting(self.input_time, p.wait_timeout_ms),

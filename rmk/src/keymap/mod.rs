@@ -25,7 +25,7 @@ use self::combo::ComboState;
 use self::key_groups::{KeyGroupHandle, KeyGroupPool};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
-use crate::config::{BehaviorConfig, MouseKeyConfig, PositionalConfig, StickyProfileConfig};
+use crate::config::{BehaviorConfig, MouseKeyConfig, PositionalConfig, StickyProfile};
 use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
 
 /// Recording the matrix pressed state for host unlock and matrix queries.
@@ -902,7 +902,7 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().behavior.combo.prior_idle_time
     }
 
-    pub(crate) fn sticky_profile(&self, profile: u8) -> StickyProfileConfig {
+    pub(crate) fn sticky_profile(&self, profile: u8) -> StickyProfile {
         let inner = self.inner.borrow();
         let sk = &inner.behavior.sticky_key;
         *sk.profiles.get(profile as usize).unwrap_or(&sk.default_profile)
