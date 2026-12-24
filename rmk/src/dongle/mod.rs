@@ -530,16 +530,9 @@ where
             loop {
                 let notification = listener.next().await;
                 let (handle, data) = (notification.handle(), notification.as_ref());
-                #[cfg(feature = "host")]
-                let is_config_input = handle == chars.config_input.handle;
-                #[cfg(not(feature = "host"))]
-                let is_config_input = false;
-                #[cfg(feature = "custom_message")]
-                let is_custom_message = chars.custom_to_dongle.as_ref().is_some_and(|ch| ch.handle == handle);
-                #[cfg(not(feature = "custom_message"))]
-                let is_custom_message = false;
                 // The config stream is the only one not parsed; it goes straight to the host.
-                if is_config_input {
+                #[cfg(feature = "host")]
+                if handle == chars.config_input.handle {
                     // A full pipe usually means the host is a moment behind, so wait 20ms at most.
                     #[cfg(feature = "rynk")]
                     if with_timeout(Duration::from_millis(20), self.router.to_host.write_all(data))
@@ -560,9 +553,11 @@ where
                         }
                         Err(_) => warn!("[dongle] non-report-size vial notify dropped"),
                     }
-                } else if is_custom_message {
+                    continue;
+                }
+                #[cfg(feature = "custom_message")]
+                if chars.custom_to_dongle.as_ref().is_some_and(|ch| ch.handle == handle) {
                     // The dongle is an end of the chain: nothing to forward to.
-                    #[cfg(feature = "custom_message")]
                     match postcard::from_bytes::<crate::custom_message::CustomMessage>(data) {
                         // An end of the chain: it delivers what names it and has nowhere
                         // to relay the rest to.
@@ -573,7 +568,9 @@ where
                         }
                         Err(_) => warn!("[dongle] undecodable custom message dropped"),
                     }
-                } else if chars.event.as_ref().is_some_and(|ch| ch.handle == handle) {
+                    continue;
+                }
+                if chars.event.as_ref().is_some_and(|ch| ch.handle == handle) {
                     // One notification is one whole event, so there is nothing to reassemble.
                     match postcard::from_bytes::<DongleEvent>(data) {
                         Ok(event) => publish_event(event),
@@ -800,7 +797,7 @@ impl KeyboardCharacteristics {
 
     /// Subscribe to everything the keyboard notifies on by writing each CCCD once.
     async fn subscribe<C: Controller>(&self, client: &Client<'_, C>) -> Option<()> {
-        for ch in [
+        let notifications = [
             &self.keyboard_input,
             &self.mouse,
             &self.media,
@@ -809,17 +806,11 @@ impl KeyboardCharacteristics {
             &self.config_input,
         ]
         .into_iter()
-        .chain(self.event.as_ref())
-        .chain({
-            #[cfg(feature = "custom_message")]
-            {
-                self.custom_to_dongle.as_ref()
-            }
-            #[cfg(not(feature = "custom_message"))]
-            {
-                None
-            }
-        }) {
+        .chain(self.event.as_ref());
+        #[cfg(feature = "custom_message")]
+        let notifications = notifications.chain(self.custom_to_dongle.as_ref());
+
+        for ch in notifications {
             if let Some(cccd) = ch.cccd_handle {
                 client.write_handle(cccd, &[0x01, 0x00]).await.ok()?;
             }
