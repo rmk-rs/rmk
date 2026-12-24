@@ -276,25 +276,14 @@ where
                     out_pin.set_high().ok();
                 }
                 embassy_time::block_for(Duration::from_micros(5) + Duration::from_ticks(1));
-
                 let in_start = if out_idx == out_idx_start { in_idx_start } else { 0 };
 
-                // Sample all inputs first, then pull the output low so lines discharge during debouncing.
-                let mut row_states = [false; ROW];
-                let mut col_states = [false; COL];
-                let in_states: &mut [bool] = if COL2ROW { &mut row_states } else { &mut col_states };
-                for (state, in_pin) in in_states
-                    .iter_mut()
-                    .zip(self.get_input_pins_mut().iter_mut())
-                    .skip(in_start)
-                {
-                    *state = in_pin.is_high().ok().unwrap_or_default();
-                }
-                if let Some(out_pin) = self.get_output_pins_mut().get_mut(out_idx) {
-                    out_pin.set_low().ok();
-                }
-
-                for (in_idx, &in_pin_state) in in_states.iter().enumerate().skip(in_start) {
+                for in_idx in in_start..Self::INPUT_PIN_NUM {
+                    let in_pin_state = if let Some(in_pin) = self.get_input_pins_mut().get_mut(in_idx) {
+                        in_pin.is_high().ok().unwrap_or_default()
+                    } else {
+                        false
+                    };
                     // Check input pins and debounce
                     // Convert in_idx/out_idx to row_idx/col_idx based on COL2ROW
                     let (row_idx, col_idx) = if COL2ROW { (in_idx, out_idx) } else { (out_idx, in_idx) };
@@ -307,14 +296,14 @@ where
 
                     if let DebounceState::Debounced = debounce_state {
                         self.key_states[col_idx][row_idx].toggle_pressed();
-                        self.scan_pos = if in_idx + 1 < Self::INPUT_PIN_NUM {
-                            (out_idx, in_idx + 1)
-                        } else {
-                            (out_idx + 1, 0)
-                        };
+                        self.scan_pos = (out_idx, in_idx);
                         #[cfg(feature = "async_matrix")]
                         {
                             self.rescan_needed = true;
+                        }
+                        // Pull it back to low before returning
+                        if let Some(out_pin) = self.get_output_pins_mut().get_mut(out_idx) {
+                            out_pin.set_low().ok();
                         }
                         return KeyboardEvent::key(
                             (row_idx + ROW_OFFSET) as u8,
@@ -329,6 +318,11 @@ where
                     {
                         self.rescan_needed = true;
                     }
+                }
+
+                // Pull it back to low
+                if let Some(out_pin) = self.get_output_pins_mut().get_mut(out_idx) {
+                    out_pin.set_low().ok();
                 }
             }
 
