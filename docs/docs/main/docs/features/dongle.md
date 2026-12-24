@@ -46,7 +46,7 @@ dongle setup", and what it turns on depends on which side you're building.
 rmk = { path = "...", default-features = false, features = [
     "defmt",
     "storage",
-    "vial",       # or "rynk"
+    "vial",       # or "rynk"; omit for HID-only
     "dongle",
     "split",      # only if the keyboard is a split
     "nrf52840_ble",
@@ -59,16 +59,15 @@ rmk = { path = "...", default-features = false, features = [
 rmk = { path = "...", default-features = false, features = [
     "defmt",
     "storage",
+    "rynk",       # or "vial"; omit for HID-only
     "dongle",
     "nrf52840_ble",
 ] }
 ```
 
 :::warning
-The two builds must agree on the host protocol. The dongle relays Rynk by
-default; to relay Vial, add the `vial` feature to **both** the keyboard and the
-dongle crate. A mismatch leaves the configurator unable to reach the keyboard,
-even though typing still works.
+The two builds must agree on the host protocol: enable `rynk` or `vial` on
+**both** the keyboard and the dongle crate, or omit both for a HID-only link.
 :::
 
 The dongle binary is short — a USB transport, the dongle itself, and storage for

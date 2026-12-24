@@ -16,6 +16,7 @@ bench = false
 [dependencies]
 rmk = { path = "../../../../rmk", default-features = false, features = [
     "dongle",
+    "rynk",
     "nrf54lm20_ble",
     "storage",
     "defmt",

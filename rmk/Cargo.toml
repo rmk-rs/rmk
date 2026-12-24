@@ -42,7 +42,6 @@ rynk = ["host", "host_lock", "rmk-types/rynk"]
 dongle = [
     "storage",
     "embassy-usb/embassy-time",
-    "rmk-types/rynk",
     "rmk-types/dongle",
     "trouble-host?/central",
     "trouble-host?/scan",
