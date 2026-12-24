@@ -2,6 +2,7 @@ use quote::{format_ident, quote};
 use rmk_config::resolved::hardware::{ChipModel, ChipSeries, Pmw3610Config};
 
 use super::{Initializer, expand_pointing_acceleration};
+use crate::codegen::chip::gpio::{convert_gpio_str_to_input_pin, get_input_pin_type};
 
 /// Expand PMW3610 device configuration.
 /// Returns (device initializers, processor initializers)
@@ -24,7 +25,7 @@ pub(crate) fn expand_pmw3610_device(
     let mut device_initializers = vec![];
     let mut processor_initializers = vec![];
 
-    for (idx, sensor) in pmw3610_config.iter().enumerate() {
+    for (idx, sensor) in pmw3610_config.into_iter().enumerate() {
         let sensor_id = sensor.id.unwrap_or(0);
         let sensor_name = if sensor.name.is_empty() {
             format!("pmw3610_{}_id{}", idx, sensor_id)
@@ -78,27 +79,12 @@ pub(crate) fn expand_pmw3610_device(
         let report_hz: u16 = sensor.report_hz;
 
         // Generate motion pin initialization (optional)
-        let motion_pin_init = if let Some(motion_pin) = &sensor.motion {
-            let motion_ident = format_ident!("{}", motion_pin);
-            match chip.series {
-                ChipSeries::Nrf52 => quote! {
-                    Some(::embassy_nrf::gpio::Input::new_async(p.#motion_ident, Irqs, ::embassy_nrf::gpio::Pull::Up))
-                },
-                ChipSeries::Rp2040 => quote! {
-                    Some(::embassy_rp::gpio::Input::new_async(p.#motion_ident, Irqs, ::embassy_rp::gpio::Pull::Up))
-                },
-                _ => unreachable!(),
-            }
+        let motion_pin_init = if let Some(motion_pin) = sensor.motion {
+            let pin = convert_gpio_str_to_input_pin(chip, motion_pin, true, Some(true));
+            quote! { Some(#pin) }
         } else {
-            match chip.series {
-                ChipSeries::Nrf52 => quote! {
-                    None::<::embassy_nrf::gpio::Input<'static, ::embassy_nrf::mode::Async>>
-                },
-                ChipSeries::Rp2040 => quote! {
-                    None::<::embassy_rp::gpio::Input<'static, ::embassy_rp::mode::Async>>
-                },
-                _ => unreachable!(),
-            }
+            let pin_type = get_input_pin_type(chip, true);
+            quote! { None::<#pin_type> }
         };
 
         let device_constructor = quote! {
