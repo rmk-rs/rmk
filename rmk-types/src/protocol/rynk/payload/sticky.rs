@@ -22,7 +22,7 @@ mod tests {
     use crate::key_position::KeyPos;
     use crate::keycode::{ConsumerKey, HidKeyCode, KeyCode};
     use crate::protocol::rynk::tests::{assert_max_size_bound, round_trip};
-    use crate::sticky::{STICKY_PROFILE_DEFAULT, StickyNextKeyRelease, StickyReleaseConditions};
+    use crate::sticky::{STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyReleaseConditions};
 
     #[test]
     fn round_trip_set_sticky_profile_request() {
@@ -30,7 +30,7 @@ mod tests {
             index: STICKY_PROFILE_DEFAULT,
             config: StickyProfile {
                 release_on: StickyReleaseConditions::new()
-                    .with_next_key(StickyNextKeyRelease::BeforePress)
+                    .with_key(StickyOnKeyReleaseMode::BeforePress)
                     .with_layer_exit(true),
                 ignore: KeyGroup::from_array(
                     BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND,

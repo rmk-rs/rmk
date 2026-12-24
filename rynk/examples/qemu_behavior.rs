@@ -23,7 +23,7 @@ use rynk::rmk_types::led_indicator::LedIndicator;
 use rynk::rmk_types::modifier::ModifierCombination;
 use rynk::rmk_types::morse::{Morse, MorseProfile};
 use rynk::rmk_types::protocol::rynk::{ProtocolVersion, RynkError, StorageResetMode};
-use rynk::rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyNextKeyRelease, StickyProfile, StickyReleaseConditions};
+use rynk::rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions};
 use rynk::{Client, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -271,7 +271,7 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(default_sticky, StickyProfile::default());
     let changed_sticky = StickyProfile {
         release_on: StickyReleaseConditions::new()
-            .with_next_key(StickyNextKeyRelease::BeforePress)
+            .with_key(StickyOnKeyReleaseMode::BeforePress)
             .with_layer_exit(true),
         ignore: KeyGroup::from_array(
             BuiltinKeyGroup::MODIFIER,

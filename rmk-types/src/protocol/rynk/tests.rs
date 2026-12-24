@@ -30,7 +30,7 @@ use crate::led_indicator::LedIndicator;
 use crate::modifier::ModifierCombination;
 use crate::morse::{Morse, MorseMode, MorseProfile, TAP};
 use crate::mouse_button::MouseButtons;
-use crate::sticky::{STICKY_PROFILE_DEFAULT, StickyNextKeyRelease, StickyProfile, StickyReleaseConditions};
+use crate::sticky::{STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions};
 
 /// Buffer size used by round-trip / max-size helpers.
 ///
@@ -284,7 +284,7 @@ fn exemplars() -> Exemplars {
     };
     let sticky_profile = StickyProfile {
         release_on: StickyReleaseConditions::new()
-            .with_next_key(StickyNextKeyRelease::BeforePress)
+            .with_key(StickyOnKeyReleaseMode::BeforePress)
             .with_layer_exit(true),
         ignore: KeyGroup::from_array(
             BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND,

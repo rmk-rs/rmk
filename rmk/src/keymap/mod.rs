@@ -15,7 +15,7 @@ use rmk_types::key_group::KeyGroupItem;
 use rmk_types::key_position::{Hand, KeyPos};
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
-use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyProfile};
+use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
     crate::{boot::reboot_keyboard, storage::Storage},
@@ -967,7 +967,7 @@ impl<'a> KeyMap<'a> {
     }
 
     #[cfg(feature = "rynk")]
-    pub(crate) fn get_sticky_profile(&self, idx: u8) -> Option<StickyProfile> {
+    pub(crate) fn get_sticky_profile(&self, idx: u8) -> Option<rmk_types::sticky::StickyProfile> {
         let inner = self.inner.borrow();
         let (cfg, handle) = if idx == STICKY_PROFILE_DEFAULT {
             (&inner.behavior.sticky_key.default_profile, *inner.sticky_default_ignore)
@@ -982,7 +982,7 @@ impl<'a> KeyMap<'a> {
     }
 
     #[cfg(feature = "rynk")]
-    pub(crate) fn set_sticky_profile(&self, idx: u8, profile: &StickyProfile) -> bool {
+    pub(crate) fn set_sticky_profile(&self, idx: u8, profile: &rmk_types::sticky::StickyProfile) -> bool {
         if !profile.release_on.is_valid() || !profile.ignore.builtin.is_valid() {
             return false;
         }
@@ -1364,7 +1364,9 @@ mod test {
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
         use rmk_types::key_position::{Hand, KeyPos};
         use rmk_types::keycode::{HidKeyCode, KeyCode};
-        use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyNextKeyRelease, StickyProfile, StickyReleaseConditions};
+        use rmk_types::sticky::{
+            STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions,
+        };
 
         use crate::config::{BehaviorConfig, PositionalConfig};
         use crate::keymap::{KeyMap, KeymapData};
@@ -1376,7 +1378,7 @@ mod test {
 
         let updated = StickyProfile {
             release_on: StickyReleaseConditions::new()
-                .with_next_key(StickyNextKeyRelease::BeforePress)
+                .with_key(StickyOnKeyReleaseMode::BeforePress)
                 .with_layer_exit(true),
             ignore: KeyGroup::from_array(
                 BuiltinKeyGroup::MODIFIER,

@@ -237,9 +237,9 @@ fn set_key_on_failing_flash_replies_storage_fault() {
 #[cfg(feature = "storage")]
 #[test]
 fn sticky_profile_write_survives_restart_and_reports_a_storage_fault() {
-    const SET_DEFAULT_IGNORE_B: &str = r#"{"index":255,"config":{"release_on":{"next_key":"AfterRelease"},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":1000,"hold_timeout_ms":250}}"#;
-    const EXPECTED_DEFAULT: &str = r#"{"release_on":{"next_key":"AfterRelease","layer_enter":false,"layer_exit":false},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":1000,"hold_timeout_ms":250}"#;
-    const SET_DEFAULT_EMPTY: &str = r#"{"index":255,"config":{"release_on":{"next_key":"AfterRelease"},"ignore":{"builtin":{},"keys":[]},"wait_timeout_ms":400,"hold_timeout_ms":250}}"#;
+    const SET_DEFAULT_IGNORE_B: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease"},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":1000,"hold_timeout_ms":250}}"#;
+    const EXPECTED_DEFAULT: &str = r#"{"release_on":{"key":"AfterRelease","layer_enter":false,"layer_exit":false},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":1000,"hold_timeout_ms":250}"#;
+    const SET_DEFAULT_EMPTY: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease"},"ignore":{"builtin":{},"keys":[]},"wait_timeout_ms":400,"hold_timeout_ms":250}}"#;
 
     let keys = || {
         [[[

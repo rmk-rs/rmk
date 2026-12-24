@@ -295,11 +295,11 @@ mod tests {
     fn sticky_profile_round_trips_through_a_storage_value() {
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
         use rmk_types::key_position::KeyPos;
-        use rmk_types::sticky::{StickyNextKeyRelease, StickyProfile, StickyReleaseConditions};
+        use rmk_types::sticky::{StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions};
 
         let entry = StickyProfile {
             release_on: StickyReleaseConditions::new()
-                .with_next_key(StickyNextKeyRelease::BeforePress)
+                .with_key(StickyOnKeyReleaseMode::BeforePress)
                 .with_layer_exit(true),
             ignore: KeyGroup::from_array(
                 BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND,

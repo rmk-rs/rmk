@@ -25,7 +25,7 @@ use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::keycode::{HidKeyCode, KeyCode};
 use rmk_types::protocol::rynk::{ProtocolVersion, RYNK_MAX_PAYLOAD_SIZE, RynkError, StorageResetMode};
-use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyNextKeyRelease, StickyProfile, StickyReleaseConditions};
+use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions};
 use rynk::layout::{Key, Rect, Variant};
 use rynk::{Client, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
 
@@ -191,7 +191,7 @@ async fn client_against_run_session() {
         // Sticky profile round-trip (default + named slot) through real wire and storage.
         let sticky = StickyProfile {
             release_on: StickyReleaseConditions::new()
-                .with_next_key(StickyNextKeyRelease::BeforePress)
+                .with_key(StickyOnKeyReleaseMode::BeforePress)
                 .with_layer_exit(true),
             ignore: KeyGroup::from_array(
                 BuiltinKeyGroup::MODIFIER,

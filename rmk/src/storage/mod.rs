@@ -1011,7 +1011,9 @@ mod tests {
         use rmk_types::action::Action;
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
         use rmk_types::keycode::{ConsumerKey, KeyCode};
-        use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyNextKeyRelease, StickyProfile, StickyReleaseConditions};
+        use rmk_types::sticky::{
+            STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions,
+        };
 
         let mut ignore = KeyGroup::from_builtin(BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND);
         for _ in 0..crate::KEY_GROUP_ITEMS {
@@ -1024,7 +1026,7 @@ mod tests {
         }
         let stored = StickyProfile {
             release_on: StickyReleaseConditions::new()
-                .with_next_key(StickyNextKeyRelease::BeforePress)
+                .with_key(StickyOnKeyReleaseMode::BeforePress)
                 .with_layer_enter(true)
                 .with_layer_exit(true),
             ignore,
@@ -1056,9 +1058,11 @@ mod tests {
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
         use rmk_types::key_position::{Hand, KeyPos};
         use rmk_types::keycode::{HidKeyCode, KeyCode};
-        use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyNextKeyRelease, StickyProfile, StickyReleaseConditions};
+        use rmk_types::sticky::{
+            STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions,
+        };
 
-        use crate::config::{BehaviorConfig, PositionalConfig, StickyProfileConfig};
+        use crate::config::{BehaviorConfig, PositionalConfig};
         use crate::host::context::KeyboardContext;
         use crate::keymap::{KeyMap, KeymapData};
 
@@ -1069,17 +1073,17 @@ mod tests {
 
         let default_behavior = || {
             let mut behavior = BehaviorConfig::default();
-            behavior.sticky_key.default_profile = StickyProfileConfig {
+            behavior.sticky_key.default_profile = crate::config::StickyProfile {
                 ignore: Some(&DEFAULT_IGNORE),
                 wait_timeout_ms: 800,
                 hold_timeout_ms: 200,
-                ..StickyProfileConfig::default()
+                ..crate::config::StickyProfile::default()
             };
             behavior
                 .sticky_key
                 .profiles
-                .push(StickyProfileConfig {
-                    release_on: StickyReleaseConditions::new().with_next_key(StickyNextKeyRelease::BeforePress),
+                .push(crate::config::StickyProfile {
+                    release_on: StickyReleaseConditions::new().with_key(StickyOnKeyReleaseMode::BeforePress),
                     ignore: Some(&DEFAULT_IGNORE),
                     wait_timeout_ms: 5000,
                     hold_timeout_ms: 0,
@@ -1090,7 +1094,7 @@ mod tests {
 
         let edited_default = StickyProfile {
             release_on: StickyReleaseConditions::new()
-                .with_next_key(StickyNextKeyRelease::AfterPress)
+                .with_key(StickyOnKeyReleaseMode::AfterPress)
                 .with_layer_exit(true),
             ignore: KeyGroup::from_array(
                 BuiltinKeyGroup::LEFT_HAND,
