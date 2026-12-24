@@ -26,8 +26,7 @@ impl ::core::fmt::Debug for SensorEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         ::core::fmt::Formatter::debug_struct_field1_finish(
             f,
-            "SensorEvent",
-            "value",
+            "SensorEvent value",
             &&self.value,
         )
     }
@@ -54,8 +53,7 @@ impl ::core::fmt::Debug for ConfigEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         ::core::fmt::Formatter::debug_struct_field1_finish(
             f,
-            "ConfigEvent",
-            "threshold",
+            "ConfigEvent threshold",
             &&self.threshold,
         )
     }
@@ -82,8 +80,7 @@ impl ::core::fmt::Debug for ModeEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         ::core::fmt::Formatter::debug_struct_field1_finish(
             f,
-            "ModeEvent",
-            "mode",
+            "ModeEvent mode",
             &&self.mode,
         )
     }
