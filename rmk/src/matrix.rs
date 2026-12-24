@@ -1,6 +1,6 @@
 #[cfg(feature = "async_matrix")]
 use embassy_futures::select::select_array;
-use embassy_time::Timer;
+use embassy_time::{Duration, Timer};
 use embedded_hal::digital::{InputPin, OutputPin};
 use rmk_macro::input_device;
 
@@ -15,6 +15,15 @@ pub use crate::keymap::MatrixState;
 pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;
+
+fn wait_output_settle() {
+    #[cfg(cortex_m)]
+    if const { embassy_time::TICK_HZ < 1_000_000 } {
+        cortex_m::asm::delay(320);
+        return;
+    }
+    embassy_time::block_for(Duration::from_micros(5));
+}
 
 /// MatrixTrait is the trait for keyboard matrix.
 ///
@@ -271,10 +280,11 @@ where
 
             // Scan matrix and send report
             for out_idx in out_idx_start..Self::OUTPUT_PIN_NUM {
-                // Select the matrix output before sampling its inputs.
+                // Select the matrix output and wait for the line to settle.
                 if let Some(out_pin) = self.get_output_pins_mut().get_mut(out_idx) {
                     out_pin.set_high().ok();
                 }
+                wait_output_settle();
                 let in_start = if out_idx == out_idx_start { in_idx_start } else { 0 };
 
                 for in_idx in in_start..Self::INPUT_PIN_NUM {
