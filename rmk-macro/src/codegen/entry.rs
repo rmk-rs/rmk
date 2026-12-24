@@ -150,7 +150,7 @@ pub(crate) fn rmk_entry_select(
                     let central_serials = split_config
                         .central
                         .serial
-                        .clone()
+                        .as_deref()
                         .expect("No serial defined for central");
                     split_config
                         .peripheral
