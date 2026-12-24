@@ -46,7 +46,7 @@ dongle setup", and what it turns on depends on which side you're building.
 rmk = { path = "...", default-features = false, features = [
     "defmt",
     "storage",
-    "vial",       # or "rynk"; omit for HID-only
+    "vial",       # or "rynk"
     "dongle",
     "split",      # only if the keyboard is a split
     "nrf52840_ble",
@@ -59,7 +59,7 @@ rmk = { path = "...", default-features = false, features = [
 rmk = { path = "...", default-features = false, features = [
     "defmt",
     "storage",
-    "rynk",       # or "vial"; omit for HID-only
+    "rynk",       # or "vial"
     "dongle",
     "nrf52840_ble",
 ] }
