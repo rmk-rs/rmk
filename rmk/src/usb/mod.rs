@@ -34,16 +34,15 @@ pub(crate) mod dfu;
 pub(crate) mod dfu_detach;
 mod led;
 // The Rynk vendor interface serves the keyboard's Rynk session and the dongle's router.
-#[cfg(any(feature = "rynk", all(feature = "dongle", not(feature = "vial"))))]
+#[cfg(feature = "rynk")]
 pub(crate) mod rynk;
 #[cfg(feature = "vial")]
 pub(crate) mod vial;
 
 // A build has at most one host interface — Vial's HID report pair or the Rynk
-// vendor bulk pair, and the protocols are mutually exclusive. A dongle relays
-// its keyboard's protocol: Rynk unless `vial` says otherwise. The two modules
+// vendor bulk pair, and the protocols are mutually exclusive. Both modules
 // expose the same names, so the rest of the file only talks to `host_usb`.
-#[cfg(any(feature = "rynk", all(feature = "dongle", not(feature = "vial"))))]
+#[cfg(feature = "rynk")]
 use rynk as host_usb;
 #[cfg(feature = "vial")]
 use vial as host_usb;
@@ -71,8 +70,11 @@ impl HostSession for crate::host::HostService<'_> {
 
 #[cfg(feature = "dongle")]
 impl HostSession for crate::dongle::DongleRouter {
-    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
-        self.run_session(rx, tx).await
+    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, _rx: &mut R, _tx: &mut W) {
+        #[cfg(feature = "host")]
+        self.run_session(_rx, _tx).await;
+        #[cfg(not(feature = "host"))]
+        core::future::pending().await
     }
 }
 
@@ -246,10 +248,11 @@ fn new_usb_builder<'d, D: Driver<'d>>(
 
     const WINUSB: bool = cfg!(any(feature = "rynk", feature = "dongle"));
     const BOS_BUF_SIZE: usize = if WINUSB { 64 } else { 16 };
-    // Preserve space for custom MS OS descriptors. The DFU runtime's
-    // DeviceInterfaceGUIDs property adds 132 bytes on dongle builds.
+    // Preserve space for custom MS OS descriptors. Rynk and the dongle DFU
+    // runtime each write a 132-byte DeviceInterfaceGUIDs property; 256 bytes
+    // holds one, so only builds carrying both need the extra 132 bytes.
     const MSOS_BUF_SIZE: usize = if WINUSB {
-        256 + 132 * cfg!(feature = "dongle") as usize
+        256 + 132 * cfg!(all(feature = "rynk", feature = "dongle")) as usize
     } else {
         16
     };
@@ -284,9 +287,9 @@ pub struct UsbTransport<'a, D: Driver<'static>, S = ()> {
     /// Taken by `run`: the logger future consumes the CDC class.
     #[cfg(feature = "usb_log")]
     logger: Option<embassy_usb::class::cdc_acm::device::CdcAcmClass<'static, D>>,
-    #[cfg(any(feature = "host", feature = "dongle"))]
+    #[cfg(feature = "host")]
     host_reader: host_usb::HostUsbReader<D>,
-    #[cfg(any(feature = "host", feature = "dongle"))]
+    #[cfg(feature = "host")]
     host_writer: host_usb::HostUsbWriter<D>,
     /// Serves the host interface; `&()` until a binary attaches its own.
     session: &'a S,
@@ -348,9 +351,9 @@ pub struct UsbTransportBuilder<D: Driver<'static>> {
     steno_writer: HidWriter<'static, D, 9>,
     #[cfg(feature = "usb_log")]
     logger: CdcAcmClass<'static, D>,
-    #[cfg(any(feature = "host", feature = "dongle"))]
+    #[cfg(feature = "host")]
     host_reader: host_usb::HostUsbReader<D>,
-    #[cfg(any(feature = "host", feature = "dongle"))]
+    #[cfg(feature = "host")]
     host_writer: host_usb::HostUsbWriter<D>,
 }
 
@@ -394,7 +397,7 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
             num_peripherals,
         );
 
-        #[cfg(any(feature = "host", feature = "dongle"))]
+        #[cfg(feature = "host")]
         let (host_reader, host_writer) = host_usb::build_host_usb(&mut builder);
         // After the vendor interface: whichever comes first writes the MS OS header.
         #[cfg(feature = "dongle")]
@@ -408,9 +411,9 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
             steno_writer,
             #[cfg(feature = "usb_log")]
             logger,
-            #[cfg(any(feature = "host", feature = "dongle"))]
+            #[cfg(feature = "host")]
             host_reader,
-            #[cfg(any(feature = "host", feature = "dongle"))]
+            #[cfg(feature = "host")]
             host_writer,
         }
     }
@@ -433,9 +436,9 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
             steno_writer: self.steno_writer,
             #[cfg(feature = "usb_log")]
             logger: Some(self.logger),
-            #[cfg(any(feature = "host", feature = "dongle"))]
+            #[cfg(feature = "host")]
             host_reader: self.host_reader,
-            #[cfg(any(feature = "host", feature = "dongle"))]
+            #[cfg(feature = "host")]
             host_writer: self.host_writer,
             session: &(),
         }
@@ -473,9 +476,9 @@ impl<'a, D: Driver<'static>, S> UsbTransport<'a, D, S> {
             steno_writer: self.steno_writer,
             #[cfg(feature = "usb_log")]
             logger: self.logger,
-            #[cfg(any(feature = "host", feature = "dongle"))]
+            #[cfg(feature = "host")]
             host_reader: self.host_reader,
-            #[cfg(any(feature = "host", feature = "dongle"))]
+            #[cfg(feature = "host")]
             host_writer: self.host_writer,
             session,
         }
@@ -493,9 +496,9 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
             steno_writer,
             #[cfg(feature = "usb_log")]
             logger,
-            #[cfg(any(feature = "host", feature = "dongle"))]
+            #[cfg(feature = "host")]
             host_reader,
-            #[cfg(any(feature = "host", feature = "dongle"))]
+            #[cfg(feature = "host")]
             host_writer,
             session,
         } = self;
@@ -526,11 +529,11 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
         let mut led_reader = UsbLedReader::new(keyboard_reader);
         let led_task = run_led_reader(&mut led_reader, ConnectionType::Usb);
 
-        #[cfg(any(feature = "host", feature = "dongle"))]
+        #[cfg(feature = "host")]
         let host_task = host_usb::run_host_usb(host_reader, host_writer, *session);
-        #[cfg(not(any(feature = "host", feature = "dongle")))]
+        #[cfg(not(feature = "host"))]
         let host_task = {
-            // No host interface was built, so the session is always `()`.
+            // No host interface was built, so no host session runs.
             let _ = session;
             core::future::pending::<()>()
         };

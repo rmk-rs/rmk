@@ -96,7 +96,7 @@ pub(crate) fn parse_keyboard_mod(item_mod: syn::ItemMod) -> TokenStream2 {
     }
     let marker_len = if host.vial_enabled {
         "vial:f64c2b3c:".len()
-    } else if host.rynk_enabled || is_feature_enabled(&rmk_features, "dongle") {
+    } else if host.rynk_enabled {
         "rynk:".len()
     } else {
         0

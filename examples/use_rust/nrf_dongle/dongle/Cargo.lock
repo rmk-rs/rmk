@@ -1798,6 +1798,7 @@ name = "rmk"
 version = "0.9.0"
 dependencies = [
  "bt-hci",
+ "byteorder",
  "cortex-m",
  "defmt 1.2.0",
  "document-features",

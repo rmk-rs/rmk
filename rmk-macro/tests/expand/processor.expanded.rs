@@ -31,12 +31,9 @@ impl ::core::fmt::Debug for KeyEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         ::core::fmt::Formatter::debug_struct_field3_finish(
             f,
-            "KeyEvent",
-            "row",
+            "KeyEvent row col pressed",
             &self.row,
-            "col",
             &self.col,
-            "pressed",
             &&self.pressed,
         )
     }
@@ -65,10 +62,8 @@ impl ::core::fmt::Debug for EncoderEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         ::core::fmt::Formatter::debug_struct_field2_finish(
             f,
-            "EncoderEvent",
-            "index",
+            "EncoderEvent index direction",
             &self.index,
-            "direction",
             &&self.direction,
         )
     }
@@ -95,8 +90,7 @@ impl ::core::fmt::Debug for ConfigEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         ::core::fmt::Formatter::debug_struct_field1_finish(
             f,
-            "ConfigEvent",
-            "threshold",
+            "ConfigEvent threshold",
             &&self.threshold,
         )
     }

@@ -21,8 +21,7 @@ impl ::core::fmt::Debug for BatteryEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         ::core::fmt::Formatter::debug_struct_field1_finish(
             f,
-            "BatteryEvent",
-            "level",
+            "BatteryEvent level",
             &&self.level,
         )
     }
@@ -90,10 +89,8 @@ impl ::core::fmt::Debug for PointingEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         ::core::fmt::Formatter::debug_struct_field2_finish(
             f,
-            "PointingEvent",
-            "x",
+            "PointingEvent x y",
             &self.x,
-            "y",
             &&self.y,
         )
     }

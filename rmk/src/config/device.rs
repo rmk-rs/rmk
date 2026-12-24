@@ -20,9 +20,9 @@ pub struct DeviceConfig<'a> {
 // Vial discovers keyboards by this prefix.
 #[cfg(feature = "vial")]
 const PROTOCOL_MARKER: &str = "vial:f64c2b3c:";
-#[cfg(all(not(feature = "vial"), any(feature = "rynk", feature = "dongle")))]
+#[cfg(feature = "rynk")]
 const PROTOCOL_MARKER: &str = rmk_types::protocol::rynk::RYNK_MAGIC;
-#[cfg(not(any(feature = "vial", feature = "rynk", feature = "dongle")))]
+#[cfg(not(any(feature = "vial", feature = "rynk")))]
 const PROTOCOL_MARKER: &str = "";
 
 /// A custom ID or hardware UID accepted by [`build_serial_number`].
@@ -149,6 +149,18 @@ mod tests {
         serial.push_str(PROTOCOL_MARKER).unwrap();
         serial.push_str(id).unwrap();
         serial
+    }
+
+    #[test]
+    fn protocol_marker_matches_host_protocol_feature() {
+        let expected = if cfg!(feature = "vial") {
+            "vial:f64c2b3c:"
+        } else if cfg!(feature = "rynk") {
+            "rynk:"
+        } else {
+            ""
+        };
+        assert_eq!(PROTOCOL_MARKER, expected);
     }
 
     #[test]

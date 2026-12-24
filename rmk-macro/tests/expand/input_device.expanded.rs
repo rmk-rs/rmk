@@ -46,8 +46,7 @@ impl ::core::fmt::Debug for BatteryEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         ::core::fmt::Formatter::debug_struct_field1_finish(
             f,
-            "BatteryEvent",
-            "level",
+            "BatteryEvent level",
             &&self.level,
         )
     }
@@ -122,14 +121,14 @@ impl ::core::fmt::Debug for NrfAdcEvent {
     fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
         match self {
             Self::Pointing(__self_0) => {
-                ::core::fmt::Formatter::debug_tuple_field1_finish(
+                ::core::fmt::Formatter::debug_struct_field1_finish(
                     f,
                     "Pointing",
                     &__self_0,
                 )
             }
             Self::Battery(__self_0) => {
-                ::core::fmt::Formatter::debug_tuple_field1_finish(
+                ::core::fmt::Formatter::debug_struct_field1_finish(
                     f,
                     "Battery",
                     &__self_0,

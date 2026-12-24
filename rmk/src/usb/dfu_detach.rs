@@ -32,7 +32,7 @@ impl app_mode::Handler for Detach {
 }
 
 pub(crate) fn register<D: Driver<'static>>(builder: &mut Builder<'static, D>) {
-    // A Vial dongle has no vendor interface to write the MS OS 2.0 header first.
+    // A non-Rynk dongle has no vendor interface to write the MS OS 2.0 header first.
     if builder.msos_writer().is_empty() {
         builder.msos_descriptor(msos::windows_version::WIN8_1, super::MSOS_VENDOR_CODE);
     }
