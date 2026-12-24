@@ -252,7 +252,13 @@ where
         }
 
         loop {
-            let bonded = self.profiles.bond_info(KEYBOARD_PROFILE).map(|b| b.info.identity.addr);
+            let bonded = {
+                let bond = self.profiles.bond_info(KEYBOARD_PROFILE).map(|b| b.info);
+                let addr = bond.as_ref().map(|b| b.identity.addr);
+                // Reconcile stack bonds with stored profiles, clearing any unpersisted bond from an aborted pairing.
+                set_stack_bond(self.stack, bond);
+                addr
+            };
             self.scan.bonded_addr.lock(|a| a.set(bonded.map(|addr| addr.addr)));
 
             if let Some(addr) = bonded {
@@ -432,7 +438,6 @@ where
                 SecureDecision::Failed { drop_bond } => {
                     if drop_bond {
                         self.profiles.clear_bond(KEYBOARD_PROFILE);
-                        set_stack_bond(self.stack, None);
                     }
                     return false;
                 }

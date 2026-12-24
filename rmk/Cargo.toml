@@ -41,6 +41,7 @@ rynk = ["host", "host_lock", "rmk-types/rynk"]
 ## Enable dongle support.
 dongle = [
     "storage",
+    "embassy-usb/embassy-time",
     "rmk-types/rynk",
     "rmk-types/dongle",
     "trouble-host?/central",
@@ -307,7 +308,8 @@ embassy-embedded-hal = { version = "0.6", optional = true }
 embassy-futures = { version = "0.1" }
 embassy-sync = { version = "0.9" }
 embassy-time = { version = "0.5" }
-embassy-usb = { version = "0.7", features = [
+embassy-usb = { version = "0.7", default-features = false, features = [
+    "device",
     "max-interface-count-8",
     "max-handler-count-8",
 ] }

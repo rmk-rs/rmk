@@ -19,7 +19,7 @@ on:
         type: string
 env:
   RUST_MIN_STACK: "67108864"
-  RUST_TOOLCHAIN: "1.96.0"
+  RUST_TOOLCHAIN: "1.100.0"
 jobs:
   get_chip_name:
     runs-on: ubuntu-latest
@@ -29,7 +29,7 @@ jobs:
       artifact_prefix: ${{ steps.prefix.outputs.prefix }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: dtolnay/rust-toolchain@1.100.0
       - uses: cargo-bins/cargo-binstall@main
       - name: Install rmkit
         run: cargo binstall rmkit -y
@@ -65,7 +65,7 @@ jobs:
     needs: get_chip_name
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.96.0
+      - uses: dtolnay/rust-toolchain@1.100.0
       - uses: cargo-bins/cargo-binstall@main
       - name: Install rmkit, flip-link and cargo-make
         run: cargo binstall cargo-make rmkit flip-link -y

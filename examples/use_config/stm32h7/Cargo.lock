@@ -642,7 +642,6 @@ dependencies = [
  "embassy-futures",
  "embassy-net-driver-channel",
  "embassy-sync",
- "embassy-time",
  "embassy-usb-driver",
  "embedded-io-async",
  "heapless",
