@@ -252,13 +252,7 @@ where
         }
 
         loop {
-            let bonded = {
-                let bond = self.profiles.bond_info(KEYBOARD_PROFILE).map(|b| b.info);
-                let addr = bond.as_ref().map(|b| b.identity.addr);
-                // Reconcile stack bonds with stored profiles, clearing any unpersisted bond from an aborted pairing.
-                set_stack_bond(self.stack, bond);
-                addr
-            };
+            let bonded = self.profiles.bond_info(KEYBOARD_PROFILE).map(|b| b.info.identity.addr);
             self.scan.bonded_addr.lock(|a| a.set(bonded.map(|addr| addr.addr)));
 
             if let Some(addr) = bonded {
@@ -411,36 +405,44 @@ where
             warn!("[dongle] request_security error: {:?}", e);
             return false;
         }
-        let mut needs_new_bond = peer == Peer::New;
         loop {
-            let event = match with_timeout(Duration::from_secs(30), conn.next()).await {
-                // Securing is the only event reader until it returns, so answer these here.
-                Ok(ConnectionEvent::RequestConnectionParams(req)) => {
-                    self.accept_conn_params(req).await;
-                    continue;
-                }
-                event => event.ok(),
-            };
-            match decide_secure_event(peer, &mut needs_new_bond, event) {
-                SecureDecision::Continue => {}
-                SecureDecision::Secured(bond) => {
-                    if let Some(bond) = bond {
-                        set_stack_bond(self.stack, Some(bond.clone()));
-                        self.profiles.set_bond(ProfileInfo {
-                            profile: KEYBOARD_PROFILE,
-                            removed: false,
-                            info: bond,
-                            cccd_table: heapless::Vec::new(),
-                        });
-                    }
+            match with_timeout(Duration::from_secs(30), conn.next()).await {
+                // Save the new bond — also when the bonded keyboard cleared its side
+                // and re-paired, otherwise we keep an old key nothing accepts anymore.
+                Ok(ConnectionEvent::PairingComplete { bond: Some(bond), .. }) => {
+                    set_stack_bond(self.stack, Some(bond.clone()));
+                    self.profiles.set_bond(ProfileInfo {
+                        profile: KEYBOARD_PROFILE,
+                        removed: false,
+                        info: bond,
+                        cccd_table: heapless::Vec::new(),
+                    });
                     return true;
                 }
-                SecureDecision::Failed { drop_bond } => {
-                    if drop_bond {
+                Ok(ConnectionEvent::Encrypted { .. } | ConnectionEvent::PairingComplete { .. }) => return true,
+                Ok(ConnectionEvent::PairingFailed(e)) => {
+                    warn!("[dongle] pairing failed: {:?}", e);
+                    if peer == Peer::Bonded {
                         self.profiles.clear_bond(KEYBOARD_PROFILE);
+                        set_stack_bond(self.stack, None);
                     }
                     return false;
                 }
+                // A keyboard that cleared its side rejects our key at the link layer,
+                // so the rejection arrives here, not as `PairingFailed`. The stored
+                // key is dead either way: drop it, and the next loop opens a pairing window.
+                Ok(ConnectionEvent::Disconnected { reason }) => {
+                    if peer == Peer::Bonded && reason == Status::AUTHENTICATION_FAILURE {
+                        warn!("[dongle] bonded keyboard refused our key, dropping the bond");
+                        self.profiles.clear_bond(KEYBOARD_PROFILE);
+                        set_stack_bond(self.stack, None);
+                    }
+                    return false;
+                }
+                Err(_) => return false,
+                // Securing is the only event reader until it returns, so answer these here.
+                Ok(ConnectionEvent::RequestConnectionParams(req)) => self.accept_conn_params(req).await,
+                Ok(_) => {}
             }
         }
     }
@@ -844,58 +846,6 @@ impl ReportCharacteristics {
     }
 }
 
-#[cfg_attr(test, derive(Debug, PartialEq))]
-enum SecureDecision {
-    Continue,
-    Secured(Option<BondInformation>),
-    Failed { drop_bond: bool },
-}
-
-fn decide_secure_event(peer: Peer, needs_new_bond: &mut bool, event: Option<ConnectionEvent>) -> SecureDecision {
-    match event {
-        // Save the new bond — also when the bonded keyboard cleared its side
-        // and re-paired, otherwise we keep an old key nothing accepts anymore.
-        Some(ConnectionEvent::PairingComplete { bond: Some(bond), .. }) => SecureDecision::Secured(Some(bond)),
-        // Stored bond was rejected; trouble starts fresh pairing on this link.
-        Some(ConnectionEvent::BondLost) => {
-            *needs_new_bond = true;
-            SecureDecision::Continue
-        }
-        // Encryption can precede pairing completion. Only a link still using
-        // its saved bond may finish without a new key; otherwise reconnect.
-        Some(ConnectionEvent::PairingComplete { bond: None, .. }) => {
-            if *needs_new_bond {
-                SecureDecision::Failed {
-                    drop_bond: peer == Peer::Bonded,
-                }
-            } else {
-                SecureDecision::Secured(None)
-            }
-        }
-        Some(ConnectionEvent::Encrypted { bond: Some(_), .. }) if !*needs_new_bond => SecureDecision::Secured(None),
-        Some(ConnectionEvent::PairingFailed(e)) => {
-            warn!("[dongle] pairing failed: {:?}", e);
-            SecureDecision::Failed {
-                drop_bond: peer == Peer::Bonded,
-            }
-        }
-        // A keyboard that cleared its side rejects our key at the link layer,
-        // so the rejection arrives here, not as `PairingFailed`. The stored
-        // key is dead either way: drop it, and the next loop opens a pairing window.
-        Some(ConnectionEvent::Disconnected { reason }) => {
-            let drop_bond = peer == Peer::Bonded && (*needs_new_bond || reason == Status::AUTHENTICATION_FAILURE);
-            if drop_bond {
-                warn!("[dongle] bonded keyboard refused our key, dropping the bond");
-            }
-            SecureDecision::Failed { drop_bond }
-        }
-        None => SecureDecision::Failed {
-            drop_bond: peer == Peer::Bonded && *needs_new_bond,
-        },
-        Some(_) => SecureDecision::Continue,
-    }
-}
-
 /// Release whatever the keyboard was holding when the link dropped, so nothing
 /// stays stuck down on the host.
 async fn release_held_keys() {
@@ -997,197 +947,5 @@ mod tests {
         assert!(handler.seeking_keyboard.signaled());
         assert!(!handler.bonded_seen.signaled());
         assert!(!handler.bonded_asked.signaled());
-    }
-
-    fn test_bond() -> BondInformation {
-        BondInformation::new(
-            Identity {
-                addr: Address::random(BONDED),
-                irk: None,
-            },
-            LongTermKey(42),
-            SecurityLevel::Encrypted,
-            true,
-        )
-    }
-
-    #[test]
-    fn new_peer_requires_saved_bond_before_securing() {
-        let bond = test_bond();
-        let mut needs_new_bond = true;
-
-        assert_eq!(
-            decide_secure_event(
-                Peer::New,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::Encrypted {
-                    security_level: SecurityLevel::Encrypted,
-                    bond: None,
-                }),
-            ),
-            SecureDecision::Continue,
-        );
-        assert_eq!(
-            decide_secure_event(
-                Peer::New,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::PairingComplete {
-                    security_level: SecurityLevel::Encrypted,
-                    bond: None,
-                }),
-            ),
-            SecureDecision::Failed { drop_bond: false },
-        );
-        assert_eq!(
-            decide_secure_event(
-                Peer::New,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::PairingComplete {
-                    security_level: SecurityLevel::Encrypted,
-                    bond: Some(bond.clone()),
-                }),
-            ),
-            SecureDecision::Secured(Some(bond)),
-        );
-    }
-
-    #[test]
-    fn bonded_peer_fast_paths_saved_bond_and_requires_new_bond_after_bond_lost() {
-        let bond = test_bond();
-
-        let mut needs_new_bond = false;
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::PairingComplete {
-                    security_level: SecurityLevel::Encrypted,
-                    bond: None,
-                }),
-            ),
-            SecureDecision::Secured(None),
-        );
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::Encrypted {
-                    security_level: SecurityLevel::Encrypted,
-                    bond: Some(bond.clone()),
-                }),
-            ),
-            SecureDecision::Secured(None),
-        );
-        // Encryption without a resumed bond belongs to an active pairing flow; wait for PairingComplete.
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::Encrypted {
-                    security_level: SecurityLevel::Encrypted,
-                    bond: None,
-                }),
-            ),
-            SecureDecision::Continue,
-        );
-
-        assert_eq!(
-            decide_secure_event(Peer::Bonded, &mut needs_new_bond, Some(ConnectionEvent::BondLost)),
-            SecureDecision::Continue,
-        );
-        assert!(needs_new_bond);
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::Encrypted {
-                    security_level: SecurityLevel::Encrypted,
-                    bond: Some(bond.clone()),
-                }),
-            ),
-            SecureDecision::Continue,
-        );
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::PairingComplete {
-                    security_level: SecurityLevel::Encrypted,
-                    bond: None,
-                }),
-            ),
-            SecureDecision::Failed { drop_bond: true },
-        );
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::Disconnected {
-                    reason: Status::REMOTE_USER_TERMINATED_CONN,
-                }),
-            ),
-            SecureDecision::Failed { drop_bond: true },
-        );
-        assert_eq!(
-            decide_secure_event(Peer::Bonded, &mut needs_new_bond, None),
-            SecureDecision::Failed { drop_bond: true },
-        );
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::PairingComplete {
-                    security_level: SecurityLevel::Encrypted,
-                    bond: Some(bond.clone()),
-                }),
-            ),
-            SecureDecision::Secured(Some(bond)),
-        );
-    }
-
-    #[test]
-    fn bonded_peer_drops_bond_only_on_auth_or_pairing_failure() {
-        let mut needs_new_bond = false;
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::Disconnected {
-                    reason: Status::AUTHENTICATION_FAILURE,
-                }),
-            ),
-            SecureDecision::Failed { drop_bond: true },
-        );
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::Disconnected {
-                    reason: Status::CONN_TIMEOUT,
-                }),
-            ),
-            SecureDecision::Failed { drop_bond: false },
-        );
-        assert_eq!(
-            decide_secure_event(Peer::Bonded, &mut needs_new_bond, None),
-            SecureDecision::Failed { drop_bond: false },
-        );
-        assert_eq!(
-            decide_secure_event(
-                Peer::Bonded,
-                &mut needs_new_bond,
-                Some(ConnectionEvent::PairingFailed(trouble_host::Error::Timeout)),
-            ),
-            SecureDecision::Failed { drop_bond: true },
-        );
-        let mut new_peer = true;
-        assert_eq!(
-            decide_secure_event(
-                Peer::New,
-                &mut new_peer,
-                Some(ConnectionEvent::PairingFailed(trouble_host::Error::Timeout)),
-            ),
-            SecureDecision::Failed { drop_bond: false },
-        );
     }
 }
