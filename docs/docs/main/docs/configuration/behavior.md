@@ -482,19 +482,19 @@ With `[behavior.auto_shift]`, tapping a plain key sends it and holding it past `
 
 ```toml
 [behavior.auto_shift]
-keys = ["Alpha", "Number", "Symbol", "Tab"]     # Optional, default = ["Alpha", "Number", "Symbol"]
+keys = ["Alpha", "Number", "Symbol"]            # Optional, default = ["Alpha", "Number", "Symbol"]
 timeout = "175ms"                               # Optional, default = "175ms" (1ms..=65535ms)
 modifiers = false                               # Optional, default = false (trigger with Ctrl/Alt/Gui active)
 repeat = false                                  # Optional, default = false (hold on timeout & tap-then-hold repeat)
 no_auto_repeat = false                          # Optional, default = false (single shifted tap on timeout when repeat = true)
 ```
 
-- `keys`: key group to auto shift — built-in groups (`"Alpha"`, `"Number"`, `"Symbol"`, `"Navigation"`, `"LeftHand"`, `"RightHand"`, ...), keycode names or aliases (`"Tab"`, `"Enter"`, `"Space"`, ...), or matrix positions (`"(row, col)"`). Only plain matrix keyboard keys are rewritten; modifiers, mouse keys, consumer/system keys, rotary encoders, and composite actions are skipped even when matched by a hand or position entry. To leave out a single key from a group, list the keys you want instead of the group name, or give that key a different action in the keymap.
+- `keys`: built-in key groups to auto shift — `"Alpha"`, `"Number"`, `"Symbol"`, `"Navigation"`, `"LeftHand"`, and `"RightHand"`. Only plain matrix keyboard keys are rewritten; modifiers, mouse keys, consumer/system keys, rotary encoders, and composite actions are skipped even when matched by a hand group.
 - `timeout`: hold threshold deciding between plain tap and shifted hold. Auto Shift is independent of `[behavior.morse]` — global morse settings such as `permissive_hold`, `enable_flow_tap`, `unilateral_tap`, and `quick_tap_timeout` do not affect Auto Shift.
 - `modifiers`: when `true`, Auto Shift still applies while non-Shift modifiers (`Ctrl`/`Alt`/`Gui`) are held or armed via one-shot, so a short tap sends `Ctrl+A` and a hold sends `Ctrl+Shift+A`.
 - `repeat` and `no_auto_repeat`: when `repeat = false` (default), holding past `timeout` taps the shifted key once without key repeat. When `repeat = true` and `no_auto_repeat = false`, holding past `timeout` keeps the shifted key held so the host repeats it, and tapping then re-pressing the same key within `timeout` repeats the plain key. Setting `no_auto_repeat = true` with `repeat = true` taps once on timeout instead, while still allowing tap-then-hold repeat within `timeout` for both plain and shifted keys.
 
-The keycodes `AutoShiftOn`, `AutoShiftOff` and `AutoShiftToggle` switch the feature at runtime. Vial's *QMK Settings → Auto Shift* tab controls enable/disable, `modifiers`, `repeat`, `no_auto_repeat`, the built-in `Alpha`, `Number`, and `Symbol` groups (preserving other groups and compiled-in custom items), and `timeout` (Vial GUI clamps edits to `0..=1000ms`). Rynk's behavior config exposes all Auto Shift flags, timeout, and the full `KeyGroup`. Runtime changes persist when Vial or Rynk and storage are enabled.
+The keycodes `AutoShiftOn`, `AutoShiftOff` and `AutoShiftToggle` switch the feature at runtime (in RAM, without writing flash). Vial's *QMK Settings → Auto Shift* tab controls enable/disable, `modifiers`, `repeat`, `no_auto_repeat`, the `Alpha`, `Number`, and `Symbol` groups, and `timeout` (Vial GUI clamps edits to `0..=1000ms`). Rynk's behavior config exposes all Auto Shift flags, timeout, and `BuiltinKeyGroup`. Host changes persist when storage is enabled.
 
 Combos match and output keymap actions directly. Forks evaluate before Auto Shift: when a fork matches a press, the fork owns it; otherwise Auto Shift applies to the plain key.
 
@@ -660,7 +660,7 @@ Configure the layer via `BehaviorConfig` and run the helper future alongside you
 
 The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override.
 
-The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With Vial or Rynk enabled, custom items are stored in a shared pool of `[rmk].key_group_pool_size` entries (3 bytes each), and each non-empty group uses one extra entry. By default the pool fits a full group for every entry, plus one for Auto Shift on Rynk builds.
+The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With Vial or Rynk enabled, custom items are stored in a shared pool of `[rmk].key_group_pool_size` entries (3 bytes each), and each non-empty group uses one extra entry. By default the pool fits a full group for every entry: `max_auto_mouse_layers × (max_key_group_items + 1)`.
 
 ```rust
 use embassy_time::Duration;

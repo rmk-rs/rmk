@@ -1,8 +1,9 @@
 use embassy_time::Duration;
 use heapless::Vec;
+use rmk_types::auto_shift::AutoShiftConfig;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::fork::Fork;
-use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup};
+use rmk_types::key_group::KeyGroup;
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::morse::{Morse, MorseMode, MorseProfile};
 
@@ -27,35 +28,6 @@ pub struct BehaviorConfig {
     pub mouse_key: MouseKeyConfig,
     pub auto_mouse_layer: Vec<AutoMouseLayerConfig, MAX_AUTO_MOUSE_LAYERS>,
     pub auto_shift: AutoShiftConfig,
-}
-
-/// Auto shift: a plain key matching `keys` shifts when held for `timeout_ms`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AutoShiftConfig {
-    pub enabled: bool,
-    pub keys: &'static KeyGroup,
-    pub timeout_ms: u16,
-    pub modifiers: bool,
-    pub repeat: bool,
-    pub no_auto_repeat: bool,
-}
-
-impl Default for AutoShiftConfig {
-    fn default() -> Self {
-        static DEFAULT_KEYS: KeyGroup = KeyGroup::from_builtin(
-            BuiltinKeyGroup::ALPHA
-                .union(BuiltinKeyGroup::NUMBER)
-                .union(BuiltinKeyGroup::SYMBOL),
-        );
-        Self {
-            enabled: false,
-            keys: &DEFAULT_KEYS,
-            timeout_ms: 175,
-            modifiers: false,
-            repeat: false,
-            no_auto_repeat: false,
-        }
-    }
 }
 
 /// Config for auto mouse layer behavior

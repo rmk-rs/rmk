@@ -78,16 +78,6 @@ impl HeldBuffer {
     }
 }
 
-/// Follow-up repeat window opened when a [`KeyState::Held`] entry is released.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum HeldRepeat {
-    None,
-    QuickTap,
-    AutoShiftPlain,
-    AutoShiftShifted,
-}
-
 /// The state of an entry in [`HeldBuffer`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -124,9 +114,9 @@ pub enum KeyState {
     EarlyFired(MorsePattern),
 
     /// Resolved `action` is pressed and held until release (or `Action::No` while waiting for
-    /// release after an Auto Shift timeout tap). `repeat` selects which repeat window opens on
-    /// release, unless another key press clears it to [`HeldRepeat::None`].
-    Held { action: Action, repeat: HeldRepeat },
+    /// release after an Auto Shift timeout tap). When `is_tap` is true, releasing may open a
+    /// [`Self::QuickTap`] or [`Self::AutoShiftRepeat`] window.
+    Held { action: Action, is_tap: bool },
     // The Idle state is represented by removal from the HeldBuffer.
 }
 

@@ -7,7 +7,7 @@ use postcard::experimental::max_size::MaxSize;
 use serde::{Deserialize, Serialize};
 
 use crate::DEVICE_INFO_STRING_MAX_LEN;
-use crate::key_group::KeyGroup;
+use crate::auto_shift::AutoShiftConfig;
 use crate::morse::MorseProfile;
 
 /// Protocol version advertised during the connection handshake.
@@ -51,8 +51,6 @@ pub struct DeviceCapabilities {
     pub max_morses: u8,
     pub max_patterns_per_key: u8,
     pub max_forks: u8,
-    /// Maximum custom items a single [`KeyGroup`] carries on the wire.
-    pub max_key_group_items: u8,
 
     // -- Feature flags --
     pub storage_enabled: bool,
@@ -133,7 +131,7 @@ pub enum StorageResetMode {
 }
 
 /// Protocol-facing behavior configuration (global timing and Auto Shift settings).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub struct BehaviorConfig {
     pub combo_timeout_ms: u16,
@@ -147,18 +145,8 @@ pub struct BehaviorConfig {
     /// Flow-tap window: a morse key pressed within this time of the previous
     /// key press is forced to its tap action.
     pub morse_prior_idle_time_ms: u16,
-    /// Runtime auto shift switch
-    pub auto_shift_enabled: bool,
-    /// Auto Shift hold threshold in milliseconds
-    pub auto_shift_timeout_ms: u16,
-    /// Trigger Auto Shift while non-Shift modifiers are active
-    pub auto_shift_modifiers: bool,
-    /// Enable Auto Shift key repeat (timeout hold and tap-then-hold)
-    pub auto_shift_repeat: bool,
-    /// Emit a single shifted tap on timeout instead of repeating while held
-    pub auto_shift_no_auto_repeat: bool,
-    /// Keys eligible for Auto Shift
-    pub auto_shift_keys: KeyGroup,
+    /// Auto Shift runtime settings
+    pub auto_shift: AutoShiftConfig,
 }
 
 #[cfg(test)]
@@ -188,7 +176,6 @@ mod tests {
             max_morses: 8,
             max_patterns_per_key: 8,
             max_forks: 4,
-            max_key_group_items: 16,
             storage_enabled: true,
             lighting_enabled: false,
             is_split: false,
@@ -215,7 +202,6 @@ mod tests {
             max_morses: 0,
             max_patterns_per_key: 0,
             max_forks: 0,
-            max_key_group_items: 0,
             storage_enabled: false,
             lighting_enabled: false,
             is_split: false,
@@ -294,13 +280,6 @@ mod tests {
 
     #[test]
     fn round_trip_behavior_config() {
-        use crate::action::Action;
-        use crate::constants::KEY_GROUP_ITEMS;
-        use crate::key_group::{BuiltinKeyGroup, KeyGroupItem};
-        use crate::key_position::KeyPos;
-        use crate::keycode::{HidKeyCode, KeyCode};
-        use crate::modifier::ModifierCombination;
-
         round_trip(&BehaviorConfig {
             combo_timeout_ms: 50,
             oneshot_timeout_ms: 500,
@@ -314,29 +293,19 @@ mod tests {
             )
             .with_quick_tap_timeout_ms(Some(120)),
             morse_prior_idle_time_ms: 130,
-            auto_shift_enabled: true,
-            auto_shift_timeout_ms: 175,
-            auto_shift_modifiers: true,
-            auto_shift_repeat: true,
-            auto_shift_no_auto_repeat: false,
-            auto_shift_keys: KeyGroup::from_array(
-                BuiltinKeyGroup::ALPHA | BuiltinKeyGroup::SYMBOL,
-                [
-                    KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab))),
-                    KeyGroupItem::Pos(KeyPos { row: 1, col: 2 }),
-                ],
-            ),
+            auto_shift: AutoShiftConfig {
+                enabled: true,
+                timeout_ms: 175,
+                modifiers: true,
+                repeat: true,
+                no_auto_repeat: false,
+                keys: crate::key_group::BuiltinKeyGroup::ALPHA | crate::key_group::BuiltinKeyGroup::SYMBOL,
+            },
         });
 
         // Max-width case. The profile's setters top out at bit 45, so it is built
         // from raw bits: a host decodes `MorseProfile` from a bare u64, and only
         // the reserved high bits reach the 10-byte varint `MaxSize` counts.
-        let max_item = KeyGroupItem::Action(Action::KeyWithModifier(
-            HidKeyCode::RGui,
-            ModifierCombination::from_bits(u8::MAX),
-        ));
-        let mut full_keys = KeyGroup::from_builtin(BuiltinKeyGroup::from_bits(u16::MAX));
-        full_keys.keys.resize(KEY_GROUP_ITEMS, max_item).unwrap();
         let cfg = BehaviorConfig {
             combo_timeout_ms: u16::MAX,
             oneshot_timeout_ms: u16::MAX,
@@ -344,13 +313,16 @@ mod tests {
             tap_capslock_interval_ms: u16::MAX,
             morse_default_profile: MorseProfile::from(u64::MAX),
             morse_prior_idle_time_ms: u16::MAX,
-            auto_shift_enabled: true,
-            auto_shift_timeout_ms: u16::MAX,
-            auto_shift_modifiers: true,
-            auto_shift_repeat: true,
-            auto_shift_no_auto_repeat: true,
-            auto_shift_keys: full_keys,
+            auto_shift: AutoShiftConfig {
+                enabled: true,
+                timeout_ms: u16::MAX,
+                modifiers: true,
+                repeat: true,
+                no_auto_repeat: true,
+                keys: crate::key_group::BuiltinKeyGroup::from_bits(u16::MAX),
+            },
         };
+        assert!(!cfg.auto_shift.is_valid());
         round_trip(&cfg);
         assert_max_size_bound(&cfg);
     }

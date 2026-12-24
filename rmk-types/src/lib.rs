@@ -9,6 +9,7 @@
 //! - [`keycode`] — What keys are: `KeyCode`, `HidKeyCode`, `ConsumerKey`, `SystemControlKey`
 //!
 //! ### Behaviors (key overrides, combos, tap-dance)
+//! - [`auto_shift`] — `AutoShiftConfig`: auto-shift settings
 //! - [`combo`] — `Combo`: combo trigger configuration
 //! - [`fork`] — `Fork`, `StateBits`: key-override configuration
 //! - [`key_group`] — `BuiltinKeyGroup`, `KeyGroupItem`, `KeyGroup`: key grouping
@@ -39,6 +40,7 @@
 extern crate alloc;
 
 pub mod action;
+pub mod auto_shift;
 pub mod battery;
 pub mod ble;
 pub mod combo;

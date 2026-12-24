@@ -5,7 +5,7 @@ use rmk_types::modifier::ModifierCombination;
 use rmk_types::morse::{HOLD, MorseMode, MorsePattern, MorseProfile, TAP};
 
 use crate::event::{KeyboardEvent, KeyboardEventSource};
-use crate::keyboard::held_buffer::{HeldKey, HeldRepeat, KeyState};
+use crate::keyboard::held_buffer::{HeldKey, KeyState};
 use crate::keyboard::{Keyboard, ResolvedAction};
 use crate::keymap::KeyMap;
 
@@ -49,9 +49,9 @@ impl<'a> Keyboard<'a> {
         let keys = &mut self.held_buffer.keys;
         for k in keys.iter_mut() {
             if k.source != key.source
-                && let KeyState::Held { repeat, .. } = &mut k.state
+                && let KeyState::Held { is_tap, .. } = &mut k.state
             {
-                *repeat = HeldRepeat::None;
+                *is_tap = false;
             }
         }
         keys.retain(|k| !k.state.is_after_tap() || k.source == key.source && k.action == action);
@@ -95,12 +95,7 @@ impl<'a> Keyboard<'a> {
             if flow || after_tap && within_quick && pattern == TAP {
                 let action = Self::action_from_pattern(self.keymap, key_action, TAP);
                 if flow || action != Action::No {
-                    let repeat = if action != Action::No {
-                        HeldRepeat::QuickTap
-                    } else {
-                        HeldRepeat::None
-                    };
-                    let state = KeyState::Held { action, repeat };
+                    let state = KeyState::Held { action, is_tap: true };
                     self.held_buffer
                         .push(HeldKey::new(source, *key_action, state, event_time, order));
                     return Some(ResolvedAction::Normal(action, event, event_time));
@@ -173,22 +168,18 @@ impl<'a> Keyboard<'a> {
                 self.released_prior_press = pressed_at;
                 None
             }
-            KeyState::Held { action, repeat } => {
+            KeyState::Held { action, is_tap } => {
                 // A held tap's repeat/quick-tap window starts at its release.
-                match repeat {
-                    HeldRepeat::AutoShiftPlain | HeldRepeat::AutoShiftShifted
-                        if self.keymap.auto_shift_config().repeat =>
-                    {
-                        k.state = KeyState::AutoShiftRepeat(repeat == HeldRepeat::AutoShiftShifted);
-                    }
-                    HeldRepeat::QuickTap
-                        if action != Action::No && Self::quick_tap_window(self.keymap, &k.action).is_some() =>
-                    {
-                        k.state = KeyState::QuickTap;
-                    }
-                    _ => {
+                if is_tap && matches!(k.action, KeyAction::Single(_)) {
+                    if self.keymap.auto_shift_config().repeat {
+                        k.state = KeyState::AutoShiftRepeat(!matches!(action, Action::Key(_)));
+                    } else {
                         self.held_buffer.remove_source(event.source);
                     }
+                } else if is_tap && action != Action::No && Self::quick_tap_window(self.keymap, &k.action).is_some() {
+                    k.state = KeyState::QuickTap;
+                } else {
+                    self.held_buffer.remove_source(event.source);
                 }
                 (action != Action::No).then_some(ResolvedAction::Normal(action, event, event_time))
             }
@@ -444,11 +435,7 @@ impl<'a> Keyboard<'a> {
             if !cfg.repeat || cfg.no_auto_repeat {
                 self.held_buffer.keys[h].state = KeyState::Held {
                     action: Action::No,
-                    repeat: if cfg.repeat && cfg.no_auto_repeat && !interrupted {
-                        HeldRepeat::AutoShiftShifted
-                    } else {
-                        HeldRepeat::None
-                    },
+                    is_tap: cfg.repeat && cfg.no_auto_repeat,
                 };
                 return MorseDecision::Dispatch(ResolvedAction::Tap(action, event, pressed_at, at));
             }
@@ -481,14 +468,7 @@ impl<'a> Keyboard<'a> {
             }
         } else {
             // The release is already queued or will arrive later.
-            let repeat = if !is_tap {
-                HeldRepeat::None
-            } else if auto_shift.is_some() {
-                HeldRepeat::AutoShiftPlain
-            } else {
-                HeldRepeat::QuickTap
-            };
-            self.held_buffer.keys[h].state = KeyState::Held { action, repeat };
+            self.held_buffer.keys[h].state = KeyState::Held { action, is_tap };
         }
         MorseDecision::Dispatch(ResolvedAction::Normal(action, event, pressed_at))
     }

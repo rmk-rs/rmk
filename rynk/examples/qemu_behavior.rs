@@ -118,7 +118,6 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(caps.max_morses, 8);
     assert_eq!(caps.max_patterns_per_key, 8);
     assert_eq!(caps.max_forks, 8);
-    assert_eq!(caps.max_key_group_items, 16);
     assert!(!caps.storage_enabled);
     assert!(!caps.ble_enabled);
     assert!(!caps.is_split);
@@ -256,11 +255,11 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let mut behavior = client.get_behavior().await?;
-    let original_behavior = behavior.clone();
+    let original_behavior = behavior;
     behavior.combo_timeout_ms += 5;
-    client.set_behavior(behavior.clone()).await?;
+    client.set_behavior(behavior).await?;
     assert_eq!(client.get_behavior().await?, behavior);
-    client.set_behavior(original_behavior.clone()).await?;
+    client.set_behavior(original_behavior).await?;
     assert_eq!(client.get_behavior().await?, original_behavior);
 
     assert_eq!(client.get_current_layer().await?, 0);

@@ -14,7 +14,7 @@ map = """
 keys = """
 A       Kc1         Comma            Tab
 LCtrl   OSM(LCtrl)  AutoShiftToggle  RShift
-V       B           MO(1)            Enter
+V       B           MO(1)            Home
 LShift  Again       _                _
 """
 
@@ -55,12 +55,14 @@ expect = [
 
 [[test]]
 name = "custom_key_group_and_pipeline_isolation"
-behavior.auto_shift = { keys = ["Alpha", "Symbol", "(2, 3)"], repeat = true }
+behavior.auto_shift = { keys = ["Alpha", "Symbol", "Navigation", "LeftHand"], repeat = true }
 behavior.morse = { permissive_hold = true, enable_flow_tap = true, prior_idle_time = "500ms", unilateral_tap = true, hold_timeout = "400ms" }
 behavior.fork = { forks = [{ trigger = "Comma", negative_output = "Semicolon", positive_output = "Comma", match_any = "LCtrl" }] }
 steps = [
-  # Custom KeyGroup skips Kc1 and shifts (2,3) Enter; ignores morse unilateral_tap, flow_tap, permissive_hold, and 400ms timeout.
+  # Built-in groups skip right-hand Kc1 and left-hand Again (Repeat alias), shift Navigation Home,
+  # and ignore morse unilateral_tap, flow_tap, permissive_hold, and 400ms timeout.
   { tap = { pos = [0, 1], duration = 200 } },
+  { tap = { pos = [3, 1], duration = 200 } },
   { press = [2, 3] }, { press = [0, 3] }, { release = [0, 3] }, { delay = 200 }, { release = [2, 3] },
   { press = [0, 0] }, { press = [0, 3] }, { release = [0, 3] }, { release = [0, 0] },
   # Combos and forks precede Auto Shift.
@@ -68,23 +70,11 @@ steps = [
   { tap = { pos = [0, 2], duration = 200 } },
 ]
 expect = [
-  ["Kc1"], [],
-  ["LShift", "Enter"], ["Enter", "Tab"], ["Enter"], [],
+  ["Kc1"], [], ["Kc1"], [],
+  ["LShift", "Home"], ["Home", "Tab"], ["Home"], [],
   ["A"], ["A", "Tab"], ["A"], [],
   ["Escape"], [], ["Semicolon"], [],
 ]
-
-# `Again` aliases `SpecialKey::Repeat`: never auto-shifted even when its hand matches `keys`.
-[[test]]
-name = "again_skips_auto_shift"
-behavior.auto_shift = { keys = ["LeftHand"] }
-steps = [
-  { tap = { pos = [3, 1], duration = 200 } },
-  { tap = { pos = [0, 3], duration = 20 } },
-  { tap = { pos = [3, 1], duration = 200 } },
-  { tap = { pos = [0, 0], duration = 200 } },
-]
-expect = [[], [], ["Tab"], [], ["Tab"], [], ["LShift", "A"], []]
 
 [[test]]
 name = "rollover_between_two_auto_shift_keys"

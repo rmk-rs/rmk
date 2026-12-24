@@ -219,8 +219,8 @@ operations = [
 
 # Auto Shift configuration, see the Behavior documentation page
 [behavior.auto_shift]
-# Key group to auto shift, defaults to ["Alpha", "Number", "Symbol"]
-keys = ["Alpha", "Number", "Symbol", "Tab"]
+# Built-in key groups to auto shift, defaults to ["Alpha", "Number", "Symbol"]
+keys = ["Alpha", "Number", "Symbol"]
 # Hold duration before emitting the shifted key, defaults to "175ms" (1ms..=65535ms)
 timeout = "175ms"
 # Trigger Auto Shift even when non-Shift modifiers (Ctrl/Alt/Gui) are active, defaults to false

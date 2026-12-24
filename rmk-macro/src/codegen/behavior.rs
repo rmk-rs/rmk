@@ -401,6 +401,17 @@ fn expand_forks(
     }
 }
 
+fn expand_builtin_key_group(builtins: &[&str]) -> proc_macro2::TokenStream {
+    let mut iter = builtins.iter().map(|const_name| {
+        let ident = format_ident!("{const_name}");
+        quote! { ::rmk::types::key_group::BuiltinKeyGroup::#ident }
+    });
+    match iter.next() {
+        Some(first) => iter.fold(first, |acc, next| quote! { #acc.union(#next) }),
+        None => quote! { ::rmk::types::key_group::BuiltinKeyGroup::EMPTY },
+    }
+}
+
 pub(crate) fn expand_key_group(group: &KeyGroup) -> proc_macro2::TokenStream {
     if group.builtins.is_empty() && group.items.is_empty() {
         return quote! { ::rmk::types::key_group::KeyGroup::empty() };
@@ -409,14 +420,7 @@ pub(crate) fn expand_key_group(group: &KeyGroup) -> proc_macro2::TokenStream {
         return quote! { ::rmk::types::key_group::KeyGroup::mouse() };
     }
 
-    let mut builtins = group.builtins.iter().map(|const_name| {
-        let ident = format_ident!("{const_name}");
-        quote! { ::rmk::types::key_group::BuiltinKeyGroup::#ident }
-    });
-    let builtin_expr = match builtins.next() {
-        Some(first) => builtins.fold(first, |acc, next| quote! { #acc.union(#next) }),
-        None => quote! { ::rmk::types::key_group::BuiltinKeyGroup::EMPTY },
-    };
+    let builtin_expr = expand_builtin_key_group(&group.builtins);
 
     let custom_items = group.items.iter().map(|item| match item {
         KeyGroupItem::Pos { row, col } => quote! {
@@ -473,7 +477,7 @@ fn expand_auto_mouse_layer(auto_mouse_layer: &[AutoMouseLayer]) -> proc_macro2::
 
 fn expand_auto_shift(auto_shift: &Option<AutoShift>) -> proc_macro2::TokenStream {
     let Some(cfg) = auto_shift else {
-        return quote! { ::core::default::Default::default() };
+        return quote! {};
     };
     let (timeout_ms, modifiers, repeat, no_auto_repeat) = (
         cfg.timeout_ms,
@@ -481,24 +485,16 @@ fn expand_auto_shift(auto_shift: &Option<AutoShift>) -> proc_macro2::TokenStream
         cfg.repeat,
         cfg.no_auto_repeat,
     );
-    let keys = cfg.keys.as_ref().map(|group| {
-        let group = expand_key_group(group);
-        quote! { keys: #group, }
-    });
-    let rest = cfg
-        .keys
-        .is_none()
-        .then(|| quote! { ..::core::default::Default::default() });
+    let keys = expand_builtin_key_group(&cfg.keys);
     quote! {
-        ::rmk::config::AutoShiftConfig {
+        behavior_config.auto_shift = ::rmk::config::AutoShiftConfig {
             enabled: true,
-            #keys
             timeout_ms: #timeout_ms,
             modifiers: #modifiers,
             repeat: #repeat,
             no_auto_repeat: #no_auto_repeat,
-            #rest
-        }
+            keys: #keys,
+        };
     }
 }
 
@@ -554,7 +550,7 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
         behavior_config.keyboard_macros = #macros;
         behavior_config.mouse_key = #mouse_key;
         behavior_config.auto_mouse_layer = #auto_mouse_layer;
-        behavior_config.auto_shift = #auto_shift;
+        #auto_shift
         #combos
         #forks
         #morse

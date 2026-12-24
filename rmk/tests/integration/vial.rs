@@ -608,37 +608,11 @@ fn high_layer_momentary_write_activates_the_requested_layer() {
     });
 }
 
-/// Vial's Auto Shift QSIDs (`0x03`/`0x04`) are advertised by `BehaviorSettingQuery`,
-/// map onto RMK's built-in KeyGroup flags and timeout while preserving compiled-in
-/// custom items, apply live, read back, and survive restart.
+/// Vial's Auto Shift QSIDs (`0x03`/`0x04`) are advertised, map onto `AutoShiftConfig`,
+/// ignore a zero timeout, apply live, read back, and survive restart.
 #[cfg(feature = "storage")]
 #[test]
 fn auto_shift_settings_round_trip_and_survive_restart() {
-    use rmk::config::{AutoShiftConfig, BehaviorConfig};
-    use rmk::types::action::Action;
-    use rmk::types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
-    use rmk::types::keycode::KeyCode;
-
-    static AUTO_SHIFT_WITH_TAB: KeyGroup = KeyGroup::from_array(
-        BuiltinKeyGroup::ALPHA
-            .union(BuiltinKeyGroup::NUMBER)
-            .union(BuiltinKeyGroup::SYMBOL),
-        [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
-    );
-    static AUTO_SHIFT_WITH_ENTER: KeyGroup = KeyGroup::from_array(
-        BuiltinKeyGroup::ALPHA
-            .union(BuiltinKeyGroup::NUMBER)
-            .union(BuiltinKeyGroup::SYMBOL),
-        [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Enter)))],
-    );
-    let behavior = |keys: &'static KeyGroup| BehaviorConfig {
-        auto_shift: AutoShiftConfig {
-            enabled: true,
-            keys,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
     let get_req = |key: SettingKey| {
         let mut req = vial(VialCommand::GetBehaviorSetting);
         req[2..4].copy_from_slice(&(key as u16).to_le_bytes());
@@ -651,13 +625,9 @@ fn auto_shift_settings_round_trip_and_survive_restart() {
         r
     };
     let mut query_reply = [0xFF; REPORT];
-    for (i, qsid) in [
-        0x02u16, 0x03, 0x04, 0x06, 0x07, 0x12, 0x13, 0x16, 0x17, 0x19, 0x1A, 0x1B,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        query_reply[i * 2..i * 2 + 2].copy_from_slice(&qsid.to_le_bytes());
+    let qsids: [u16; 12] = [0x02, 0x03, 0x04, 0x06, 0x07, 0x12, 0x13, 0x16, 0x17, 0x19, 0x1A, 0x1B];
+    for (dst, qsid) in query_reply.as_chunks_mut::<2>().0.iter_mut().zip(qsids) {
+        *dst = qsid.to_le_bytes();
     }
     // Enabled with modifiers, no-alpha, keyrepeat, and no-auto-repeat (bits 0, 1, 4, 5, 6).
     const FLAGS: u8 = 0b0111_0011;
@@ -666,50 +636,30 @@ fn auto_shift_settings_round_trip_and_survive_restart() {
     test_block_on(async {
         let flash = crate::simulator::Flash::new();
         {
-            let mut kb = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(Tab), k!(LCtrl), k!(Enter)]]])
-                .behavior_config(behavior(&AUTO_SHIFT_WITH_TAB))
+            let mut kb = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(LCtrl)]]])
                 .build_with_flash(flash.clone())
                 .await;
             kb.host_exchange(vial(VialCommand::BehaviorSettingQuery), query_reply);
             kb.set_behavior(SettingKey::AutoShift, FLAGS.into());
             kb.set_behavior(SettingKey::AutoShiftTimeout, TIMEOUT_MS);
             kb.set_behavior(SettingKey::AutoShiftTimeout, 0);
-            kb.host_exchange(get_req(SettingKey::AutoShift), reply(&[FLAGS]));
-            kb.host_exchange(get_req(SettingKey::AutoShiftTimeout), reply(&TIMEOUT_MS.to_le_bytes()));
-            // Alpha excluded; modifiers shifts LCtrl+Kc1; compiled-in custom Tab preserved.
-            kb.tap(0, 0, 100)
-                .expect_keys([HidKeyCode::A])
-                .expect_keys([])
-                .press(0, 3)
-                .tap(0, 1, 100)
-                .release(0, 3)
-                .expect_keys_with_mods(0x01, [])
-                .expect_keys_with_mods(0x03, [HidKeyCode::Kc1])
-                .expect_keys_with_mods(0x01, [])
-                .expect_keys([])
-                .tap(0, 2, 100)
-                .expect_keys_with_mods(0x02, [HidKeyCode::Tab])
-                .expect_keys([])
-                .delay(100)
-                .run()
-                .await;
+            kb.run().await;
         }
-        // Reboot with updated compiled-in custom items over the same flash: Vial's saved
-        // flags and timeout survive, while the new custom Enter replaces Tab.
-        let mut kb = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(Tab), k!(LCtrl), k!(Enter)]]])
-            .behavior_config(behavior(&AUTO_SHIFT_WITH_ENTER))
+        let mut kb = SimKeyboard::builder([[[k!(A), k!(Kc1), k!(LCtrl)]]])
             .build_with_flash(flash)
             .await;
         kb.host_exchange(get_req(SettingKey::AutoShift), reply(&[FLAGS]));
         kb.host_exchange(get_req(SettingKey::AutoShiftTimeout), reply(&TIMEOUT_MS.to_le_bytes()));
+        // Alpha excluded; modifiers shifts LCtrl+Kc1.
         kb.tap(0, 0, 100)
             .expect_keys([HidKeyCode::A])
             .expect_keys([])
-            .tap(0, 2, 100)
-            .expect_keys([HidKeyCode::Tab])
-            .expect_keys([])
-            .tap(0, 4, 100)
-            .expect_keys_with_mods(0x02, [HidKeyCode::Enter])
+            .press(0, 2)
+            .tap(0, 1, 100)
+            .release(0, 2)
+            .expect_keys_with_mods(0x01, [])
+            .expect_keys_with_mods(0x03, [HidKeyCode::Kc1])
+            .expect_keys_with_mods(0x01, [])
             .expect_keys([])
             .delay(100)
             .run()

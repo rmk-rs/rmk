@@ -1,6 +1,8 @@
+#[cfg(all(feature = "_ble", feature = "split"))]
 use postcard::experimental::max_size::MaxSize;
 #[cfg(feature = "host")]
 use rmk_types::action::{EncoderAction, KeyAction};
+use rmk_types::auto_shift::AutoShiftConfig;
 #[cfg(feature = "host")]
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::connection::ConnectionType;
@@ -8,10 +10,6 @@ use rmk_types::connection::ConnectionType;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
 #[cfg(feature = "host")]
 use rmk_types::fork::Fork;
-#[cfg(feature = "vial")]
-use rmk_types::key_group::BuiltinKeyGroup;
-#[cfg(feature = "rynk")]
-use rmk_types::key_group::KeyGroup;
 #[cfg(feature = "host")]
 use rmk_types::morse::Morse;
 use rmk_types::morse::MorseProfile;
@@ -295,8 +293,7 @@ pub(crate) enum StorageValue {
 
 impl<'a> PostcardValue<'a> for StorageValue {}
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, MaxSize)]
-#[cfg_attr(not(feature = "rynk"), derive(Copy))]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) struct BehaviorConfig {
     // Timeouts and intervals are stored as milliseconds.
@@ -307,23 +304,11 @@ pub(crate) struct BehaviorConfig {
     pub(crate) tap_interval: u16,
     // macOS treats capslock specially, so tapping it needs its own interval
     pub(crate) tap_capslock_interval: u16,
-    pub(crate) auto_shift_enabled: bool,
-    pub(crate) auto_shift_timeout: u16,
-    pub(crate) auto_shift_modifiers: bool,
-    pub(crate) auto_shift_repeat: bool,
-    pub(crate) auto_shift_no_auto_repeat: bool,
-    #[cfg(feature = "rynk")]
-    pub(crate) auto_shift_keys: KeyGroup,
-    #[cfg(feature = "vial")]
-    pub(crate) auto_shift_builtin: BuiltinKeyGroup,
+    pub(crate) auto_shift: AutoShiftConfig,
 }
 
-impl BehaviorConfig {
-    pub(crate) fn from_config(
-        behavior: &config::BehaviorConfig,
-        #[cfg(feature = "rynk")] auto_shift_keys: KeyGroup,
-        #[cfg(feature = "vial")] auto_shift_builtin: BuiltinKeyGroup,
-    ) -> Self {
+impl From<&config::BehaviorConfig> for BehaviorConfig {
+    fn from(behavior: &config::BehaviorConfig) -> Self {
         // default_layer persists under its own key (restored in `KeymapData::read_from_storage`), not here.
         Self {
             prior_idle_time: behavior.morse.prior_idle_time.as_millis() as u16,
@@ -332,15 +317,7 @@ impl BehaviorConfig {
             one_shot_timeout: behavior.one_shot.timeout.as_millis() as u16,
             tap_interval: behavior.tap.tap_interval,
             tap_capslock_interval: behavior.tap.tap_capslock_interval,
-            auto_shift_enabled: behavior.auto_shift.enabled,
-            auto_shift_timeout: behavior.auto_shift.timeout_ms,
-            auto_shift_modifiers: behavior.auto_shift.modifiers,
-            auto_shift_repeat: behavior.auto_shift.repeat,
-            auto_shift_no_auto_repeat: behavior.auto_shift.no_auto_repeat,
-            #[cfg(feature = "rynk")]
-            auto_shift_keys,
-            #[cfg(feature = "vial")]
-            auto_shift_builtin,
+            auto_shift: behavior.auto_shift,
         }
     }
 }

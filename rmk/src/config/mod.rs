@@ -11,8 +11,8 @@ pub(crate) mod via_keycode;
 mod vial;
 
 pub use behavior::{
-    AutoMouseLayerConfig, AutoShiftConfig, BehaviorConfig, CombosConfig, ForksConfig, MorsesConfig, MouseKeyConfig,
-    OneShotConfig, OneShotModifiersConfig, TapConfig,
+    AutoMouseLayerConfig, BehaviorConfig, CombosConfig, ForksConfig, MorsesConfig, MouseKeyConfig, OneShotConfig,
+    OneShotModifiersConfig, TapConfig,
 };
 #[cfg(feature = "_ble")]
 pub use ble_battery::BleBatteryConfig;
@@ -22,6 +22,7 @@ pub use device::{DeviceConfig, SerialNumberInput, build_serial_number};
 #[cfg(feature = "rynk")]
 pub use lock::LockConfig;
 pub use positional::PositionalConfig;
+pub use rmk_types::auto_shift::AutoShiftConfig;
 pub use storage::StorageConfig;
 pub use vial::VialConfig;
 

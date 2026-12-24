@@ -17,7 +17,7 @@ use crate::event::{
 use crate::hid::{KeyboardReport, Report};
 use crate::keyboard::caps_word::CapsWordState;
 use crate::keyboard::fork::ActiveFork;
-use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, HeldRepeat, KeyState};
+use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
 use crate::keyboard::morse::MorseDecision;
 use crate::keyboard::mouse::MouseState;
 use crate::keyboard::oneshot::OneShotState;
@@ -409,21 +409,23 @@ impl<'a> Keyboard<'a> {
         &self,
         action: KeyAction,
         source: KeyboardEventSource,
-    ) -> Option<(HidKeyCode, crate::config::AutoShiftConfig)> {
+    ) -> Option<(HidKeyCode, rmk_types::auto_shift::AutoShiftConfig)> {
+        let cfg = self.keymap.auto_shift_config();
+        if !cfg.enabled {
+            return None;
+        }
         let KeyboardEventSource::Key(pos) = source else {
             return None;
         };
-        let KeyAction::Single(Action::Key(KeyCode::Hid(key))) = action else {
+        let KeyAction::Single(action @ Action::Key(KeyCode::Hid(key))) = action else {
             return None;
         };
-        // Non-modifier HID keyboard keys are the contiguous range `A..=Exsel` (0x04..=0xA4),
+        // Non-modifier HID keyboard keys are `A..=Exsel` (0x04..=0xA4),
         // excluding `Again` which aliases `SpecialKey::Repeat`.
-        if HidKeyCode::A > key || key > HidKeyCode::Exsel || key == HidKeyCode::Again || self.held_buffer.keys.is_full()
+        if !(HidKeyCode::A..=HidKeyCode::Exsel).contains(&key)
+            || key == HidKeyCode::Again
+            || self.held_buffer.keys.is_full()
         {
-            return None;
-        }
-        let cfg = self.keymap.auto_shift_config();
-        if !cfg.enabled {
             return None;
         }
         let mods = self.resolve_explicit_modifiers(true);
@@ -432,7 +434,12 @@ impl<'a> Keyboard<'a> {
         } else {
             mods.into_bits() == 0
         };
-        (mods_ok && self.keymap.matches_auto_shift_key(key, pos)).then_some((key, cfg))
+        let keys = cfg.keys;
+        let matched = mods_ok
+            && (keys.matches_action(action)
+                || ((keys.left_hand() || keys.right_hand())
+                    && keys.matches_hand(self.keymap.hand_at(pos.row as usize, pos.col as usize))));
+        matched.then_some((key, cfg))
     }
 
     /// Resolve a dequeued key press/release synchronously (layer reread, forks, auto shift, morse state).
@@ -471,29 +478,22 @@ impl<'a> Keyboard<'a> {
             if let Some(binding) = fork {
                 hide_fork_mods = self.activate_fork(binding);
             } else if let Some((hid, cfg)) = self.auto_shift_key(key_action, source) {
-                let repeat = if cfg.repeat
-                    && let Some(k) = self.held_buffer.find_source(source)
-                    && let KeyState::AutoShiftRepeat(shifted) = k.state
-                    && key.time.saturating_duration_since(k.time) < Duration::from_millis(cfg.timeout_ms as u64)
-                {
-                    Some(if shifted {
+                let (state, out) = match self.held_buffer.remove_source(source) {
+                    Some(HeldKey {
+                        state: KeyState::AutoShiftRepeat(shifted),
+                        ..
+                    }) if cfg.repeat => {
+                        let action = if shifted {
+                            Action::KeyWithModifier(hid, ModifierCombination::LSHIFT)
+                        } else {
+                            Action::Key(KeyCode::Hid(hid))
+                        };
                         (
-                            Action::KeyWithModifier(hid, ModifierCombination::LSHIFT),
-                            HeldRepeat::AutoShiftShifted,
+                            KeyState::Held { action, is_tap: true },
+                            Some(QueueAction::dispatch(ResolvedAction::Normal(action, event, key.time))),
                         )
-                    } else {
-                        (Action::Key(KeyCode::Hid(hid)), HeldRepeat::AutoShiftPlain)
-                    })
-                } else {
-                    None
-                };
-                self.held_buffer.remove_source(source);
-                let (state, out) = match repeat {
-                    Some((action, repeat)) => (
-                        KeyState::Held { action, repeat },
-                        Some(QueueAction::dispatch(ResolvedAction::Normal(action, event, key.time))),
-                    ),
-                    None => (KeyState::AutoShift(hid), None),
+                    }
+                    _ => (KeyState::AutoShift(hid), None),
                 };
                 self.held_buffer
                     .push(HeldKey::new(source, key_action, state, key.time, key.order));
@@ -780,20 +780,13 @@ impl<'a> Keyboard<'a> {
             }
             KeyboardAction::AutoShiftOn | KeyboardAction::AutoShiftOff | KeyboardAction::AutoShiftToggle => {
                 if event.pressed {
-                    let was_enabled = self.keymap.auto_shift_config().enabled;
-                    let enabled = match keyboard_control {
+                    let mut cfg = self.keymap.auto_shift_config();
+                    cfg.enabled = match keyboard_control {
                         KeyboardAction::AutoShiftOn => true,
                         KeyboardAction::AutoShiftOff => false,
-                        _ => !was_enabled,
+                        _ => !cfg.enabled,
                     };
-                    if enabled != was_enabled {
-                        self.keymap.set_auto_shift_enabled(enabled);
-                        #[cfg(all(feature = "storage", feature = "host"))]
-                        crate::storage::store_unchecked(crate::storage::schema::StorageItem::BehaviorConfig(
-                            self.keymap.behavior_snapshot(),
-                        ))
-                        .await;
-                    }
+                    self.keymap.set_auto_shift_config(cfg);
                 }
             }
             KeyboardAction::Bootloader => {

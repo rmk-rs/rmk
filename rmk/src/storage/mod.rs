@@ -287,13 +287,6 @@ pub(crate) fn print_storage_error<F: AsyncNorFlash>(e: SSError<F::Error>) {
 /// `sequential-storage` wants that alignment on some flashes.
 const BUFFER_SIZE: usize = 256;
 
-// 1-byte `StorageKey::BehaviorConfig` + 1-byte `StorageValue` discriminant + payload;
-// because `BUFFER_SIZE` is 32-byte aligned, any length <= `BUFFER_SIZE` also fits after
-// `sequential-storage` rounds reads up to flash write alignment (<= 32 B).
-const _: () = core::assert!(
-    2 + <schema::BehaviorConfig as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE <= BUFFER_SIZE
-);
-
 /// Test-only: forget queued requests and any pending reply, so a test starts clean.
 #[cfg(any(test, feature = "std"))]
 pub(crate) fn clear_flash_channel() {
@@ -745,13 +738,7 @@ mod tests {
             STALE_CONFIG,
             StorageValue::DefaultLayer(0),
             StorageValue::LayoutOption(0),
-            StorageValue::BehaviorConfig(schema::BehaviorConfig::from_config(
-                &RuntimeBehaviorConfig::default(),
-                #[cfg(feature = "rynk")]
-                rmk_types::key_group::KeyGroup::new(),
-                #[cfg(feature = "vial")]
-                rmk_types::key_group::BuiltinKeyGroup::EMPTY,
-            )),
+            StorageValue::BehaviorConfig((&RuntimeBehaviorConfig::default()).into()),
             StorageValue::ConnectionType(ConnectionType::Usb),
             #[cfg(feature = "host")]
             StorageValue::MacroChunk([0; MACRO_CHUNK_SIZE]),
@@ -1011,124 +998,6 @@ mod tests {
             let cfg1 = keymap.get_auto_mouse_layer(1).unwrap();
             assert_eq!(cfg1.timeout_ms, 600);
             assert_eq!(cfg1.deactivate_except, DEFAULT_CUSTOM);
-        });
-    }
-
-    #[cfg(feature = "rynk")]
-    #[test]
-    fn auto_shift_and_keys_persist_across_reboot_and_clear_layout() {
-        use rmk_types::action::Action;
-        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
-        use rmk_types::key_position::{Hand, KeyPos};
-        use rmk_types::keycode::{HidKeyCode, KeyCode};
-        use rmk_types::protocol::rynk::BehaviorConfig as WireBehaviorConfig;
-
-        use crate::config::{AutoShiftConfig, BehaviorConfig, PositionalConfig};
-        use crate::host::context::KeyboardContext;
-        use crate::keymap::{KeyMap, KeymapData};
-
-        static DEFAULT_KEYS: KeyGroup = KeyGroup::from_array(
-            BuiltinKeyGroup::ALPHA,
-            [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
-        );
-        let default_behavior = || BehaviorConfig {
-            auto_shift: AutoShiftConfig {
-                enabled: true,
-                keys: &DEFAULT_KEYS,
-                ..AutoShiftConfig::default()
-            },
-            ..BehaviorConfig::default()
-        };
-        let wire_behavior = |keys: KeyGroup| WireBehaviorConfig {
-            combo_timeout_ms: 50,
-            oneshot_timeout_ms: 1000,
-            tap_interval_ms: 200,
-            tap_capslock_interval_ms: 250,
-            morse_default_profile: rmk_types::morse::MorseProfile::const_default(),
-            morse_prior_idle_time_ms: 0,
-            auto_shift_enabled: true,
-            auto_shift_timeout_ms: 140,
-            auto_shift_modifiers: true,
-            auto_shift_repeat: true,
-            auto_shift_no_auto_repeat: true,
-            auto_shift_keys: keys,
-        };
-        let pos = PositionalConfig {
-            hand: [[Hand::Left, Hand::Right]],
-        };
-        let part = Part::new();
-        let write = |keys: KeyGroup| {
-            with_storage_task(part.clone(), async {
-                let (mut data, mut behavior) =
-                    (KeymapData::new([[[KeyAction::No, KeyAction::No]]]), default_behavior());
-                let keymap = KeyMap::new(&mut data, &mut behavior, &pos).await;
-                assert!(
-                    KeyboardContext::new(&keymap)
-                        .set_behavior_config(wire_behavior(keys))
-                        .await
-                        .unwrap()
-                );
-            });
-        };
-        let boot = |clear_layout: bool, fill_pool: bool, check: &dyn Fn(&KeyMap<'_>)| {
-            block_on(async {
-                let cfg = RuntimeStorageConfig {
-                    clear_layout,
-                    ..RuntimeStorageConfig::default()
-                };
-                let mut storage = new_storage_configured(async_flash_wrapper(part.clone()), &cfg).await;
-                let (mut data, mut behavior) =
-                    (KeymapData::new([[[KeyAction::No, KeyAction::No]]]), default_behavior());
-                if fill_pool {
-                    data.key_group_pool[..crate::KEY_GROUP_POOL_SIZE - 1]
-                        .fill(Some(KeyGroupItem::Pos(KeyPos { row: 0, col: 1 })));
-                }
-                let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &pos).await;
-                check(&keymap);
-            });
-        };
-
-        // Write custom Auto Shift settings/keys and verify reboot restore + pool-exhaustion fallback.
-        let edited_keys = KeyGroup::from_array(
-            BuiltinKeyGroup::NUMBER | BuiltinKeyGroup::LEFT_HAND,
-            [
-                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Space))),
-                KeyGroupItem::Pos(KeyPos { row: 0, col: 0 }),
-            ],
-        );
-        write(edited_keys.clone());
-        boot(false, false, &|km| {
-            assert_eq!(
-                km.auto_shift_config(),
-                AutoShiftConfig {
-                    enabled: true,
-                    keys: &DEFAULT_KEYS,
-                    timeout_ms: 140,
-                    modifiers: true,
-                    repeat: true,
-                    no_auto_repeat: true,
-                }
-            );
-            assert_eq!(km.auto_shift_keys(), edited_keys);
-            assert!(km.matches_auto_shift_key(HidKeyCode::Space, KeyPos { row: 0, col: 1 }));
-            assert!(km.matches_auto_shift_key(HidKeyCode::B, KeyPos { row: 0, col: 0 }));
-            assert!(!km.matches_auto_shift_key(HidKeyCode::Tab, KeyPos { row: 0, col: 1 }));
-        });
-        boot(false, true, &|km| {
-            assert_eq!(
-                km.auto_shift_keys(),
-                KeyGroup::from_builtin(BuiltinKeyGroup::NUMBER | BuiltinKeyGroup::LEFT_HAND)
-            );
-            assert!(!km.matches_auto_shift_key(HidKeyCode::Space, KeyPos { row: 0, col: 1 }));
-        });
-
-        // Explicitly empty `auto_shift_keys` survives reboot; `clear_layout` restores compiled-in defaults.
-        write(KeyGroup::new());
-        boot(false, false, &|km| assert!(km.auto_shift_keys().is_empty()));
-        boot(true, false, &|_| {});
-        boot(false, false, &|km| {
-            assert_eq!(km.auto_shift_config(), default_behavior().auto_shift);
-            assert_eq!(km.auto_shift_keys(), DEFAULT_KEYS);
         });
     }
 }

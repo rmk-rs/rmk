@@ -335,7 +335,7 @@ pub(crate) struct RmkConstantsConfig {
     /// Maximum custom items in a single key group
     pub max_key_group_items: usize,
     /// Shared pool capacity (in entries, 3 bytes each) for custom key group items; defaults to a full group per
-    /// auto mouse layer entry, plus one for auto shift on `rynk` builds.
+    /// auto mouse layer entry.
     pub key_group_pool_size: Option<usize>,
     /// Exact RAM of each Rynk RX/TX frame buffer (bytes), payload capacity and bulk counts derive from it.
     /// Default 488 fills exactly two BLE notifications.
@@ -911,7 +911,7 @@ pub(crate) struct BehaviorConfig {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct AutoShiftConfig {
-    /// Key group entries; omitted defaults to `["Alpha", "Number", "Symbol"]`.
+    /// Built-in key group names; omitted defaults to `["Alpha", "Number", "Symbol"]`.
     pub keys: Option<Vec<String>>,
     /// Hold duration before shifting; omitted defaults to `"175ms"`.
     pub timeout: Option<DurationMillis>,

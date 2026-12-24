@@ -1,7 +1,6 @@
 use byteorder::{BigEndian, ByteOrder, LittleEndian};
 use rmk_types::action::KeyAction;
 use rmk_types::constants::{MAX_COMBO_KEYS, MAX_COMBOS, MAX_MORSES};
-use rmk_types::key_group::BuiltinKeyGroup;
 use rmk_types::morse::{DOUBLE_TAP, HOLD, HOLD_AFTER_TAP, Morse, MorseMode, TAP};
 use rmk_types::protocol::vial::{SettingKey, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, VialCommand, VialDynamic};
 
@@ -10,13 +9,6 @@ use crate::config::behavior::Combo;
 use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
-
-/// Vial QSID 3 bit positions paired with their corresponding RMK built-in groups.
-const AUTO_SHIFT_VIAL_GROUPS: [(u8, BuiltinKeyGroup); 3] = [
-    (2, BuiltinKeyGroup::SYMBOL),
-    (3, BuiltinKeyGroup::NUMBER),
-    (4, BuiltinKeyGroup::ALPHA),
-];
 
 /// Note: vial uses little endian, while via uses big endian
 pub(crate) async fn process_vial<'a>(
@@ -127,16 +119,15 @@ pub(crate) async fn process_vial<'a>(
                     LittleEndian::write_u16(&mut report.input_data[1..3], combo_timeout);
                 }
                 SettingKey::AutoShift => {
-                    // Vial's group bits (2..=4) are exclusions; RMK's KeyGroup builtins are inclusions.
+                    // Vial QSID 3 bits 2..=4 are exclusions; RMK's BuiltinKeyGroup bits are inclusions.
                     let cfg = ctx.auto_shift_config();
-                    let builtin = ctx.auto_shift_builtin();
-                    let flags = u8::from(cfg.enabled)
+                    report.input_data[1] = u8::from(cfg.enabled)
                         | (u8::from(cfg.modifiers) << 1)
+                        | (u8::from(!cfg.keys.symbol()) << 2)
+                        | (u8::from(!cfg.keys.number()) << 3)
+                        | (u8::from(!cfg.keys.alpha()) << 4)
                         | (u8::from(cfg.repeat) << 5)
                         | (u8::from(cfg.no_auto_repeat) << 6);
-                    report.input_data[1] = AUTO_SHIFT_VIAL_GROUPS.iter().fold(flags, |flags, &(bit, group)| {
-                        flags | (u8::from((builtin & group).is_empty()) << bit)
-                    });
                 }
                 SettingKey::AutoShiftTimeout => {
                     let auto_shift_timeout = ctx.auto_shift_config().timeout_ms;
@@ -204,27 +195,24 @@ pub(crate) async fn process_vial<'a>(
                 }
                 SettingKey::AutoShift => {
                     let flags = report.output_data[4];
-                    let mut builtin = ctx.auto_shift_builtin();
-                    for &(bit, group) in &AUTO_SHIFT_VIAL_GROUPS {
-                        if flags & (1 << bit) == 0 {
-                            builtin |= group;
-                        } else {
-                            builtin &= !group;
-                        }
-                    }
                     let mut cfg = ctx.auto_shift_config();
                     cfg.enabled = flags & 1 != 0;
                     cfg.modifiers = flags & (1 << 1) != 0;
+                    cfg.keys = cfg
+                        .keys
+                        .with_symbol(flags & (1 << 2) == 0)
+                        .with_number(flags & (1 << 3) == 0)
+                        .with_alpha(flags & (1 << 4) == 0);
                     cfg.repeat = flags & (1 << 5) != 0;
                     cfg.no_auto_repeat = flags & (1 << 6) != 0;
-                    let _ = ctx.set_auto_shift_vial(cfg, builtin).await;
+                    let _ = ctx.set_auto_shift_config(cfg).await;
                 }
                 SettingKey::AutoShiftTimeout => {
                     let timeout = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
                     if timeout != 0 {
                         let mut cfg = ctx.auto_shift_config();
                         cfg.timeout_ms = timeout;
-                        let _ = ctx.set_auto_shift_vial(cfg, ctx.auto_shift_builtin()).await;
+                        let _ = ctx.set_auto_shift_config(cfg).await;
                     }
                 }
                 SettingKey::MorseTimeout => {
