@@ -16,6 +16,17 @@ pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;
 
+const OUTPUT_SETTLE_US: u64 = 5;
+
+fn wait_output_settle() {
+    #[cfg(cortex_m)]
+    if const { embassy_time::TICK_HZ < 1_000_000 } {
+        cortex_m::asm::delay(320);
+        return;
+    }
+    embassy_time::block_for(Duration::from_micros(OUTPUT_SETTLE_US));
+}
+
 /// MatrixTrait is the trait for keyboard matrix.
 ///
 /// The keyboard matrix is a 2D matrix of keys that scans physical switches and tracks pressed states.
@@ -275,7 +286,7 @@ where
                 if let Some(out_pin) = self.get_output_pins_mut().get_mut(out_idx) {
                     out_pin.set_high().ok();
                 }
-                embassy_time::block_for(Duration::from_micros(5) + Duration::from_ticks(1));
+                wait_output_settle();
                 let in_start = if out_idx == out_idx_start { in_idx_start } else { 0 };
 
                 for in_idx in in_start..Self::INPUT_PIN_NUM {
