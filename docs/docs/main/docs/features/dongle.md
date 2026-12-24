@@ -66,8 +66,8 @@ rmk = { path = "...", default-features = false, features = [
 ```
 
 :::warning
-The two builds must agree on the host protocol: enable `rynk` or `vial` on
-**both** the keyboard and the dongle crate, or omit both for a HID-only link.
+The two builds must agree on the host protocol: enable the same protocol
+feature (`rynk` or `vial`) on **both** the keyboard and the dongle crate.
 :::
 
 The dongle binary is short — a USB transport, the dongle itself, and storage for

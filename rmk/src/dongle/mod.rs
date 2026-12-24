@@ -2,11 +2,10 @@
 //! RMK keyboard to a USB host.
 //!
 //! Toward the keyboard it is a HID-over-GATT client; for everything else it is
-//! a relay. When a host protocol feature (`rynk` or `vial`) is enabled, frames
-//! or reports pass through unparsed in both directions, so the dongle answers
-//! no command of its own and never tracks the protocol. Without either feature
-//! it relays HID reports and dongle events only. Keymaps and storage stay on
-//! the keyboard; the dongle stores only one bond.
+//! a relay. When `rynk` or `vial` is enabled, host-protocol frames or reports
+//! pass through unparsed in both directions, so the dongle answers no command
+//! of its own and never tracks the protocol. Keymaps and storage stay on the
+//! keyboard; the dongle stores only one bond.
 //!
 //! Two tasks, joined by [`Dongle::run`]:
 //! - `ble_task`: the trouble runner, with the scan handler below;
