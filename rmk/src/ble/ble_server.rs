@@ -26,9 +26,9 @@ use crate::config::DeviceConfig;
 use crate::event::DONGLE_EVENT_MAX;
 #[cfg(feature = "rynk")]
 use crate::hid::RynkHidReport;
-#[cfg(feature = "vial")]
-use crate::hid::ViaReport;
 use crate::hid::{BleCompositeReport, CompositeReportType, MOUSE_REPORT_SIZE, Report};
+#[cfg(feature = "vial")]
+use crate::hid::{VIAL_BLE_REPORT_ID, ViaBleReport};
 
 /// Keep GAP/GATT first and append other services to preserve bonded hosts' cached handles.
 #[gatt_server(mutex_type = NoopRawMutex, connections_max = crate::ble::NUM_HOST_LINKS)]
@@ -221,16 +221,16 @@ pub(crate) struct RynkHidService {
 pub(crate) struct VialGattService {
     #[characteristic(uuid = "2a4a", read, value = [0x01, 0x01, 0x00, 0x03])]
     pub(crate) hid_info: [u8; 4],
-    #[characteristic(uuid = "2a4b", read, value = ViaReport::desc())]
+    #[characteristic(uuid = "2a4b", read, value = ViaBleReport::desc())]
     pub(crate) report_map: &'static [u8],
     #[characteristic(uuid = "2a4c", write_without_response)]
     pub(crate) hid_control_point: u8,
     #[characteristic(uuid = "2a4e", read, write_without_response, value = 1)]
     pub(crate) protocol_mode: u8,
-    #[descriptor(uuid = "2908", read, value = [0u8, 1u8])]
+    #[descriptor(uuid = "2908", read, value = [VIAL_BLE_REPORT_ID, 1u8])]
     #[characteristic(uuid = "2a4d", read, notify)]
     pub(crate) input_data: [u8; 32],
-    #[descriptor(uuid = "2908", read, value = [0u8, 2u8])]
+    #[descriptor(uuid = "2908", read, value = [VIAL_BLE_REPORT_ID, 2u8])]
     #[characteristic(uuid = "2a4d", read, write, write_without_response)]
     pub(crate) output_data: [u8; 32],
 }
