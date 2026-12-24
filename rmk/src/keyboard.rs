@@ -554,8 +554,6 @@ impl<'a> Keyboard<'a> {
             Action::KeyWithModifier(key, mods) => self.execute_key(KeyCode::Hid(key), mods, event).await,
             Action::LayerOn(layer_num) => self.keymap.hold_layer(layer_num, event),
             Action::LayerOff(layer_num) => {
-                // Turn off a layer temporarily when the key is pressed
-                // Reactivate the layer after the key is released
                 if event.pressed {
                     self.keymap.deactivate_layer(layer_num);
                 }
