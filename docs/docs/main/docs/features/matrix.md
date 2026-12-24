@@ -10,7 +10,6 @@ RMK provides four built-in matrix implementations to match different hardware de
 
 The standard approach. Keys are wired in a row-column grid, using diodes to prevent [ghosting](https://en.wikipedia.org/wiki/Key_rollover#Key_jamming_and_ghosting). RMK supports both col2row and row2col diode configurations to match your PCB design. You can set the diode direction in the [matrix configuration](../configuration/keyboard_matrix#matrix-configuration).
 
-Normal scans wait briefly (`5 µs` blocking on `>= 1 MHz` time drivers, or a short cycle delay on Cortex-M boards with coarser time drivers) after selecting each output before sampling inputs.
 `[rmk] matrix_scan_interval_us` sets the wait after complete active scans
 while keys are held or debounce is pending, and after complete polling
 scans without `async_matrix`.

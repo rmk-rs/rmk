@@ -16,15 +16,13 @@ pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;
 
-const OUTPUT_SETTLE_US: u64 = 5;
-
 fn wait_output_settle() {
     #[cfg(cortex_m)]
     if const { embassy_time::TICK_HZ < 1_000_000 } {
         cortex_m::asm::delay(320);
         return;
     }
-    embassy_time::block_for(Duration::from_micros(OUTPUT_SETTLE_US));
+    embassy_time::block_for(Duration::from_micros(5));
 }
 
 /// MatrixTrait is the trait for keyboard matrix.
