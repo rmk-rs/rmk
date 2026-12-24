@@ -186,9 +186,7 @@ impl<
     }
 
     fn sample_input_pins(&mut self) -> Self::InputStates {
-        self.row_pins
-            .each_mut()
-            .map(|in_pin| in_pin.is_high().ok().unwrap_or_default())
+        core::array::from_fn(|i| self.row_pins[i].is_high().ok().unwrap_or_default())
     }
 
     #[cfg(feature = "async_matrix")]
@@ -219,9 +217,7 @@ impl<
     }
 
     fn sample_input_pins(&mut self) -> Self::InputStates {
-        self.col_pins
-            .each_mut()
-            .map(|in_pin| in_pin.is_high().ok().unwrap_or_default())
+        core::array::from_fn(|i| self.col_pins[i].is_high().ok().unwrap_or_default())
     }
 
     #[cfg(feature = "async_matrix")]
@@ -263,27 +259,12 @@ where
             rescan_needed: false,
         }
     }
-}
 
-impl<
-    In: MatrixInputPin,
-    Out: OutputPin,
-    D: DebouncerTrait<ROW, COL>,
-    const ROW: usize,
-    const COL: usize,
-    const COL2ROW: bool,
-    const ROW_OFFSET: usize,
-    const COL_OFFSET: usize,
-> InputDevice for Matrix<In, Out, D, ROW, COL, COL2ROW, ROW_OFFSET, COL_OFFSET>
-where
-    Self: RowPins<COL2ROW>,
-    Self: ColPins<COL2ROW>,
-    Self: MatrixOutputPins<Out>,
-    Self: MatrixInputPins<In>,
-{
-    type Event = KeyboardEvent;
-
-    async fn read_event(&mut self) -> Self::Event {
+    async fn read_event_with_settle(&mut self, mut settle: impl FnMut()) -> KeyboardEvent
+    where
+        Self: MatrixOutputPins<Out>,
+        Self: MatrixInputPins<In>,
+    {
         loop {
             let (out_idx_start, in_idx_start) = self.scan_pos;
 
@@ -293,12 +274,7 @@ where
                 if let Some(out_pin) = self.get_output_pins_mut().get_mut(out_idx) {
                     out_pin.set_high().ok();
                 }
-                // Wait at least 1 tick so low-frequency time drivers (e.g. 32.768 kHz) do not truncate to 0.
-                let settle_delay = Duration::from_micros(5).max(Duration::from_ticks(1));
-                #[cfg(not(feature = "std"))]
-                embassy_time::block_for(settle_delay);
-                #[cfg(feature = "std")]
-                embassy_time::MockDriver::get().advance(settle_delay);
+                settle();
 
                 // Sample all inputs first, then pull the output low so lines discharge during debouncing.
                 let in_states = self.sample_input_pins();
@@ -307,8 +283,9 @@ where
                 }
 
                 let in_start = if out_idx == out_idx_start { in_idx_start } else { 0 };
+                let in_states = in_states.as_ref();
 
-                for (in_idx, &in_pin_state) in in_states.as_ref().iter().enumerate().skip(in_start) {
+                for (in_idx, &in_pin_state) in in_states.iter().enumerate().skip(in_start) {
                     // Check input pins and debounce
                     // Convert in_idx/out_idx to row_idx/col_idx based on COL2ROW
                     let (row_idx, col_idx) = if COL2ROW { (in_idx, out_idx) } else { (out_idx, in_idx) };
@@ -321,7 +298,11 @@ where
 
                     if let DebounceState::Debounced = debounce_state {
                         self.key_states[col_idx][row_idx].toggle_pressed();
-                        self.scan_pos = (out_idx, in_idx);
+                        self.scan_pos = if in_idx + 1 < in_states.len() {
+                            (out_idx, in_idx + 1)
+                        } else {
+                            (out_idx + 1, 0)
+                        };
                         #[cfg(feature = "async_matrix")]
                         {
                             self.rescan_needed = true;
@@ -359,6 +340,31 @@ where
             Timer::after_micros(u64::from(crate::MATRIX_SCAN_INTERVAL_US)).await;
             self.scan_pos = (0, 0);
         }
+    }
+}
+
+impl<
+    In: MatrixInputPin,
+    Out: OutputPin,
+    D: DebouncerTrait<ROW, COL>,
+    const ROW: usize,
+    const COL: usize,
+    const COL2ROW: bool,
+    const ROW_OFFSET: usize,
+    const COL_OFFSET: usize,
+> InputDevice for Matrix<In, Out, D, ROW, COL, COL2ROW, ROW_OFFSET, COL_OFFSET>
+where
+    Self: RowPins<COL2ROW>,
+    Self: ColPins<COL2ROW>,
+    Self: MatrixOutputPins<Out>,
+    Self: MatrixInputPins<In>,
+{
+    type Event = KeyboardEvent;
+
+    fn read_event(&mut self) -> impl core::future::Future<Output = Self::Event> {
+        self.read_event_with_settle(|| {
+            embassy_time::block_for(Duration::from_micros(5) + Duration::from_ticks(1));
+        })
     }
 }
 
@@ -459,74 +465,61 @@ mod tests {
     use std::rc::Rc;
     use std::vec::Vec;
 
-    use embassy_time::{Duration, Instant};
     use embedded_hal::digital::{ErrorType, InputPin, OutputPin};
 
-    use super::{DebounceState, DebouncerTrait, InputDevice, KeyState, Matrix};
+    use super::{ColPins, DebounceState, DebouncerTrait, KeyState, Matrix, RowPins};
     use crate::event::KeyboardEvent;
     use crate::test_support::test_block_on;
 
     #[derive(Debug, PartialEq, Eq)]
     enum Op {
         OutHigh(usize),
+        Settle,
         OutLow(usize),
         InRead(usize),
         Debounce(usize, usize, bool),
     }
 
-    struct SharedState<const ROW: usize, const COL: usize> {
+    struct Trace {
         col2row: bool,
         active_out: Option<usize>,
-        pressed: [[bool; COL]; ROW],
-        trace: Vec<(Op, Instant)>,
+        pressed: [[bool; 2]; 2],
+        ops: Vec<Op>,
     }
 
-    struct TraceOutPin<const ROW: usize, const COL: usize> {
-        idx: usize,
-        state: Rc<RefCell<SharedState<ROW, COL>>>,
-    }
+    struct TracePin(usize, Rc<RefCell<Trace>>);
 
-    impl<const ROW: usize, const COL: usize> ErrorType for TraceOutPin<ROW, COL> {
+    impl ErrorType for TracePin {
         type Error = Infallible;
     }
 
-    impl<const ROW: usize, const COL: usize> OutputPin for TraceOutPin<ROW, COL> {
+    impl OutputPin for TracePin {
         fn set_low(&mut self) -> Result<(), Self::Error> {
-            let mut state = self.state.borrow_mut();
-            if state.active_out == Some(self.idx) {
-                state.active_out = None;
+            let mut t = self.1.borrow_mut();
+            if t.active_out == Some(self.0) {
+                t.active_out = None;
             }
-            state.trace.push((Op::OutLow(self.idx), Instant::now()));
+            t.ops.push(Op::OutLow(self.0));
             Ok(())
         }
 
         fn set_high(&mut self) -> Result<(), Self::Error> {
-            let mut state = self.state.borrow_mut();
-            state.active_out = Some(self.idx);
-            state.trace.push((Op::OutHigh(self.idx), Instant::now()));
+            let mut t = self.1.borrow_mut();
+            t.active_out = Some(self.0);
+            t.ops.push(Op::OutHigh(self.0));
             Ok(())
         }
     }
 
-    struct TraceInPin<const ROW: usize, const COL: usize> {
-        idx: usize,
-        state: Rc<RefCell<SharedState<ROW, COL>>>,
-    }
-
-    impl<const ROW: usize, const COL: usize> ErrorType for TraceInPin<ROW, COL> {
-        type Error = Infallible;
-    }
-
-    impl<const ROW: usize, const COL: usize> InputPin for TraceInPin<ROW, COL> {
+    impl InputPin for TracePin {
         fn is_high(&mut self) -> Result<bool, Self::Error> {
-            let mut state = self.state.borrow_mut();
-            state.trace.push((Op::InRead(self.idx), Instant::now()));
-            let high = match state.active_out {
-                Some(out_idx) if state.col2row => state.pressed[self.idx][out_idx],
-                Some(out_idx) => state.pressed[out_idx][self.idx],
+            let mut t = self.1.borrow_mut();
+            t.ops.push(Op::InRead(self.0));
+            Ok(match t.active_out {
+                Some(out) if t.col2row => t.pressed[self.0][out],
+                Some(out) => t.pressed[out][self.0],
                 None => false,
-            };
-            Ok(high)
+            })
         }
 
         fn is_low(&mut self) -> Result<bool, Self::Error> {
@@ -535,33 +528,27 @@ mod tests {
     }
 
     #[cfg(feature = "async_matrix")]
-    impl<const ROW: usize, const COL: usize> embedded_hal_async::digital::Wait for TraceInPin<ROW, COL> {
+    impl embedded_hal_async::digital::Wait for TracePin {
         async fn wait_for_high(&mut self) -> Result<(), Self::Error> {
             Ok(())
         }
-
         async fn wait_for_low(&mut self) -> Result<(), Self::Error> {
             Ok(())
         }
-
         async fn wait_for_rising_edge(&mut self) -> Result<(), Self::Error> {
             Ok(())
         }
-
         async fn wait_for_falling_edge(&mut self) -> Result<(), Self::Error> {
             Ok(())
         }
-
         async fn wait_for_any_edge(&mut self) -> Result<(), Self::Error> {
             Ok(())
         }
     }
 
-    struct TraceDebouncer<const ROW: usize, const COL: usize> {
-        state: Rc<RefCell<SharedState<ROW, COL>>>,
-    }
+    struct TraceDebouncer(Rc<RefCell<Trace>>);
 
-    impl<const ROW: usize, const COL: usize> DebouncerTrait<ROW, COL> for TraceDebouncer<ROW, COL> {
+    impl DebouncerTrait<2, 2> for TraceDebouncer {
         fn detect_change_with_debounce(
             &mut self,
             row_idx: usize,
@@ -569,14 +556,9 @@ mod tests {
             key_active: bool,
             key_state: &KeyState,
         ) -> DebounceState {
-            let mut state = self.state.borrow_mut();
-            assert_eq!(
-                state.active_out, None,
-                "output pin must be pulled low before debouncing"
-            );
-            state
-                .trace
-                .push((Op::Debounce(row_idx, col_idx, key_active), Instant::now()));
+            let mut t = self.0.borrow_mut();
+            assert_eq!(t.active_out, None, "output pin must be low before debouncing");
+            t.ops.push(Op::Debounce(row_idx, col_idx, key_active));
             if key_active != key_state.pressed {
                 DebounceState::Debounced
             } else {
@@ -585,146 +567,111 @@ mod tests {
         }
     }
 
-    #[test]
-    fn matrix_waits_for_output_settling_and_releases_before_debouncing() {
-        let state = Rc::new(RefCell::new(SharedState {
-            col2row: true,
+    fn test_matrix<const COL2ROW: bool>(
+        pressed: [[bool; 2]; 2],
+    ) -> (
+        Matrix<TracePin, TracePin, TraceDebouncer, 2, 2, COL2ROW>,
+        Rc<RefCell<Trace>>,
+    )
+    where
+        Matrix<TracePin, TracePin, TraceDebouncer, 2, 2, COL2ROW>:
+            RowPins<COL2ROW, RowPinsType = [TracePin; 2]> + ColPins<COL2ROW, ColPinsType = [TracePin; 2]>,
+    {
+        let trace = Rc::new(RefCell::new(Trace {
+            col2row: COL2ROW,
             active_out: None,
-            pressed: [[false, true], [true, false]],
-            trace: Vec::new(),
+            pressed,
+            ops: Vec::new(),
         }));
-        let row_pins = [
-            TraceInPin {
-                idx: 0,
-                state: Rc::clone(&state),
-            },
-            TraceInPin {
-                idx: 1,
-                state: Rc::clone(&state),
-            },
-        ];
-        let col_pins = [
-            TraceOutPin {
-                idx: 0,
-                state: Rc::clone(&state),
-            },
-            TraceOutPin {
-                idx: 1,
-                state: Rc::clone(&state),
-            },
-        ];
-        let mut matrix = Matrix::<_, _, _, 2, 2, true>::new(
-            row_pins,
-            col_pins,
-            TraceDebouncer {
-                state: Rc::clone(&state),
-            },
-        );
-        let min_settle = Duration::from_micros(5).max(Duration::from_ticks(1));
+        let rows = core::array::from_fn(|i| TracePin(i, Rc::clone(&trace)));
+        let cols = core::array::from_fn(|i| TracePin(i, Rc::clone(&trace)));
+        (Matrix::new(rows, cols, TraceDebouncer(Rc::clone(&trace))), trace)
+    }
+
+    #[test]
+    fn matrix_settles_releases_early_and_advances_scan_pos() {
+        let (mut matrix, trace) = test_matrix::<true>([[false, true], [true, true]]);
+        let settle = || trace.borrow_mut().ops.push(Op::Settle);
 
         test_block_on(async {
-            let first = matrix.read_event().await;
-            assert_eq!(first, KeyboardEvent::key(1, 0, true));
-
-            {
-                let trace = &state.borrow().trace;
-                let ops: Vec<&Op> = trace.iter().map(|(op, _)| op).collect();
-                assert_eq!(
-                    ops,
-                    std::vec![
-                        &Op::OutHigh(0),
-                        &Op::InRead(0),
-                        &Op::InRead(1),
-                        &Op::OutLow(0),
-                        &Op::Debounce(0, 0, false),
-                        &Op::Debounce(1, 0, true),
-                    ]
-                );
-                assert!(trace[1].1 - trace[0].1 >= min_settle);
-            }
-
-            state.borrow_mut().trace.clear();
-
-            let second = matrix.read_event().await;
-            assert_eq!(second, KeyboardEvent::key(0, 1, true));
-
-            let trace = &state.borrow().trace;
-            let ops: Vec<&Op> = trace.iter().map(|(op, _)| op).collect();
+            // (1, 0) finishes col 0, so resuming moves straight to col 1.
             assert_eq!(
-                ops,
+                matrix.read_event_with_settle(settle).await,
+                KeyboardEvent::key(1, 0, true)
+            );
+            assert_eq!(
+                trace.borrow().ops,
                 std::vec![
-                    &Op::OutHigh(0),
-                    &Op::InRead(0),
-                    &Op::InRead(1),
-                    &Op::OutLow(0),
-                    &Op::Debounce(1, 0, true),
-                    &Op::OutHigh(1),
-                    &Op::InRead(0),
-                    &Op::InRead(1),
-                    &Op::OutLow(1),
-                    &Op::Debounce(0, 1, true),
+                    Op::OutHigh(0),
+                    Op::Settle,
+                    Op::InRead(0),
+                    Op::InRead(1),
+                    Op::OutLow(0),
+                    Op::Debounce(0, 0, false),
+                    Op::Debounce(1, 0, true),
                 ]
             );
-            assert!(trace[1].1 - trace[0].1 >= min_settle);
-            assert!(trace[6].1 - trace[5].1 >= min_settle);
+            trace.borrow_mut().ops.clear();
+
+            // (0, 1) starts on col 1 without re-selecting col 0.
+            assert_eq!(
+                matrix.read_event_with_settle(settle).await,
+                KeyboardEvent::key(0, 1, true)
+            );
+            assert_eq!(
+                trace.borrow().ops,
+                std::vec![
+                    Op::OutHigh(1),
+                    Op::Settle,
+                    Op::InRead(0),
+                    Op::InRead(1),
+                    Op::OutLow(1),
+                    Op::Debounce(0, 1, true),
+                ]
+            );
+            trace.borrow_mut().ops.clear();
+
+            // (1, 1) resumes mid-column without re-debouncing (0, 1).
+            assert_eq!(
+                matrix.read_event_with_settle(settle).await,
+                KeyboardEvent::key(1, 1, true)
+            );
+            assert_eq!(
+                trace.borrow().ops,
+                std::vec![
+                    Op::OutHigh(1),
+                    Op::Settle,
+                    Op::InRead(0),
+                    Op::InRead(1),
+                    Op::OutLow(1),
+                    Op::Debounce(1, 1, true),
+                ]
+            );
         });
     }
 
     #[test]
-    fn matrix_row2col_waits_for_output_settling_and_releases_before_debouncing() {
-        let state = Rc::new(RefCell::new(SharedState {
-            col2row: false,
-            active_out: None,
-            pressed: [[false, true], [false, false]],
-            trace: Vec::new(),
-        }));
-        let row_pins = [
-            TraceOutPin {
-                idx: 0,
-                state: Rc::clone(&state),
-            },
-            TraceOutPin {
-                idx: 1,
-                state: Rc::clone(&state),
-            },
-        ];
-        let col_pins = [
-            TraceInPin {
-                idx: 0,
-                state: Rc::clone(&state),
-            },
-            TraceInPin {
-                idx: 1,
-                state: Rc::clone(&state),
-            },
-        ];
-        let mut matrix = Matrix::<_, _, _, 2, 2, false>::new(
-            row_pins,
-            col_pins,
-            TraceDebouncer {
-                state: Rc::clone(&state),
-            },
-        );
-        let min_settle = Duration::from_micros(5).max(Duration::from_ticks(1));
+    fn matrix_row2col_settles_and_releases_before_debouncing() {
+        let (mut matrix, trace) = test_matrix::<false>([[false, true], [false, false]]);
+        let settle = || trace.borrow_mut().ops.push(Op::Settle);
 
         test_block_on(async {
-            let ev = matrix.read_event().await;
-            assert_eq!(ev, KeyboardEvent::key(0, 1, true));
-
-            let trace = &state.borrow().trace;
-            let ops: Vec<&Op> = trace.iter().map(|(op, _)| op).collect();
             assert_eq!(
-                ops,
+                matrix.read_event_with_settle(settle).await,
+                KeyboardEvent::key(0, 1, true)
+            );
+            assert_eq!(
+                trace.borrow().ops,
                 std::vec![
-                    &Op::OutHigh(0),
-                    &Op::InRead(0),
-                    &Op::InRead(1),
-                    &Op::OutLow(0),
-                    &Op::Debounce(0, 0, false),
-                    &Op::Debounce(0, 1, true),
+                    Op::OutHigh(0),
+                    Op::Settle,
+                    Op::InRead(0),
+                    Op::InRead(1),
+                    Op::OutLow(0),
+                    Op::Debounce(0, 0, false),
+                    Op::Debounce(0, 1, true),
                 ]
             );
-            assert!(trace[1].1 - trace[0].1 >= min_settle);
         });
     }
 }
