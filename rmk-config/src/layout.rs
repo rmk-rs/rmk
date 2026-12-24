@@ -352,6 +352,7 @@ pub(crate) fn parse_map(map: &str, rows: u8, cols: u8) -> Result<Vec<MapToken>, 
 /// center. The advance to the next row is *lazy*: a newline only arms a break
 /// (so a lone `[y=n]` line doesn't itself consume a row), and the next key /
 /// encoder / gap performs the `1 + pending_vstep` drop.
+#[derive(Default)]
 struct Walker {
     cursor_x: f32,
     baseline_y: f32,
@@ -361,23 +362,12 @@ struct Walker {
 }
 
 impl Walker {
-    fn new() -> Self {
-        Walker {
-            cursor_x: 0.0,
-            baseline_y: 0.0,
-            row_has_content: false,
-            break_pending: false,
-            pending_vstep: 0.0,
-        }
-    }
-
     fn advance_if_pending(&mut self) {
         if self.break_pending {
-            self.baseline_y += 1.0 + self.pending_vstep;
-            self.pending_vstep = 0.0;
-            self.cursor_x = 0.0;
-            self.break_pending = false;
-            self.row_has_content = false;
+            *self = Self {
+                baseline_y: self.baseline_y + (1.0 + self.pending_vstep),
+                ..Self::default()
+            };
         }
     }
 }
@@ -401,7 +391,7 @@ fn walk(
     overrides: &HashMap<(u8, u8), String>,
     hidden: &HashSet<(u8, u8)>,
 ) -> Result<(Vec<Key>, Vec<Encoder>), String> {
-    let mut w = Walker::new();
+    let mut w = Walker::default();
     let mut keys = Vec::new();
     let mut encoders = Vec::new();
     // Active rotation region; cursor coordinates stay flat.
