@@ -35,7 +35,9 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                 StorageKey::DefaultLayer => behavior.default_layer = StorageKey::default_layer().decode(bytes)?,
                 StorageKey::LayoutOption => self.layout_option = StorageKey::layout_option().decode(bytes)?,
                 StorageKey::MacroChunk(idx) => {
-                    if let Some(chunk) = self.macros.as_chunks_mut::<MACRO_CHUNK_SIZE>().0.get_mut(idx as usize) {
+                    if crate::MACRO_SPACE_SIZE >= MACRO_CHUNK_SIZE
+                        && let Some(chunk) = self.macros.as_chunks_mut::<MACRO_CHUNK_SIZE>().0.get_mut(idx as usize)
+                    {
                         *chunk = StorageKey::macro_chunk(idx).decode(bytes)?;
                         self.macros_stored = true;
                     }
@@ -50,23 +52,31 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     behavior.tap.tap_capslock_interval = c.tap_capslock_interval;
                 }
                 StorageKey::Combo(idx) => {
-                    if let Some(slot) = behavior.combo.combos.get_mut(idx as usize) {
+                    if crate::MAX_COMBOS > 0
+                        && let Some(slot) = behavior.combo.combos.get_mut(idx as usize)
+                    {
                         *slot = Some(Combo::new(StorageKey::combo(idx).decode(bytes)?));
                     }
                 }
                 StorageKey::Fork(idx) => {
-                    if let Some(slot) = behavior.fork.forks.get_mut(idx as usize) {
+                    if crate::MAX_FORKS > 0
+                        && let Some(slot) = behavior.fork.forks.get_mut(idx as usize)
+                    {
                         *slot = StorageKey::fork(idx).decode(bytes)?;
                     }
                 }
                 StorageKey::Morse(idx) => {
-                    if let Some(slot) = behavior.morse.morses.get_mut(idx as usize) {
+                    if crate::MAX_MORSES > 0
+                        && let Some(slot) = behavior.morse.morses.get_mut(idx as usize)
+                    {
                         *slot = StorageKey::morse(idx).decode(bytes)?;
                     }
                 }
                 StorageKey::AutoMouseLayer(idx) => {
                     let i = idx as usize;
-                    if let Some(slot) = behavior.auto_mouse_layer.get_mut(i) {
+                    if crate::MAX_AUTO_MOUSE_LAYERS > 0
+                        && let Some(slot) = behavior.auto_mouse_layer.get_mut(i)
+                    {
                         let saved = StorageKey::auto_mouse_layer(idx).decode(bytes)?;
                         saved.update(slot);
                         let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
@@ -119,25 +129,35 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
         }
         // Write empty slots too, so a combo added over the host protocol is cleared.
-        for (idx, combo) in behavior.combo.combos.iter().enumerate() {
-            let config = combo.as_ref().map_or_else(ComboConfig::empty, |Combo(c)| c.clone());
-            log_err(storage.put(StorageKey::combo(idx as u8), &config).await);
+        if crate::MAX_COMBOS > 0 {
+            for (idx, combo) in behavior.combo.combos.iter().enumerate() {
+                let config = combo.as_ref().map_or_else(ComboConfig::empty, |Combo(c)| c.clone());
+                log_err(storage.put(StorageKey::combo(idx as u8), &config).await);
+            }
         }
-        for (idx, fork) in behavior.fork.forks.iter().enumerate() {
-            log_err(storage.put(StorageKey::fork(idx as u8), fork).await);
+        if crate::MAX_FORKS > 0 {
+            for (idx, fork) in behavior.fork.forks.iter().enumerate() {
+                log_err(storage.put(StorageKey::fork(idx as u8), fork).await);
+            }
         }
-        for (idx, morse) in behavior.morse.morses.iter().enumerate() {
-            log_err(storage.put(StorageKey::morse(idx as u8), morse).await);
+        if crate::MAX_MORSES > 0 {
+            for (idx, morse) in behavior.morse.morses.iter().enumerate() {
+                log_err(storage.put(StorageKey::morse(idx as u8), morse).await);
+            }
         }
-        for (idx, cfg) in behavior.auto_mouse_layer.iter().enumerate() {
-            let config = AutoMouseLayer::from_config(cfg, cfg.deactivate_except.clone());
-            log_err(storage.put(StorageKey::auto_mouse_layer(idx as u8), &config).await);
+        if crate::MAX_AUTO_MOUSE_LAYERS > 0 {
+            for (idx, cfg) in behavior.auto_mouse_layer.iter().enumerate() {
+                let config = AutoMouseLayer::from_config(cfg, cfg.deactivate_except.clone());
+                log_err(storage.put(StorageKey::auto_mouse_layer(idx as u8), &config).await);
+            }
         }
         // Write the whole buffer, so a macro written over the host protocol is reset to its
         // default or cleared.
         super::macros::encode_defaults(&mut self.macros, behavior.keyboard_macros);
-        for (idx, bytes) in self.macros.as_chunks::<MACRO_CHUNK_SIZE>().0.iter().enumerate() {
-            log_err(storage.put(StorageKey::macro_chunk(idx as u8), bytes).await);
+        if crate::MACRO_SPACE_SIZE >= MACRO_CHUNK_SIZE {
+            for (idx, bytes) in self.macros.as_chunks::<MACRO_CHUNK_SIZE>().0.iter().enumerate() {
+                log_err(storage.put(StorageKey::macro_chunk(idx as u8), bytes).await);
+            }
         }
         // Every chunk is in flash now, so later saves write only the chunks that changed.
         self.macros_stored = true;

@@ -33,6 +33,63 @@ pub const USER_DATA_MAX_SIZE: usize = 16;
 #[cfg(feature = "_ble")]
 pub(crate) const CCCD_TABLE_SIZE: usize = trouble_host::config::CLIENT_ATT_TABLE_SIZE;
 
+#[cfg(feature = "_ble")]
+mod bond_serde {
+    use bt_hci::param::{AddrKind, BdAddr};
+    use postcard::experimental::max_size::MaxSize;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+    use trouble_host::prelude::{Address, Identity, SecurityLevel};
+    use trouble_host::{BondInformation, IdentityResolvingKey, LongTermKey};
+
+    /// Fixed-width wire representation of `BondInformation`: stores 128-bit keys as raw
+    /// bytes instead of `u128` varints and avoids depending on `trouble-host` feature flags.
+    #[derive(Serialize, Deserialize, MaxSize)]
+    pub(super) struct StoredBond {
+        ltk: [u8; 16],
+        addr_kind: u8,
+        addr: [u8; 6],
+        // `IdentityResolvingKey` wraps `NonZeroU128`, so all-zero encodes `None`.
+        irk: [u8; 16],
+        is_bonded: bool,
+        security_level: u8,
+    }
+
+    pub(super) fn serialize<S: Serializer>(bond: &BondInformation, serializer: S) -> Result<S::Ok, S::Error> {
+        StoredBond {
+            ltk: bond.ltk.to_le_bytes(),
+            addr_kind: bond.identity.addr.kind.into_inner(),
+            addr: bond.identity.addr.addr.into_inner(),
+            irk: bond.identity.irk.map_or([0; 16], IdentityResolvingKey::to_le_bytes),
+            is_bonded: bond.is_bonded,
+            security_level: match bond.security_level {
+                SecurityLevel::NoEncryption => 0,
+                SecurityLevel::Encrypted => 1,
+                SecurityLevel::EncryptedAuthenticated => 2,
+            },
+        }
+        .serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<BondInformation, D::Error> {
+        let raw = StoredBond::deserialize(deserializer)?;
+        let security_level = match raw.security_level {
+            0 => SecurityLevel::NoEncryption,
+            1 => SecurityLevel::Encrypted,
+            2 => SecurityLevel::EncryptedAuthenticated,
+            _ => return Err(de::Error::custom("")),
+        };
+        Ok(BondInformation::new(
+            Identity {
+                addr: Address::new(AddrKind::new(raw.addr_kind), BdAddr::new(raw.addr)),
+                irk: IdentityResolvingKey::from_le_bytes(raw.irk),
+            },
+            LongTermKey::from_le_bytes(raw.ltk),
+            security_level,
+            raw.is_bonded,
+        ))
+    }
+}
+
 /// Persisted BLE host/dongle profile bond information.
 #[cfg(feature = "_ble")]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -40,6 +97,7 @@ pub(crate) const CCCD_TABLE_SIZE: usize = trouble_host::config::CLIENT_ATT_TABLE
 pub struct ProfileInfo {
     pub(crate) profile: u8,
     pub(crate) removed: bool,
+    #[serde(with = "bond_serde")]
     pub(crate) info: BondInformation,
     /// Raw bytes of the trouble-host `ClientAttTable` for this peer.
     /// Reconstructed via `ClientAttTableView::try_from_raw` when applied to the stack.
@@ -48,21 +106,9 @@ pub struct ProfileInfo {
 
 #[cfg(feature = "_ble")]
 impl MaxSize for ProfileInfo {
-    // `BondInformation` does not derive `MaxSize`: LTK (`u128`), `Address` (`u8` + `[u8; 6]`),
-    // `Option<IdentityResolvingKey>` (`Option<u128>`), `is_bonded` (`bool`), `SecurityLevel` (1-byte tag),
-    // plus `trouble-host/legacy-pairing` fields (`ediv: u16`, `rand: [u8; 8]`, `encryption_key_len: u8`)
-    // in case a downstream crate enables that feature via Cargo unification.
     const POSTCARD_MAX_SIZE: usize = u8::POSTCARD_MAX_SIZE
         + bool::POSTCARD_MAX_SIZE
-        + u128::POSTCARD_MAX_SIZE
-        + u8::POSTCARD_MAX_SIZE
-        + <[u8; 6]>::POSTCARD_MAX_SIZE
-        + <Option<u128>>::POSTCARD_MAX_SIZE
-        + bool::POSTCARD_MAX_SIZE
-        + 1
-        + u16::POSTCARD_MAX_SIZE
-        + <[u8; 8]>::POSTCARD_MAX_SIZE
-        + u8::POSTCARD_MAX_SIZE
+        + bond_serde::StoredBond::POSTCARD_MAX_SIZE
         + <heapless::Vec<u8, CCCD_TABLE_SIZE>>::POSTCARD_MAX_SIZE;
 }
 
@@ -191,15 +237,24 @@ const fn when(enabled: bool, size: usize) -> usize {
     if enabled { size } else { 0 }
 }
 
-/// Largest postcard-encoded payload of any storage entry enabled in this build.
-pub(crate) const MAX_VALUE_SIZE: usize = max_size(&[
+/// Largest postcard-encoded payload returned by `storage::read`.
+pub(crate) const MAX_READ_SIZE: usize = max_size(&[
     u32::POSTCARD_MAX_SIZE,
     u8::POSTCARD_MAX_SIZE,
     <heapless::Vec<u8, USER_DATA_MAX_SIZE>>::POSTCARD_MAX_SIZE,
-    #[cfg(any(feature = "host", test))]
-    BehaviorConfig::POSTCARD_MAX_SIZE,
     #[cfg(any(feature = "_ble", test))]
     ConnectionType::POSTCARD_MAX_SIZE,
+    #[cfg(all(feature = "_ble", feature = "split"))]
+    PeerAddress::POSTCARD_MAX_SIZE,
+    #[cfg(feature = "_ble")]
+    ProfileInfo::POSTCARD_MAX_SIZE,
+]);
+
+/// Largest postcard-encoded payload of any storage entry enabled in this build.
+pub(crate) const MAX_VALUE_SIZE: usize = max_size(&[
+    MAX_READ_SIZE,
+    #[cfg(any(feature = "host", test))]
+    BehaviorConfig::POSTCARD_MAX_SIZE,
     #[cfg(feature = "host")]
     when(
         crate::MACRO_SPACE_SIZE >= MACRO_CHUNK_SIZE,
@@ -217,10 +272,6 @@ pub(crate) const MAX_VALUE_SIZE: usize = max_size(&[
     when(crate::MAX_MORSES > 0, Morse::POSTCARD_MAX_SIZE),
     #[cfg(feature = "host")]
     when(crate::MAX_AUTO_MOUSE_LAYERS > 0, AutoMouseLayer::POSTCARD_MAX_SIZE),
-    #[cfg(all(feature = "_ble", feature = "split"))]
-    PeerAddress::POSTCARD_MAX_SIZE,
-    #[cfg(feature = "_ble")]
-    ProfileInfo::POSTCARD_MAX_SIZE,
 ]);
 
 /// A [`StorageKey`] statically tagged with its persisted value type `V`.

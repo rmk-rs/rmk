@@ -251,14 +251,16 @@ pub(crate) async fn persist(keymap: &crate::keymap::KeyMap<'_>, changed: Range<u
     } else {
         0..crate::MACRO_SPACE_SIZE / MACRO_CHUNK_SIZE
     };
-    for idx in chunks {
-        let bytes = keymap.macros(|m| m.buf.as_chunks::<MACRO_CHUNK_SIZE>().0[idx]);
-        // A chunk missing from flash boots as zeros, so skip empty ones. But write
-        // chunk 0 anyway, or clearing every macro would bring the defaults back.
-        if !stored && idx > 0 && bytes == [0; MACRO_CHUNK_SIZE] {
-            continue;
+    if crate::MACRO_SPACE_SIZE >= MACRO_CHUNK_SIZE {
+        for idx in chunks {
+            let bytes = keymap.macros(|m| m.buf.as_chunks::<MACRO_CHUNK_SIZE>().0[idx]);
+            // A chunk missing from flash boots as zeros, so skip empty ones. But write
+            // chunk 0 anyway, or clearing every macro would bring the defaults back.
+            if !stored && idx > 0 && bytes == [0; MACRO_CHUNK_SIZE] {
+                continue;
+            }
+            crate::storage::store(crate::storage::schema::StorageKey::macro_chunk(idx as u8), bytes).await?;
         }
-        crate::storage::store(crate::storage::schema::StorageKey::macro_chunk(idx as u8), bytes).await?;
     }
     keymap.macros(|m| m.stored = true);
     Ok(())
