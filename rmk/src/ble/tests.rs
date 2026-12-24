@@ -53,7 +53,7 @@ fn with_keyboard(hci: FakeController, bonds: &[ProfileInfo], test: impl core::fu
     use super::{CONNECTIONS_MAX, DefaultPacketPool, HostResources, L2CAP_CHANNELS_MAX, TOTAL_BLE_PROFILES};
     use crate::config::{BleBatteryConfig, DeviceConfig};
     use crate::core_traits::Runnable;
-    use crate::storage::schema::StorageItem;
+    use crate::storage::schema::StorageKey;
     use crate::storage::{Storage, async_flash_wrapper};
     use crate::test_support::InMemoryFlash;
 
@@ -78,7 +78,7 @@ fn with_keyboard(hci: FakeController, bonds: &[ProfileInfo], test: impl core::fu
             let flash = InMemoryFlash::<16_384, 4_096, 1>::new();
             let mut storage = Storage::new(async_flash_wrapper(flash), &Default::default()).await;
             for bond in bonds {
-                storage.put(StorageItem::BondInfo(bond.clone())).await.unwrap();
+                storage.put(StorageKey::bond_info(bond.profile), bond).await.unwrap();
             }
             storage.run().await;
         },
@@ -91,7 +91,7 @@ fn pairing_current_profile_restores_bond_when_reselected_or_on_timeout() {
     use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
     use crate::state::wait_for_connection_status;
     use crate::storage::read;
-    use crate::storage::schema::{ProfileInfo, StorageKey, StorageValue};
+    use crate::storage::schema::{ProfileInfo, StorageKey};
 
     let bond = ProfileInfo {
         cccd_table: heapless::Vec::from_slice(&[1, 2]).unwrap(),
@@ -125,7 +125,7 @@ fn pairing_current_profile_restores_bond_when_reselected_or_on_timeout() {
         MockDriver::get().advance(Duration::from_secs(300));
         let expired = wait_for_connection_status(|s| s.selected_profile().state == BleState::Inactive).await;
         assert!(expired.selected_profile().bonded);
-        let Some(StorageValue::BondInfo(saved)) = read(StorageKey::BondInfo(0)).await.unwrap() else {
+        let Some(saved) = read(StorageKey::bond_info(0)).await.unwrap() else {
             panic!("re-pairing must preserve the stored bond");
         };
         assert_eq!(saved, bond);
@@ -154,7 +154,7 @@ fn forgetting_the_selected_profile_advertises_for_a_new_host() {
     use crate::ble_stack::profile::ProfileManager;
     use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
     use crate::storage::read;
-    use crate::storage::schema::{StorageKey, StorageValue};
+    use crate::storage::schema::StorageKey;
 
     let hci = FakeController::default();
     with_keyboard(hci.clone(), &[bond(0, HOST_A)], async {
@@ -163,7 +163,7 @@ fn forgetting_the_selected_profile_advertises_for_a_new_host() {
         advertising(&hci, 1).await;
         assert!(!current_ble_status().bonded);
         embassy_time::Timer::after_millis(10).await;
-        let Some(StorageValue::BondInfo(saved)) = read(StorageKey::BondInfo(0)).await.unwrap() else {
+        let Some(saved) = read(StorageKey::bond_info(0)).await.unwrap() else {
             panic!("the profile must keep a removal record");
         };
         assert!(saved.removed);

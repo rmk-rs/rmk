@@ -407,11 +407,10 @@ mod tests {
     use rmk_types::action::Action;
     use rmk_types::combo::Combo as ComboConfig;
     use rmk_types::keycode::{HidKeyCode, KeyCode};
-    use sequential_storage::map::Value;
 
     use super::*;
     use crate::MAX_COMBO_KEYS;
-    use crate::storage::schema::StorageValue;
+    use crate::storage::schema::StorageKey;
     #[test]
     fn test_combo_serialization_deserialization() {
         let mut actions = heapless::Vec::<KeyAction, MAX_COMBO_KEYS>::new();
@@ -424,16 +423,8 @@ mod tests {
             layer: None,
         };
         let mut buffer = [0u8; 64];
-        let storage_data = StorageValue::Combo(combo_config.clone());
-        let serialized_size = Value::serialize_into(&storage_data, &mut buffer).unwrap();
-        // Deserialization
-        let deserialized_data = StorageValue::deserialize_from(&buffer[..serialized_size]).unwrap();
-        // Validation
-        match deserialized_data {
-            (StorageValue::Combo(deserialized_config), _) => {
-                assert_eq!(deserialized_config, combo_config);
-            }
-            _ => panic!("Expected Combo"),
-        }
+        let encoded = postcard::to_slice(&combo_config, &mut buffer).unwrap();
+        let deserialized_config = StorageKey::combo(0).decode(encoded).unwrap();
+        assert_eq!(deserialized_config, combo_config);
     }
 }

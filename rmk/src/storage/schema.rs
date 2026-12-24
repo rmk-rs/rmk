@@ -1,9 +1,11 @@
-#[cfg(all(feature = "_ble", feature = "split"))]
+use core::marker::PhantomData;
+
 use postcard::experimental::max_size::MaxSize;
 #[cfg(feature = "host")]
 use rmk_types::action::{EncoderAction, KeyAction};
 #[cfg(feature = "host")]
 use rmk_types::combo::Combo as ComboConfig;
+#[cfg(any(feature = "_ble", test))]
 use rmk_types::connection::ConnectionType;
 #[cfg(feature = "host")]
 use rmk_types::constants::MACRO_CHUNK_SIZE;
@@ -12,7 +14,7 @@ use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
 use rmk_types::morse::Morse;
 use rmk_types::morse::MorseProfile;
-use sequential_storage::map::{Key as MapKey, PostcardValue, SerializationError};
+use sequential_storage::map::{Key as MapKey, SerializationError};
 #[cfg(feature = "_ble")]
 use trouble_host::prelude::{Address, Identity, SecurityLevel};
 #[cfg(feature = "_ble")]
@@ -31,16 +33,6 @@ pub const USER_DATA_MAX_SIZE: usize = 16;
 #[cfg(feature = "_ble")]
 pub(crate) const CCCD_TABLE_SIZE: usize = trouble_host::config::CLIENT_ATT_TABLE_SIZE;
 
-/// Returns the maximum number of bytes required to encode `T`.
-#[cfg(feature = "_ble")]
-pub const fn varint_max<T: Sized>() -> usize {
-    const BITS_PER_BYTE: usize = 8;
-    const BITS_PER_VARINT_BYTE: usize = 7;
-    let bits = core::mem::size_of::<T>() * BITS_PER_BYTE;
-    let roundup_bits = bits + (BITS_PER_VARINT_BYTE - 1);
-    roundup_bits / BITS_PER_VARINT_BYTE
-}
-
 /// Persisted BLE host/dongle profile bond information.
 #[cfg(feature = "_ble")]
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -55,8 +47,23 @@ pub struct ProfileInfo {
 }
 
 #[cfg(feature = "_ble")]
-impl postcard::experimental::max_size::MaxSize for ProfileInfo {
-    const POSTCARD_MAX_SIZE: usize = varint_max::<Self>();
+impl MaxSize for ProfileInfo {
+    // `BondInformation` does not derive `MaxSize`: LTK (`u128`), `Address` (`u8` + `[u8; 6]`),
+    // `Option<IdentityResolvingKey>` (`Option<u128>`), `is_bonded` (`bool`), `SecurityLevel` (1-byte tag),
+    // plus `trouble-host/legacy-pairing` fields (`ediv: u16`, `rand: [u8; 8]`, `encryption_key_len: u8`)
+    // in case a downstream crate enables that feature via Cargo unification.
+    const POSTCARD_MAX_SIZE: usize = u8::POSTCARD_MAX_SIZE
+        + bool::POSTCARD_MAX_SIZE
+        + u128::POSTCARD_MAX_SIZE
+        + u8::POSTCARD_MAX_SIZE
+        + <[u8; 6]>::POSTCARD_MAX_SIZE
+        + <Option<u128>>::POSTCARD_MAX_SIZE
+        + bool::POSTCARD_MAX_SIZE
+        + 1
+        + u16::POSTCARD_MAX_SIZE
+        + <[u8; 8]>::POSTCARD_MAX_SIZE
+        + u8::POSTCARD_MAX_SIZE
+        + <heapless::Vec<u8, CCCD_TABLE_SIZE>>::POSTCARD_MAX_SIZE;
 }
 
 #[cfg(feature = "_ble")]
@@ -100,199 +107,7 @@ impl PeerAddress {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) enum StorageKey {
-    StorageConfig,
-    DefaultLayer,
-    LayoutOption,
-    BehaviorConfig,
-    ConnectionType,
-    /// One `MACRO_CHUNK_SIZE`-byte piece of the macro buffer, keyed by its index.
-    #[cfg(feature = "host")]
-    MacroChunk(u8),
-    #[cfg(feature = "host")]
-    Keymap {
-        layer: u8,
-        row: u8,
-        col: u8,
-    },
-    #[cfg(feature = "host")]
-    Encoder {
-        layer: u8,
-        idx: u8,
-    },
-    #[cfg(feature = "host")]
-    Combo(u8),
-    #[cfg(feature = "host")]
-    Fork(u8),
-    #[cfg(feature = "host")]
-    Morse(u8),
-    #[cfg(all(feature = "_ble", feature = "split"))]
-    PeerAddress(u8),
-    #[cfg(feature = "_ble")]
-    ActiveBleProfile,
-    #[cfg(feature = "_ble")]
-    BondInfo(u8),
-    /// A slot the board defines, see [`crate::storage::store_user_data`].
-    UserData(u8),
-    #[cfg(feature = "host")]
-    AutoMouseLayer(u8),
-}
-
-/// A Storage item is actually a storage (key, value) pair.
-#[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug)]
-pub(crate) enum StorageItem {
-    StorageConfig(u32),
-    DefaultLayer(u8),
-    LayoutOption(u32),
-    BehaviorConfig(BehaviorConfig),
-    ConnectionType(ConnectionType),
-    #[cfg(feature = "host")]
-    MacroChunk {
-        idx: u8,
-        bytes: [u8; MACRO_CHUNK_SIZE],
-    },
-    #[cfg(feature = "host")]
-    Keymap {
-        layer: u8,
-        row: u8,
-        col: u8,
-        action: KeyAction,
-    },
-    #[cfg(feature = "host")]
-    Encoder {
-        layer: u8,
-        idx: u8,
-        action: EncoderAction,
-    },
-    #[cfg(feature = "host")]
-    Combo {
-        idx: u8,
-        config: ComboConfig,
-    },
-    #[cfg(feature = "host")]
-    Fork {
-        idx: u8,
-        fork: Fork,
-    },
-    #[cfg(feature = "host")]
-    Morse {
-        idx: u8,
-        morse: Morse,
-    },
-    #[cfg(all(feature = "_ble", feature = "split"))]
-    PeerAddress(PeerAddress),
-    #[cfg(feature = "_ble")]
-    BondInfo(ProfileInfo),
-    #[cfg(feature = "_ble")]
-    ActiveBleProfile(u8),
-    UserData {
-        slot: u8,
-        data: heapless::Vec<u8, USER_DATA_MAX_SIZE>,
-    },
-    #[cfg(feature = "host")]
-    AutoMouseLayer {
-        idx: u8,
-        config: AutoMouseLayer,
-    },
-}
-
-impl StorageItem {
-    pub(crate) fn split(self) -> (StorageKey, StorageValue) {
-        match self {
-            Self::StorageConfig(v) => (StorageKey::StorageConfig, StorageValue::StorageConfig(v)),
-            Self::DefaultLayer(v) => (StorageKey::DefaultLayer, StorageValue::DefaultLayer(v)),
-            Self::LayoutOption(v) => (StorageKey::LayoutOption, StorageValue::LayoutOption(v)),
-            Self::BehaviorConfig(v) => (StorageKey::BehaviorConfig, StorageValue::BehaviorConfig(v)),
-            Self::ConnectionType(v) => (StorageKey::ConnectionType, StorageValue::ConnectionType(v)),
-            #[cfg(feature = "host")]
-            Self::MacroChunk { idx, bytes } => (StorageKey::MacroChunk(idx), StorageValue::MacroChunk(bytes)),
-            #[cfg(feature = "host")]
-            Self::Keymap {
-                layer,
-                row,
-                col,
-                action,
-            } => (StorageKey::Keymap { layer, row, col }, StorageValue::KeyAction(action)),
-            #[cfg(feature = "host")]
-            Self::Encoder { layer, idx, action } => {
-                (StorageKey::Encoder { layer, idx }, StorageValue::EncoderAction(action))
-            }
-            #[cfg(feature = "host")]
-            Self::Combo { idx, config } => (StorageKey::Combo(idx), StorageValue::Combo(config)),
-            #[cfg(feature = "host")]
-            Self::Fork { idx, fork } => (StorageKey::Fork(idx), StorageValue::Fork(fork)),
-            #[cfg(feature = "host")]
-            Self::Morse { idx, morse } => (StorageKey::Morse(idx), StorageValue::Morse(morse)),
-            #[cfg(all(feature = "_ble", feature = "split"))]
-            Self::PeerAddress(v) => (StorageKey::PeerAddress(v.peer_id), StorageValue::PeerAddress(v)),
-            #[cfg(feature = "_ble")]
-            Self::BondInfo(v) => (StorageKey::BondInfo(v.profile), StorageValue::BondInfo(v)),
-            #[cfg(feature = "_ble")]
-            Self::ActiveBleProfile(v) => (StorageKey::ActiveBleProfile, StorageValue::ActiveBleProfile(v)),
-            Self::UserData { slot, data } => (StorageKey::UserData(slot), StorageValue::UserData(data)),
-            #[cfg(feature = "host")]
-            Self::AutoMouseLayer { idx, config } => {
-                (StorageKey::AutoMouseLayer(idx), StorageValue::AutoMouseLayer(config))
-            }
-        }
-    }
-}
-
-impl MapKey for StorageKey {
-    fn serialize_into(&self, buffer: &mut [u8]) -> Result<usize, SerializationError> {
-        postcard::to_slice(self, buffer)
-            .map(|used| used.len())
-            .map_err(Into::into)
-    }
-
-    fn deserialize_from(buffer: &[u8]) -> Result<(Self, usize), SerializationError> {
-        let (key, rest): (Self, &[u8]) = postcard::take_from_bytes(buffer).map_err(SerializationError::from)?;
-        Ok((key, buffer.len() - rest.len()))
-    }
-
-    fn get_len(buffer: &[u8]) -> Result<usize, SerializationError> {
-        Self::deserialize_from(buffer).map(|(_, len)| len)
-    }
-}
-
-#[allow(clippy::large_enum_variant)]
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub(crate) enum StorageValue {
-    /// The [`SCHEMA_HASH`] of the firmware that wrote this storage.
-    StorageConfig(u32),
-    DefaultLayer(u8),
-    LayoutOption(u32),
-    BehaviorConfig(BehaviorConfig),
-    ConnectionType(ConnectionType),
-    #[cfg(feature = "host")]
-    MacroChunk([u8; MACRO_CHUNK_SIZE]),
-    #[cfg(feature = "host")]
-    KeyAction(KeyAction),
-    #[cfg(feature = "host")]
-    EncoderAction(EncoderAction),
-    #[cfg(feature = "host")]
-    Combo(ComboConfig),
-    #[cfg(feature = "host")]
-    Fork(Fork),
-    #[cfg(feature = "host")]
-    Morse(Morse),
-    #[cfg(all(feature = "_ble", feature = "split"))]
-    PeerAddress(PeerAddress),
-    #[cfg(feature = "_ble")]
-    BondInfo(ProfileInfo),
-    #[cfg(feature = "_ble")]
-    ActiveBleProfile(u8),
-    UserData(heapless::Vec<u8, USER_DATA_MAX_SIZE>),
-    #[cfg(feature = "host")]
-    AutoMouseLayer(AutoMouseLayer),
-}
-
-impl<'a> PostcardValue<'a> for StorageValue {}
-
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) struct BehaviorConfig {
     // Timeouts and intervals are stored as milliseconds.
@@ -319,6 +134,201 @@ impl From<&config::BehaviorConfig> for BehaviorConfig {
     }
 }
 
+// Postcard tags are declaration positions; append new variants at the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) enum StorageKey {
+    StorageConfig,
+    DefaultLayer,
+    LayoutOption,
+    BehaviorConfig,
+    ConnectionType,
+    // One `MACRO_CHUNK_SIZE`-byte piece of the macro buffer, keyed by its index.
+    #[cfg(feature = "host")]
+    MacroChunk(u8),
+    #[cfg(feature = "host")]
+    Keymap {
+        layer: u8,
+        row: u8,
+        col: u8,
+    },
+    #[cfg(feature = "host")]
+    Encoder {
+        layer: u8,
+        idx: u8,
+    },
+    #[cfg(feature = "host")]
+    Combo(u8),
+    #[cfg(feature = "host")]
+    Fork(u8),
+    #[cfg(feature = "host")]
+    Morse(u8),
+    #[cfg(all(feature = "_ble", feature = "split"))]
+    PeerAddress(u8),
+    #[cfg(feature = "_ble")]
+    ActiveBleProfile,
+    #[cfg(feature = "_ble")]
+    BondInfo(u8),
+    // A slot the board defines, see `crate::storage::store_user_data`.
+    UserData(u8),
+    #[cfg(feature = "host")]
+    AutoMouseLayer(u8),
+}
+
+const fn max_size(sizes: &[usize]) -> usize {
+    let mut max = 0;
+    let mut i = 0;
+    while i < sizes.len() {
+        if sizes[i] > max {
+            max = sizes[i];
+        }
+        i += 1;
+    }
+    max
+}
+
+const fn when(enabled: bool, size: usize) -> usize {
+    if enabled { size } else { 0 }
+}
+
+/// Largest postcard-encoded payload of any storage entry enabled in this build.
+pub(crate) const MAX_VALUE_SIZE: usize = max_size(&[
+    u32::POSTCARD_MAX_SIZE,
+    u8::POSTCARD_MAX_SIZE,
+    <heapless::Vec<u8, USER_DATA_MAX_SIZE>>::POSTCARD_MAX_SIZE,
+    #[cfg(any(feature = "host", test))]
+    BehaviorConfig::POSTCARD_MAX_SIZE,
+    #[cfg(any(feature = "_ble", test))]
+    ConnectionType::POSTCARD_MAX_SIZE,
+    #[cfg(feature = "host")]
+    when(
+        crate::MACRO_SPACE_SIZE >= MACRO_CHUNK_SIZE,
+        <[u8; MACRO_CHUNK_SIZE]>::POSTCARD_MAX_SIZE,
+    ),
+    #[cfg(feature = "host")]
+    KeyAction::POSTCARD_MAX_SIZE,
+    #[cfg(feature = "host")]
+    EncoderAction::POSTCARD_MAX_SIZE,
+    #[cfg(feature = "host")]
+    when(crate::MAX_COMBOS > 0, ComboConfig::POSTCARD_MAX_SIZE),
+    #[cfg(feature = "host")]
+    when(crate::MAX_FORKS > 0, Fork::POSTCARD_MAX_SIZE),
+    #[cfg(feature = "host")]
+    when(crate::MAX_MORSES > 0, Morse::POSTCARD_MAX_SIZE),
+    #[cfg(feature = "host")]
+    when(crate::MAX_AUTO_MOUSE_LAYERS > 0, AutoMouseLayer::POSTCARD_MAX_SIZE),
+    #[cfg(all(feature = "_ble", feature = "split"))]
+    PeerAddress::POSTCARD_MAX_SIZE,
+    #[cfg(feature = "_ble")]
+    ProfileInfo::POSTCARD_MAX_SIZE,
+]);
+
+/// A [`StorageKey`] statically tagged with its persisted value type `V`.
+///
+/// Serialization and deserialization happen at each caller while the storage
+/// task moves raw postcard bytes over `FLASH_CHANNEL` / `REPLY`, preserving
+/// compile-time key/value safety and letting LTO drop unused item codecs.
+pub(crate) struct EntryKey<V>(pub(crate) StorageKey, PhantomData<fn() -> V>);
+
+impl<V: MaxSize> EntryKey<V> {
+    const fn new(raw: StorageKey) -> Self {
+        Self::new_if::<true>(raw)
+    }
+
+    const fn new_if<const ENABLED: bool>(raw: StorageKey) -> Self {
+        const { core::assert!(!ENABLED || V::POSTCARD_MAX_SIZE <= MAX_VALUE_SIZE) };
+        Self(raw, PhantomData)
+    }
+}
+
+impl<V: serde::de::DeserializeOwned> EntryKey<V> {
+    #[inline]
+    pub(crate) fn decode(&self, bytes: &[u8]) -> Result<V, postcard::Error> {
+        postcard::from_bytes(bytes)
+    }
+}
+
+impl StorageKey {
+    pub(crate) const fn storage_config() -> EntryKey<u32> {
+        EntryKey::new(Self::StorageConfig)
+    }
+    pub(crate) const fn default_layer() -> EntryKey<u8> {
+        EntryKey::new(Self::DefaultLayer)
+    }
+    #[cfg(any(feature = "host", test))]
+    pub(crate) const fn layout_option() -> EntryKey<u32> {
+        EntryKey::new(Self::LayoutOption)
+    }
+    #[cfg(any(feature = "host", test))]
+    pub(crate) const fn behavior_config() -> EntryKey<BehaviorConfig> {
+        EntryKey::new(Self::BehaviorConfig)
+    }
+    #[cfg(any(feature = "_ble", test))]
+    pub(crate) const fn connection_type() -> EntryKey<ConnectionType> {
+        EntryKey::new(Self::ConnectionType)
+    }
+    #[cfg(feature = "host")]
+    pub(crate) const fn macro_chunk(idx: u8) -> EntryKey<[u8; MACRO_CHUNK_SIZE]> {
+        EntryKey::new_if::<{ crate::MACRO_SPACE_SIZE >= MACRO_CHUNK_SIZE }>(Self::MacroChunk(idx))
+    }
+    #[cfg(feature = "host")]
+    pub(crate) const fn keymap(layer: u8, row: u8, col: u8) -> EntryKey<KeyAction> {
+        EntryKey::new(Self::Keymap { layer, row, col })
+    }
+    #[cfg(feature = "host")]
+    pub(crate) const fn encoder(layer: u8, idx: u8) -> EntryKey<EncoderAction> {
+        EntryKey::new(Self::Encoder { layer, idx })
+    }
+    #[cfg(feature = "host")]
+    pub(crate) const fn combo(idx: u8) -> EntryKey<ComboConfig> {
+        EntryKey::new_if::<{ crate::MAX_COMBOS > 0 }>(Self::Combo(idx))
+    }
+    #[cfg(feature = "host")]
+    pub(crate) const fn fork(idx: u8) -> EntryKey<Fork> {
+        EntryKey::new_if::<{ crate::MAX_FORKS > 0 }>(Self::Fork(idx))
+    }
+    #[cfg(feature = "host")]
+    pub(crate) const fn morse(idx: u8) -> EntryKey<Morse> {
+        EntryKey::new_if::<{ crate::MAX_MORSES > 0 }>(Self::Morse(idx))
+    }
+    #[cfg(all(feature = "_ble", feature = "split"))]
+    pub(crate) const fn peer_address(id: u8) -> EntryKey<PeerAddress> {
+        EntryKey::new(Self::PeerAddress(id))
+    }
+    #[cfg(feature = "_ble")]
+    pub(crate) const fn active_ble_profile() -> EntryKey<u8> {
+        EntryKey::new(Self::ActiveBleProfile)
+    }
+    #[cfg(feature = "_ble")]
+    pub(crate) const fn bond_info(profile: u8) -> EntryKey<ProfileInfo> {
+        EntryKey::new(Self::BondInfo(profile))
+    }
+    pub(crate) const fn user_data(slot: u8) -> EntryKey<heapless::Vec<u8, USER_DATA_MAX_SIZE>> {
+        EntryKey::new(Self::UserData(slot))
+    }
+    #[cfg(feature = "host")]
+    pub(crate) const fn auto_mouse_layer(idx: u8) -> EntryKey<AutoMouseLayer> {
+        EntryKey::new_if::<{ crate::MAX_AUTO_MOUSE_LAYERS > 0 }>(Self::AutoMouseLayer(idx))
+    }
+}
+
+impl MapKey for StorageKey {
+    fn serialize_into(&self, buffer: &mut [u8]) -> Result<usize, SerializationError> {
+        postcard::to_slice(self, buffer)
+            .map(|used| used.len())
+            .map_err(Into::into)
+    }
+
+    fn deserialize_from(buffer: &[u8]) -> Result<(Self, usize), SerializationError> {
+        let (key, rest): (Self, &[u8]) = postcard::take_from_bytes(buffer).map_err(SerializationError::from)?;
+        Ok((key, buffer.len() - rest.len()))
+    }
+
+    fn get_len(buffer: &[u8]) -> Result<usize, SerializationError> {
+        Self::deserialize_from(buffer).map(|(_, len)| len)
+    }
+}
+
 /// The FNV-1a offset basis, the seed [`SCHEMA_HASH`] folds its byte runs into.
 const FNV_OFFSET: u32 = 0x811c_9dc5;
 
@@ -337,7 +347,7 @@ const fn fnv_hash(mut hash: u32, bytes: &[u8]) -> u32 {
 pub(crate) const SCHEMA_HASH: u32 = {
     let mut hash = fnv_hash(FNV_OFFSET, env!("CARGO_PKG_VERSION").as_bytes());
     hash = fnv_hash(hash, env!("RMK_COMMIT").as_bytes());
-    // Features gate variants of the two enums, shifting their postcard tags.
+    // Features gate variants of `StorageKey`, shifting their postcard tags.
     hash = fnv_hash(hash, env!("RMK_FEATURES").as_bytes());
     // `keyboard.toml` sizes decide how a stored value is framed.
     #[cfg(feature = "host")]
