@@ -280,21 +280,21 @@ where
                 let in_start = if out_idx == out_idx_start { in_idx_start } else { 0 };
 
                 // Sample all inputs first, then pull the output low so lines discharge during debouncing.
-                const { core::assert!(Self::INPUT_PIN_NUM <= 64, "Matrix supports at most 64 input pins") };
-                let mut in_states = 0u64;
-                for in_idx in in_start..Self::INPUT_PIN_NUM {
-                    if let Some(in_pin) = self.get_input_pins_mut().get_mut(in_idx)
-                        && in_pin.is_high().ok().unwrap_or_default()
-                    {
-                        in_states |= 1u64 << in_idx;
-                    }
+                let mut row_states = [false; ROW];
+                let mut col_states = [false; COL];
+                let in_states: &mut [bool] = if COL2ROW { &mut row_states } else { &mut col_states };
+                for (state, in_pin) in in_states
+                    .iter_mut()
+                    .zip(self.get_input_pins_mut().iter_mut())
+                    .skip(in_start)
+                {
+                    *state = in_pin.is_high().ok().unwrap_or_default();
                 }
                 if let Some(out_pin) = self.get_output_pins_mut().get_mut(out_idx) {
                     out_pin.set_low().ok();
                 }
 
-                for in_idx in in_start..Self::INPUT_PIN_NUM {
-                    let in_pin_state = (in_states & (1u64 << in_idx)) != 0;
+                for (in_idx, &in_pin_state) in in_states.iter().enumerate().skip(in_start) {
                     // Check input pins and debounce
                     // Convert in_idx/out_idx to row_idx/col_idx based on COL2ROW
                     let (row_idx, col_idx) = if COL2ROW { (in_idx, out_idx) } else { (out_idx, in_idx) };
