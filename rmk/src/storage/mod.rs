@@ -1,6 +1,5 @@
 pub(crate) mod schema;
 
-use core::fmt::Debug;
 use core::future::{Future, poll_fn};
 
 use embassy_embedded_hal::adapter::BlockingAsync;
@@ -10,24 +9,66 @@ use embassy_sync::signal::Signal;
 use embedded_storage::nor_flash::{NorFlash, NorFlashError, NorFlashErrorKind};
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
 pub use schema::USER_DATA_MAX_SIZE;
-use schema::{SCHEMA_HASH, StorageItem, StorageKey, StorageValue};
+use schema::{EntryKey, MAX_VALUE_SIZE, SCHEMA_HASH, StorageKey};
 use sequential_storage::Error as SSError;
 use sequential_storage::cache::Cache;
 use sequential_storage::cache::key_pointers::ArrayKeyPointers;
 use sequential_storage::cache::page_pointers::ArrayPagePointers;
 use sequential_storage::cache::page_states::CalculatedPageStates;
-use sequential_storage::map::{MapConfig, MapStorage};
+use sequential_storage::map::{MapConfig, MapStorage, SerializationError};
 
 use crate::boot::reboot_keyboard;
 use crate::config::StorageConfig;
 
+/// Maximum serialized value bytes carried over `FLASH_CHANNEL` / `REPLY`:
+/// capped at `BUFFER_SIZE - 1` because `Storage::buffer` holds the serialized key (at least 1 byte) plus value.
+const MAX_STORED_LEN: usize = if MAX_VALUE_SIZE < BUFFER_SIZE - 1 {
+    MAX_VALUE_SIZE
+} else {
+    BUFFER_SIZE - 1
+};
+
+const _: () = core::assert!(MAX_STORED_LEN <= u8::MAX as usize);
+
+/// Compact, 1-byte-aligned byte buffer for encoded storage values.
+#[derive(Debug)]
+pub(crate) struct StoredBytes {
+    len: u8,
+    buf: [u8; MAX_STORED_LEN],
+}
+
+impl StoredBytes {
+    fn encode<V: serde::Serialize>(value: &V) -> Option<Self> {
+        let mut out = Self {
+            len: 0,
+            buf: [0; MAX_STORED_LEN],
+        };
+        out.len = postcard::to_slice(value, &mut out.buf).ok()?.len() as u8;
+        Some(out)
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        &self.buf[..usize::from(self.len).min(MAX_STORED_LEN)]
+    }
+
+    fn from_slice(src: &[u8]) -> Option<Self> {
+        let mut buf = [0; MAX_STORED_LEN];
+        buf.get_mut(..src.len())?.copy_from_slice(src);
+        Some(Self {
+            len: src.len() as u8,
+            buf,
+        })
+    }
+}
+
 /// An operation request to the `Storage` task.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
-pub(crate) enum FlashOperationMessage {
-    /// Save a [`StorageItem`] to the storage.
-    Store(StorageItem),
-    /// Read a stored value by [`StorageKey`].
+enum FlashOperationMessage {
+    /// Save postcard-encoded bytes under `StorageKey`.
+    Store(StorageKey, StoredBytes),
+    /// Read raw postcard-encoded bytes by [`StorageKey`].
     Read(StorageKey),
     /// Fully erase and reset the storage.
     Reset,
@@ -41,20 +82,81 @@ static FLASH_CHANNEL: Channel<crate::RawMutex, (FlashOperationMessage, Option<u8
 /// so only one request waits on `REPLY` at a time.
 static REQUEST_ID: Mutex<crate::RawMutex, u8> = Mutex::new(0);
 /// Storage's reply of a request, `(request id, reply)`.
-static REPLY: Signal<crate::RawMutex, (u8, Result<Option<StorageValue>, ()>)> = Signal::new();
+static REPLY: Signal<crate::RawMutex, (u8, Result<Option<StoredBytes>, ()>)> = Signal::new();
+
+#[cold]
+#[inline(never)]
+fn log_encode_error(key: StorageKey) {
+    error!("Failed to encode {:?}", key);
+}
+
+#[cold]
+#[inline(never)]
+fn log_decode_error(key: StorageKey) {
+    error!("Failed to decode {:?}", key);
+}
+
+/// Pre-encoded write payload ready to hand to [`store_encoded`] without keeping `V` live across `.await`.
+pub(crate) struct StoreRequest(Option<FlashOperationMessage>);
+
+#[inline(never)]
+fn into_store_request(key: StorageKey, encoded: Option<StoredBytes>) -> StoreRequest {
+    StoreRequest(match encoded {
+        Some(bytes) => Some(FlashOperationMessage::Store(key, bytes)),
+        None => {
+            log_encode_error(key);
+            None
+        }
+    })
+}
+
+/// Encode `value` under `key` into a monomorphic [`StoreRequest`].
+pub(crate) fn encode_store<V: serde::Serialize>(key: EntryKey<V>, value: &V) -> StoreRequest {
+    into_store_request(key.0, StoredBytes::encode(value))
+}
+
+/// Fire-and-forget channel send holding at most one `FlashOperationMessage` (with `None` completing immediately).
+struct SendMessage(Option<FlashOperationMessage>);
+
+impl Future for SendMessage {
+    type Output = ();
+
+    fn poll(mut self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<()> {
+        loop {
+            let Some(msg) = self.0.take() else {
+                return core::task::Poll::Ready(());
+            };
+            match FLASH_CHANNEL.try_send((msg, None)) {
+                Ok(()) => return core::task::Poll::Ready(()),
+                Err(TrySendError::Full((rejected, _))) => {
+                    self.0 = Some(rejected);
+                    if FLASH_CHANNEL.poll_ready_to_send(cx).is_pending() {
+                        return core::task::Poll::Pending;
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// Send `message` to the storage task and wait for its reply.
 /// Not an `async fn`, and no `send` future: either would hold a second copy of `message`.
 #[allow(clippy::manual_async_fn)]
-fn request(mut message: FlashOperationMessage) -> impl Future<Output = Result<Option<StorageValue>, ()>> {
+fn request(mut message: Option<FlashOperationMessage>) -> impl Future<Output = Result<Option<StoredBytes>, ()>> {
     async move {
+        if message.is_none() {
+            return Err(());
+        }
         let mut id = REQUEST_ID.lock().await;
         *id = id.wrapping_add(1);
         loop {
             poll_fn(|cx| FLASH_CHANNEL.poll_ready_to_send(cx)).await;
-            match FLASH_CHANNEL.try_send((message, Some(*id))) {
+            let Some(msg) = message.take() else {
+                return Err(());
+            };
+            match FLASH_CHANNEL.try_send((msg, Some(*id))) {
                 Ok(()) => break,
-                Err(TrySendError::Full((rejected, _))) => message = rejected,
+                Err(TrySendError::Full((rejected, _))) => message = Some(rejected),
             }
         }
         // A predecessor cancelled after sending leaves its reply in the slot first: skip it by id.
@@ -67,24 +169,37 @@ fn request(mut message: FlashOperationMessage) -> impl Future<Output = Result<Op
     }
 }
 
-/// Write `item`, resolving once it has landed on flash.
-pub(crate) fn store(item: StorageItem) -> impl Future<Output = Result<Option<StorageValue>, ()>> {
-    request(FlashOperationMessage::Store(item))
+/// Send a pre-encoded [`StoreRequest`] and wait until it has landed on flash.
+pub(crate) fn store_encoded(req: StoreRequest) -> impl Future<Output = Result<Option<StoredBytes>, ()>> {
+    request(req.0)
 }
 
-/// Write `item` without waiting for the result.
-pub(crate) fn store_unchecked(item: StorageItem) -> impl Future<Output = ()> {
-    FLASH_CHANNEL.send((FlashOperationMessage::Store(item), None))
+/// Write `value` under `key`, resolving once it has landed on flash.
+pub(crate) fn store<V: serde::Serialize>(
+    key: EntryKey<V>,
+    value: V,
+) -> impl Future<Output = Result<Option<StoredBytes>, ()>> {
+    store_encoded(encode_store(key, &value))
 }
 
-/// Read a stored item.
-pub(crate) fn read(key: StorageKey) -> impl Future<Output = Result<Option<StorageValue>, ()>> {
-    request(FlashOperationMessage::Read(key))
+/// Write `value` under `key` without waiting for the result.
+pub(crate) fn store_unchecked<V: serde::Serialize>(key: EntryKey<V>, value: V) -> impl Future<Output = ()> {
+    SendMessage(encode_store(key, &value).0)
+}
+
+/// Read a stored value by its strongly typed [`EntryKey`].
+pub(crate) async fn read<V: serde::de::DeserializeOwned>(key: EntryKey<V>) -> Result<Option<V>, ()> {
+    let Some(bytes) = request(Some(FlashOperationMessage::Read(key.0))).await? else {
+        return Ok(None);
+    };
+    key.decode(bytes.as_slice())
+        .map(Some)
+        .map_err(|_| log_decode_error(key.0))
 }
 
 /// Erase everything and reboot. Fire and forget.
 pub(crate) fn reset() -> impl Future<Output = ()> {
-    FLASH_CHANNEL.send((FlashOperationMessage::Reset, None))
+    SendMessage(Some(FlashOperationMessage::Reset))
 }
 
 /// Persist user-defined `bytes` in board-defined slot `slot`. RMK never looks inside one.
@@ -92,7 +207,7 @@ pub(crate) fn reset() -> impl Future<Output = ()> {
 /// `Err` when `bytes` is longer than [`USER_DATA_MAX_SIZE`].
 pub async fn store_user_data(slot: u8, bytes: &[u8]) -> Result<(), heapless::CapacityError> {
     let data = heapless::Vec::from_slice(bytes)?;
-    store_unchecked(StorageItem::UserData { slot, data }).await;
+    store_unchecked(StorageKey::user_data(slot), data).await;
     Ok(())
 }
 
@@ -100,10 +215,7 @@ pub async fn store_user_data(slot: u8, bytes: &[u8]) -> Result<(), heapless::Cap
 ///
 /// Answered by the storage task, so it only works once `Storage` is running.
 pub async fn read_user_data(slot: u8) -> Option<heapless::Vec<u8, USER_DATA_MAX_SIZE>> {
-    match read(StorageKey::UserData(slot)).await {
-        Ok(Some(StorageValue::UserData(data))) => Some(data),
-        _ => None,
-    }
+    read(StorageKey::user_data(slot)).await.ok().flatten()
 }
 
 pub fn async_flash_wrapper<F: NorFlash>(flash: F) -> BlockingAsync<F> {
@@ -128,27 +240,32 @@ pub struct Storage<F: AsyncNorFlash> {
 }
 
 impl<F: AsyncNorFlash> Storage<F> {
-    pub(crate) async fn fetch(&mut self, key: StorageKey) -> Result<Option<StorageValue>, ()> {
+    pub(crate) async fn fetch<V: serde::de::DeserializeOwned>(&mut self, key: EntryKey<V>) -> Result<Option<V>, ()> {
         self.flash
-            .fetch_item(&mut self.buffer, &key)
+            .fetch_item::<&[u8]>(&mut self.buffer, &key.0)
             .await
-            .map_err(|e| print_storage_error::<F>(e))
+            .map_err(|e| print_storage_error::<F>(e))?
+            .map(|bytes| key.decode(bytes).map_err(|_| log_decode_error(key.0)))
+            .transpose()
     }
 
     #[cfg(feature = "host")]
-    pub(crate) async fn for_each_item(&mut self, mut f: impl FnMut(StorageKey, StorageValue)) -> Result<(), ()> {
+    pub(crate) async fn for_each_item(
+        &mut self,
+        mut f: impl FnMut(StorageKey, &[u8]) -> Result<(), postcard::Error>,
+    ) -> Result<(), ()> {
         let mut key_iterator = self
             .flash
             .fetch_all_items(&mut self.buffer)
             .await
             .map_err(|e| print_storage_error::<F>(e))?;
 
-        while let Some((key, value)) = key_iterator
-            .next::<StorageValue>(&mut self.buffer)
+        while let Some((key, bytes)) = key_iterator
+            .next::<&[u8]>(&mut self.buffer)
             .await
             .map_err(|e| print_storage_error::<F>(e))?
         {
-            f(key, value);
+            f(key, bytes).map_err(|_| log_decode_error(key))?;
         }
 
         Ok(())
@@ -159,15 +276,32 @@ impl<F: AsyncNorFlash> Storage<F> {
         self.flash.erase_all().await.ok();
     }
 
-    // Like `store`: split first so the future holds the pair, not the pair and `item`.
-    pub(crate) fn put(&mut self, item: StorageItem) -> impl Future<Output = Result<(), SSError<F::Error>>> {
-        let (key, value) = item.split();
+    async fn put_raw(&mut self, key: StorageKey, bytes: &[u8]) -> Result<(), SSError<F::Error>> {
+        self.flash
+            .store_item(&mut self.buffer, &key, &bytes)
+            .await
+            .inspect_err(|_| error!("Failed to store {:?}", key))
+    }
+
+    // Encode before entering the async block so the future holds `StoredBytes` once and stays monomorphized over `F` alone.
+    #[allow(clippy::manual_async_fn)]
+    fn put_encoded(
+        &mut self,
+        key: StorageKey,
+        encoded: Option<StoredBytes>,
+    ) -> impl Future<Output = Result<(), SSError<F::Error>>> {
         async move {
-            self.flash
-                .store_item(&mut self.buffer, &key, &value)
-                .await
-                .inspect_err(|_| error!("Failed to store {:?}", key))
+            let bytes = encoded.ok_or(SSError::SerializationError(SerializationError::BufferTooSmall))?;
+            self.put_raw(key, bytes.as_slice()).await
         }
+    }
+
+    pub(crate) fn put<V: serde::Serialize>(
+        &mut self,
+        key: EntryKey<V>,
+        value: &V,
+    ) -> impl Future<Output = Result<(), SSError<F::Error>>> + use<'_, F, V> {
+        self.put_encoded(key.0, StoredBytes::encode(value))
     }
 
     pub async fn new(flash: F, storage_config: &StorageConfig) -> Self {
@@ -218,17 +352,15 @@ impl<F: AsyncNorFlash> Storage<F> {
             clear_layout: false,
         };
 
-        let stored = storage.fetch(StorageKey::StorageConfig).await;
-        if storage_config.clear_storage
-            || !matches!(stored, Ok(Some(StorageValue::StorageConfig(schema_hash))) if schema_hash == SCHEMA_HASH)
-        {
+        let stored = storage.fetch(StorageKey::storage_config()).await;
+        if storage_config.clear_storage || !matches!(stored, Ok(Some(schema_hash)) if schema_hash == SCHEMA_HASH) {
             debug!("Clearing storage!");
             // An erase never invalidates the cache the probing `fetch` filled, so rebuild the map
             // with a fresh one. Nothing else is written back: reads now miss and the RAM defaults stand.
             let (mut raw, _) = storage.flash.destroy();
             let _ = raw.erase(storage_range.start, storage_range.end).await;
             storage.flash = MapStorage::new(raw, MapConfig::new(storage_range), cache());
-            let _ = storage.put(StorageItem::StorageConfig(SCHEMA_HASH)).await;
+            let _ = storage.put(StorageKey::storage_config(), &SCHEMA_HASH).await;
             // The erase already handed the compiled-in layout the win: reads miss and the RAM
             // defaults stand, so there is nothing for `clear_layout` to overwrite.
         } else {
@@ -247,10 +379,22 @@ impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
         loop {
             let (message, reply_id) = FLASH_CHANNEL.receive().await;
             let result = match message {
-                FlashOperationMessage::Store(item) => {
-                    self.put(item).await.map(|_| None).map_err(print_storage_error::<F>)
-                }
-                FlashOperationMessage::Read(key) => self.fetch(key).await,
+                FlashOperationMessage::Store(key, bytes) => self
+                    .put_raw(key, bytes.as_slice())
+                    .await
+                    .map(|_| None)
+                    .map_err(print_storage_error::<F>),
+                FlashOperationMessage::Read(key) => self
+                    .flash
+                    .fetch_item::<&[u8]>(&mut self.buffer, &key)
+                    .await
+                    .map_err(|e| print_storage_error::<F>(e))
+                    .and_then(|raw| {
+                        raw.map(|bytes| {
+                            StoredBytes::from_slice(bytes).ok_or_else(|| error!("Stored item {:?} exceeds buffer", key))
+                        })
+                        .transpose()
+                    }),
                 FlashOperationMessage::Reset => {
                     let _ = self.flash.erase_all().await;
                     reboot_keyboard();
@@ -312,31 +456,27 @@ mod tests {
     use core::task::{Context, Poll, Waker};
 
     use embassy_futures::select::{Either, select};
-    #[cfg(feature = "host")]
-    use rmk_types::action::{EncoderAction, KeyAction};
-    #[cfg(feature = "host")]
-    use rmk_types::combo::Combo as ComboConfig;
     use rmk_types::connection::ConnectionType;
     #[cfg(feature = "host")]
     use rmk_types::constants::MACRO_CHUNK_SIZE;
-    #[cfg(feature = "host")]
-    use rmk_types::fork::Fork;
-    #[cfg(feature = "host")]
-    use rmk_types::morse::Morse;
     use sequential_storage::cache::Cache;
     use sequential_storage::map::{Key as MapKey, MapConfig, MapStorage};
 
     #[cfg(all(feature = "_ble", feature = "split"))]
     use super::schema::PeerAddress;
-    #[cfg(feature = "_ble")]
-    use super::schema::ProfileInfo;
     use super::*;
-    use crate::config::{BehaviorConfig as RuntimeBehaviorConfig, StorageConfig as RuntimeStorageConfig};
+    #[cfg(feature = "host")]
+    use crate::config::BehaviorConfig as RuntimeBehaviorConfig;
+    use crate::config::StorageConfig as RuntimeStorageConfig;
     use crate::test_support::test_block_on as block_on;
 
     /// 16 KB of byte-writable flash in 4 KB sectors, the geometry `STORAGE_RANGE` is cut from.
     type Part = crate::test_support::InMemoryFlash<16_384, 4_096, 1>;
     type TestFlash = BlockingAsync<Part>;
+
+    fn entry<V: serde::Serialize>(key: EntryKey<V>, value: &V) -> (StorageKey, StoredBytes) {
+        (key.0, StoredBytes::encode(value).unwrap())
+    }
 
     // The primitive tests below poll by hand: `test_block_on` re-polls with a noop waker
     // every step, so it would also pass a primitive that loses wake-ups.
@@ -353,13 +493,13 @@ mod tests {
         crate::test_support::clear_flash_channel();
 
         let stale = {
-            let mut first = pin!(read(StorageKey::StorageConfig));
+            let mut first = pin!(read(StorageKey::storage_config()));
             assert!(first.as_mut().poll(&mut cx).is_pending());
             take_request_id()
             // Dropped after `send`: the lock is released, the reply still arrives.
         };
 
-        let mut second = pin!(read(StorageKey::StorageConfig));
+        let mut second = pin!(read(StorageKey::storage_config()));
         assert!(second.as_mut().poll(&mut cx).is_pending());
         let live = take_request_id();
         assert_ne!(stale, live);
@@ -375,8 +515,8 @@ mod tests {
         let mut cx = Context::from_waker(Waker::noop());
         crate::test_support::clear_flash_channel();
 
-        let mut first = pin!(read(StorageKey::StorageConfig));
-        let mut second = pin!(store(StorageItem::LayoutOption(1)));
+        let mut first = pin!(read(StorageKey::storage_config()));
+        let mut second = pin!(store(StorageKey::layout_option(), 1));
         assert!(first.as_mut().poll(&mut cx).is_pending());
         assert!(second.as_mut().poll(&mut cx).is_pending());
         // Only the lock holder's message is in flight.
@@ -388,7 +528,7 @@ mod tests {
         assert!(second.as_mut().poll(&mut cx).is_pending());
         assert!(matches!(
             FLASH_CHANNEL.try_receive(),
-            Ok((FlashOperationMessage::Store(_), Some(_)))
+            Ok((FlashOperationMessage::Store(StorageKey::LayoutOption, _), Some(_)))
         ));
     }
 
@@ -397,20 +537,21 @@ mod tests {
     fn peer_address_write_waits_for_its_own_reply() {
         let mut cx = Context::from_waker(Waker::noop());
         crate::test_support::clear_flash_channel();
+        let (key, bytes) = entry(StorageKey::layout_option(), &42);
         FLASH_CHANNEL
-            .try_send((FlashOperationMessage::Store(StorageItem::LayoutOption(42)), None))
+            .try_send((FlashOperationMessage::Store(key, bytes), None))
             .unwrap();
 
-        let mut write = pin!(store(StorageItem::PeerAddress(PeerAddress::new(0, true, [1; 6]))));
+        let mut write = pin!(store(StorageKey::peer_address(0), PeerAddress::new(0, true, [1; 6])));
         assert!(write.as_mut().poll(&mut cx).is_pending());
 
         // The storage task sees the older fire-and-forget write first, then this one.
         assert!(matches!(
             FLASH_CHANNEL.try_receive(),
-            Ok((FlashOperationMessage::Store(StorageItem::LayoutOption(42)), None))
+            Ok((FlashOperationMessage::Store(StorageKey::LayoutOption, _), None))
         ));
         let id = match FLASH_CHANNEL.try_receive() {
-            Ok((FlashOperationMessage::Store(StorageItem::PeerAddress(_)), Some(id))) => id,
+            Ok((FlashOperationMessage::Store(StorageKey::PeerAddress(0), _), Some(id))) => id,
             other => panic!("expected the peer address write, got {other:?}"),
         };
         assert!(write.as_mut().poll(&mut cx).is_pending());
@@ -427,13 +568,13 @@ mod tests {
         Box::pin(Storage::new(flash, storage_config)).await
     }
 
-    /// A config item written by some other firmware.
-    const STALE_CONFIG: StorageValue = StorageValue::StorageConfig(0);
+    /// A schema hash written by some other firmware.
+    const STALE_CONFIG: u32 = 0;
 
     const STORAGE_RANGE: core::ops::Range<u32> = (16_384 - 2 * 4_096) as u32..16_384u32;
 
     /// A flash holding `items`, written by an uncached map so `Storage::new` boots over them.
-    async fn seeded(items: &[(StorageKey, StorageValue)]) -> TestFlash {
+    async fn seeded(items: &[(StorageKey, StoredBytes)]) -> TestFlash {
         let mut map = MapStorage::<StorageKey, _, _>::new(
             async_flash_wrapper(Part::new()),
             MapConfig::new(STORAGE_RANGE),
@@ -441,7 +582,7 @@ mod tests {
         );
         let mut buffer = [0u8; 256];
         for (key, data) in items {
-            map.store_item(&mut buffer, key, data).await.unwrap();
+            map.store_item(&mut buffer, key, &data.as_slice()).await.unwrap();
         }
         map.destroy().0
     }
@@ -464,16 +605,10 @@ mod tests {
     #[test]
     fn read_sees_write_queued_before_it() {
         with_storage_task(Part::new(), async {
-            store_unchecked(StorageItem::ConnectionType(ConnectionType::Usb)).await;
-            assert!(matches!(
-                read(StorageKey::ConnectionType).await,
-                Ok(Some(StorageValue::ConnectionType(ConnectionType::Usb)))
-            ));
-            store_unchecked(StorageItem::ConnectionType(ConnectionType::Ble)).await;
-            assert!(matches!(
-                read(StorageKey::ConnectionType).await,
-                Ok(Some(StorageValue::ConnectionType(ConnectionType::Ble)))
-            ));
+            store_unchecked(StorageKey::connection_type(), ConnectionType::Usb).await;
+            assert_eq!(read(StorageKey::connection_type()).await, Ok(Some(ConnectionType::Usb)));
+            store_unchecked(StorageKey::connection_type(), ConnectionType::Ble).await;
+            assert_eq!(read(StorageKey::connection_type()).await, Ok(Some(ConnectionType::Ble)));
         });
     }
 
@@ -503,11 +638,11 @@ mod tests {
         let part = Part::new();
         with_storage_task(part.clone(), async {
             part.fail_writes(true);
-            assert!(store(StorageItem::ConnectionType(ConnectionType::Usb)).await.is_err());
+            assert!(store(StorageKey::connection_type(), ConnectionType::Usb).await.is_err());
             // A failed write is not sticky: the next one answers for itself.
             part.fail_writes(false);
-            assert!(store(StorageItem::ConnectionType(ConnectionType::Usb)).await.is_ok());
-            assert!(read(StorageKey::ConnectionType).await.is_ok());
+            assert!(store(StorageKey::connection_type(), ConnectionType::Usb).await.is_ok());
+            assert_eq!(read(StorageKey::connection_type()).await, Ok(Some(ConnectionType::Usb)));
         });
     }
 
@@ -516,10 +651,10 @@ mod tests {
     #[test]
     fn reinit_writes_survive_a_fresh_map() {
         block_on(async {
-            let flash = seeded(&[(StorageKey::StorageConfig, STALE_CONFIG)]).await;
+            let flash = seeded(&[entry(StorageKey::storage_config(), &STALE_CONFIG)]).await;
             let mut storage = new_storage(flash).await;
             storage
-                .put(StorageItem::ConnectionType(ConnectionType::Ble))
+                .put(StorageKey::connection_type(), &ConnectionType::Ble)
                 .await
                 .unwrap();
 
@@ -527,12 +662,15 @@ mod tests {
             let mut fresh =
                 MapStorage::<StorageKey, _, _>::new(flash, MapConfig::new(STORAGE_RANGE), Cache::new_uncached());
             let mut buffer = [0u8; 256];
-            assert!(matches!(
-                fresh
-                    .fetch_item::<StorageValue>(&mut buffer, &StorageKey::ConnectionType)
-                    .await,
-                Ok(Some(StorageValue::ConnectionType(ConnectionType::Ble)))
-            ));
+            let raw = fresh
+                .fetch_item::<&[u8]>(&mut buffer, &StorageKey::ConnectionType)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                postcard::from_bytes::<ConnectionType>(raw).unwrap(),
+                ConnectionType::Ble
+            );
         });
     }
 
@@ -540,20 +678,17 @@ mod tests {
     fn firmware_mismatch_reinitializes_storage() {
         block_on(async {
             let flash = seeded(&[
-                (StorageKey::StorageConfig, STALE_CONFIG),
-                (StorageKey::DefaultLayer, StorageValue::DefaultLayer(7)),
-                (StorageKey::LayoutOption, StorageValue::LayoutOption(42)),
+                entry(StorageKey::storage_config(), &STALE_CONFIG),
+                entry(StorageKey::default_layer(), &7),
+                entry(StorageKey::layout_option(), &42),
             ])
             .await;
             let mut storage = new_storage(flash).await;
 
             // The mismatch wiped the layout items; the config item was rewritten for this firmware.
-            assert!(matches!(storage.fetch(StorageKey::DefaultLayer).await, Ok(None)));
-            assert!(matches!(storage.fetch(StorageKey::LayoutOption).await, Ok(None)));
-            assert!(matches!(
-                storage.fetch(StorageKey::StorageConfig).await,
-                Ok(Some(StorageValue::StorageConfig(schema_hash))) if schema_hash == SCHEMA_HASH
-            ));
+            assert_eq!(storage.fetch(StorageKey::default_layer()).await, Ok(None));
+            assert_eq!(storage.fetch(StorageKey::layout_option()).await, Ok(None));
+            assert_eq!(storage.fetch(StorageKey::storage_config()).await, Ok(Some(SCHEMA_HASH)));
         });
     }
 
@@ -563,15 +698,32 @@ mod tests {
     fn schema_mismatch_drops_even_the_pairings() {
         block_on(async {
             let flash = seeded(&[
-                (StorageKey::StorageConfig, STALE_CONFIG),
-                (
-                    StorageKey::ConnectionType,
-                    StorageValue::ConnectionType(ConnectionType::Ble),
-                ),
+                entry(StorageKey::storage_config(), &STALE_CONFIG),
+                entry(StorageKey::connection_type(), &ConnectionType::Ble),
             ])
             .await;
             let mut storage = new_storage(flash).await;
-            assert!(matches!(storage.fetch(StorageKey::ConnectionType).await, Ok(None)));
+            assert_eq!(storage.fetch(StorageKey::connection_type()).await, Ok(None));
+        });
+    }
+
+    #[cfg(feature = "host")]
+    #[test]
+    fn corrupt_layout_item_fails_read_from_storage() {
+        use rmk_types::action::KeyAction;
+
+        use crate::keymap::KeymapData;
+
+        block_on(async {
+            let flash = seeded(&[
+                entry(StorageKey::storage_config(), &SCHEMA_HASH),
+                (StorageKey::DefaultLayer, StoredBytes::from_slice(&[]).unwrap()),
+            ])
+            .await;
+            let mut storage = new_storage(flash).await;
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = RuntimeBehaviorConfig::default();
+            assert!(data.read_from_storage(&mut storage, &mut behavior).await.is_err());
         });
     }
 
@@ -581,7 +733,7 @@ mod tests {
     #[cfg(feature = "host")]
     #[test]
     fn stored_keymap_outranks_the_compiled_one_until_clear_layout() {
-        use rmk_types::action::Action;
+        use rmk_types::action::{Action, KeyAction};
         use rmk_types::keycode::{HidKeyCode, KeyCode};
 
         use crate::keymap::KeymapData;
@@ -592,17 +744,9 @@ mod tests {
 
         block_on(async {
             let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
+            storage.put(StorageKey::keymap(0, 0, 0), &a).await.unwrap();
             storage
-                .put(StorageItem::Keymap {
-                    layer: 0,
-                    row: 0,
-                    col: 0,
-                    action: a,
-                })
-                .await
-                .unwrap();
-            storage
-                .put(StorageItem::ConnectionType(ConnectionType::Ble))
+                .put(StorageKey::connection_type(), &ConnectionType::Ble)
                 .await
                 .unwrap();
 
@@ -626,10 +770,10 @@ mod tests {
             let mut data = KeymapData::new([[[a]]]);
             data.read_from_storage(&mut storage, &mut behavior).await.unwrap();
             assert_eq!(data.keymap[0][0][0], b);
-            assert!(matches!(
-                storage.fetch(StorageKey::ConnectionType).await,
-                Ok(Some(StorageValue::ConnectionType(ConnectionType::Ble)))
-            ));
+            assert_eq!(
+                storage.fetch(StorageKey::connection_type()).await,
+                Ok(Some(ConnectionType::Ble))
+            );
         });
     }
 
@@ -638,6 +782,7 @@ mod tests {
     #[cfg(feature = "host")]
     #[test]
     fn macro_edit_after_clear_layout_survives_the_next_boot() {
+        use rmk_types::action::KeyAction;
         use rmk_types::keyboard_macros::MacroOp;
 
         use crate::config::PositionalConfig;
@@ -690,85 +835,42 @@ mod tests {
     }
 
     // Postcard tags are declaration positions: inserting or reordering a variant shifts every
-    // later tag and misreads storage written by the same commit. Both enums are append-only.
+    // later tag and misreads storage written by the same commit. `StorageKey` is append-only.
     #[test]
     fn storage_variant_order_is_pinned() {
-        use sequential_storage::map::Value;
-
         let keys = [
-            StorageKey::StorageConfig,
-            StorageKey::DefaultLayer,
-            StorageKey::LayoutOption,
-            StorageKey::BehaviorConfig,
-            StorageKey::ConnectionType,
+            StorageKey::storage_config().0,
+            StorageKey::default_layer().0,
+            StorageKey::layout_option().0,
+            StorageKey::behavior_config().0,
+            StorageKey::connection_type().0,
             #[cfg(feature = "host")]
-            StorageKey::MacroChunk(5),
+            StorageKey::macro_chunk(5).0,
             #[cfg(feature = "host")]
-            StorageKey::Keymap {
-                layer: 2,
-                row: 3,
-                col: 4,
-            },
+            StorageKey::keymap(2, 3, 4).0,
             #[cfg(feature = "host")]
-            StorageKey::Encoder { layer: 1, idx: 5 },
+            StorageKey::encoder(1, 5).0,
             #[cfg(feature = "host")]
-            StorageKey::Combo(6),
+            StorageKey::combo(6).0,
             #[cfg(feature = "host")]
-            StorageKey::Fork(7),
+            StorageKey::fork(7).0,
             #[cfg(feature = "host")]
-            StorageKey::Morse(8),
+            StorageKey::morse(8).0,
             #[cfg(all(feature = "_ble", feature = "split"))]
-            StorageKey::PeerAddress(9),
+            StorageKey::peer_address(9).0,
             #[cfg(feature = "_ble")]
-            StorageKey::ActiveBleProfile,
+            StorageKey::active_ble_profile().0,
             #[cfg(feature = "_ble")]
-            StorageKey::BondInfo(10),
-            StorageKey::UserData(11),
+            StorageKey::bond_info(10).0,
+            StorageKey::user_data(11).0,
             #[cfg(feature = "host")]
-            StorageKey::AutoMouseLayer(12),
+            StorageKey::auto_mouse_layer(12).0,
         ];
         let mut buffer = [0u8; 64];
         for (tag, key) in keys.iter().enumerate() {
             let size = MapKey::serialize_into(key, &mut buffer).unwrap();
             assert_eq!(buffer[0], tag as u8, "{key:?}");
             assert_eq!(MapKey::deserialize_from(&buffer[..size]).unwrap(), (*key, size));
-        }
-
-        let data = [
-            STALE_CONFIG,
-            StorageValue::DefaultLayer(0),
-            StorageValue::LayoutOption(0),
-            StorageValue::BehaviorConfig((&RuntimeBehaviorConfig::default()).into()),
-            StorageValue::ConnectionType(ConnectionType::Usb),
-            #[cfg(feature = "host")]
-            StorageValue::MacroChunk([0; MACRO_CHUNK_SIZE]),
-            #[cfg(feature = "host")]
-            StorageValue::KeyAction(KeyAction::No),
-            #[cfg(feature = "host")]
-            StorageValue::EncoderAction(EncoderAction::default()),
-            #[cfg(feature = "host")]
-            StorageValue::Combo(ComboConfig::empty()),
-            #[cfg(feature = "host")]
-            StorageValue::Fork(Fork::default()),
-            #[cfg(feature = "host")]
-            StorageValue::Morse(Morse::default()),
-            #[cfg(all(feature = "_ble", feature = "split"))]
-            StorageValue::PeerAddress(PeerAddress::new(0, false, [0; 6])),
-            #[cfg(feature = "_ble")]
-            StorageValue::BondInfo(ProfileInfo::default()),
-            #[cfg(feature = "_ble")]
-            StorageValue::ActiveBleProfile(0),
-            StorageValue::UserData(heapless::Vec::new()),
-            #[cfg(feature = "host")]
-            StorageValue::AutoMouseLayer(crate::config::behavior::AutoMouseLayer::from_config(
-                &crate::config::AutoMouseLayerConfig::default(),
-                rmk_types::key_group::KeyGroup::mouse().clone(),
-            )),
-        ];
-        let mut buffer = [0u8; BUFFER_SIZE];
-        for (tag, item) in data.iter().enumerate() {
-            Value::serialize_into(item, &mut buffer).unwrap();
-            assert_eq!(buffer[0], tag as u8, "{item:?}");
         }
     }
 
@@ -777,14 +879,16 @@ mod tests {
     #[cfg(feature = "vial")]
     #[test]
     fn layout_option_restored_from_storage() {
+        use rmk_types::action::KeyAction;
+
         use crate::config::BehaviorConfig;
         use crate::keymap::{KeyMap, KeymapData};
 
         block_on(async {
             // A matching config item keeps the stored records across the boot.
             let flash = seeded(&[
-                (StorageKey::StorageConfig, StorageValue::StorageConfig(SCHEMA_HASH)),
-                (StorageKey::LayoutOption, StorageValue::LayoutOption(42)),
+                entry(StorageKey::storage_config(), &SCHEMA_HASH),
+                entry(StorageKey::layout_option(), &42),
             ])
             .await;
             let mut storage = new_storage(flash).await;
@@ -797,6 +901,41 @@ mod tests {
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
 
             assert_eq!(keymap.layout_option(), 42);
+        });
+    }
+
+    #[cfg(feature = "_ble")]
+    #[test]
+    fn max_size_profile_info_fits_in_storage_buffer() {
+        use postcard::experimental::max_size::MaxSize;
+        use trouble_host::prelude::{Address, Identity, SecurityLevel};
+        use trouble_host::{BondInformation, IdentityResolvingKey, LongTermKey};
+
+        use super::schema::{CCCD_TABLE_SIZE, ProfileInfo};
+
+        let stored = ProfileInfo {
+            profile: u8::MAX,
+            removed: true,
+            info: BondInformation::new(
+                Identity {
+                    addr: Address::random([0xFF; 6]),
+                    irk: IdentityResolvingKey::new(u128::MAX),
+                },
+                LongTermKey(u128::MAX),
+                SecurityLevel::EncryptedAuthenticated,
+                true,
+            ),
+            cccd_table: heapless::Vec::from_slice(&[0xFF; CCCD_TABLE_SIZE]).unwrap(),
+        };
+
+        let encoded = StoredBytes::encode(&stored).unwrap();
+        assert!(encoded.as_slice().len() <= ProfileInfo::POSTCARD_MAX_SIZE);
+
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
+            storage.put(StorageKey::bond_info(0), &stored).await.unwrap();
+            let fetched = storage.fetch(StorageKey::bond_info(0)).await.unwrap();
+            assert_eq!(fetched, Some(stored));
         });
     }
 
@@ -828,15 +967,9 @@ mod tests {
 
         block_on(async {
             let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
-            storage
-                .put(StorageItem::AutoMouseLayer {
-                    idx: 0,
-                    config: stored.clone(),
-                })
-                .await
-                .unwrap();
-            let fetched = storage.fetch(StorageKey::AutoMouseLayer(0)).await.unwrap();
-            assert!(matches!(fetched, Some(StorageValue::AutoMouseLayer(v)) if v == stored));
+            storage.put(StorageKey::auto_mouse_layer(0), &stored).await.unwrap();
+            let fetched = storage.fetch(StorageKey::auto_mouse_layer(0)).await.unwrap();
+            assert_eq!(fetched, Some(stored));
         });
     }
 
@@ -844,7 +977,7 @@ mod tests {
     #[test]
     fn auto_mouse_layer_and_deactivate_except_persist_across_reboot_and_clear_layout() {
         use embassy_time::Duration;
-        use rmk_types::action::Action;
+        use rmk_types::action::{Action, KeyAction};
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
         use rmk_types::key_position::{Hand, KeyPos};
         use rmk_types::keycode::{HidKeyCode, KeyCode};
