@@ -24,6 +24,13 @@ pub(crate) struct Initializer {
     pub(crate) initializer: TokenStream,
     pub(crate) var_name: Ident,
 }
+impl Initializer {
+    pub(super) fn append_to(self, initialization: &mut TokenStream, names: &mut Vec<TokenStream>) {
+        initialization.extend(self.initializer);
+        let name = self.var_name;
+        names.push(quote! { #name });
+    }
+}
 
 /// Expands an `acceleration` or `scroll_acceleration` table from `keyboard.toml` into a `PointerAcceleration`.
 pub(crate) fn expand_pointing_acceleration(
@@ -64,9 +71,7 @@ pub(crate) fn expand_input_device_config(
     let (battery_devices, battery_processors) = expand_battery_devices(chip, battery);
 
     for initializer in adc_device.into_iter().chain(battery_devices) {
-        initialization.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initialization, &mut devices);
     }
 
     if chip.series == ChipSeries::Nrf52 {
@@ -96,18 +101,14 @@ pub(crate) fn expand_input_device_config(
     }
 
     for initializer in battery_processors {
-        initialization.extend(initializer.initializer);
-        let processor_name = initializer.var_name;
-        processors.push(quote! { #processor_name });
+        initializer.append_to(&mut initialization, &mut processors);
     }
 
     // generate encoder configuration
     let device_initializer =
         expand_encoder_device(0, input_device.encoder.unwrap_or_default(), chip);
     for initializer in device_initializer {
-        initialization.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initialization, &mut devices);
     }
 
     // generate PMW3610 configuration
@@ -115,15 +116,11 @@ pub(crate) fn expand_input_device_config(
         expand_pmw3610_device(input_device.pmw3610.unwrap_or_default(), chip);
 
     for initializer in pmw3610_device_initializers {
-        initialization.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initialization, &mut devices);
     }
 
     for initializer in pmw3610_processor_initializers {
-        initialization.extend(initializer.initializer);
-        let processor_name = initializer.var_name;
-        processors.push(quote! { #processor_name });
+        initializer.append_to(&mut initialization, &mut processors);
     }
 
     // For split keyboards, also generate processors for PMW3610 devices on peripherals
@@ -135,9 +132,7 @@ pub(crate) fn expand_input_device_config(
         // Only generate processors (not devices) for peripheral PMW3610
         let (_, peripheral_processors) = expand_pmw3610_device(sensors, chip);
         for initializer in peripheral_processors {
-            initialization.extend(initializer.initializer);
-            let processor_name = initializer.var_name;
-            processors.push(quote! { #processor_name });
+            initializer.append_to(&mut initialization, &mut processors);
         }
     }
 
@@ -146,15 +141,11 @@ pub(crate) fn expand_input_device_config(
         expand_pmw33xx_device(input_device.pmw33xx.unwrap_or_default(), chip);
 
     for initializer in pmw33xx_device_initializers {
-        initialization.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initialization, &mut devices);
     }
 
     for initializer in pmw33xx_processor_initializers {
-        initialization.extend(initializer.initializer);
-        let processor_name = initializer.var_name;
-        processors.push(quote! { #processor_name });
+        initializer.append_to(&mut initialization, &mut processors);
     }
 
     // For split keyboards, also generate processors for PMW33xx devices on peripherals
@@ -166,9 +157,7 @@ pub(crate) fn expand_input_device_config(
         // Only generate processors (not devices) for peripheral PMW33xx
         let (_, peripheral_processors) = expand_pmw33xx_device(sensors, chip);
         for initializer in peripheral_processors {
-            initialization.extend(initializer.initializer);
-            let processor_name = initializer.var_name;
-            processors.push(quote! { #processor_name });
+            initializer.append_to(&mut initialization, &mut processors);
         }
     }
 
@@ -177,15 +166,11 @@ pub(crate) fn expand_input_device_config(
         expand_iqs5xx_device(input_device.iqs5xx.unwrap_or_default(), chip);
 
     for initializer in iqs5xx_device_initializers {
-        initialization.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initialization, &mut devices);
     }
 
     for initializer in iqs5xx_processor_initializers {
-        initialization.extend(initializer.initializer);
-        let processor_name = initializer.var_name;
-        processors.push(quote! { #processor_name });
+        initializer.append_to(&mut initialization, &mut processors);
     }
 
     // For split keyboards, also generate processors for IQS5xx devices on peripherals
@@ -197,9 +182,7 @@ pub(crate) fn expand_input_device_config(
         // Only generate processors (not devices) for peripheral IQS5xx
         let (_, peripheral_processors) = expand_iqs5xx_device(sensors, chip);
         for initializer in peripheral_processors {
-            initialization.extend(initializer.initializer);
-            let processor_name = initializer.var_name;
-            processors.push(quote! { #processor_name });
+            initializer.append_to(&mut initialization, &mut processors);
         }
     }
 

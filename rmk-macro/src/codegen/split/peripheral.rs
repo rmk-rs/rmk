@@ -614,15 +614,11 @@ pub(crate) fn expand_peripheral_input_device_config(
     let (battery_devices, battery_processors) = expand_battery_devices(chip, battery);
 
     for initializer in adc_device.into_iter().chain(battery_devices) {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     for initializer in battery_processors {
-        initializations.extend(initializer.initializer);
-        let processor_name = initializer.var_name;
-        processors.push(quote! { #processor_name });
+        initializer.append_to(&mut initializations, &mut processors);
     }
 
     // generate encoder configuration
@@ -636,9 +632,7 @@ pub(crate) fn expand_peripheral_input_device_config(
     );
 
     for initializer in encoder_devices {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     // generate PMW3610 configuration
@@ -646,9 +640,7 @@ pub(crate) fn expand_peripheral_input_device_config(
         expand_pmw3610_device(input_device.pmw3610.unwrap_or_default(), chip);
 
     for initializer in pmw3610_devices {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     // generate PMW33xx configuration
@@ -656,18 +648,14 @@ pub(crate) fn expand_peripheral_input_device_config(
         expand_pmw33xx_device(input_device.pmw33xx.unwrap_or_default(), chip);
 
     for initializer in pmw33xx_devices {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     // generate IQS5xx configuration
     let (iqs5xx_devices, _) = expand_iqs5xx_device(input_device.iqs5xx.unwrap_or_default(), chip);
 
     for initializer in iqs5xx_devices {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     (initializations, devices, processors)
