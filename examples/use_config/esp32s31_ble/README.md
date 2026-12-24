@@ -34,9 +34,6 @@ cargo build --release --locked
 ```
 
 The firmware ELF is `target/riscv32imafc-unknown-none-elf/release/rmk-esp32s31`.
-Keep the ESP dependency patches in [Cargo.toml](Cargo.toml) and [Cargo.lock](Cargo.lock)
-together when copying this example. They pin the S31 BLE and USB HS support used
-by this firmware.
 
 ## Flash
 
