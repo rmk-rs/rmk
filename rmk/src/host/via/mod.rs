@@ -2,6 +2,8 @@ use byteorder::{BigEndian, ByteOrder, LittleEndian};
 use embassy_time::Instant;
 use embedded_io_async::{Read, Write};
 use rmk_types::protocol::vial::{VIA_FIRMWARE_VERSION, VIA_PROTOCOL_VERSION, ViaCommand, ViaKeyboardInfo};
+#[cfg(all(feature = "host_lock", feature = "split", any(not(feature = "_no_usb"), test)))]
+use rmk_types::protocol::vial::{VialCommand, VialDynamic};
 use vial::process_vial;
 
 use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
@@ -9,7 +11,7 @@ use crate::config::{RmkConfig, VialConfig};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
 use crate::keymap::KeyMap;
-use crate::{MACRO_SPACE_SIZE, MAX_MACROS, boot};
+use crate::{MACRO_SPACE_SIZE, MAX_MACROS};
 
 mod vial;
 
@@ -53,13 +55,31 @@ impl<'a> VialService<'a> {
         report: &mut ViaReport,
         #[cfg(feature = "host_lock")] locker: &crate::host::lock::HostLock<'_>,
     ) {
-        let command_id = report.output_data[0];
+        let command = report.output_data[0].into();
+        let ctx = &self.ctx;
 
         // Caller pre-fills `input_data` from `output_data`, so individual arms
         // only need to overwrite the bytes they actually change.
-        match command_id.into() {
+        match command {
             ViaCommand::GetProtocolVersion => {
                 BigEndian::write_u16(&mut report.input_data[1..3], VIA_PROTOCOL_VERSION);
+            }
+            ViaCommand::BootloaderJump =>
+            {
+                #[cfg(feature = "host_lock")]
+                if !locker.is_unlocked() {
+                    report.input_data[0] = ViaCommand::Unhandled as u8;
+                }
+            }
+            ViaCommand::Vial => {
+                process_vial(
+                    report,
+                    &self.vial_config,
+                    #[cfg(feature = "host_lock")]
+                    locker,
+                    ctx,
+                )
+                .await;
             }
             ViaCommand::GetKeyboardValue => {
                 // Check the second u8
@@ -70,7 +90,7 @@ impl<'a> VialService<'a> {
                             BigEndian::write_u32(&mut report.input_data[2..6], value);
                         }
                         ViaKeyboardInfo::LayoutOptions => {
-                            let layout_option = self.ctx.layout_options();
+                            let layout_option = ctx.layout_options();
                             BigEndian::write_u32(&mut report.input_data[2..6], layout_option);
                         }
                         #[cfg(not(feature = "host_lock"))]
@@ -80,9 +100,9 @@ impl<'a> VialService<'a> {
                         #[cfg(feature = "host_lock")]
                         ViaKeyboardInfo::SwitchMatrixState if locker.is_unlocked() => {
                             let bitmap = &mut report.input_data[2..];
-                            self.ctx.read_matrix_state(bitmap);
+                            ctx.read_matrix_state(bitmap);
                             // Vial wants each row's bytes big-endian (QMK matrix_row_t order).
-                            let (rows, cols, _) = self.ctx.keymap_dimensions();
+                            let (rows, cols, _) = ctx.keymap_dimensions();
                             let row_len = cols.div_ceil(8);
                             if row_len > 1 {
                                 let len = (rows * row_len).min(bitmap.len());
@@ -105,7 +125,7 @@ impl<'a> VialService<'a> {
                     Ok(v) => match v {
                         ViaKeyboardInfo::LayoutOptions => {
                             let layout_option = BigEndian::read_u32(&report.output_data[2..6]);
-                            let _ = self.ctx.set_layout_options(layout_option).await;
+                            let _ = ctx.set_layout_options(layout_option).await;
                         }
                         ViaKeyboardInfo::DeviceIndication => {
                             let _device_indication = report.output_data[2];
@@ -120,7 +140,7 @@ impl<'a> VialService<'a> {
                 let layer = report.output_data[1];
                 let row = report.output_data[2];
                 let col = report.output_data[3];
-                let action = self.ctx.get_action(layer, row, col);
+                let action = ctx.get_action(layer, row, col);
                 let keycode = to_via_keycode(action);
                 info!("Getting keycode: {:02X} at ({},{}), layer {}", keycode, row, col, layer);
                 BigEndian::write_u16(&mut report.input_data[4..6], keycode);
@@ -135,13 +155,13 @@ impl<'a> VialService<'a> {
                     "Setting keycode: 0x{:02X} at ({},{}), layer {} as {:?}",
                     keycode, row, col, layer, action
                 );
-                let _ = self.ctx.set_action(layer, row, col, action).await;
+                let _ = ctx.set_action(layer, row, col, action).await;
             }
             ViaCommand::DynamicKeymapReset => {
                 warn!("Dynamic keymap reset -- not supported")
             }
             ViaCommand::CustomSetValue | ViaCommand::CustomGetValue | ViaCommand::CustomSave => {
-                let operation = match command_id.into() {
+                let operation = match command {
                     ViaCommand::CustomSetValue => VialCustomCommand::Set,
                     ViaCommand::CustomGetValue => VialCustomCommand::Get,
                     _ => VialCustomCommand::Save,
@@ -157,11 +177,7 @@ impl<'a> VialService<'a> {
             }
             ViaCommand::EepromReset => {
                 warn!("Resetting storage..");
-                self.ctx.reset_storage().await;
-            }
-            ViaCommand::BootloaderJump => {
-                warn!("Bootloader jumping");
-                boot::jump_to_bootloader();
+                ctx.reset_storage().await;
             }
             ViaCommand::DynamicKeymapMacroGetCount => {
                 report.input_data[1] = MAX_MACROS as u8;
@@ -175,7 +191,7 @@ impl<'a> VialService<'a> {
                 // The payload is `[4..4 + size]` of a 32-byte report.
                 if size <= 28 {
                     let out = &mut report.input_data[4..4 + size];
-                    self.ctx.keymap.macros(|m| {
+                    ctx.keymap.macros(|m| {
                         let bytes = m.bytes().get(offset..).unwrap_or(&[]);
                         let n = bytes.len().min(size);
                         out[..n].copy_from_slice(&bytes[..n]);
@@ -189,12 +205,9 @@ impl<'a> VialService<'a> {
                 let offset = BigEndian::read_u16(&report.output_data[1..3]) as usize;
                 let size = report.output_data[3] as usize;
                 if size <= 28 {
-                    let changed = self
-                        .ctx
-                        .keymap
-                        .macros(|m| m.write(offset, &report.output_data[4..4 + size]));
+                    let changed = ctx.keymap.macros(|m| m.write(offset, &report.output_data[4..4 + size]));
                     #[cfg(feature = "storage")]
-                    if crate::keymap::macros::persist(self.ctx.keymap, changed).await.is_err() {
+                    if crate::keymap::macros::persist(ctx.keymap, changed).await.is_err() {
                         error!("Failed to save the macros");
                     }
                     #[cfg(not(feature = "storage"))]
@@ -206,9 +219,9 @@ impl<'a> VialService<'a> {
                 }
             }
             ViaCommand::DynamicKeymapMacroReset => {
-                let changed = self.ctx.keymap.macros(|m| m.clear());
+                let changed = ctx.keymap.macros(|m| m.clear());
                 #[cfg(feature = "storage")]
-                if crate::keymap::macros::persist(self.ctx.keymap, changed).await.is_err() {
+                if crate::keymap::macros::persist(ctx.keymap, changed).await.is_err() {
                     error!("Failed to save the macros");
                 }
                 #[cfg(not(feature = "storage"))]
@@ -217,7 +230,7 @@ impl<'a> VialService<'a> {
                 }
             }
             ViaCommand::DynamicKeymapGetLayerCount => {
-                report.input_data[1] = self.ctx.keymap_dimensions().2 as u8;
+                report.input_data[1] = ctx.keymap_dimensions().2 as u8;
             }
             ViaCommand::DynamicKeymapGetBuffer => {
                 let offset = BigEndian::read_u16(&report.output_data[1..3]);
@@ -228,7 +241,7 @@ impl<'a> VialService<'a> {
                 let start = (offset / 2) as usize;
                 let count = (size / 2) as usize;
                 for i in 0..count {
-                    let a = self.ctx.get_action_flat(start + i);
+                    let a = ctx.get_action_flat(start + i);
                     let kc = to_via_keycode(a);
                     BigEndian::write_u16(&mut report.input_data[idx..idx + 2], kc);
                     idx += 2;
@@ -240,14 +253,13 @@ impl<'a> VialService<'a> {
                 // size <= 28
                 let size = report.output_data[3];
                 let mut idx = 4;
-                let (rows, cols, _) = self.ctx.keymap_dimensions();
+                let (rows, cols, _) = ctx.keymap_dimensions();
                 for i in 0..(size as usize) {
                     let via_keycode = LittleEndian::read_u16(&report.output_data[idx..idx + 2]);
                     let action = from_via_keycode(via_keycode);
                     let flat_index = offset as usize + i;
                     let (layer, in_layer) = (flat_index / (rows * cols), flat_index % (rows * cols));
-                    let _ = self
-                        .ctx
+                    let _ = ctx
                         .set_action(layer as u8, (in_layer / cols) as u8, (in_layer % cols) as u8, action)
                         .await;
                     idx += 2;
@@ -259,25 +271,13 @@ impl<'a> VialService<'a> {
             ViaCommand::DynamicKeymapSetEncoder => {
                 warn!("Keymap set encoder -- not supported");
             }
-            ViaCommand::Vial => {
-                process_vial(
-                    report,
-                    &self.vial_config,
-                    #[cfg(feature = "host_lock")]
-                    locker,
-                    &self.ctx,
-                )
-                .await
-            }
             ViaCommand::Unhandled => {
                 info!("Unknown cmd: {:?}", report.output_data);
                 report.input_data[0] = ViaCommand::Unhandled as u8
             }
         }
     }
-}
 
-impl VialService<'_> {
     /// Serve 32-byte requests until the connection ends.
     pub async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
         #[cfg(feature = "host_lock")]
@@ -302,7 +302,104 @@ impl VialService<'_> {
                 &locker,
             )
             .await;
-            if tx.write_all(&report.input_data).await.is_err() {
+            if !write_via_reply(&report, tx).await {
+                return;
+            }
+        }
+    }
+}
+
+/// Write a 32-byte Vial reply, delaying before bootloader reset when an
+/// accepted `BootloaderJump` was sent. Returns `false` if writing failed.
+async fn write_via_reply<T: Write>(report: &ViaReport, tx: &mut T) -> bool {
+    let bootloader_jump =
+        report.output_data[0] == ViaCommand::BootloaderJump as u8 && report.input_data[0] == report.output_data[0];
+    let reply_written = tx.write_all(&report.input_data).await.is_ok();
+    if bootloader_jump {
+        if reply_written {
+            // The HID endpoint may have only queued the reply for the host.
+            embassy_time::Timer::after_millis(100).await;
+        }
+        crate::boot::jump_to_bootloader();
+    }
+    reply_written
+}
+
+/// Update-only Vial service for a split peripheral without a keymap.
+#[cfg(all(feature = "host_lock", feature = "split", any(not(feature = "_no_usb"), test)))]
+pub(crate) struct PeripheralVialService<'a> {
+    keys: &'a crate::host::peripheral::PeripheralMatrix,
+    vial_config: VialConfig<'static>,
+}
+
+#[cfg(all(feature = "host_lock", feature = "split", any(not(feature = "_no_usb"), test)))]
+impl<'a> PeripheralVialService<'a> {
+    pub(crate) fn new(keys: &'a crate::host::peripheral::PeripheralMatrix, vial_config: VialConfig<'static>) -> Self {
+        Self { keys, vial_config }
+    }
+
+    fn process_packet(
+        &self,
+        report: &mut ViaReport,
+        locker: &crate::host::lock::HostLock<'_, crate::host::peripheral::PeripheralMatrix>,
+    ) {
+        let command = report.output_data[0].into();
+        match command {
+            ViaCommand::GetProtocolVersion => {
+                BigEndian::write_u16(&mut report.input_data[1..3], VIA_PROTOCOL_VERSION);
+            }
+            ViaCommand::BootloaderJump => {
+                if !locker.is_unlocked() {
+                    report.input_data[0] = ViaCommand::Unhandled as u8;
+                }
+            }
+            ViaCommand::Vial => {
+                if !vial::process_vial_common(report, &self.vial_config, locker) {
+                    match report.output_data[1].into() {
+                        VialCommand::BehaviorSettingQuery => report.input_data.fill(0xFF),
+                        VialCommand::DynamicEntryOp
+                            if report.output_data[2] == VialDynamic::DynamicVialGetNumberOfEntries as u8 =>
+                        {
+                            report.input_data.fill(0);
+                        }
+                        VialCommand::GetEncoder => report.input_data[..4].fill(0),
+                        _ => report.input_data[0] = ViaCommand::Unhandled as u8,
+                    }
+                }
+            }
+            // Vial's editor reads layer 0 even on an update-only peripheral.
+            ViaCommand::DynamicKeymapGetLayerCount => report.input_data[1] = 1,
+            ViaCommand::DynamicKeymapGetKeyCode | ViaCommand::DynamicKeymapGetBuffer => {
+                report.input_data[4..].fill(0);
+            }
+            ViaCommand::GetKeyboardValue if report.output_data[1] == ViaKeyboardInfo::LayoutOptions as u8 => {
+                report.input_data[2..6].fill(0);
+            }
+            ViaCommand::DynamicKeymapMacroGetCount | ViaCommand::DynamicKeymapMacroGetBufferSize => {
+                report.input_data[1..3].fill(0);
+            }
+            _ => report.input_data[0] = ViaCommand::Unhandled as u8,
+        }
+    }
+
+    pub(crate) async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
+        let locker = crate::host::lock::HostLock::new(
+            self.vial_config.unlock_keys,
+            self.keys,
+            self.vial_config.insecure,
+            embassy_time::Duration::from_millis(100),
+        );
+        let mut buf = [0u8; 32];
+        loop {
+            if rx.read_exact(&mut buf).await.is_err() {
+                return;
+            }
+            let mut report = ViaReport {
+                input_data: buf,
+                output_data: buf,
+            };
+            self.process_packet(&mut report, &locker);
+            if !write_via_reply(&report, tx).await {
                 return;
             }
         }
@@ -332,18 +429,10 @@ mod tests {
     /// These tests run no storage task, so writes that wait for one would never be
     /// answered; the stand-in answers them.
     fn process(service: &mut VialService, report: &mut ViaReport) {
-        #[cfg(feature = "host_lock")]
-        let locker = crate::host::lock::HostLock::new(
-            service.vial_config.unlock_keys,
-            service.ctx.keymap,
-            service.vial_config.insecure,
-            embassy_time::Duration::from_millis(100),
-        );
         block_on(embassy_futures::select::select(
-            service.process_via_packet(
-                report,
-                #[cfg(feature = "host_lock")]
-                &locker,
+            service.run(
+                &mut report.output_data.as_slice(),
+                &mut report.input_data.as_mut_slice(),
             ),
             crate::test_support::drain_flash_channel(),
         ));
@@ -394,6 +483,138 @@ mod tests {
         ViaReport {
             input_data: output_data,
             output_data,
+        }
+    }
+
+    #[cfg(all(feature = "split", feature = "host_lock"))]
+    #[test]
+    fn peripheral_vial_discovery_exposes_a_blank_read_only_layer() {
+        let keys = crate::host::peripheral::tests::scanned_matrix();
+        let service = PeripheralVialService::new(&keys, VialConfig::default());
+
+        for (request, expected) in [
+            (&[0xfe, 0x09][..], &[0xff; 32][..]),
+            (&[0xfe, 0x0d, 0], &[0; 32]),
+            (&[0x11], &[0x11, 1]),
+            (&[0x12, 0, 2, 4], &[0x12, 0, 2, 4, 0, 0, 0, 0]),
+            (&[0x04, 0, 1, 2, 1, 1], &[0x04, 0, 1, 2, 0, 0]),
+            (&[0xfe, 0x03, 0, 1], &[0, 0, 0, 0]),
+            (&[0x02, 0x02, 1, 1, 1, 1], &[0x02, 0x02, 0, 0, 0, 0]),
+            (&[0x0c], &[0x0c, 0]),
+            (&[0x0d], &[0x0d, 0, 0]),
+            (&[0x05, 0, 1, 2, 0, 4], &[0xff]),
+            (&[0xfe, 0x0d, 2, 1], &[0xff]),
+        ] {
+            let (mut input, mut reply) = ([0; 32], [0; 32]);
+            input[..request.len()].copy_from_slice(request);
+            block_on(service.run(&mut input.as_slice(), &mut reply.as_mut_slice()));
+            assert_eq!(&reply[..expected.len()], expected, "request {request:02x?}");
+        }
+    }
+
+    #[cfg(feature = "host_lock")]
+    #[test]
+    fn unlock_is_per_session_and_acknowledges_bootloader_before_reset() {
+        use core::sync::atomic::Ordering;
+
+        use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+        use embassy_sync::pipe::Pipe;
+
+        use crate::boot::BOOTLOADER_JUMPS;
+        use crate::event::KeyboardEvent;
+        use crate::test_support::test_block_on;
+
+        fn exchange<const N: usize>(
+            commands: [[u8; 2]; N],
+            run: impl AsyncFnOnce(&mut &[u8], &mut embassy_sync::pipe::Writer<'_, NoopRawMutex, 32>),
+        ) -> [[u8; 32]; N] {
+            let input = commands.map(|cmd| {
+                let mut packet = [0u8; 32];
+                packet[..2].copy_from_slice(&cmd);
+                packet
+            });
+            let mut replies = [[0u8; 32]; N];
+            let mut pipe = Pipe::<NoopRawMutex, 32>::new();
+            let (mut reader, mut writer) = pipe.split();
+            let mut expected_jumps = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+            test_block_on(embassy_futures::join::join(
+                async {
+                    let mut slice = input.as_flattened();
+                    run(&mut slice, &mut writer).await;
+                },
+                async {
+                    for reply in &mut replies {
+                        reader.read_exact(reply).await.unwrap();
+                        if reply[0] == ViaCommand::BootloaderJump as u8 {
+                            assert_eq!(
+                                BOOTLOADER_JUMPS.load(Ordering::Relaxed),
+                                expected_jumps,
+                                "the bootloader reply must reach the host before resetting"
+                            );
+                            expected_jumps += 1;
+                        }
+                    }
+                },
+            ));
+            replies
+        }
+
+        let mut data = KeymapData::new([[[KeyAction::No; 4]; 3]]);
+        let mut behavior = BehaviorConfig::default();
+        let positional = PositionalConfig::<3, 4>::default();
+        let keymap = block_on(KeyMap::new(&mut data, &mut behavior, &positional));
+        let mut config = RmkConfig::default();
+        config.vial_config.unlock_keys = &[(2, 3)];
+        let service = VialService::new(&keymap, &config);
+        keymap.update_matrix_state(&KeyboardEvent::key(2, 3, true));
+
+        let before = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+        let replies = exchange(
+            [
+                [0x0b, 0],
+                [0xfe, 7],
+                [0x02, 0x03],
+                [0x02, 0x03],
+                [0x0b, 0],
+                [0xfe, 8],
+                [0x0b, 0],
+                [0xfe, 5],
+            ],
+            async |rx, tx| service.run(rx, tx).await,
+        );
+        assert_eq!(replies[0][0], 0xff, "a new session starts locked");
+        assert_eq!(replies[2][4], 8);
+        assert_eq!(
+            replies[3][4], 8,
+            "matrix polling retains authorization within a session"
+        );
+        assert_eq!(replies[4][0], 0x0b, "unlocked session permits bootloader jump");
+        assert_eq!(replies[6][0], 0xff, "explicit Lock relocks the session");
+        assert_eq!(replies[7][0], 0);
+        assert_eq!(BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 1);
+
+        // Reconnecting starts locked again even while challenge keys remain held.
+        let replies = exchange([[0xfe, 7]], async |rx, tx| service.run(rx, tx).await);
+        assert_eq!(replies[0][2], 0);
+        let replies = exchange([[0x0b, 0]], async |rx, tx| service.run(rx, tx).await);
+        assert_eq!(replies[0][0], 0xff, "reconnecting starts locked again");
+
+        #[cfg(feature = "split")]
+        {
+            let keys = crate::host::peripheral::tests::scanned_matrix();
+            let peripheral = PeripheralVialService::new(&keys, config.vial_config);
+            let before = BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+            let replies = exchange(
+                [[0x0b, 0], [0xfe, 7], [0x0b, 0], [0xfe, 8], [0x0b, 0]],
+                async |rx, tx| peripheral.run(rx, tx).await,
+            );
+            assert_eq!(replies[0][0], 0xff, "peripheral starts locked");
+            assert_eq!(replies[2][0], 0x0b, "peripheral permits bootloader jump once unlocked");
+            assert_eq!(replies[4][0], 0xff, "explicit Lock relocks the peripheral");
+            assert_eq!(BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 1);
+
+            let replies = exchange([[0x0b, 0]], async |rx, tx| peripheral.run(rx, tx).await);
+            assert_eq!(replies[0][0], 0xff, "peripheral reconnect starts locked again");
         }
     }
 

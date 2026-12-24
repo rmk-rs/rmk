@@ -20,8 +20,8 @@ use super::feature::{get_rmk_features, is_feature_enabled};
 use super::import::expand_custom_imports;
 use super::input_device::expand_input_device_config;
 use super::keyboard_config::{
-    expand_device_config, expand_keyboard_info, expand_lock_config, expand_vial_config,
-    read_keyboard_toml_config,
+    check_serial, expand_device_config, expand_keyboard_info, expand_lock_config,
+    expand_vial_config, read_keyboard_toml_config,
 };
 use super::keymap::expand_default_keymap;
 use super::matrix::{expand_bootmagic_check, expand_matrix_config};
@@ -59,6 +59,13 @@ pub(crate) fn parse_keyboard_mod(item_mod: syn::ItemMod) -> TokenStream2 {
         .layout()
         .expect("failed to resolve layout config");
 
+    if let BoardConfig::Split(split) = &hardware.board
+        && split.central.host.is_some()
+        && !cfg!(feature = "_host_lock")
+    {
+        panic!("[split.central.host] requires the host_lock Cargo feature");
+    }
+
     validate_feature_config_parity(
         &rmk_features,
         hardware.storage.is_some(),
@@ -80,33 +87,14 @@ pub(crate) fn parse_keyboard_mod(item_mod: syn::ItemMod) -> TokenStream2 {
         0
     };
     let vendor_len = identity.manufacturer.len();
-    // Match the marker normalization in build_serial_number.
-    let serial_id = identity.serial_number.as_deref().map_or("", |serial| {
-        match serial.strip_prefix("vial:f64c2b3c") {
-            Some(rest) => rest.trim_start_matches([':', ';']),
-            None => serial.strip_prefix("rynk:").unwrap_or(serial),
-        }
-    });
-    // Windows requires printable ASCII without commas.
-    if !serial_id
-        .bytes()
-        .all(|b| (0x20..0x7f).contains(&b) && b != b',')
+    if let Some(serial) = identity.serial_number.as_deref()
+        && let Err(error) = check_serial(
+            serial,
+            host.vial_enabled,
+            host.rynk_enabled || is_feature_enabled(&rmk_features, "dongle"),
+        )
     {
-        return quote! { compile_error!("keyboard.toml: `serial_number` must be printable ASCII without commas."); };
-    }
-    let marker_len = if host.vial_enabled {
-        "vial:f64c2b3c:".len()
-    } else if host.rynk_enabled || is_feature_enabled(&rmk_features, "dongle") {
-        "rynk:".len()
-    } else {
-        0
-    };
-    let serial_len = marker_len + serial_id.len();
-    if serial_len > DEVICE_INFO_STRING_MAX_LEN {
-        let msg = format!(
-            "keyboard.toml: `serial_number` is {serial_len} bytes with its protocol marker, but at most {DEVICE_INFO_STRING_MAX_LEN} fit."
-        );
-        return quote! { compile_error!(#msg); };
+        return quote! { compile_error!(#error); };
     }
     for (field, len, max) in [
         ("product_name", name_len, BLE_ADV_NAME_MAX_LEN - suffix_len),
@@ -198,7 +186,7 @@ pub(crate) fn expand_imports_and_constants(
     // Generate default keymap
     let default_keymap = expand_default_keymap(keymap, behavior);
     // Generate vial config
-    let vial_static_var = expand_vial_config(host);
+    let vial_static_var = expand_vial_config(host, None);
     // Generate rynk lock-gate config
     let lock_static_var = expand_lock_config(host);
 

@@ -1,7 +1,8 @@
 //! Rynk host service — RMK-native protocol server.
 //!
-//! `RynkService` dispatches requests against the keyboard state. Each connection
-//! owns its framing, authorization and topic subscriptions until disconnection.
+//! `RynkService` owns the global keyboard state and dispatch policy. Each
+//! [`run`](RynkService::run) keeps its own authorization, frame buffer,
+//! handshake and topic subscriptions.
 
 mod handlers;
 mod topics;
@@ -13,11 +14,13 @@ use rmk_types::constants::RYNK_BUFFER_SIZE;
 use rmk_types::protocol::rynk::{
     Cmd, Deframer, RYNK_HEADER_SIZE, RynkError, RynkMessage, command, encode_frame, max_wire_size,
 };
+#[cfg(all(feature = "split", any(not(feature = "_no_usb"), test)))]
+use rmk_types::protocol::rynk::{DeviceCapabilities, RYNK_MAX_PAYLOAD_SIZE};
 
 use self::handlers::{serve, serve_bulk};
 use self::topics::TopicSubscribers;
 use super::context::KeyboardContext;
-use super::lock::HostLock;
+use super::lock::{HostLock, UnlockKeyState};
 use crate::config::{DeviceConfig, LockConfig, RmkConfig};
 use crate::keymap::KeyMap;
 
@@ -27,19 +30,19 @@ const RYNK_UNLOCK_WINDOW: embassy_time::Duration = embassy_time::Duration::from_
 /// Transport-agnostic Rynk service.
 pub struct RynkService<'a> {
     ctx: KeyboardContext<'a>,
+    /// Opaque physical-layout blob served by `GetLayout`.
+    layout_blob: &'static [u8],
     /// Device identity served by `GetDeviceInfo`.
     device: DeviceConfig<'static>,
-    /// Policy copied into each connection's authorization gate.
+    /// Shared policy for protected operations and unlock attempts.
     lock_config: LockConfig,
 }
 
 impl<'a> RynkService<'a> {
     pub fn new(keymap: &'a KeyMap<'a>, config: &RmkConfig<'static>) -> Self {
-        let mut ctx = KeyboardContext::new(keymap);
-        // Layout is fixed at macro expansion time, like Vial's keyboard-def.
-        ctx.layout_blob = config.layout_blob;
         Self {
-            ctx,
+            ctx: KeyboardContext::new(keymap),
+            layout_blob: config.layout_blob,
             device: config.device_config.clone(),
             lock_config: config.lock_config,
         }
@@ -63,7 +66,7 @@ impl<'a> RynkService<'a> {
         )
     }
 
-    /// Whether `cmd` needs an unlocked device.
+    /// Whether `cmd` needs an unlocked connection.
     fn requires_unlock(&self, cmd: Cmd) -> bool {
         match cmd {
             Cmd::BootloaderJump | Cmd::StorageReset | Cmd::GetMatrixState => true,
@@ -74,93 +77,67 @@ impl<'a> RynkService<'a> {
         }
     }
 
-    /// Write one reply. A protocol rejection keeps the session open and returns `false`.
-    async fn serve_request<W: Write>(
-        &self,
-        locker: &HostLock<'_>,
-        msg: &mut RynkMessage<'_>,
-        tx: &mut W,
-    ) -> Result<bool, W::Error> {
+    /// Serve one inbound message: on success the reply frame replaces the
+    /// payload in place; on error the caller answers with the error envelope.
+    async fn dispatch(&self, locker: &HostLock<'_>, msg: &mut RynkMessage<'_>) -> Result<(), RynkError> {
         let cmd = msg.header().cmd;
-        let result = match cmd {
-            _ if self.requires_unlock(cmd) && !locker.is_unlocked() => Err(RynkError::Locked),
-            Cmd::GetVersion => serve::<command::GetVersion, _>(self, msg).await,
-            Cmd::GetCapabilities => serve::<command::GetCapabilities, _>(self, msg).await,
-            Cmd::Reboot => serve::<command::Reboot, _>(self, msg).await,
-            Cmd::BootloaderJump => serve::<command::BootloaderJump, _>(self, msg).await,
-            Cmd::StorageReset => serve::<command::StorageReset, _>(self, msg).await,
-            Cmd::GetLockStatus => serve::<command::GetLockStatus, _>(locker, msg).await,
-            Cmd::UnlockPoll => serve::<command::UnlockPoll, _>(locker, msg).await,
-            Cmd::Lock => serve::<command::Lock, _>(locker, msg).await,
-            Cmd::GetDeviceInfo => serve::<command::GetDeviceInfo, _>(self, msg).await,
+        if self.requires_unlock(cmd) && !locker.is_unlocked() {
+            return Err(RynkError::Locked);
+        }
 
-            Cmd::GetKeyAction => serve::<command::GetKeyAction, _>(self, msg).await,
-            Cmd::SetKeyAction => serve::<command::SetKeyAction, _>(self, msg).await,
-            Cmd::GetDefaultLayer => serve::<command::GetDefaultLayer, _>(self, msg).await,
-            Cmd::SetDefaultLayer => serve::<command::SetDefaultLayer, _>(self, msg).await,
-            Cmd::GetEncoderAction => serve::<command::GetEncoderAction, _>(self, msg).await,
-            Cmd::SetEncoderAction => serve::<command::SetEncoderAction, _>(self, msg).await,
-            Cmd::GetKeymapBulk => serve_bulk::<command::GetKeymapBulk, _>(self, msg).await,
-            Cmd::SetKeymapBulk => serve_bulk::<command::SetKeymapBulk, _>(self, msg).await,
+        if let Some(res) = dispatch_common(&self.device, self.layout_blob, locker, msg).await {
+            return res;
+        }
+        let ctx = &self.ctx;
+        match cmd {
+            Cmd::GetCapabilities => serve::<command::GetCapabilities, _>(ctx, msg).await,
+            Cmd::StorageReset => serve::<command::StorageReset, _>(ctx, msg).await,
+            Cmd::GetKeyAction => serve::<command::GetKeyAction, _>(ctx, msg).await,
+            Cmd::SetKeyAction => serve::<command::SetKeyAction, _>(ctx, msg).await,
+            Cmd::GetDefaultLayer => serve::<command::GetDefaultLayer, _>(ctx, msg).await,
+            Cmd::SetDefaultLayer => serve::<command::SetDefaultLayer, _>(ctx, msg).await,
+            Cmd::GetEncoderAction => serve::<command::GetEncoderAction, _>(ctx, msg).await,
+            Cmd::SetEncoderAction => serve::<command::SetEncoderAction, _>(ctx, msg).await,
+            Cmd::GetKeymapBulk => serve_bulk::<command::GetKeymapBulk, _>(ctx, msg).await,
+            Cmd::SetKeymapBulk => serve_bulk::<command::SetKeymapBulk, _>(ctx, msg).await,
 
-            Cmd::GetMacro => serve::<command::GetMacro, _>(self, msg).await,
-            Cmd::SetMacro => serve::<command::SetMacro, _>(self, msg).await,
+            Cmd::GetMacro => serve::<command::GetMacro, _>(ctx, msg).await,
+            Cmd::SetMacro => serve::<command::SetMacro, _>(ctx, msg).await,
 
-            Cmd::GetCombo => serve::<command::GetCombo, _>(self, msg).await,
-            Cmd::SetCombo => serve::<command::SetCombo, _>(self, msg).await,
-            Cmd::GetComboBulk => serve_bulk::<command::GetComboBulk, _>(self, msg).await,
-            Cmd::SetComboBulk => serve_bulk::<command::SetComboBulk, _>(self, msg).await,
-            Cmd::GetMorse => serve::<command::GetMorse, _>(self, msg).await,
-            Cmd::SetMorse => serve::<command::SetMorse, _>(self, msg).await,
-            Cmd::GetMorseBulk => serve_bulk::<command::GetMorseBulk, _>(self, msg).await,
-            Cmd::SetMorseBulk => serve_bulk::<command::SetMorseBulk, _>(self, msg).await,
+            Cmd::GetCombo => serve::<command::GetCombo, _>(ctx, msg).await,
+            Cmd::SetCombo => serve::<command::SetCombo, _>(ctx, msg).await,
+            Cmd::GetComboBulk => serve_bulk::<command::GetComboBulk, _>(ctx, msg).await,
+            Cmd::SetComboBulk => serve_bulk::<command::SetComboBulk, _>(ctx, msg).await,
+            Cmd::GetMorse => serve::<command::GetMorse, _>(ctx, msg).await,
+            Cmd::SetMorse => serve::<command::SetMorse, _>(ctx, msg).await,
+            Cmd::GetMorseBulk => serve_bulk::<command::GetMorseBulk, _>(ctx, msg).await,
+            Cmd::SetMorseBulk => serve_bulk::<command::SetMorseBulk, _>(ctx, msg).await,
 
-            Cmd::GetFork => serve::<command::GetFork, _>(self, msg).await,
-            Cmd::SetFork => serve::<command::SetFork, _>(self, msg).await,
+            Cmd::GetFork => serve::<command::GetFork, _>(ctx, msg).await,
+            Cmd::SetFork => serve::<command::SetFork, _>(ctx, msg).await,
 
-            Cmd::GetBehaviorConfig => serve::<command::GetBehaviorConfig, _>(self, msg).await,
-            Cmd::SetBehaviorConfig => serve::<command::SetBehaviorConfig, _>(self, msg).await,
+            Cmd::GetBehaviorConfig => serve::<command::GetBehaviorConfig, _>(ctx, msg).await,
+            Cmd::SetBehaviorConfig => serve::<command::SetBehaviorConfig, _>(ctx, msg).await,
 
-            Cmd::GetConnectionType => serve::<command::GetConnectionType, _>(self, msg).await,
-            Cmd::GetConnectionStatus => serve::<command::GetConnectionStatus, _>(self, msg).await,
+            Cmd::GetConnectionType => serve::<command::GetConnectionType, _>(ctx, msg).await,
+            Cmd::GetConnectionStatus => serve::<command::GetConnectionStatus, _>(ctx, msg).await,
             #[cfg(feature = "_ble")]
-            Cmd::SwitchBleProfile => serve::<command::SwitchBleProfile, _>(self, msg).await,
+            Cmd::SwitchBleProfile => serve::<command::SwitchBleProfile, _>(ctx, msg).await,
             #[cfg(feature = "_ble")]
-            Cmd::ClearBleProfile => serve::<command::ClearBleProfile, _>(self, msg).await,
+            Cmd::ClearBleProfile => serve::<command::ClearBleProfile, _>(ctx, msg).await,
             #[cfg(feature = "_ble")]
-            Cmd::DisconnectBleProfile => serve::<command::DisconnectBleProfile, _>(self, msg).await,
+            Cmd::DisconnectBleProfile => serve::<command::DisconnectBleProfile, _>(ctx, msg).await,
 
-            Cmd::GetCurrentLayer => serve::<command::GetCurrentLayer, _>(self, msg).await,
-            Cmd::GetMatrixState => serve::<command::GetMatrixState, _>(self, msg).await,
-            Cmd::GetBatteryStatus => serve::<command::GetBatteryStatus, _>(self, msg).await,
+            Cmd::GetCurrentLayer => serve::<command::GetCurrentLayer, _>(ctx, msg).await,
+            Cmd::GetMatrixState => serve::<command::GetMatrixState, _>(ctx, msg).await,
+            Cmd::GetBatteryStatus => serve::<command::GetBatteryStatus, _>(ctx, msg).await,
             #[cfg(feature = "split")]
-            Cmd::GetPeripheralStatus => serve::<command::GetPeripheralStatus, _>(self, msg).await,
-            Cmd::GetWpm => serve::<command::GetWpm, _>(self, msg).await,
-            Cmd::GetSleepState => serve::<command::GetSleepState, _>(self, msg).await,
-            Cmd::GetLedIndicator => serve::<command::GetLedIndicator, _>(self, msg).await,
-
-            Cmd::GetLayout => serve::<command::GetLayout, _>(self, msg).await,
+            Cmd::GetPeripheralStatus => serve::<command::GetPeripheralStatus, _>(ctx, msg).await,
+            Cmd::GetWpm => serve::<command::GetWpm, _>(ctx, msg).await,
+            Cmd::GetSleepState => serve::<command::GetSleepState, _>(ctx, msg).await,
+            Cmd::GetLedIndicator => serve::<command::GetLedIndicator, _>(ctx, msg).await,
 
             _ => Err(RynkError::UnknownCmd),
-        };
-        match result {
-            Ok(()) => {
-                tx.write_all(msg.frame()).await?;
-                Ok(true)
-            }
-            Err(error) => {
-                // Pipelined frames can leave too little room for the reply.
-                let error = if msg.capacity() < RYNK_BUFFER_SIZE && error == RynkError::Internal {
-                    RynkError::Busy
-                } else {
-                    error
-                };
-                let mut frame =
-                    [0u8; max_wire_size(RYNK_HEADER_SIZE + <Result<(), RynkError> as MaxSize>::POSTCARD_MAX_SIZE)];
-                let len = encode_frame(&mut frame, msg.header(), &Err::<(), RynkError>(error)).unwrap_or(0);
-                tx.write_all(&frame[..len]).await?;
-                Ok(false)
-            }
         }
     }
 
@@ -191,7 +168,8 @@ impl<'a> RynkService<'a> {
                     // Hosts never send topic-range cmds; drop without a reply.
                     warn!("Rynk: dropping topic-range request {:?}", cmd);
                 } else {
-                    let Ok(served) = self.serve_request(&locker, &mut msg, tx).await else {
+                    let result = self.dispatch(&locker, &mut msg).await;
+                    let Ok(served) = write_reply(result, &msg, tx).await else {
                         return;
                     };
                     handshaked |= served && cmd == Cmd::GetCapabilities;
@@ -231,6 +209,135 @@ impl<'a> RynkService<'a> {
     }
 }
 
+/// Dispatch endpoints shared by full keyboards and split peripherals.
+async fn dispatch_common<K: UnlockKeyState>(
+    device: &DeviceConfig<'static>,
+    layout_blob: &'static [u8],
+    locker: &HostLock<'_, K>,
+    msg: &mut RynkMessage<'_>,
+) -> Option<Result<(), RynkError>> {
+    let res = match msg.header().cmd {
+        Cmd::GetVersion => serve::<command::GetVersion, _>(&(), msg).await,
+        Cmd::GetDeviceInfo => serve::<command::GetDeviceInfo, _>(device, msg).await,
+        Cmd::GetLayout => serve::<command::GetLayout, _>(&layout_blob, msg).await,
+        Cmd::GetLockStatus => serve::<command::GetLockStatus, _>(locker, msg).await,
+        Cmd::UnlockPoll => serve::<command::UnlockPoll, _>(locker, msg).await,
+        Cmd::Lock => serve::<command::Lock, _>(locker, msg).await,
+        Cmd::Reboot => serve::<command::Reboot, _>(&(), msg).await,
+        Cmd::BootloaderJump => serve::<command::BootloaderJump, _>(&(), msg).await,
+        _ => return None,
+    };
+    Some(res)
+}
+
+/// Write one reply. A protocol rejection keeps the session open and returns `false`.
+async fn write_reply<W: Write>(
+    result: Result<(), RynkError>,
+    msg: &RynkMessage<'_>,
+    tx: &mut W,
+) -> Result<bool, W::Error> {
+    match result {
+        Ok(()) => {
+            tx.write_all(msg.frame()).await?;
+            Ok(true)
+        }
+        Err(error) => {
+            // Pipelined frames can leave too little room for the reply.
+            let error = if msg.capacity() < RYNK_BUFFER_SIZE && error == RynkError::Internal {
+                RynkError::Busy
+            } else {
+                error
+            };
+            let mut frame =
+                [0u8; max_wire_size(RYNK_HEADER_SIZE + <Result<(), RynkError> as MaxSize>::POSTCARD_MAX_SIZE)];
+            let len = encode_frame(&mut frame, msg.header(), &Err::<(), RynkError>(error)).unwrap_or(0);
+            tx.write_all(&frame[..len]).await?;
+            Ok(false)
+        }
+    }
+}
+
+/// Update-only Rynk service for a split peripheral without a keymap or topics.
+#[cfg(all(feature = "split", any(not(feature = "_no_usb"), test)))]
+pub(crate) struct PeripheralRynkService<'a> {
+    keys: &'a crate::host::peripheral::PeripheralMatrix,
+    device: DeviceConfig<'static>,
+    lock_config: LockConfig,
+}
+
+#[cfg(all(feature = "split", any(not(feature = "_no_usb"), test)))]
+impl<'a> PeripheralRynkService<'a> {
+    pub(crate) fn new(
+        keys: &'a crate::host::peripheral::PeripheralMatrix,
+        device: DeviceConfig<'static>,
+        lock_config: LockConfig,
+    ) -> Self {
+        Self {
+            keys,
+            device,
+            lock_config,
+        }
+    }
+
+    async fn dispatch(
+        &self,
+        locker: &HostLock<'_, crate::host::peripheral::PeripheralMatrix>,
+        msg: &mut RynkMessage<'_>,
+    ) -> Result<(), RynkError> {
+        let cmd = msg.header().cmd;
+        if cmd == Cmd::BootloaderJump && !locker.is_unlocked() {
+            return Err(RynkError::Locked);
+        }
+        if let Some(res) = dispatch_common(&self.device, rmk_types::constants::LAYOUT_BLOB, locker, msg).await {
+            return res;
+        }
+        match cmd {
+            Cmd::GetCapabilities => {
+                msg.decode_request::<()>()?;
+                msg.encode_response(&DeviceCapabilities {
+                    is_split: true,
+                    max_payload_size: RYNK_MAX_PAYLOAD_SIZE as u16,
+                    ..Default::default()
+                })
+            }
+            _ => Err(RynkError::UnknownCmd),
+        }
+    }
+
+    pub(crate) async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
+        let mut buf = [0u8; RYNK_BUFFER_SIZE];
+        let locker = HostLock::new(
+            self.lock_config.unlock_keys,
+            self.keys,
+            self.lock_config.insecure,
+            RYNK_UNLOCK_WINDOW,
+        );
+        let mut df = Deframer::new();
+
+        loop {
+            while let Some(req_len) = df.next(&mut buf) {
+                let parked = df.park_pending(&mut buf);
+                let reply_capacity = buf.len() - parked;
+                let mut msg = RynkMessage::from_decoded(&mut buf[..reply_capacity], req_len);
+                if msg.header().cmd.is_topic() {
+                    warn!("Rynk: dropping topic-range request {:?}", msg.header().cmd);
+                } else {
+                    let result = self.dispatch(&locker, &mut msg).await;
+                    if write_reply(result, &msg, tx).await.is_err() {
+                        return;
+                    }
+                }
+                df.unpark_pending(&mut buf, parked);
+            }
+
+            match rx.read(df.tail(&mut buf)).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => df.commit(n),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate alloc;
@@ -239,7 +346,6 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
 
-    use embassy_futures::join::join;
     use embedded_io_async::{ErrorKind, ErrorType, Read, Write};
     use rmk_types::action::KeyAction;
     use rmk_types::protocol::rynk::{
@@ -247,7 +353,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::config::{BehaviorConfig, LockConfig, PositionalConfig, RmkConfig, build_serial_number};
+    use crate::config::{BehaviorConfig, PositionalConfig, RmkConfig, build_serial_number};
     use crate::event::KeyboardEvent;
     use crate::keymap::{KeyMap, KeymapData};
     use crate::test_support::test_block_on as block_on;
@@ -405,10 +511,8 @@ mod tests {
         }
     }
 
-    /// A second session over the same service starts locked again. The gate
-    /// itself lives in `tests/scenarios/rynk_lock.toml`, which holds the
-    /// challenge with real matrix input; only the session boundary needs a
-    /// second `run`, which one timeline cannot express.
+    /// Session-scoped lock state: unlocking a session allows protected commands
+    /// in that session, while a fresh session starts locked again.
     #[test]
     fn a_new_session_starts_locked_again() {
         let mut behavior = BehaviorConfig::default();
@@ -464,6 +568,8 @@ mod tests {
 
     #[test]
     fn sessions_authorize_independently() {
+        use embassy_futures::join::join;
+
         let mut behavior = BehaviorConfig::default();
         let positional: PositionalConfig<2, 2> = PositionalConfig::default();
         let mut data: KeymapData<2, 2, 1, 0> =
@@ -530,6 +636,84 @@ mod tests {
                 .unwrap()
                 .is_ok(),
             "locking session A does not relock session B"
+        );
+    }
+
+    #[cfg(feature = "split")]
+    #[test]
+    fn peripheral_unlock_gates_bootloader_and_resets_per_session() {
+        use core::sync::atomic::Ordering;
+
+        let keys = crate::host::peripheral::tests::scanned_matrix();
+        let lock_config = LockConfig {
+            unlock_keys: &[(2, 3)],
+            ..Default::default()
+        };
+        let peripheral = PeripheralRynkService::new(&keys, DeviceConfig::default(), lock_config);
+
+        let before = crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+        let mut rx = ChunkRead {
+            chunks: [
+                Cmd::GetCapabilities,
+                Cmd::GetMatrixState,
+                Cmd::BootloaderJump,
+                Cmd::UnlockPoll,
+                Cmd::BootloaderJump,
+                Cmd::Lock,
+                Cmd::BootloaderJump,
+            ]
+            .into_iter()
+            .map(|cmd| req(cmd.raw(), 0))
+            .collect(),
+        };
+        let mut tx = VecWrite { captured: Vec::new() };
+        block_on(peripheral.run(&mut rx, &mut tx));
+
+        let replies = decode_frames(&tx.captured);
+        let caps = postcard::from_bytes::<Result<DeviceCapabilities, RynkError>>(&replies[0].2)
+            .unwrap()
+            .unwrap();
+        assert!(caps.is_split && caps.num_layers == 0);
+        assert_eq!(
+            postcard::from_bytes::<Result<MatrixState, RynkError>>(&replies[1].2).unwrap(),
+            Err(RynkError::UnknownCmd)
+        );
+        assert_eq!(
+            postcard::from_bytes::<Result<(), RynkError>>(&replies[2].2).unwrap(),
+            Err(RynkError::Locked)
+        );
+        assert!(
+            !postcard::from_bytes::<Result<LockStatus, RynkError>>(&replies[3].2)
+                .unwrap()
+                .unwrap()
+                .locked
+        );
+        assert_eq!(
+            postcard::from_bytes::<Result<(), RynkError>>(&replies[4].2).unwrap(),
+            Ok(())
+        );
+        assert_eq!(
+            postcard::from_bytes::<Result<(), RynkError>>(&replies[6].2).unwrap(),
+            Err(RynkError::Locked)
+        );
+        assert_eq!(crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 1);
+
+        // Unlocking in one session does not persist into the next session.
+        let mut rx = ChunkRead {
+            chunks: [Cmd::UnlockPoll].into_iter().map(|cmd| req(cmd.raw(), 0)).collect(),
+        };
+        let mut tx = VecWrite { captured: Vec::new() };
+        block_on(peripheral.run(&mut rx, &mut tx));
+
+        let mut rx2 = ChunkRead {
+            chunks: [Cmd::BootloaderJump].into_iter().map(|cmd| req(cmd.raw(), 0)).collect(),
+        };
+        let mut tx2 = VecWrite { captured: Vec::new() };
+        block_on(peripheral.run(&mut rx2, &mut tx2));
+        let replies2 = decode_frames(&tx2.captured);
+        assert_eq!(
+            postcard::from_bytes::<Result<(), RynkError>>(&replies2[0].2).unwrap(),
+            Err(RynkError::Locked)
         );
     }
 

@@ -52,3 +52,23 @@ pub(crate) fn register<D: Driver<'static>>(builder: &mut Builder<'static, D>) {
         ));
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use core::sync::atomic::Ordering;
+
+    use embassy_usb::class::dfu::device::app_mode::Handler;
+
+    use super::*;
+
+    #[test]
+    fn dongle_detach_is_only_available_during_the_plug_window() {
+        let before = crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed);
+        let clock = embassy_time::MockDriver::get();
+        clock.reset();
+        Detach.enter_dfu();
+        clock.advance(PLUG_WINDOW + Duration::from_secs(1));
+        Detach.enter_dfu();
+        assert_eq!(crate::boot::BOOTLOADER_JUMPS.load(Ordering::Relaxed), before + 1);
+    }
+}

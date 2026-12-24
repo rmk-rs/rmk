@@ -69,6 +69,20 @@ impl HostSession for crate::host::HostService<'_> {
     }
 }
 
+#[cfg(all(feature = "rynk", feature = "split"))]
+impl HostSession for crate::host::rynk::PeripheralRynkService<'_> {
+    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
+        self.run(rx, tx).await
+    }
+}
+
+#[cfg(all(feature = "vial", feature = "host_lock", feature = "split"))]
+impl HostSession for crate::host::via::PeripheralVialService<'_> {
+    async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
+        self.run(rx, tx).await
+    }
+}
+
 #[cfg(feature = "dongle")]
 impl HostSession for crate::dongle::DongleRouter {
     async fn serve<R: embedded_io_async::Read, W: embedded_io_async::Write>(&self, rx: &mut R, tx: &mut W) {
@@ -221,6 +235,7 @@ fn new_usb_builder<'d, D: Driver<'d>>(
     driver: D,
     keyboard_config: DeviceConfig<'d>,
     descriptor_buf: &'d mut [u8],
+    composite: bool,
 ) -> Builder<'d, D> {
     let mut usb_config = embassy_usb::Config::new(keyboard_config.vid, keyboard_config.pid);
     usb_config.device_release = keyboard_config.bcd_version;
@@ -238,10 +253,12 @@ fn new_usb_builder<'d, D: Driver<'d>>(
         usb_config.max_speed = embassy_usb::UsbDeviceSpeed::High;
         descriptor_buf.split_at_mut(descriptor_buf.len() / 2)
     };
-    usb_config.device_class = 0xEF;
-    usb_config.device_sub_class = 0x02;
-    usb_config.device_protocol = 0x01;
-    usb_config.composite_with_iads = true;
+    if !composite {
+        usb_config.device_class = 0;
+        usb_config.device_sub_class = 0;
+        usb_config.device_protocol = 0;
+        usb_config.composite_with_iads = false;
+    }
 
     // Control buffer must be large enough for the largest DFU transfer block.
     #[cfg(feature = "_dfu")]
@@ -327,6 +344,27 @@ impl<'a, D: Driver<'static>> UsbTransport<'a, D> {
         .build()
     }
 
+    /// Build a dongle's USB transport with its DFU runtime detach interface.
+    /// The same router goes to [`crate::dongle::Dongle`], which relays through it.
+    #[cfg(feature = "dongle")]
+    #[inline(never)]
+    pub fn new_dongle(
+        driver: D,
+        device_config: DeviceConfig<'static>,
+        router: &'a crate::dongle::DongleRouter,
+    ) -> UsbTransport<'a, D, crate::dongle::DongleRouter> {
+        const SIZE: usize = DEFAULT_CONFIG_DESC_SIZE * CONFIG_DESC_COPIES;
+        static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
+        UsbTransportBuilder::new(
+            driver,
+            device_config,
+            DESCRIPTORS.init_with(|| [0; SIZE]),
+            #[cfg(feature = "dfu_split")]
+            0,
+        )
+        .build_dongle(router)
+    }
+
     /// Start a USB stack the caller finishes, for binaries serving USB classes of
     /// their own alongside the keyboard.
     ///
@@ -381,7 +419,7 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
     ) -> Self {
         #[cfg(feature = "_dfu")]
         let product_name = device_config.product_name;
-        let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, descriptor_buf);
+        let mut builder: Builder<'static, D> = new_usb_builder(driver, device_config, descriptor_buf, true);
         static DEVICE_HANDLER: StaticCell<UsbDeviceHandler> = StaticCell::new();
         builder.handler(DEVICE_HANDLER.init(UsbDeviceHandler::new()));
         // Linux's usbhid driver auto-enables power/wakeup when it probes a
@@ -411,10 +449,7 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
         );
 
         #[cfg(any(feature = "host", feature = "dongle"))]
-        let (host_reader, host_writer) = host_usb::build_host_usb(&mut builder);
-        // After the vendor interface: whichever comes first writes the MS OS header.
-        #[cfg(feature = "dongle")]
-        dfu_detach::register(&mut builder);
+        let (host_reader, host_writer) = host_usb::build_host_usb(&mut builder, true);
 
         Self {
             builder,
@@ -438,6 +473,24 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
 
     #[inline(always)]
     pub fn build<'a>(self) -> UsbTransport<'a, D> {
+        self.finish(&())
+    }
+
+    /// Build a dongle's USB transport, registering its DFU runtime detach
+    /// interface alongside any classes added via [`Self::usb_builder`].
+    #[cfg(feature = "dongle")]
+    #[inline(always)]
+    pub fn build_dongle<'a>(
+        mut self,
+        router: &'a crate::dongle::DongleRouter,
+    ) -> UsbTransport<'a, D, crate::dongle::DongleRouter> {
+        // Add the DFU function after the host interface has set up WinUSB.
+        dfu_detach::register(&mut self.builder);
+        self.finish(router)
+    }
+
+    #[inline(always)]
+    fn finish<'a, S>(self, session: &'a S) -> UsbTransport<'a, D, S> {
         let (keyboard_reader, keyboard_writer) = self.keyboard_rw.split();
 
         UsbTransport {
@@ -453,7 +506,7 @@ impl<D: Driver<'static>> UsbTransportBuilder<D> {
             host_reader: self.host_reader,
             #[cfg(any(feature = "host", feature = "dongle"))]
             host_writer: self.host_writer,
-            session: &(),
+            session,
         }
     }
 }
@@ -465,21 +518,6 @@ impl<'a, D: Driver<'static>, S> UsbTransport<'a, D, S> {
         self,
         service: &'a crate::host::HostService<'a>,
     ) -> UsbTransport<'a, D, crate::host::HostService<'a>> {
-        self.serving(service)
-    }
-
-    /// Attach the dongle's router — this is what makes a binary a dongle. The
-    /// same router goes to [`crate::dongle::Dongle`], which relays through it.
-    #[cfg(feature = "dongle")]
-    pub fn with_dongle_router(
-        self,
-        router: &'a crate::dongle::DongleRouter,
-    ) -> UsbTransport<'a, D, crate::dongle::DongleRouter> {
-        self.serving(router)
-    }
-
-    /// Rebuild around the session that answers the host interface.
-    fn serving<T>(self, session: &'a T) -> UsbTransport<'a, D, T> {
         UsbTransport {
             device: self.device,
             keyboard_reader: self.keyboard_reader,
@@ -493,7 +531,7 @@ impl<'a, D: Driver<'static>, S> UsbTransport<'a, D, S> {
             host_reader: self.host_reader,
             #[cfg(any(feature = "host", feature = "dongle"))]
             host_writer: self.host_writer,
-            session,
+            session: service,
         }
     }
 }
@@ -583,7 +621,7 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
     let product_name = config.product_name;
     // No `UsbDeviceHandler`: a peripheral's `ConnectionStatus` mirrors the
     // central's host connection, so this device must not publish its own USB state.
-    let mut builder = new_usb_builder(driver, config, DESCRIPTORS.init_with(|| [0; SIZE]));
+    let mut builder = new_usb_builder(driver, config, DESCRIPTORS.init_with(|| [0; SIZE]), true);
 
     #[cfg(feature = "usb_log")]
     let logger_fut = run_usb_logger(add_usb_logger!(&mut builder));
@@ -601,6 +639,66 @@ pub async fn run_peripheral_usb<D: Driver<'static>>(driver: D, config: DeviceCon
     let mut usb_device = builder.build();
 
     ::embassy_futures::join::join(usb_device.run(), logger_fut).await;
+}
+
+#[cfg(all(feature = "split", any(feature = "vial", feature = "rynk"), feature = "host_lock"))]
+struct PeripheralHostUsb<D: Driver<'static>> {
+    device: UsbDevice<'static, D>,
+    reader: host_usb::HostUsbReader<D>,
+    writer: host_usb::HostUsbWriter<D>,
+    #[cfg(feature = "usb_log")]
+    logger: CdcAcmClass<'static, D>,
+}
+
+// Not inlined: building the USB device needs large temporaries, which would otherwise stay
+// in the caller's poll frame, under every later poll of the peripheral.
+#[cfg(all(feature = "split", any(feature = "vial", feature = "rynk"), feature = "host_lock"))]
+#[inline(never)]
+fn build_peripheral_host_usb<D: Driver<'static>>(
+    driver: D,
+    device_config: DeviceConfig<'static>,
+) -> PeripheralHostUsb<D> {
+    const SIZE: usize = 64 * (1 + cfg!(feature = "usb_log") as usize) * CONFIG_DESC_COPIES;
+    static DESCRIPTORS: StaticCell<[u8; SIZE]> = StaticCell::new();
+    let composite = cfg!(feature = "usb_log");
+    let mut builder = new_usb_builder(driver, device_config, DESCRIPTORS.init_with(|| [0; SIZE]), composite);
+    let (reader, writer) = host_usb::build_host_usb(&mut builder, composite);
+    #[cfg(feature = "usb_log")]
+    let logger = add_usb_logger!(&mut builder);
+    PeripheralHostUsb {
+        device: builder.build(),
+        reader,
+        writer,
+        #[cfg(feature = "usb_log")]
+        logger,
+    }
+}
+
+/// Run the peripheral's update-only host interface alongside optional USB logging.
+/// The split link still owns the peripheral's view of the central's host connection.
+#[cfg(all(feature = "split", any(feature = "vial", feature = "rynk"), feature = "host_lock"))]
+pub async fn run_peripheral_usb_with_host<D: Driver<'static>>(
+    driver: D,
+    device_config: DeviceConfig<'static>,
+    #[cfg(feature = "vial")] vial_config: crate::config::VialConfig<'static>,
+    #[cfg(feature = "rynk")] lock_config: crate::config::LockConfig,
+    matrix: &crate::host::peripheral::PeripheralMatrix,
+) {
+    #[cfg(feature = "rynk")]
+    let service = crate::host::rynk::PeripheralRynkService::new(matrix, device_config.clone(), lock_config);
+    #[cfg(feature = "vial")]
+    let service = crate::host::via::PeripheralVialService::new(matrix, vial_config);
+    let mut usb = build_peripheral_host_usb(driver, device_config);
+    #[cfg(feature = "usb_log")]
+    let logger = run_usb_logger(usb.logger);
+    #[cfg(not(feature = "usb_log"))]
+    let logger = core::future::pending::<()>();
+    embassy_futures::join::join3(
+        usb.device.run(),
+        host_usb::run_host_usb(&mut usb.reader, &mut usb.writer, &service),
+        logger,
+    )
+    .await;
 }
 
 #[cfg(feature = "usb_log")]
