@@ -74,15 +74,13 @@ pub(crate) fn rmk_entry_select(
             )
         }
     };
-    let processors_task = if processors.is_empty() {
-        quote! {}
-    } else {
+    let processors_task = (!processors.is_empty()).then(|| {
         quote! {
             ::rmk::run_all! (
                 #(#processors),*
             )
         }
-    };
+    });
 
     let board = &hardware.board;
     let communication = &hardware.communication;
@@ -138,12 +136,8 @@ pub(crate) fn rmk_entry_select(
             let mut tasks = vec![devices_task, keyboard_task];
             tasks.extend(registered_processors);
             tasks.extend(transport_tasks);
-            if let Some(t) = &watchdog_task {
-                tasks.push(t.clone());
-            }
-            if !processors.is_empty() {
-                tasks.push(processors_task);
-            }
+            tasks.extend(watchdog_task);
+            tasks.extend(processors_task);
             match split_config.connection {
                 SplitConnection::Ble => {}
                 SplitConnection::Serial => {
@@ -228,7 +222,7 @@ pub(crate) fn rmk_entry_unibody(
     auto_mouse_layer_prelude: Option<TokenStream2>,
     transport_tasks: Vec<TokenStream2>,
     devices_task: TokenStream2,
-    processors_task: TokenStream2,
+    processors_task: Option<TokenStream2>,
     registered_processors: Vec<TokenStream2>,
     watchdog_task: Option<TokenStream2>,
 ) -> TokenStream2 {
@@ -237,14 +231,10 @@ pub(crate) fn rmk_entry_unibody(
     };
 
     let mut tasks = vec![devices_task, keyboard_task];
-    if !processors_task.is_empty() {
-        tasks.push(processors_task);
-    }
+    tasks.extend(processors_task);
     tasks.extend(registered_processors);
     tasks.extend(transport_tasks);
-    if let Some(t) = watchdog_task {
-        tasks.push(t);
-    }
+    tasks.extend(watchdog_task);
     let joined = join_all_tasks(tasks);
     quote! {
         #transport_prelude
