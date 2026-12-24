@@ -37,11 +37,8 @@ pub trait MatrixOutputPins<Out: OutputPin> {
 }
 
 pub trait MatrixInputPins<In: InputPin> {
-    type InputStates: AsRef<[bool]>;
-
     fn get_input_pins(&self) -> &[In];
     fn get_input_pins_mut(&mut self) -> &mut [In];
-    fn sample_input_pins(&mut self) -> Self::InputStates;
     #[cfg(feature = "async_matrix")]
     async fn wait_input_pins(&mut self);
 }
@@ -175,18 +172,12 @@ impl<
     const COL_OFFSET: usize,
 > MatrixInputPins<In> for Matrix<In, Out, D, ROW, COL, true, ROW_OFFSET, COL_OFFSET>
 {
-    type InputStates = [bool; ROW];
-
     fn get_input_pins(&self) -> &[In] {
         &self.row_pins
     }
 
     fn get_input_pins_mut(&mut self) -> &mut [In] {
         &mut self.row_pins
-    }
-
-    fn sample_input_pins(&mut self) -> Self::InputStates {
-        core::array::from_fn(|i| self.row_pins[i].is_high().ok().unwrap_or_default())
     }
 
     #[cfg(feature = "async_matrix")]
@@ -206,18 +197,12 @@ impl<
     const COL_OFFSET: usize,
 > MatrixInputPins<In> for Matrix<In, Out, D, ROW, COL, false, ROW_OFFSET, COL_OFFSET>
 {
-    type InputStates = [bool; COL];
-
     fn get_input_pins(&self) -> &[In] {
         &self.col_pins
     }
 
     fn get_input_pins_mut(&mut self) -> &mut [In] {
         &mut self.col_pins
-    }
-
-    fn sample_input_pins(&mut self) -> Self::InputStates {
-        core::array::from_fn(|i| self.col_pins[i].is_high().ok().unwrap_or_default())
     }
 
     #[cfg(feature = "async_matrix")]
@@ -242,6 +227,7 @@ where
     Self: ColPins<COL2ROW>,
 {
     const OUTPUT_PIN_NUM: usize = const { if COL2ROW { COL } else { ROW } };
+    const INPUT_PIN_NUM: usize = const { if COL2ROW { ROW } else { COL } };
 
     /// Create a matrix from input and output pins.
     pub fn new(
@@ -291,16 +277,24 @@ where
                 }
                 embassy_time::block_for(Duration::from_micros(5) + Duration::from_ticks(1));
 
+                let in_start = if out_idx == out_idx_start { in_idx_start } else { 0 };
+
                 // Sample all inputs first, then pull the output low so lines discharge during debouncing.
-                let in_states = self.sample_input_pins();
+                const { core::assert!(Self::INPUT_PIN_NUM <= 64, "Matrix supports at most 64 input pins") };
+                let mut in_states = 0u64;
+                for in_idx in in_start..Self::INPUT_PIN_NUM {
+                    if let Some(in_pin) = self.get_input_pins_mut().get_mut(in_idx)
+                        && in_pin.is_high().ok().unwrap_or_default()
+                    {
+                        in_states |= 1u64 << in_idx;
+                    }
+                }
                 if let Some(out_pin) = self.get_output_pins_mut().get_mut(out_idx) {
                     out_pin.set_low().ok();
                 }
 
-                let in_start = if out_idx == out_idx_start { in_idx_start } else { 0 };
-                let in_states = in_states.as_ref();
-
-                for (in_idx, &in_pin_state) in in_states.iter().enumerate().skip(in_start) {
+                for in_idx in in_start..Self::INPUT_PIN_NUM {
+                    let in_pin_state = (in_states & (1u64 << in_idx)) != 0;
                     // Check input pins and debounce
                     // Convert in_idx/out_idx to row_idx/col_idx based on COL2ROW
                     let (row_idx, col_idx) = if COL2ROW { (in_idx, out_idx) } else { (out_idx, in_idx) };
@@ -313,7 +307,7 @@ where
 
                     if let DebounceState::Debounced = debounce_state {
                         self.key_states[col_idx][row_idx].toggle_pressed();
-                        self.scan_pos = if in_idx + 1 < in_states.len() {
+                        self.scan_pos = if in_idx + 1 < Self::INPUT_PIN_NUM {
                             (out_idx, in_idx + 1)
                         } else {
                             (out_idx + 1, 0)
