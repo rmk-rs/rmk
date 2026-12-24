@@ -2,13 +2,12 @@ use std::collections::HashMap;
 
 use pest::Parser;
 
-use crate::layout::{ConfigParser, MapToken, Rule, parse_map};
+use crate::layout::{ConfigParser, GridCoordinate, MapToken, Rule, parse_map};
 use crate::{KeyInfo, KeyboardTomlConfig, KeymapConfig, LayerTomlConfig};
 
 // Prevent alias cycles.
 const MAX_ALIAS_RESOLUTION_DEPTH: usize = 10;
 
-type GridCoordinate = (u8, u8);
 type KeyGrid = Vec<Vec<KeyInfo>>;
 
 struct LayerBuildContext<'a> {
@@ -130,7 +129,8 @@ impl KeyboardTomlConfig {
     fn build_key_grid(map: &str, rows: u8, cols: u8) -> Result<(Vec<GridCoordinate>, KeyGrid), String> {
         let mut key_info = vec![vec![KeyInfo::default(); cols as usize]; rows as usize];
         let mut sequence_to_grid = Vec::new();
-        for token in parse_map(map, rows, cols)? {
+        let (tokens, _) = parse_map(map, rows, cols)?;
+        for token in tokens {
             if let MapToken::Key { row, col, hand, .. } = token {
                 key_info[row as usize][col as usize] = KeyInfo { hand };
                 sequence_to_grid.push((row, col));
