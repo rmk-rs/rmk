@@ -41,13 +41,11 @@ pub struct StickyReleaseConditions {
     /// Whether and when the next non-ignored input action ends the sticky key.
     #[bits(2)]
     pub key: StickyOnKeyReleaseMode,
-    /// End when a layer becomes active (observed on keyboard events and sticky deadlines).
+    /// End when the active layer differs from the layer where the sticky key was activated
+    /// (observed on keyboard events and sticky deadlines).
     #[bits(1)]
-    pub layer_enter: bool,
-    /// End when a layer becomes inactive (observed on keyboard events and sticky deadlines).
-    #[bits(1)]
-    pub layer_exit: bool,
-    #[bits(4)]
+    pub layer_change: bool,
+    #[bits(5)]
     _reserved: u8,
 }
 
@@ -68,26 +66,25 @@ mod tests {
     fn default_releases_after_next_release_only() {
         let cond = StickyReleaseConditions::default();
         assert_eq!(cond.key(), StickyOnKeyReleaseMode::AfterRelease);
-        assert!(!cond.layer_enter());
-        assert!(!cond.layer_exit());
+        assert!(!cond.layer_change());
     }
 
     #[test]
     fn key_and_layer_bits_round_trip_independently() {
-        for key in [
-            StickyOnKeyReleaseMode::None,
-            StickyOnKeyReleaseMode::BeforePress,
-            StickyOnKeyReleaseMode::AfterPress,
-            StickyOnKeyReleaseMode::AfterRelease,
-        ] {
-            let cond = StickyReleaseConditions::new()
-                .with_key(key)
-                .with_layer_enter(true)
-                .with_layer_exit(false);
-            let round = StickyReleaseConditions::from_bits(cond.into_bits());
-            assert_eq!(round.key(), key);
-            assert!(round.layer_enter());
-            assert!(!round.layer_exit());
+        for layer_change in [false, true] {
+            for key in [
+                StickyOnKeyReleaseMode::None,
+                StickyOnKeyReleaseMode::BeforePress,
+                StickyOnKeyReleaseMode::AfterPress,
+                StickyOnKeyReleaseMode::AfterRelease,
+            ] {
+                let cond = StickyReleaseConditions::new()
+                    .with_key(key)
+                    .with_layer_change(layer_change);
+                let round = StickyReleaseConditions::from_bits(cond.into_bits());
+                assert_eq!(round.key(), key);
+                assert_eq!(round.layer_change(), layer_change);
+            }
         }
     }
 }
