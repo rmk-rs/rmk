@@ -1027,8 +1027,7 @@ mod tests {
         let stored = StickyProfile {
             release_on: StickyReleaseConditions::new()
                 .with_key(StickyOnKeyReleaseMode::BeforePress)
-                .with_layer_enter(true)
-                .with_layer_exit(true),
+                .with_layer_change(true),
             ignore,
             wait_timeout_ms: u16::MAX,
             hold_timeout_ms: u16::MAX,
@@ -1095,7 +1094,7 @@ mod tests {
         let edited_default = StickyProfile {
             release_on: StickyReleaseConditions::new()
                 .with_key(StickyOnKeyReleaseMode::AfterPress)
-                .with_layer_exit(true),
+                .with_layer_change(true),
             ignore: KeyGroup::from_array(
                 BuiltinKeyGroup::LEFT_HAND,
                 [

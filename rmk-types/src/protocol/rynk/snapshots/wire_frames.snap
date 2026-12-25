@@ -55,7 +55,7 @@ GetPeripheralStatus reply Ok(PeripheralStatus{true,Available{Discharging,85}})  
 GetPeripheralStatus request 1                                                   05 04 08 01 01 00
 GetSleepState reply Ok(true)                                                    04 06 08 01 02 01 00
 GetSleepState request ()                                                        04 06 08 01 00
-GetStickyProfile reply Ok(StickyProfile)                                        04 03 06 01 05 09 90 01 02 02 01 09 2b 01 01 02 f4 03 fa 01 00
+GetStickyProfile reply Ok(StickyProfile)                                        04 03 06 01 05 05 90 01 02 02 01 09 2b 01 01 02 f4 03 fa 01 00
 GetStickyProfile request 255                                                    05 03 06 01 ff 00
 GetVersion reply Ok(CURRENT)                                                    02 01 02 01 01 02 05 00
 GetVersion request ()                                                           02 01 02 01 00
@@ -85,7 +85,7 @@ SetMacro request SetMacroRequest{2,macro}                                       
 SetMorse reply Ok(())                                                           04 02 04 01 01 00
 SetMorse request SetMorseRequest{0,morse}                                       04 02 04 01 01 04 01 02 01 02 04 00
 SetStickyProfile reply Ok(())                                                   04 04 06 01 01 00
-SetStickyProfile request SetStickyProfileRequest{255,sticky_profile}            09 04 06 01 ff 09 90 01 02 02 01 09 2b 01 01 02 f4 03 fa 01 00
+SetStickyProfile request SetStickyProfileRequest{255,sticky_profile}            09 04 06 01 ff 05 90 01 02 02 01 09 2b 01 01 02 f4 03 fa 01 00
 SleepState topic true                                                           03 04 80 02 01 00
 StorageReset reply Ok(())                                                       02 05 02 01 01 00
 StorageReset request StorageResetMode::Full                                     02 05 02 01 01 00

@@ -61,13 +61,11 @@ impl Serialize for StickyReleaseConditions {
             #[derive(Serialize)]
             struct Repr {
                 key: StickyOnKeyReleaseMode,
-                layer_enter: bool,
-                layer_exit: bool,
+                layer_change: bool,
             }
             Repr {
                 key: self.key(),
-                layer_enter: self.layer_enter(),
-                layer_exit: self.layer_exit(),
+                layer_change: self.layer_change(),
             }
             .serialize(serializer)
         } else {
@@ -83,23 +81,18 @@ impl<'de> Deserialize<'de> for StickyReleaseConditions {
             #[serde(default, deny_unknown_fields)]
             struct Repr {
                 key: StickyOnKeyReleaseMode,
-                layer_enter: bool,
-                layer_exit: bool,
+                layer_change: bool,
             }
             impl Default for Repr {
                 fn default() -> Self {
                     Self {
                         key: StickyOnKeyReleaseMode::None,
-                        layer_enter: false,
-                        layer_exit: false,
+                        layer_change: false,
                     }
                 }
             }
             let r = Repr::deserialize(deserializer)?;
-            Ok(Self::new()
-                .with_key(r.key)
-                .with_layer_enter(r.layer_enter)
-                .with_layer_exit(r.layer_exit))
+            Ok(Self::new().with_key(r.key).with_layer_change(r.layer_change))
         } else {
             Ok(Self::from_bits(u8::deserialize(deserializer)?))
         }
@@ -109,14 +102,15 @@ impl<'de> Deserialize<'de> for StickyReleaseConditions {
 #[cfg(feature = "wasm")]
 const _: () = {
     #[::wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
-    const TS_APPEND_CONTENT: &'static str = "export type StickyReleaseConditions = { key: StickyOnKeyReleaseMode; layer_enter: boolean; layer_exit: boolean; };";
+    const TS_APPEND_CONTENT: &'static str =
+        "export type StickyReleaseConditions = { key: StickyOnKeyReleaseMode; layer_change: boolean; };";
 };
 
 crate::wasm_object_abi!(StickyReleaseConditions, "StickyReleaseConditions");
 
 impl StickyReleaseConditions {
-    /// Defined bit mask covering `key` (bits 0..2), `layer_enter` (bit 2), and `layer_exit` (bit 3).
-    const DEFINED_MASK: u8 = 0x0F;
+    /// Defined bit mask covering `key` (bits 0..2) and `layer_change` (bit 2).
+    const DEFINED_MASK: u8 = 0x07;
 
     /// Returns `true` when reserved bits are zero.
     pub const fn is_valid(self) -> bool {
@@ -192,7 +186,7 @@ mod tests {
                 assert!(round.is_valid());
             }
         }
-        assert!(!StickyReleaseConditions::from_bits(0x10).is_valid());
+        assert!(!StickyReleaseConditions::from_bits(0x08).is_valid());
     }
 
     #[test]
@@ -200,7 +194,7 @@ mod tests {
         let profile = StickyProfile {
             release_on: StickyReleaseConditions::new()
                 .with_key(StickyOnKeyReleaseMode::BeforePress)
-                .with_layer_exit(true),
+                .with_layer_change(true),
             ignore: KeyGroup::from_array(
                 BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND,
                 [

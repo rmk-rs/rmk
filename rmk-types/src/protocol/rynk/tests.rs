@@ -285,7 +285,7 @@ fn exemplars() -> Exemplars {
     let sticky_profile = StickyProfile {
         release_on: StickyReleaseConditions::new()
             .with_key(StickyOnKeyReleaseMode::BeforePress)
-            .with_layer_exit(true),
+            .with_layer_change(true),
         ignore: KeyGroup::from_array(
             BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND,
             [
@@ -545,7 +545,7 @@ fn wire_values_locked() {
         ("DeviceInfo{1.2.3,4,5,RMK,..}", encode(&ex.device_info)),
         ("BehaviorConfig{50..120}", encode(&ex.behavior)),
         (
-            "StickyReleaseConditions{before|layer_exit}",
+            "StickyReleaseConditions{before|layer_change}",
             encode(&ex.sticky_profile.release_on),
         ),
         (
@@ -557,7 +557,7 @@ fn wire_values_locked() {
             encode(&ex.sticky_profile.ignore),
         ),
         (
-            "StickyProfile{before|layer_exit,ignore,500,250}",
+            "StickyProfile{before|layer_change,ignore,500,250}",
             encode(&ex.sticky_profile),
         ),
         (

@@ -1377,7 +1377,7 @@ mod test {
         let updated = StickyProfile {
             release_on: StickyReleaseConditions::new()
                 .with_key(StickyOnKeyReleaseMode::BeforePress)
-                .with_layer_exit(true),
+                .with_layer_change(true),
             ignore: KeyGroup::from_array(
                 BuiltinKeyGroup::MODIFIER,
                 [
