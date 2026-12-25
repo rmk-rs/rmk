@@ -11,8 +11,8 @@ use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
 use crate::core_traits::Runnable;
 use crate::event::{
-    ActionEvent, KeyboardEvent, KeyboardEventSource, ModifierEvent, SubscribableEvent, publish_event,
-    publish_event_async,
+    ActionEvent, KeyboardEvent, KeyboardEventSource, LedIndicatorEvent, ModifierEvent, StateEvent, SubscribableEvent,
+    publish_event, publish_event_async,
 };
 use crate::hid::{KeyboardReport, Report};
 use crate::keyboard::caps_word::CapsWordState;
@@ -941,9 +941,7 @@ impl<'a> Keyboard<'a> {
         let report = KeyboardReport {
             modifier: modifiers.into_bits(),
             reserved: 0,
-            leds: crate::event::current_state::<crate::event::LedIndicatorEvent>()
-                .0
-                .into_bits(),
+            leds: LedIndicatorEvent::current().0.into_bits(),
             keycodes,
         };
         self.send_report(Report::KeyboardReport(report))

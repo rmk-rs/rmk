@@ -184,14 +184,10 @@ impl<'a, M: RawMutex, T: Clone, const CAP: usize, const SUBS: usize, const PUBS:
 impl<'a, M: RawMutex, T: Clone + PartialEq + Default, const N: usize> EventPublisher for watch::Sender<'a, M, T, N> {
     type Event = T;
     fn publish(&self, message: T) {
-        self.send_if_modified(|slot| {
-            let unchanged = match slot {
-                Some(current) => *current == message,
-                None => message == T::default(),
-            };
-            if unchanged {
-                false
-            } else {
+        self.send_if_modified(|slot| match slot {
+            Some(current) if *current == message => false,
+            None if message == T::default() => false,
+            _ => {
                 *slot = Some(message.clone());
                 true
             }
@@ -248,13 +244,6 @@ pub fn publish_event<E: PublishableEvent>(e: E) {
     }
 }
 
-/// Read the latest value of a state event without consuming a subscriber slot.
-///
-/// Example: `current_state::<BatteryStatusEvent>()`
-pub fn current_state<E: StateEvent>() -> E {
-    E::current()
-}
-
 /// Publish an event with backpressure (waits if buffer full)
 ///
 /// Example: `publish_event_async(KeyboardEvent::key(0, 0, true)).await`
@@ -282,7 +271,7 @@ pub async fn publish_event_async<E: AsyncPublishableEvent>(e: E) {
 mod tests {
     use rmk_macro::event;
 
-    use super::{EventSubscriber, PublishableEvent, StateEvent, SubscribableEvent, current_state, publish_event};
+    use super::{EventSubscriber, PublishableEvent, StateEvent, SubscribableEvent, publish_event};
     use crate::test_support::test_block_on;
 
     #[event(state, subs = 2)]
@@ -297,7 +286,6 @@ mod tests {
     fn state_event_retains_latest_value_and_deduplicates_notifications() {
         TestStateEvent::publisher().clear();
         assert_eq!(TestStateEvent::current(), TestStateEvent(0));
-        assert_eq!(current_state::<TestStateEvent>(), TestStateEvent(0));
 
         // Publishing the initial Default value on a fresh/cleared state must not wake subscribers.
         let mut sub = TestStateEvent::subscriber();

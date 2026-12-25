@@ -303,14 +303,8 @@ impl KeyMapInner<'_> {
             );
             return;
         }
-        let before = self.get_activated_layer();
         self.behavior.default_layer = layer_num;
-        let after = self.get_activated_layer();
-        // With no layer key held, the activated layer follows the default; a
-        // held layer masks the change and observers see nothing.
-        if before != after {
-            publish_event(LayerChangeEvent::new(after));
-        }
+        publish_event(LayerChangeEvent::new(self.get_activated_layer()));
     }
 
     fn get_action_at(&self, source: KeyboardEventSource, layer_num: usize) -> KeyAction {
@@ -454,23 +448,27 @@ impl KeyMapInner<'_> {
         }
     }
 
-    fn clear_inactive_auto_mouse_holds(&mut self) {
+    fn is_auto_mouse_holding_layer(&self, layer: u8) -> bool {
+        self.auto_mouse_held
+            .iter()
+            .zip(self.behavior.auto_mouse_layer.iter())
+            .any(|(&held, cfg)| held && cfg.target_layer == layer)
+    }
+
+    fn sync_layer_change(&mut self) {
         for i in 0..self.behavior.auto_mouse_layer.len() {
-            if self.auto_mouse_held[i] {
-                let target = self.behavior.auto_mouse_layer[i].target_layer as usize;
-                if target >= self.num_layer || !self.is_layer_active(target) {
-                    self.auto_mouse_held[i] = false;
-                }
+            let target = self.behavior.auto_mouse_layer[i].target_layer as usize;
+            if self.auto_mouse_held[i] && (target >= self.num_layer || !self.is_layer_active(target)) {
+                self.auto_mouse_held[i] = false;
             }
         }
+        publish_event(LayerChangeEvent::new(self.get_activated_layer()));
     }
 
     fn update_fn_layer_state(&mut self) {
         if self.num_layer > 3 {
             self.layer_state[3] = self.is_layer_active(1) && self.is_layer_active(2);
-            self.clear_inactive_auto_mouse_holds();
-            let layer = self.get_activated_layer();
-            publish_event(LayerChangeEvent::new(layer));
+            self.sync_layer_change();
         }
     }
 
@@ -479,9 +477,7 @@ impl KeyMapInner<'_> {
             self.layer_state[tri_layer[2] as usize] =
                 self.is_layer_active(tri_layer[0] as usize) && self.is_layer_active(tri_layer[1] as usize);
         }
-        self.clear_inactive_auto_mouse_holds();
-        let layer = self.get_activated_layer();
-        publish_event(LayerChangeEvent::new(layer));
+        self.sync_layer_change();
     }
 
     fn hold_layer(&mut self, layer_num: u8, event: KeyboardEvent) {
@@ -748,12 +744,7 @@ impl<'a> KeyMap<'a> {
             return false;
         }
         if inner.is_layer_active(target) {
-            if inner
-                .auto_mouse_held
-                .iter()
-                .zip(inner.behavior.auto_mouse_layer.iter())
-                .any(|(&held, other)| held && other.target_layer == cfg.target_layer)
-            {
+            if inner.is_auto_mouse_holding_layer(cfg.target_layer) {
                 inner.auto_mouse_held[idx] = true;
             }
             return false;
@@ -778,15 +769,12 @@ impl<'a> KeyMap<'a> {
     pub(crate) fn release_auto_mouse_layers(&self, deadlines: &[Option<embassy_time::Instant>], released: &[u8]) {
         let mut inner = self.inner.borrow_mut();
         for (held, deadline) in inner.auto_mouse_held.iter_mut().zip(deadlines.iter()) {
-            if deadline.is_none() {
-                *held = false;
-            }
+            *held &= deadline.is_some();
         }
         let mut changed = false;
         for &layer_num in released {
-            let idx = layer_num as usize;
-            if idx < inner.num_layer && inner.layer_state[idx] {
-                inner.layer_state[idx] = false;
+            if let Some(active @ true) = inner.layer_state.get_mut(layer_num as usize) {
+                *active = false;
                 changed = true;
             }
         }
@@ -857,13 +845,11 @@ impl<'a> KeyMap<'a> {
         // The auto-mouse task releases the configured `target_layer`, so it would never release the old one.
         if old_layer != entry.target_layer {
             let was_held = core::mem::replace(&mut inner.auto_mouse_held[idx], false);
-            let other_holds_old = inner
-                .auto_mouse_held
-                .iter()
-                .zip(inner.behavior.auto_mouse_layer.iter())
-                .any(|(&held, cfg)| held && cfg.target_layer == old_layer);
-            if was_held && !other_holds_old && inner.layer_state.get(old_layer as usize) == Some(&true) {
-                inner.layer_state[old_layer as usize] = false;
+            if was_held
+                && !inner.is_auto_mouse_holding_layer(old_layer)
+                && let Some(active @ true) = inner.layer_state.get_mut(old_layer as usize)
+            {
+                *active = false;
                 inner.update_tri_layer();
             }
         }

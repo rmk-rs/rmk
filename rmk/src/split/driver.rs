@@ -106,7 +106,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
 
         // Send the current state when the session starts.
         for message in [
-            SplitMessage::ConnectionStatus(crate::state::current_connection_status()),
+            SplitMessage::ConnectionStatus(crate::event::ConnectionStatusChangeEvent::current().0),
             SplitMessage::KeyboardIndicator(crate::event::LedIndicatorEvent::current().0.into_bits()),
             SplitMessage::SleepState(crate::event::SleepStateEvent::current().0),
         ] {

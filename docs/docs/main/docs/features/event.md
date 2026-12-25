@@ -105,7 +105,7 @@ pub struct MyStateEvent(pub u8);
 
 - **Channel**: Each event is consumed by **one** subscriber. If multiple subscribers exist, only one receives each event.
 - **PubSub**: Each event is broadcast to **all** subscribers. Specify `subs` or `pubs` to enable.
-- **State**: Retains the latest value in a `Watch` channel, notifies subscribers only when the value changes, and lets any caller read the current snapshot synchronously via `StateEvent::current()` or `current_state::<E>()` without consuming a subscriber slot.
+- **State**: Retains the latest value in a `Watch` channel, notifies subscribers only when the value changes, and lets any caller read the current snapshot synchronously via `StateEvent::current()` without consuming a subscriber slot.
   :::
 
 ### Multi-event Enums
@@ -141,7 +141,7 @@ publish_event_async(MyCustomEvent(42)).await;
 
 `publish_event` never waits: on a full Channel the event is dropped, on a full PubSub the oldest unread event is overwritten, and on a State channel the latest value is updated and subscribers are woken when it changes. Use `publish_event_async` when every queued event must be delivered.
 
-Discrete events (`Channel` and `PubSub`) are not retained: a subscriber sees nothing until the next publish. State events (`#[event(state)]`) and `ConnectionStatusChangeEvent` implement `StateEvent`: to start from the current value, subscribe first and then read `E::current()` (or `current_state::<E>()`).
+Discrete events (`Channel` and `PubSub`) are not retained: a subscriber sees nothing until the next publish. State events (`#[event(state)]`) and `ConnectionStatusChangeEvent` implement `StateEvent`: to start from the current value, subscribe first and then read `E::current()`.
 
 ## Related Documentation
 

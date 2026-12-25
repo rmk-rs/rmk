@@ -77,6 +77,7 @@ async fn manage_sleep_state(idle_timeout: Duration) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::StateEvent;
     use crate::test_support::test_block_on as block_on;
 
     /// Run the state machine with a 1s idle timeout until `script` finishes.
@@ -87,7 +88,6 @@ mod tests {
     }
 
     fn sleeping() -> bool {
-        use crate::event::StateEvent;
         SleepStateEvent::current().0
     }
 

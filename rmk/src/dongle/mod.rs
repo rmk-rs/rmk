@@ -82,7 +82,7 @@ use crate::ble_stack::{CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE
 use crate::core_traits::Runnable;
 use crate::event::{
     ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent,
-    SubscribableEvent, publish_event,
+    StateEvent, SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
 use crate::state::{current_usb_state, send_hid_report};
@@ -593,7 +593,6 @@ where
         };
 
         let led_to_keyboard = async {
-            use crate::event::StateEvent;
             let mut led_events = LedIndicatorEvent::subscriber();
             let mut bits = LedIndicatorEvent::current().0.into_bits();
             let mut last_sent = None;
