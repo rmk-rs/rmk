@@ -8,41 +8,31 @@ use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embedded_storage::nor_flash::{NorFlash, NorFlashError, NorFlashErrorKind};
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
-use postcard::experimental::max_size::MaxSize;
 pub use schema::USER_DATA_MAX_SIZE;
-use schema::{EntryKey, MAX_READ_SIZE, MAX_VALUE_SIZE, SCHEMA_HASH, StorageKey};
+use schema::{EntryKey, MAX_VALUE_SIZE, SCHEMA_HASH, StorageKey};
 use sequential_storage::Error as SSError;
 use sequential_storage::cache::Cache;
 use sequential_storage::cache::key_pointers::ArrayKeyPointers;
 use sequential_storage::cache::page_pointers::ArrayPagePointers;
 use sequential_storage::cache::page_states::CalculatedPageStates;
-use sequential_storage::map::{MapConfig, MapStorage, SerializationError, Value as MapValue};
+use sequential_storage::map::{MapConfig, MapStorage, SerializationError};
 
 use crate::boot::reboot_keyboard;
 use crate::config::StorageConfig;
 
-/// Maximum serialized value bytes carried over `FLASH_CHANNEL`:
-/// capped at `BUFFER_SIZE - 1` because `Storage::buffer` holds the serialized key (at least 1 byte) plus value.
+/// Capped at `BUFFER_SIZE - 1`: `Storage::buffer` holds key + value, and `StoredBytes::len` is `u8`.
 const MAX_STORED_LEN: usize = if MAX_VALUE_SIZE < BUFFER_SIZE - 1 {
     MAX_VALUE_SIZE
 } else {
     BUFFER_SIZE - 1
 };
-
-/// Maximum serialized value bytes returned over `REPLY`.
-const MAX_READ_LEN: usize = if MAX_READ_SIZE < BUFFER_SIZE - 1 {
-    MAX_READ_SIZE
-} else {
-    BUFFER_SIZE - 1
-};
-
-const _: () = core::assert!(MAX_READ_LEN <= MAX_STORED_LEN && MAX_STORED_LEN <= u8::MAX as usize);
+const _: () = core::assert!(MAX_STORED_LEN <= u8::MAX as usize);
 
 /// Compact, 1-byte-aligned byte buffer for encoded storage values.
 #[derive(Debug)]
-pub(crate) struct StoredBytes<const N: usize = MAX_STORED_LEN> {
+pub(crate) struct StoredBytes {
     len: u8,
-    buf: [u8; N],
+    buf: [u8; MAX_STORED_LEN],
 }
 
 impl StoredBytes {
@@ -54,40 +44,19 @@ impl StoredBytes {
         out.len = postcard::to_slice(value, &mut out.buf).ok()?.len() as u8;
         Some(out)
     }
-}
 
-impl<const N: usize> StoredBytes<N> {
     #[inline]
     fn as_slice(&self) -> &[u8] {
-        &self.buf[..usize::from(self.len).min(N)]
+        &self.buf[..usize::from(self.len).min(MAX_STORED_LEN)]
     }
 
     fn from_slice(src: &[u8]) -> Option<Self> {
-        let mut buf = [0; N];
-        let dst = buf.get_mut(..src.len())?;
-        for (d, &s) in dst.iter_mut().zip(src) {
-            *d = s;
-        }
+        let mut buf = [0; MAX_STORED_LEN];
+        buf.get_mut(..src.len())?.copy_from_slice(src);
         Some(Self {
             len: src.len() as u8,
             buf,
         })
-    }
-}
-
-impl<const N: usize> MapValue<'_> for StoredBytes<N> {
-    fn serialize_into(&self, buffer: &mut [u8]) -> Result<usize, SerializationError> {
-        let src = self.as_slice();
-        let dst = buffer.get_mut(..src.len()).ok_or(SerializationError::BufferTooSmall)?;
-        for (d, &s) in dst.iter_mut().zip(src) {
-            *d = s;
-        }
-        Ok(src.len())
-    }
-
-    fn deserialize_from(_buffer: &[u8]) -> Result<(Self, usize), SerializationError> {
-        // Reads use `&[u8]` directly to borrow from `Storage::buffer` without copying.
-        Err(SerializationError::InvalidFormat)
     }
 }
 
@@ -111,7 +80,7 @@ static FLASH_CHANNEL: Channel<crate::RawMutex, (FlashOperationMessage, Option<u8
 /// so only one request waits on `REPLY` at a time.
 static REQUEST_ID: Mutex<crate::RawMutex, u8> = Mutex::new(0);
 /// Storage's reply of a request, `(request id, reply)`.
-static REPLY: Signal<crate::RawMutex, (u8, Result<Option<StoredBytes<MAX_READ_LEN>>, ()>)> = Signal::new();
+static REPLY: Signal<crate::RawMutex, (u8, Result<Option<StoredBytes>, ()>)> = Signal::new();
 
 #[cold]
 #[inline(never)]
@@ -166,74 +135,52 @@ fn poll_send(
     }
 }
 
-/// Construct a payload-free request on the stack so `Read` / `Reset` futures do not retain `StoredBytes`.
-fn poll_send_control(
-    read_key: Option<StorageKey>,
-    reply_id: Option<u8>,
-    cx: &mut core::task::Context<'_>,
-) -> core::task::Poll<()> {
-    let mut msg = Some(match read_key {
-        Some(key) => FlashOperationMessage::Read(key),
-        None => FlashOperationMessage::Reset,
-    });
-    poll_send(&mut msg, reply_id, cx)
-}
-
-/// Fire-and-forget send of a pre-encoded request; kept monomorphic across value types `V`.
-fn send_unchecked(mut req: StoreRequest) -> impl Future<Output = ()> {
-    poll_fn(move |cx| poll_send(&mut req.0, None, cx))
-}
-
-/// Wait for the reply tagged with `id`, skipping any stale reply left by a cancelled predecessor.
-async fn wait_reply(id: u8) -> Result<Option<StoredBytes<MAX_READ_LEN>>, ()> {
-    loop {
-        let (replied, reply) = REPLY.wait().await;
-        if replied == id {
-            return reply;
-        }
-    }
-}
-
-/// Send a pre-encoded [`StoreRequest`] and wait until it has landed on flash.
+/// Send `message` to the storage task and wait for its reply.
+/// Not an `async fn`, and no `send` future: either would hold a second copy of `message`.
 #[allow(clippy::manual_async_fn)]
-pub(crate) fn store_encoded(
-    mut req: StoreRequest,
-) -> impl Future<Output = Result<Option<StoredBytes<MAX_READ_LEN>>, ()>> {
+fn request(mut message: Option<FlashOperationMessage>) -> impl Future<Output = Result<Option<StoredBytes>, ()>> {
     async move {
-        if req.0.is_none() {
+        if message.is_none() {
             return Err(());
         }
         let mut id = REQUEST_ID.lock().await;
         *id = id.wrapping_add(1);
-        poll_fn(|cx| poll_send(&mut req.0, Some(*id), cx)).await;
-        wait_reply(*id).await
+        poll_fn(|cx| poll_send(&mut message, Some(*id), cx)).await;
+        // A predecessor cancelled after sending leaves its reply in the slot first: skip it by id.
+        loop {
+            let (replied, reply) = REPLY.wait().await;
+            if replied == *id {
+                return reply;
+            }
+        }
     }
+}
+
+fn send_unchecked(mut message: Option<FlashOperationMessage>) -> impl Future<Output = ()> {
+    poll_fn(move |cx| poll_send(&mut message, None, cx))
+}
+
+/// Send a pre-encoded [`StoreRequest`] and wait until it has landed on flash.
+pub(crate) fn store_encoded(req: StoreRequest) -> impl Future<Output = Result<Option<StoredBytes>, ()>> {
+    request(req.0)
 }
 
 /// Write `value` under `key`, resolving once it has landed on flash.
 pub(crate) fn store<V: serde::Serialize>(
     key: EntryKey<V>,
     value: V,
-) -> impl Future<Output = Result<Option<StoredBytes<MAX_READ_LEN>>, ()>> {
-    store_encoded(encode_store(key, &value))
+) -> impl Future<Output = Result<Option<StoredBytes>, ()>> {
+    request(encode_store(key, &value).0)
 }
 
 /// Write `value` under `key` without waiting for the result.
 pub(crate) fn store_unchecked<V: serde::Serialize>(key: EntryKey<V>, value: V) -> impl Future<Output = ()> {
-    send_unchecked(encode_store(key, &value))
-}
-
-async fn read_raw(key: StorageKey) -> Result<Option<StoredBytes<MAX_READ_LEN>>, ()> {
-    let mut id = REQUEST_ID.lock().await;
-    *id = id.wrapping_add(1);
-    poll_fn(|cx| poll_send_control(Some(key), Some(*id), cx)).await;
-    wait_reply(*id).await
+    send_unchecked(encode_store(key, &value).0)
 }
 
 /// Read a stored value by its strongly typed [`EntryKey`].
-pub(crate) async fn read<V: serde::de::DeserializeOwned + MaxSize>(key: EntryKey<V>) -> Result<Option<V>, ()> {
-    const { core::assert!(V::POSTCARD_MAX_SIZE <= MAX_READ_LEN) };
-    let Some(bytes) = read_raw(key.0).await? else {
+pub(crate) async fn read<V: serde::de::DeserializeOwned>(key: EntryKey<V>) -> Result<Option<V>, ()> {
+    let Some(bytes) = request(Some(FlashOperationMessage::Read(key.0))).await? else {
         return Ok(None);
     };
     key.decode(bytes.as_slice())
@@ -243,7 +190,7 @@ pub(crate) async fn read<V: serde::de::DeserializeOwned + MaxSize>(key: EntryKey
 
 /// Erase everything and reboot. Fire and forget.
 pub(crate) fn reset() -> impl Future<Output = ()> {
-    poll_fn(|cx| poll_send_control(None, None, cx))
+    send_unchecked(Some(FlashOperationMessage::Reset))
 }
 
 /// Persist user-defined `bytes` in board-defined slot `slot`. RMK never looks inside one.
@@ -320,9 +267,9 @@ impl<F: AsyncNorFlash> Storage<F> {
         self.flash.erase_all().await.ok();
     }
 
-    async fn put_raw(&mut self, key: StorageKey, bytes: &StoredBytes) -> Result<(), SSError<F::Error>> {
+    async fn put_raw(&mut self, key: StorageKey, bytes: &[u8]) -> Result<(), SSError<F::Error>> {
         self.flash
-            .store_item(&mut self.buffer, &key, bytes)
+            .store_item(&mut self.buffer, &key, &bytes)
             .await
             .inspect_err(|_| error!("Failed to store {:?}", key))
     }
@@ -338,7 +285,7 @@ impl<F: AsyncNorFlash> Storage<F> {
             let bytes = encoded
                 .as_ref()
                 .ok_or(SSError::SerializationError(SerializationError::BufferTooSmall))?;
-            self.put_raw(key, bytes).await
+            self.put_raw(key, bytes.as_slice()).await
         }
     }
 
@@ -426,7 +373,7 @@ impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
             let (message, reply_id) = FLASH_CHANNEL.receive().await;
             let result = match message {
                 FlashOperationMessage::Store(key, bytes) => self
-                    .put_raw(key, &bytes)
+                    .put_raw(key, bytes.as_slice())
                     .await
                     .map(|_| None)
                     .map_err(print_storage_error::<F>),
@@ -437,8 +384,7 @@ impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
                     .map_err(|e| print_storage_error::<F>(e))
                     .and_then(|raw| {
                         raw.map(|bytes| {
-                            StoredBytes::<MAX_READ_LEN>::from_slice(bytes)
-                                .ok_or_else(|| error!("Stored item {:?} exceeds buffer", key))
+                            StoredBytes::from_slice(bytes).ok_or_else(|| error!("Stored item {:?} exceeds buffer", key))
                         })
                         .transpose()
                     }),
@@ -629,7 +575,7 @@ mod tests {
         );
         let mut buffer = [0u8; 256];
         for (key, data) in items {
-            map.store_item(&mut buffer, key, data).await.unwrap();
+            map.store_item(&mut buffer, key, &data.as_slice()).await.unwrap();
         }
         map.destroy().0
     }
@@ -955,6 +901,7 @@ mod tests {
     #[test]
     fn max_size_profile_info_fits_in_storage_buffer() {
         use bt_hci::param::{AddrKind, BdAddr};
+        use postcard::experimental::max_size::MaxSize;
         use trouble_host::prelude::{Address, Identity, SecurityLevel};
         use trouble_host::{BondInformation, IdentityResolvingKey, LongTermKey};
 
