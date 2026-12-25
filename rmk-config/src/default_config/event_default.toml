@@ -30,32 +30,22 @@ channel_size = 4
 pubs = 2
 subs = 1
 
-# Keyboard state events
+# Keyboard state events (retained Watch channels: subs only)
 [event.layer_change]
-channel_size = 1
-pubs = 2
 subs = 1
 
 [event.wpm_update]
-channel_size = 1
-pubs = 1
 subs = 1
 
 [event.led_indicator]
-channel_size = 2
-pubs = 2
 subs = 3
 
 [event.sleep_state]
-channel_size = 1
-pubs = 1
 # Each PointingDevice configured in keyboard.toml adds one (build_constants.rs).
 subs = 1
 
 # Power events
 [event.battery_status]
-channel_size = 1
-pubs = 1
 subs = 0
 
 [event.battery_adc]
@@ -88,8 +78,6 @@ pubs = 1
 subs = 1
 
 [event.central_connected]
-channel_size = 1
-pubs = 1
 subs = 1
 
 [event.peripheral_battery]
@@ -109,8 +97,6 @@ subs = 0
 
 # DFU events
 [event.dfu_status]
-channel_size = 2
-pubs = 1
 subs = 1
 
 [event.dfu_cmd]
@@ -120,6 +106,4 @@ subs = 1
 
 # Dongle events
 [event.dongle_state]
-channel_size = 1
-pubs = 1
 subs = 0

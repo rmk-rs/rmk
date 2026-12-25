@@ -320,7 +320,6 @@ fn set_central_level(level: Option<u8>) {
         charge_state: ChargeState::Discharging,
         level,
     };
-    crate::input_device::battery::BATTERY_STATUS.lock(|cache| cache.set(status));
     publish_event(crate::event::BatteryStatusEvent(status));
 }
 

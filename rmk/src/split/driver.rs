@@ -87,7 +87,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
     /// It also syncs the central's `ConnectionStatus` to the peripheral on every
     /// change as an informational signal
     pub(crate) async fn run(mut self) {
-        use crate::event::EventSubscriber;
+        use crate::event::{EventSubscriber, StateEvent};
 
         let mut indicator_sub = crate::event::LedIndicatorEvent::subscriber();
         let mut layer_sub = crate::event::LayerChangeEvent::subscriber();
@@ -107,8 +107,8 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         // Send the current state when the session starts.
         for message in [
             SplitMessage::ConnectionStatus(crate::state::current_connection_status()),
-            SplitMessage::KeyboardIndicator(crate::state::current_led_indicator().into_bits()),
-            SplitMessage::SleepState(crate::state::current_sleep_state()),
+            SplitMessage::KeyboardIndicator(crate::event::LedIndicatorEvent::current().0.into_bits()),
+            SplitMessage::SleepState(crate::event::SleepStateEvent::current().0),
         ] {
             if self.send(&message).await.is_err() {
                 return;

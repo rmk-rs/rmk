@@ -420,14 +420,29 @@ where
     R: DisplayRenderer<D::Color>,
 {
     async fn run(&mut self) -> ! {
-        use crate::event::EventSubscriber;
+        use crate::event::{EventSubscriber, StateEvent};
         let mut sub = <Self as Processor>::subscriber();
 
         // Prime from current state after subscribing, so the first render
         // reflects state that was set before the processor started.
+        self.ctx.layer = LayerChangeEvent::current().0;
+        self.ctx.wpm = WpmUpdateEvent::current().0;
+        let led = LedIndicatorEvent::current().0;
+        self.ctx.caps_lock = led.caps_lock();
+        self.ctx.num_lock = led.num_lock();
+        self.ctx.battery = BatteryStatusEvent::current();
+        self.ctx.sleeping = SleepStateEvent::current().0;
         #[cfg(feature = "_ble")]
         {
-            self.ctx.connection = crate::state::current_connection_status();
+            self.ctx.connection = ConnectionStatusChangeEvent::current().0;
+        }
+        #[cfg(feature = "split")]
+        {
+            self.ctx.central_connected = CentralConnectedEvent::current().connected;
+        }
+        #[cfg(feature = "dongle")]
+        {
+            self.ctx.dongle_state = DongleStateEvent::current().0;
         }
 
         self.pending_render = true;

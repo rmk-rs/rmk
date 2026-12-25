@@ -15,7 +15,7 @@ use super::GattSplitMessage;
 use crate::ble_stack::adv::Adv;
 use crate::ble_stack::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
 use crate::ble_stack::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
-use crate::event::{EventSubscriber, SleepStateEvent, SubscribableEvent};
+use crate::event::{EventSubscriber, SleepStateEvent, StateEvent, SubscribableEvent};
 use crate::sleep::report_activity;
 use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
@@ -112,7 +112,7 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
                 }
                 Err(_) => {
                     // None answered.
-                    if crate::state::current_sleep_state() {
+                    if SleepStateEvent::current().0 {
                         warn!("Connect timeout while asleep, keeping {} address(es)", pending.len());
                     } else {
                         warn!("Connect timeout, clearing {} address(es)", pending.len());
@@ -131,7 +131,7 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
         } else if peripheral_slots.iter().all(|s| matches!(s, SlotState::Connected(_))) {
             // All peripherals are connected: wait until a session ends.
             ended.ready_to_receive().await;
-        } else if crate::state::current_sleep_state() {
+        } else if SleepStateEvent::current().0 {
             // There's empty peripheral slot, and the central is sleeping,
             // don't scanning, just wait.
             wait_until_wakeup(ended).await;
@@ -167,7 +167,7 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
 }
 
 async fn wait_until_wakeup(ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>) {
-    while crate::state::current_sleep_state() {
+    while SleepStateEvent::current().0 {
         if with_timeout(Duration::from_secs(1), ended.ready_to_receive())
             .await
             .is_ok()
@@ -620,7 +620,7 @@ async fn update_conn_params_on_sleep_change<
 ) -> Result<(), BleHostError<C::Error>> {
     let mut sleep_events = SleepStateEvent::subscriber();
 
-    let mut sleeping = crate::state::current_sleep_state();
+    let mut sleeping = SleepStateEvent::current().0;
     if !sleeping {
         // Restart the idle timeout so service discovery isn't cut short. Asleep
         // this isn't user activity, so discovery runs on the sleep parameters.

@@ -518,25 +518,35 @@ impl Default for EventChannelConfig {
     }
 }
 
+/// Configuration for a retained state event (`#[event(state)]`), which keeps
+/// only its latest value and has no queue capacity or publisher slot limit.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct EventSubsConfig {
+    /// Number of subscribers
+    pub subs: usize,
+}
+
 /// Macro to define EventConfig and related code without repetition
 macro_rules! define_event_config {
-    ($($field:ident),* $(,)?) => {
+    (state: $($state:ident),+ $(,)?; $($field:ident),* $(,)?) => {
         /// Event configuration for all controller events
         /// Default values are loaded from event_default.toml
         #[derive(Clone, Debug, Deserialize)]
         #[serde(deny_unknown_fields, default)]
         pub(crate) struct EventConfig {
+            $(pub $state: EventSubsConfig,)+
             $(pub $field: EventChannelConfig,)*
         }
 
         /// Cached default EventConfig parsed from event_default.toml
         static EVENT_CONFIG_DEFAULTS: std::sync::LazyLock<EventConfig> = std::sync::LazyLock::new(|| {
             #[derive(Deserialize)]
-            struct Inner { $($field: EventChannelConfig,)* }
+            struct Inner { $($state: EventSubsConfig,)+ $($field: EventChannelConfig,)* }
             #[derive(Deserialize)]
             struct Wrapper { event: Inner }
             let w: Wrapper = toml::from_str(EVENT_DEFAULT_CONFIG).expect("Failed to parse event_default.toml");
-            EventConfig { $($field: w.event.$field,)* }
+            EventConfig { $($state: w.event.$state,)+ $($field: w.event.$field,)* }
         });
 
         impl Default for EventConfig {
@@ -547,32 +557,42 @@ macro_rules! define_event_config {
 
         impl EventConfig {
             fn into_channels(self) -> Vec<EventChannel> {
-                vec![$(
-                    EventChannel {
+                vec![
+                    $(EventChannel {
+                        name: stringify!($state).to_string(),
+                        channel_size: None,
+                        pubs: None,
+                        subs: self.$state.subs,
+                    },)+
+                    $(EventChannel {
                         name: stringify!($field).to_string(),
-                        channel_size: self.$field.channel_size,
-                        pubs: self.$field.pubs,
+                        channel_size: Some(self.$field.channel_size),
+                        pubs: Some(self.$field.pubs),
                         subs: self.$field.subs,
-                    },
-                )*]
+                    },)*
+                ]
             }
         }
     };
 }
 
 define_event_config!(
+    // Retained state events (Watch: subs only)
+    state:
+        layer_change,
+        wpm_update,
+        led_indicator,
+        sleep_state,
+        battery_status,
+        central_connected,
+        dongle_state,
+        dfu_status;
     // Connection events
     connection_status_change,
     // Input events
     modifier,
     keyboard,
-    // Keyboard state events
-    layer_change,
-    wpm_update,
-    led_indicator,
-    sleep_state,
     // Power events
-    battery_status,
     battery_adc,
     charging_state,
     // Pointing device events
@@ -580,13 +600,9 @@ define_event_config!(
     touch,
     // Split events
     peripheral_connected,
-    central_connected,
     peripheral_battery,
     clear_peer,
-    // Dongle events
-    dongle_state,
     // DFU events
-    dfu_status,
     dfu_cmd,
     // Action events
     action,
@@ -1738,12 +1754,9 @@ mod tests {
         assert_eq!(config.modifier.pubs, 1);
         assert_eq!(config.modifier.subs, 2);
 
-        assert_eq!(config.layer_change.channel_size, 1);
         assert_eq!(config.layer_change.subs, 1);
-
-        assert_eq!(config.led_indicator.channel_size, 2);
-        assert_eq!(config.led_indicator.pubs, 2);
         assert_eq!(config.led_indicator.subs, 3);
+        assert_eq!(config.battery_status.subs, 0);
 
         assert_eq!(config.pointing.channel_size, 8);
         assert_eq!(config.pointing.subs, 2);
@@ -1824,10 +1837,26 @@ max_forks = 255
     }
 
     #[test]
+    fn state_events_take_only_subs() {
+        let parse = |user_toml: &str| {
+            Config::builder()
+                .add_source(File::from_str(EVENT_DEFAULT_CONFIG, FileFormat::Toml))
+                .add_source(File::from_str(user_toml, FileFormat::Toml))
+                .build()
+                .unwrap()
+                .try_deserialize::<KeyboardTomlConfig>()
+        };
+        let config = parse("[event.battery_status]\nsubs = 5").unwrap();
+        assert_eq!(config.event.battery_status.subs, 5);
+        assert!(parse("[event.battery_status]\nchannel_size = 4").is_err());
+        assert!(parse("[event.battery_status]\npubs = 2").is_err());
+    }
+
+    #[test]
     fn test_event_config_partial_override_with_event_defaults_loader() {
         let user_toml = r#"
-[event.layer_change]
-subs = 2
+[event.keyboard]
+subs = 5
 "#;
         let path = std::env::temp_dir().join(format!(
             "rmk-event-defaults-loader-{}-{}.toml",
@@ -1842,8 +1871,8 @@ subs = 2
         let config = KeyboardTomlConfig::new_from_toml_path_with_event_defaults(&path);
         std::fs::remove_file(path).unwrap();
 
-        assert_eq!(config.event.layer_change.channel_size, 1);
-        assert_eq!(config.event.layer_change.pubs, 2);
-        assert_eq!(config.event.layer_change.subs, 2);
+        assert_eq!(config.event.keyboard.channel_size, 16);
+        assert_eq!(config.event.keyboard.pubs, 4);
+        assert_eq!(config.event.keyboard.subs, 5);
     }
 }

@@ -1,12 +1,9 @@
 //! Keyboard-wide sleep management.
 //!
-//! One manager owns the keyboard's sleep state: it watches [`SLEEP_INPUT`],
-//! latches each decision in [`SLEEPING_STATE`] for pollers like the battery
-//! service, and publishes it as [`SleepStateEvent`] for everything else — the
-//! display, and on split centrals the per-link connection-parameter followers
-//! in `split::ble::central`.
-
-use core::sync::atomic::Ordering;
+//! One manager owns the keyboard's sleep state: it watches [`SLEEP_INPUT`] and
+//! publishes each transition via [`SleepStateEvent`], which retains the latest
+//! state for synchronous readers and notifies subscribers such as the display
+//! and split central connection-parameter followers.
 
 use embassy_futures::select::{Either, select};
 use embassy_sync::signal::Signal;
@@ -14,9 +11,8 @@ use embassy_time::{Duration, Timer};
 
 use crate::SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS;
 use crate::event::{SleepStateEvent, publish_event};
-use crate::state::SLEEPING_STATE;
 
-/// Input to [`run_sleep_manager`], same encoding as [`SLEEPING_STATE`]:
+/// Input to [`run_sleep_manager`]:
 /// - `true`: sleep now, without waiting out the idle timeout
 /// - `false`: activity — wake up, or restart the idle timeout
 static SLEEP_INPUT: Signal<crate::RawMutex, bool> = Signal::new();
@@ -68,14 +64,12 @@ async fn manage_sleep_state(idle_timeout: Duration) -> ! {
             }
         }
         info!("Entering sleep mode");
-        SLEEPING_STATE.store(true, Ordering::Release);
         publish_event(SleepStateEvent::new(true));
 
         // Asleep: only activity wakes us; further sleep requests change nothing.
         while SLEEP_INPUT.wait().await {}
 
         info!("Waking up from sleep mode due to activity");
-        SLEEPING_STATE.store(false, Ordering::Release);
         publish_event(SleepStateEvent::new(false));
     }
 }
@@ -93,7 +87,8 @@ mod tests {
     }
 
     fn sleeping() -> bool {
-        crate::state::current_sleep_state()
+        use crate::event::StateEvent;
+        SleepStateEvent::current().0
     }
 
     #[test]

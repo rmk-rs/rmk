@@ -1,7 +1,6 @@
 //! Manage BLE profiles and bonding information
 
 use core::cell::Cell;
-use core::sync::atomic::Ordering;
 
 use embassy_futures::select::{Either, select, select_array};
 use embassy_sync::signal::Signal;
@@ -12,7 +11,7 @@ use trouble_host::prelude::*;
 
 use crate::channel::{BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::event::{LedIndicatorEvent, publish_event};
-use crate::state::{LOCK_LED_STATES, active_transport, current_profile, select_ble_profile, set_ble_bonded};
+use crate::state::{active_transport, current_profile, select_ble_profile, set_ble_bonded};
 use crate::storage::schema::{CCCD_TABLE_SIZE, ProfileInfo, StorageItem, StorageKey, StorageValue};
 use crate::storage::{read, store};
 
@@ -196,7 +195,6 @@ impl<const PROFILES: usize> ProfileManager<PROFILES> {
         BLE_REPORT_CHANNEL.clear();
         LED_SIGNAL.reset();
         if !usb_was_active || active_transport() != Some(ConnectionType::Usb) {
-            LOCK_LED_STATES.store(0, Ordering::Relaxed);
             publish_event(LedIndicatorEvent::new(Default::default()));
         }
         self.updated_active_profile.signal(());

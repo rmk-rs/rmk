@@ -12,7 +12,7 @@ use rmk_types::morse::{Morse, MorseProfile};
 use rmk_types::protocol::rynk::BehaviorConfig;
 
 use crate::config::behavior::{AutoMouseLayer, Combo};
-use crate::event::KeyboardEventSource;
+use crate::event::{BatteryStatusEvent, KeyboardEventSource, LedIndicatorEvent, StateEvent};
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
 use crate::storage::schema::StorageItem;
@@ -279,7 +279,7 @@ impl<'a> KeyboardContext<'a> {
     }
 
     pub fn led_indicator(&self) -> LedIndicator {
-        crate::state::current_led_indicator()
+        LedIndicatorEvent::current().0
     }
 
     pub fn connection_status(&self) -> ConnectionStatus {
@@ -287,7 +287,7 @@ impl<'a> KeyboardContext<'a> {
     }
 
     pub fn battery_status(&self) -> BatteryStatus {
-        crate::input_device::battery::current_battery_status()
+        BatteryStatusEvent::current().0
     }
 
     pub fn active_layer(&self) -> u8 {

@@ -1,24 +1,10 @@
-use core::cell::Cell;
 use core::num::NonZeroU32;
 
-use embassy_sync::blocking_mutex::Mutex;
 use embedded_hal::digital::InputPin;
 use rmk_macro::{input_device, processor};
 use rmk_types::battery::{BatteryStatus, ChargeState};
 
-use crate::RawMutex;
 use crate::event::{BatteryAdcEvent, BatteryStatusEvent, ChargingStateEvent, publish_event};
-
-/// Cached battery status, updated by [`BatteryProcessor::commit`] alongside every
-/// [`BatteryStatusEvent`] publish so host services can read the current value
-/// synchronously without subscribing to the event stream.
-pub(crate) static BATTERY_STATUS: Mutex<RawMutex, Cell<BatteryStatus>> =
-    Mutex::new(Cell::new(BatteryStatus::Unavailable));
-
-/// Latest battery status reported by the battery processor.
-pub fn current_battery_status() -> BatteryStatus {
-    BATTERY_STATUS.lock(|c| c.get())
-}
 
 /// Reads charging state from a GPIO pin and publishes ChargingStateEvent.
 ///
@@ -99,12 +85,10 @@ impl BatteryProcessor {
         }
     }
 
-    /// Apply a new battery status: persist on the processor, mirror into
-    /// [`BATTERY_STATUS`] for synchronous readers, and broadcast via
+    /// Apply a new battery status: persist on the processor and broadcast via
     /// [`BatteryStatusEvent`].
     fn commit(&mut self, status: BatteryStatus) {
         self.battery_status = status;
-        BATTERY_STATUS.lock(|c| c.set(status));
         publish_event(BatteryStatusEvent::from(status));
     }
 
@@ -178,8 +162,9 @@ mod tests {
     use futures::poll;
     use rmk_types::battery::{BatteryStatus, ChargeState};
 
-    use super::{BatteryProcessor, ChargingStateReader, current_battery_status};
+    use super::{BatteryProcessor, ChargingStateReader};
     use crate::core_traits::Runnable;
+    use crate::event::{BatteryStatusEvent, StateEvent};
     use crate::processor::builtin::battery_led::BatteryLedProcessor;
     use crate::test_support::test_block_on;
 
@@ -246,7 +231,7 @@ mod tests {
                 assert!(poll!(run.as_mut()).is_pending());
                 if matches!(second, 2 | 7) {
                     assert_eq!(
-                        current_battery_status(),
+                        BatteryStatusEvent::current().0,
                         BatteryStatus::Available {
                             charge_state: if second < 7 {
                                 ChargeState::Charging

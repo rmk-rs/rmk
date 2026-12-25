@@ -6,11 +6,13 @@ For an overview of events and how to define custom events, see the [Event](../fe
 
 ## Configuration Parameters
 
-Each event channel has three configurable parameters:
+Each discrete event channel has three configurable parameters:
 
 - **`channel_size`**: Buffer size - how many events can be queued
 - **`pubs`**: Number of publishers - how many concurrent tasks can publish
 - **`subs`**: Number of subscribers - how many concurrent tasks can subscribe
+
+Retained state events (`#[event(state)]`) keep only their latest value, so they accept **`subs`** only.
 
 Each event has default values for typical use cases. You can view all defaults in [`rmk-config/src/default_config/event_default.toml`](https://github.com/rmk-rs/rmk/blob/main/rmk-config/src/default_config/event_default.toml).
 
@@ -56,25 +58,25 @@ peripheral_battery.subs = 4
 | `modifier`                 | `ModifierEvent`               | channel_size=8, subs=2          |
 | `pointing`                 | `PointingEvent`               | channel_size=8, pubs=4, subs=2  |
 | **State Events**           |                               |                                 |
-| `layer_change`             | `LayerChangeEvent`            | pubs=2                          |
-| `wpm_update`               | `WpmUpdateEvent`              |                                 |
-| `led_indicator`            | `LedIndicatorEvent`           | channel_size=2, pubs=2, subs=3  |
-| `sleep_state`              | `SleepStateEvent`             |                                 |
+| `layer_change`             | `LayerChangeEvent`            | subs only (default 1)           |
+| `wpm_update`               | `WpmUpdateEvent`              | subs only (default 1)           |
+| `led_indicator`            | `LedIndicatorEvent`           | subs only (default 3)           |
+| `sleep_state`              | `SleepStateEvent`             | subs only (default 1)           |
 | **Battery Events**         |                               |                                 |
 | `battery_adc`              | `BatteryAdcEvent`             | channel_size=2                  |
 | `charging_state`           | `ChargingStateEvent`          | channel_size=2                  |
-| `battery_status`           | `BatteryStatusEvent`          | subs=0                          |
+| `battery_status`           | `BatteryStatusEvent`          | subs only (default 0)           |
 | **Connection Events**      |                               |                                 |
 | `connection_status_change` | `ConnectionStatusChangeEvent` | channel_size=2, pubs=2          |
 | **Split Events**           |                               |                                 |
 | `peripheral_connected`     | `PeripheralConnectedEvent`    |                                 |
-| `central_connected`        | `CentralConnectedEvent`       |                                 |
+| `central_connected`        | `CentralConnectedEvent`       | subs only (default 1)           |
 | `peripheral_battery`       | `PeripheralBatteryEvent`      | channel_size=2, subs=2          |
 | `clear_peer`               | `ClearPeerEvent`              | subs=0                          |
 | **Dongle Events**          |                               |                                 |
-| `dongle_state`             | `DongleStateEvent`            | subs=0                          |
+| `dongle_state`             | `DongleStateEvent`            | subs only (default 0)           |
 | **DFU Events**             |                               |                                 |
-| `dfu_status`               | `DfuStatusEvent`              | channel_size=2                  |
+| `dfu_status`               | `DfuStatusEvent`              | subs only (default 1)           |
 | `dfu_cmd`                  | `DfuCmdEvent`                 | channel_size=4, subs=1 (+`num_split_peripherals` for `dfu_split`, +1 for `dfu_lock`) |
 | **Action Events**          |                               |                                 |
 | `action`                   | `ActionEvent`                 | channel_size=16, subs=0         |

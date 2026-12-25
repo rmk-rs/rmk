@@ -86,18 +86,26 @@ pub struct MyCustomEvent(pub u16);
 pub struct AnotherEvent {
     pub value: u8,
 }
+
+// State - retains the latest value (Watch), deduplicates unchanged publishes,
+// and implements `StateEvent::current()` for synchronous reads
+#[event(state, subs = 4)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MyStateEvent(pub u8);
 ```
 
 **Parameters:**
 
+- `state` (optional flag): Stores the latest value in a `Watch` channel instead of a queue, automatically deduplicates unchanged publishes, and implements `StateEvent::current()`. Incompatible with `channel_size` and `pubs`.
 - `channel_size` (optional): Buffer size of the event channel. Default is 8 for Channel, 1 for PubSub.
-- `subs` (optional): Max subscribers. If specified, uses PubSub channel. Default is 4.
-- `pubs` (optional): Max publishers. If specified, uses PubSub channel. Default is 1.
+- `subs` (optional): Max subscribers. Default is 4 for PubSub and State. Specifying `subs` or `pubs` without `state` selects PubSub.
+- `pubs` (optional): Max publishers (PubSub only). Default is 1.
 
 ::: note Channel types
 
 - **Channel**: Each event is consumed by **one** subscriber. If multiple subscribers exist, only one receives each event.
 - **PubSub**: Each event is broadcast to **all** subscribers. Specify `subs` or `pubs` to enable.
+- **State**: Retains the latest value in a `Watch` channel, notifies subscribers only when the value changes, and lets any caller read the current snapshot synchronously via `StateEvent::current()` or `current_state::<E>()` without consuming a subscriber slot.
   :::
 
 ### Multi-event Enums
@@ -131,9 +139,9 @@ publish_event(MyCustomEvent(42));
 publish_event_async(MyCustomEvent(42)).await;
 ```
 
-`publish_event` never waits: on a full Channel the event is dropped, and on a full PubSub the oldest unread event is overwritten. Use `publish_event_async` when every event must be delivered.
+`publish_event` never waits: on a full Channel the event is dropped, on a full PubSub the oldest unread event is overwritten, and on a State channel the latest value is updated and subscribers are woken when it changes. Use `publish_event_async` when every queued event must be delivered.
 
-No event is retained: a subscriber sees nothing until the next publish. To start from the current value, subscribe first, then read the snapshot getter (e.g. `rmk::state::current_connection_status()`).
+Discrete events (`Channel` and `PubSub`) are not retained: a subscriber sees nothing until the next publish. State events (`#[event(state)]`) and `ConnectionStatusChangeEvent` implement `StateEvent`: to start from the current value, subscribe first and then read `E::current()` (or `current_state::<E>()`).
 
 ## Related Documentation
 

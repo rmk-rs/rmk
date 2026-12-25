@@ -17,7 +17,7 @@ use crate::ble_stack::ExtAdvCmds;
 use crate::dfu::{SPLIT_RESPONSE_CHANNEL, SplitResponse};
 use crate::event::{
     BatteryStatusEvent, EventSubscriber, KeyboardEvent, LayerChangeEvent, LedIndicatorEvent, PointingEvent,
-    SleepStateEvent, SubscribableEvent, publish_event,
+    SleepStateEvent, StateEvent, SubscribableEvent, publish_event,
 };
 #[cfg(feature = "dfu_split")]
 use crate::event::{DfuCmd, DfuCmdEvent, DfuTarget};
@@ -125,9 +125,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                             update_status(|c| *c = status);
                             // Report cached battery status when the central synchronizes its state.
                             self.split_driver
-                                .write(&SplitMessage::BatteryStatus(
-                                    crate::input_device::battery::current_battery_status().into(),
-                                ))
+                                .write(&SplitMessage::BatteryStatus(BatteryStatusEvent::current()))
                                 .await
                                 .ok();
                         }

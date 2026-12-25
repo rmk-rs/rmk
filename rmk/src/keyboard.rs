@@ -43,7 +43,7 @@ mod user_action;
 use crate::keyboard::user_action::UserHold;
 #[cfg(feature = "_ble")]
 use crate::state::LAST_KEY_TIMESTAMP;
-use crate::state::{LOCK_LED_STATES, send_hid_report};
+use crate::state::send_hid_report;
 
 impl Runnable for Keyboard<'_> {
     /// Main keyboard processing task, it receives input devices result, processes keys.
@@ -941,7 +941,9 @@ impl<'a> Keyboard<'a> {
         let report = KeyboardReport {
             modifier: modifiers.into_bits(),
             reserved: 0,
-            leds: LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed),
+            leds: crate::event::current_state::<crate::event::LedIndicatorEvent>()
+                .0
+                .into_bits(),
             keycodes,
         };
         self.send_report(Report::KeyboardReport(report))

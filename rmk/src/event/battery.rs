@@ -33,8 +33,8 @@ pub struct ChargingStateEvent {
 }
 
 /// Battery status changed event, wraps [`BatteryStatus`].
-#[event(channel_size = crate::BATTERY_STATUS_EVENT_CHANNEL_SIZE, pubs = crate::BATTERY_STATUS_EVENT_PUB_SIZE, subs = crate::BATTERY_STATUS_EVENT_SUB_SIZE)]
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
+#[event(state, subs = crate::BATTERY_STATUS_EVENT_SUB_SIZE)]
+#[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct BatteryStatusEvent(pub BatteryStatus);
 

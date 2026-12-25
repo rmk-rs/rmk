@@ -74,8 +74,10 @@ pub struct BuildConstants {
 
 pub struct EventChannel {
     pub name: String,
-    pub channel_size: usize,
-    pub pubs: usize,
+    /// `None` for retained state events (`#[event(state)]`).
+    pub channel_size: Option<usize>,
+    /// `None` for retained state events (`#[event(state)]`).
+    pub pubs: Option<usize>,
     pub subs: usize,
 }
 
@@ -179,15 +181,15 @@ impl crate::KeyboardTomlConfig {
         }
         // host/rynk/topics.rs: each host link opens its own Rynk session.
         if active_features.contains(&"rynk") {
-            for event in [
-                &mut event_config.battery_status,
-                &mut event_config.layer_change,
-                &mut event_config.wpm_update,
-                &mut event_config.connection_status_change,
-                &mut event_config.sleep_state,
-                &mut event_config.led_indicator,
+            for subs in [
+                &mut event_config.battery_status.subs,
+                &mut event_config.layer_change.subs,
+                &mut event_config.wpm_update.subs,
+                &mut event_config.connection_status_change.subs,
+                &mut event_config.sleep_state.subs,
+                &mut event_config.led_indicator.subs,
             ] {
-                event.subs += num_host_links;
+                *subs += num_host_links;
             }
         }
 

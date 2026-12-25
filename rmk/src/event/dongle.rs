@@ -34,8 +34,8 @@ pub enum DongleState {
     Connected,
 }
 
-#[event(channel_size = crate::DONGLE_STATE_EVENT_CHANNEL_SIZE, pubs = crate::DONGLE_STATE_EVENT_PUB_SIZE, subs = crate::DONGLE_STATE_EVENT_SUB_SIZE)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[event(state, subs = crate::DONGLE_STATE_EVENT_SUB_SIZE)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct DongleStateEvent(pub DongleState);
 

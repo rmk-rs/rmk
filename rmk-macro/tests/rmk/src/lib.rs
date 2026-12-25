@@ -111,6 +111,11 @@ pub mod event {
         fn subscriber() -> Self::Subscriber;
     }
 
+    /// Trait for state events that retain their latest value
+    pub trait StateEvent: SubscribableEvent {
+        fn current() -> Self;
+    }
+
     /// Combined trait for events that support both publish and subscribe
     pub trait Event: PublishableEvent + SubscribableEvent {}
 
