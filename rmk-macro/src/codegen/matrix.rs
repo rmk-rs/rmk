@@ -30,26 +30,12 @@ pub(crate) fn expand_matrix_config(
             matrix.row2col,
             async_matrix,
         ),
-        MatrixType::DirectPin => {
-            let direct_pins = matrix.direct_pins.as_ref().unwrap();
-            let low_active = matrix.direct_pin_low_active;
-            let mut pins = expand_matrix_direct_pins(
-                &hardware.chip,
-                direct_pins.clone(),
-                async_matrix,
-                low_active,
-            );
-            if matches!(&hardware.board, BoardConfig::UniBody(_)) {
-                let rows = direct_pins.len();
-                let cols = direct_pins.first().map_or(0, |row| row.len());
-                let size = rows * cols;
-                pins.extend(quote! {
-                    pub(crate) const SIZE: usize = #size;
-                    let low_active = #low_active;
-                });
-            }
-            pins
-        }
+        MatrixType::DirectPin => expand_matrix_direct_pins(
+            &hardware.chip,
+            matrix.direct_pins.clone().unwrap(),
+            async_matrix,
+            matrix.direct_pin_low_active,
+        ),
     }
 }
 
