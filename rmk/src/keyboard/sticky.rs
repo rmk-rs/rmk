@@ -231,7 +231,6 @@ impl Keyboard<'_> {
             return false;
         }
         let mut released = false;
-        let (pos, hand) = self.keymap.source_pos_and_hand(origin);
         for sticky in self.stickies.slots.iter_mut().flatten() {
             let waiting = sticky.phase.is_waiting();
             if !waiting && (holder.is_none() || !matches!(sticky.phase, Phase::Held)) {
@@ -242,7 +241,13 @@ impl Keyboard<'_> {
             if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
-            let ignored = self.keymap.matches_sticky_ignore(sticky.profile, action, pos, hand);
+            #[cfg(feature = "rynk")]
+            let ignored = self.keymap.matches_sticky_ignore(sticky.profile, action, origin);
+            #[cfg(not(feature = "rynk"))]
+            let ignored = p.ignore.is_some_and(|ignore| {
+                let (pos, hand) = self.keymap.source_pos_and_hand(origin);
+                ignore.matches(Some(action), pos, hand)
+            });
             match (holder, waiting, ignored, mode) {
                 (None, true, false, StickyOnKeyReleaseMode::BeforePress)
                 | (Some(_), true, false, StickyOnKeyReleaseMode::AfterPress) => {

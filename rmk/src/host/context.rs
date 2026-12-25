@@ -192,14 +192,18 @@ impl<'a> KeyboardContext<'a> {
     /// or the key group pool is full.
     #[cfg(feature = "rynk")]
     pub async fn set_sticky_profile(&self, idx: u8, profile: StickyProfile) -> Result<bool, ()> {
-        if !self.keymap.set_sticky_profile(idx, &profile) {
-            return Ok(false);
-        }
         #[cfg(feature = "storage")]
-        store(StorageItem::StickyProfile { idx, profile }).await?;
+        {
+            if !self.keymap.set_sticky_profile(idx, &profile) {
+                return Ok(false);
+            }
+            store(StorageItem::StickyProfile { idx, profile }).await?;
+            Ok(true)
+        }
         #[cfg(not(feature = "storage"))]
-        let _ = profile;
-        Ok(true)
+        {
+            Ok(self.keymap.set_sticky_profile(idx, &profile))
+        }
     }
 
     pub fn combo_timeout(&self) -> Duration {

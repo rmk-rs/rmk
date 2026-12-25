@@ -12,7 +12,7 @@ use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGest
 use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
 use rmk_types::key_group::KeyGroupItem;
-use rmk_types::key_position::{Hand, KeyPos};
+use rmk_types::key_position::Hand;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
@@ -810,6 +810,7 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().held_layers.iter().any(|&(s, _)| s == source)
     }
 
+    #[cfg(not(feature = "rynk"))]
     pub(crate) fn source_pos_and_hand(
         &self,
         source: KeyboardEventSource,
@@ -947,23 +948,19 @@ impl<'a> KeyMap<'a> {
         *sk.profiles.get(profile as usize).unwrap_or(&sk.default_profile)
     }
 
-    pub(crate) fn matches_sticky_ignore(&self, profile: u8, action: Action, pos: Option<KeyPos>, hand: Hand) -> bool {
+    #[cfg(feature = "rynk")]
+    pub(crate) fn matches_sticky_ignore(&self, profile: u8, action: Action, source: KeyboardEventSource) -> bool {
         let inner = self.inner.borrow();
-        #[cfg(feature = "rynk")]
-        {
-            let handle = inner
-                .sticky_profile_ignores
-                .get(profile as usize)
-                .copied()
-                .unwrap_or(*inner.sticky_default_ignore);
-            inner.key_groups.matches(handle, Some(action), pos, hand)
+        let handle = inner
+            .sticky_profile_ignores
+            .get(profile as usize)
+            .copied()
+            .unwrap_or(*inner.sticky_default_ignore);
+        if handle == KeyGroupHandle::EMPTY {
+            return false;
         }
-        #[cfg(not(feature = "rynk"))]
-        {
-            let sk = &inner.behavior.sticky_key;
-            let cfg = sk.profiles.get(profile as usize).unwrap_or(&sk.default_profile);
-            cfg.ignore.is_some_and(|g| g.matches(Some(action), pos, hand))
-        }
+        let (pos, hand) = inner.source_pos_and_hand(source);
+        inner.key_groups.matches(handle, Some(action), pos, hand)
     }
 
     #[cfg(feature = "rynk")]
@@ -1362,13 +1359,14 @@ mod test {
     fn set_sticky_profile_updates_ignore_and_rejects_invalid_inputs() {
         use rmk_types::action::Action;
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
-        use rmk_types::key_position::{Hand, KeyPos};
+        use rmk_types::key_position::KeyPos;
         use rmk_types::keycode::{HidKeyCode, KeyCode};
         use rmk_types::sticky::{
             STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions,
         };
 
         use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::event::KeyboardEventSource;
         use crate::keymap::{KeyMap, KeymapData};
 
         let mut data = KeymapData::<2, 2, 1>::new([[[k!(A), k!(B)], [k!(C), k!(D)]]]);
@@ -1395,26 +1393,22 @@ mod test {
         assert!(keymap.matches_sticky_ignore(
             STICKY_PROFILE_DEFAULT,
             Action::Key(KeyCode::Hid(HidKeyCode::Tab)),
-            None,
-            Hand::Unknown,
+            KeyboardEventSource::Macro,
         ));
         assert!(keymap.matches_sticky_ignore(
             STICKY_PROFILE_DEFAULT,
             Action::Key(KeyCode::Hid(HidKeyCode::LCtrl)),
-            None,
-            Hand::Unknown,
+            KeyboardEventSource::Macro,
         ));
         assert!(keymap.matches_sticky_ignore(
             STICKY_PROFILE_DEFAULT,
             Action::Key(KeyCode::Hid(HidKeyCode::A)),
-            Some(KeyPos { row: 1, col: 1 }),
-            Hand::Unknown,
+            KeyboardEventSource::Key(KeyPos { row: 1, col: 1 }),
         ));
         assert!(!keymap.matches_sticky_ignore(
             STICKY_PROFILE_DEFAULT,
             Action::Key(KeyCode::Hid(HidKeyCode::A)),
-            Some(KeyPos { row: 0, col: 0 }),
-            Hand::Unknown,
+            KeyboardEventSource::Key(KeyPos { row: 0, col: 0 }),
         ));
 
         // Named profile slot 0 is independent from default_profile.
@@ -1424,10 +1418,13 @@ mod test {
         assert!(!keymap.matches_sticky_ignore(
             STICKY_PROFILE_DEFAULT,
             Action::Key(KeyCode::Hid(HidKeyCode::Tab)),
-            None,
-            Hand::Unknown,
+            KeyboardEventSource::Macro,
         ));
-        assert!(keymap.matches_sticky_ignore(0, Action::Key(KeyCode::Hid(HidKeyCode::Tab)), None, Hand::Unknown,));
+        assert!(keymap.matches_sticky_ignore(
+            0,
+            Action::Key(KeyCode::Hid(HidKeyCode::Tab)),
+            KeyboardEventSource::Macro,
+        ));
 
         // Reserved bits are rejected without modifying the slot.
         let mut reserved = updated.clone();

@@ -1143,19 +1143,21 @@ mod tests {
             assert!(keymap.matches_sticky_ignore(
                 STICKY_PROFILE_DEFAULT,
                 Action::Key(KeyCode::Hid(HidKeyCode::Space)),
-                None,
-                Hand::Unknown,
+                crate::event::KeyboardEventSource::Macro,
             ));
             assert!(!keymap.matches_sticky_ignore(
                 STICKY_PROFILE_DEFAULT,
                 Action::Key(KeyCode::Hid(HidKeyCode::Tab)),
-                None,
-                Hand::Unknown,
+                crate::event::KeyboardEventSource::Macro,
             ));
 
             let p0 = keymap.get_sticky_profile(0).unwrap();
             assert_eq!(p0, cleared_named);
-            assert!(!keymap.matches_sticky_ignore(0, Action::Key(KeyCode::Hid(HidKeyCode::Tab)), None, Hand::Unknown,));
+            assert!(!keymap.matches_sticky_ignore(
+                0,
+                Action::Key(KeyCode::Hid(HidKeyCode::Tab)),
+                crate::event::KeyboardEventSource::Macro,
+            ));
         });
 
         // Boot 3: `clear_layout` rewrites compiled-in defaults over the stored edits.
