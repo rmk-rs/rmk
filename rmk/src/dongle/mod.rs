@@ -76,9 +76,13 @@ use vial_router as router;
 use crate::ble_stack::adv::Adv;
 use crate::ble_stack::profile::{ProfileManager, set_stack_bond};
 use crate::ble_stack::scan::{DONGLE_SCAN_WINDOW, connect, scan_config, start_scan};
+#[cfg(feature = "shorter_conn_interval")]
+use crate::ble_stack::update_conn_rate;
 #[cfg(feature = "custom_message")]
 use crate::ble_stack::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
-use crate::ble_stack::{CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID, wait_for_stack_started};
+use crate::ble_stack::{
+    CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID, RateCmds, wait_for_stack_started,
+};
 use crate::core_traits::Runnable;
 use crate::event::{
     ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent,
@@ -220,7 +224,8 @@ where
         + CentralCmds
         + ControllerCmdAsync<LeSetPhy>
         + ControllerCmdSync<LeReadLocalSupportedFeatures>
-        + ControllerCmdSync<LeRand>,
+        + ControllerCmdSync<LeRand>
+        + RateCmds,
 {
     async fn run(&mut self) -> ! {
         let controller = self.controller.take().expect("Dongle::run called twice");
@@ -251,6 +256,26 @@ where
     }
 }
 
+/// The rate the dongle asks for once the link is up: 1.25ms carries a key press to the
+/// dongle six times sooner than the 7.5ms a connection can start at, and the keyboard
+/// may still skip 360 of those events — the same ~450ms idle window it asks for itself
+/// on a 7.5ms link. Only the dongle drives this link's rate; the keyboard skips its own
+/// request, see `serve_keyboard_connection`.
+#[cfg(feature = "shorter_conn_interval")]
+fn dongle_conn_rate() -> ConnectRateParams {
+    ConnectRateParams {
+        min_connection_interval: Duration::from_micros(1250),
+        max_connection_interval: Duration::from_micros(1250),
+        subrate_min: 1,
+        subrate_max: 1,
+        max_latency: 360,
+        continuation_number: 0,
+        supervision_timeout: Duration::from_secs(6),
+        min_ce_length: Duration::from_secs(0),
+        max_ce_length: Duration::from_secs(0),
+    }
+}
+
 /// The dongle's BLE central: the state that outlives one connection.
 /// Per-connection state — the link, its GATT client — is passed as arguments.
 struct DongleCentral<'b, 's: 'b, C: Controller + ControllerCmdAsync<LeSetPhy>> {
@@ -264,7 +289,11 @@ struct DongleCentral<'b, 's: 'b, C: Controller + ControllerCmdAsync<LeSetPhy>> {
 
 impl<'b, 's: 'b, C> DongleCentral<'b, 's, C>
 where
-    C: Controller + CentralCmds + ControllerCmdAsync<LeSetPhy> + ControllerCmdSync<LeReadLocalSupportedFeatures>,
+    C: Controller
+        + CentralCmds
+        + ControllerCmdAsync<LeSetPhy>
+        + ControllerCmdSync<LeReadLocalSupportedFeatures>
+        + RateCmds,
 {
     /// Publish current `DongleState` if it is a change.
     fn set_state(&self, state: DongleState) {
@@ -390,6 +419,9 @@ where
         if !self.secure_connection(&conn, peer).await {
             info!("[dongle] securing failed");
         } else if let Ok(client) = Client::new(self.stack, &conn).await {
+            #[cfg(feature = "shorter_conn_interval")]
+            let _ = update_conn_rate(self.stack, &conn, &dongle_conn_rate()).await;
+
             // The client task receives notifications and the watcher drains connection
             // events; the relay runs beside them and ends when either one ends.
             select3(

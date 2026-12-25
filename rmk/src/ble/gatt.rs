@@ -277,8 +277,8 @@ pub(super) async fn gatt_events_task(
                 supervision_timeout,
             } => {
                 info!(
-                    "[gatt] ConnectionRateChanged: {:?}ms, {:?}, {:?}, {:?}, {:?}ms",
-                    conn_interval.as_millis(),
+                    "[gatt] ConnectionRateChanged: {:?}us, {:?}, {:?}, {:?}, {:?}ms",
+                    conn_interval.as_micros(),
                     subrate_factor,
                     peripheral_latency,
                     continuation_number,
