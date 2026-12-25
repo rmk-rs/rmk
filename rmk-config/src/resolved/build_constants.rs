@@ -63,7 +63,6 @@ pub struct BuildConstants {
     pub max_auto_mouse_layers: usize,
     pub max_sticky_profiles: usize,
     pub max_active_stickies: usize,
-    pub sticky_ignore_enabled: bool,
     pub max_key_group_items: usize,
     pub key_group_pool_size: usize,
     /// Rynk RX/TX buffer size (bytes).
@@ -226,14 +225,6 @@ impl crate::KeyboardTomlConfig {
             .max_auto_mouse_layers
             .unwrap_or(crate::resolved::behavior::DEFAULT_MAX_AUTO_MOUSE_LAYERS);
         let max_sticky_profiles = self.validate_sticky_profile_capacity()?;
-        let has_sticky_ignore = self.behavior.as_ref().is_some_and(|b| {
-            b.sticky_key.ignore.as_ref().is_some_and(|v| !v.is_empty())
-                || b.sticky_key
-                    .profiles
-                    .values()
-                    .any(|p| p.ignore.as_ref().is_some_and(|v| !v.is_empty()))
-        });
-        let sticky_ignore_enabled = self.keymap.is_none() || has_sticky_ignore;
         if max_auto_mouse_layers > 0 {
             // AutoMouseLayerRunner subscribes to ActionEvent unconditionally when active.
             event_config.action.subs += 1;
@@ -333,7 +324,6 @@ impl crate::KeyboardTomlConfig {
             max_auto_mouse_layers,
             max_sticky_profiles,
             max_active_stickies: rmk.max_active_stickies,
-            sticky_ignore_enabled,
             max_key_group_items: rmk.max_key_group_items,
             key_group_pool_size: rmk
                 .key_group_pool_size
@@ -811,29 +801,5 @@ mod tests {
         assert_eq!(parse("[rmk]\nmax_active_stickies = 255\n").rmk.max_active_stickies, 255);
         assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 0\n").is_err());
         assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 256\n").is_err());
-
-        // `sticky_ignore_enabled`: enabled when no TOML keymap is present (Rust API) or any ignore list is non-empty.
-        assert!(empty.build_constants(&[]).unwrap().sticky_ignore_enabled);
-        let km = "[[keymap.layer]]\nkeys = \"A\"\n";
-        assert!(!parse(km).build_constants(&[]).unwrap().sticky_ignore_enabled);
-        assert!(!parse(km).build_constants(&["rynk"]).unwrap().sticky_ignore_enabled);
-        assert!(
-            !parse(&format!("{km}[behavior.sticky_key]\nignore = []\n"))
-                .build_constants(&[])
-                .unwrap()
-                .sticky_ignore_enabled
-        );
-        assert!(
-            parse(&format!("{km}[behavior.sticky_key]\nignore = [\"Tab\"]\n"))
-                .build_constants(&[])
-                .unwrap()
-                .sticky_ignore_enabled
-        );
-        assert!(
-            parse(&format!("{km}[behavior.sticky_key.profiles.alt]\nignore = [\"Tab\"]\n"))
-                .build_constants(&[])
-                .unwrap()
-                .sticky_ignore_enabled
-        );
     }
 }

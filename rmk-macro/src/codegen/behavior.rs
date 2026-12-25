@@ -65,10 +65,18 @@ fn expand_sticky_key(sticky: &StickyKey) -> proc_macro2::TokenStream {
     if *sticky == StickyKey::default() {
         return quote! {};
     }
+    let expand_ignore = |group: &KeyGroup| {
+        if group.builtins.is_empty() && group.items.is_empty() {
+            quote! { ::core::option::Option::None }
+        } else {
+            let group = expand_key_group(group);
+            quote! { ::core::option::Option::Some(#group) }
+        }
+    };
     let default_stmt = (sticky.default_profile != StickyProfile::default()).then(|| {
         let default_profile = expand_sticky_profile(
             &sticky.default_profile,
-            expand_key_group(&sticky.default_profile.ignore),
+            expand_ignore(&sticky.default_profile.ignore),
         );
         quote! { behavior_config.sticky_key.default_profile = #default_profile; }
     });
@@ -76,7 +84,7 @@ fn expand_sticky_key(sticky: &StickyKey) -> proc_macro2::TokenStream {
         let ignore = if profile.ignore == sticky.default_profile.ignore {
             quote! { behavior_config.sticky_key.default_profile.ignore }
         } else {
-            expand_key_group(&profile.ignore)
+            expand_ignore(&profile.ignore)
         };
         expand_sticky_profile(profile, ignore)
     });
@@ -673,6 +681,14 @@ mod tests {
                 ..StickyProfile::default()
             },
         );
+        profiles.insert(
+            "m_clear".to_string(),
+            StickyProfile {
+                ignore: KeyGroup::default(),
+                wait_timeout_ms: 400,
+                ..StickyProfile::default()
+            },
+        );
 
         let tokens = expand_sticky_key(&StickyKey {
             default_profile,
@@ -680,6 +696,8 @@ mod tests {
         })
         .to_string();
         assert!(tokens.contains("default_profile ="));
+        assert!(tokens.contains("ignore : :: core :: option :: Option :: Some ("));
+        assert!(tokens.contains("ignore : :: core :: option :: Option :: None ,"));
         assert!(tokens.contains("behavior_config . sticky_key . default_profile . ignore"));
         let pos_a = tokens
             .find("wait_timeout_ms : 300u16")

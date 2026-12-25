@@ -2,14 +2,13 @@
 
 use embassy_time::{Duration, Instant};
 use rmk_types::action::Action;
-use rmk_types::key_position::Hand;
 use rmk_types::keycode::{HidKeyCode, KeyCode};
 use rmk_types::modifier::ModifierCombination;
 use rmk_types::sticky::{StickyOnKeyReleaseMode, StickyReleaseConditions};
 
+use crate::MAX_ACTIVE_STICKIES;
 use crate::event::{KeyboardEvent, KeyboardEventSource};
 use crate::keyboard::Keyboard;
-use crate::{MAX_ACTIVE_STICKIES, STICKY_IGNORE_ENABLED};
 
 pub(super) enum StickyEdge {
     Done,
@@ -227,11 +226,6 @@ impl Keyboard<'_> {
             return false;
         }
         let mut released = false;
-        let (pos, hand) = if STICKY_IGNORE_ENABLED {
-            self.keymap.source_pos_and_hand(origin)
-        } else {
-            (None, Hand::Unknown)
-        };
         for sticky in self.stickies.slots.iter_mut().flatten() {
             let waiting = matches!(sticky.phase, Phase::Waiting);
             if !waiting && (holder.is_none() || !matches!(sticky.phase, Phase::Held)) {
@@ -242,7 +236,10 @@ impl Keyboard<'_> {
             if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
-            let ignored = STICKY_IGNORE_ENABLED && p.ignore.matches(Some(action), pos, hand);
+            let ignored = p.ignore.is_some_and(|ignore| {
+                let (pos, hand) = self.keymap.source_pos_and_hand(origin);
+                ignore.matches(Some(action), pos, hand)
+            });
             match (holder, waiting, ignored, mode) {
                 (None, true, false, StickyOnKeyReleaseMode::BeforePress)
                 | (Some(_), true, false, StickyOnKeyReleaseMode::AfterPress) => {

@@ -200,8 +200,7 @@ pub struct StickyProfile {
     /// Release conditions after source release; the first match wins.
     pub release_on: StickyReleaseConditions,
     /// Key group excluded from consumption and hold detection; presses restart the wait timer.
-    /// Defaults to [`KeyGroup::empty()`] in `.rodata`.
-    pub ignore: &'static KeyGroup,
+    pub ignore: Option<&'static KeyGroup>,
     /// Milliseconds to wait after source release; `0` disables expiry.
     pub wait_timeout_ms: u16,
     /// Hold duration in milliseconds that ends the sticky on source release; `0` disables duration check.
@@ -212,7 +211,7 @@ impl Default for StickyProfile {
     fn default() -> Self {
         Self {
             release_on: StickyReleaseConditions::default(),
-            ignore: KeyGroup::empty(),
+            ignore: None,
             wait_timeout_ms: DEFAULT_STICKY_WAIT_TIMEOUT_MS,
             hold_timeout_ms: DEFAULT_STICKY_HOLD_TIMEOUT_MS,
         }
