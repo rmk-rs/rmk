@@ -76,7 +76,7 @@ mod bond_serde {
             0 => SecurityLevel::NoEncryption,
             1 => SecurityLevel::Encrypted,
             2 => SecurityLevel::EncryptedAuthenticated,
-            _ => return Err(de::Error::custom("")),
+            _ => return Err(de::Error::custom("invalid security level")),
         };
         Ok(BondInformation::new(
             Identity {
@@ -233,45 +233,25 @@ const fn max_size(sizes: &[usize]) -> usize {
     max
 }
 
-const fn when(enabled: bool, size: usize) -> usize {
-    if enabled { size } else { 0 }
-}
-
-/// Largest postcard-encoded payload returned by `storage::read`.
-pub(crate) const MAX_READ_SIZE: usize = max_size(&[
-    u32::POSTCARD_MAX_SIZE,
-    u8::POSTCARD_MAX_SIZE,
-    <heapless::Vec<u8, USER_DATA_MAX_SIZE>>::POSTCARD_MAX_SIZE,
-    #[cfg(any(feature = "_ble", test))]
-    ConnectionType::POSTCARD_MAX_SIZE,
-    #[cfg(all(feature = "_ble", feature = "split"))]
-    PeerAddress::POSTCARD_MAX_SIZE,
-    #[cfg(feature = "_ble")]
-    ProfileInfo::POSTCARD_MAX_SIZE,
-]);
-
-/// Largest postcard-encoded payload of any storage entry enabled in this build.
+/// Largest postcard-encoded payload of any entry (checked at compile time by [`EntryKey::new`]).
 pub(crate) const MAX_VALUE_SIZE: usize = max_size(&[
-    MAX_READ_SIZE,
+    <heapless::Vec<u8, USER_DATA_MAX_SIZE>>::POSTCARD_MAX_SIZE,
     #[cfg(any(feature = "host", test))]
     BehaviorConfig::POSTCARD_MAX_SIZE,
     #[cfg(feature = "host")]
-    when(
-        crate::MACRO_SPACE_SIZE >= MACRO_CHUNK_SIZE,
-        <[u8; MACRO_CHUNK_SIZE]>::POSTCARD_MAX_SIZE,
-    ),
-    #[cfg(feature = "host")]
-    KeyAction::POSTCARD_MAX_SIZE,
-    #[cfg(feature = "host")]
     EncoderAction::POSTCARD_MAX_SIZE,
     #[cfg(feature = "host")]
-    when(crate::MAX_COMBOS > 0, ComboConfig::POSTCARD_MAX_SIZE),
+    <[u8; MACRO_CHUNK_SIZE]>::POSTCARD_MAX_SIZE,
     #[cfg(feature = "host")]
-    when(crate::MAX_FORKS > 0, Fork::POSTCARD_MAX_SIZE),
+    ComboConfig::POSTCARD_MAX_SIZE,
     #[cfg(feature = "host")]
-    when(crate::MAX_MORSES > 0, Morse::POSTCARD_MAX_SIZE),
+    Fork::POSTCARD_MAX_SIZE,
     #[cfg(feature = "host")]
-    when(crate::MAX_AUTO_MOUSE_LAYERS > 0, AutoMouseLayer::POSTCARD_MAX_SIZE),
+    Morse::POSTCARD_MAX_SIZE,
+    #[cfg(feature = "host")]
+    AutoMouseLayer::POSTCARD_MAX_SIZE,
+    #[cfg(feature = "_ble")]
+    ProfileInfo::POSTCARD_MAX_SIZE,
 ]);
 
 /// A [`StorageKey`] statically tagged with its persisted value type `V`.
@@ -283,11 +263,7 @@ pub(crate) struct EntryKey<V>(pub(crate) StorageKey, PhantomData<fn() -> V>);
 
 impl<V: MaxSize> EntryKey<V> {
     const fn new(raw: StorageKey) -> Self {
-        Self::new_if::<true>(raw)
-    }
-
-    const fn new_if<const ENABLED: bool>(raw: StorageKey) -> Self {
-        const { core::assert!(!ENABLED || V::POSTCARD_MAX_SIZE <= MAX_VALUE_SIZE) };
+        const { core::assert!(V::POSTCARD_MAX_SIZE <= MAX_VALUE_SIZE) };
         Self(raw, PhantomData)
     }
 }
@@ -320,7 +296,7 @@ impl StorageKey {
     }
     #[cfg(feature = "host")]
     pub(crate) const fn macro_chunk(idx: u8) -> EntryKey<[u8; MACRO_CHUNK_SIZE]> {
-        EntryKey::new_if::<{ crate::MACRO_SPACE_SIZE >= MACRO_CHUNK_SIZE }>(Self::MacroChunk(idx))
+        EntryKey::new(Self::MacroChunk(idx))
     }
     #[cfg(feature = "host")]
     pub(crate) const fn keymap(layer: u8, row: u8, col: u8) -> EntryKey<KeyAction> {
@@ -332,15 +308,15 @@ impl StorageKey {
     }
     #[cfg(feature = "host")]
     pub(crate) const fn combo(idx: u8) -> EntryKey<ComboConfig> {
-        EntryKey::new_if::<{ crate::MAX_COMBOS > 0 }>(Self::Combo(idx))
+        EntryKey::new(Self::Combo(idx))
     }
     #[cfg(feature = "host")]
     pub(crate) const fn fork(idx: u8) -> EntryKey<Fork> {
-        EntryKey::new_if::<{ crate::MAX_FORKS > 0 }>(Self::Fork(idx))
+        EntryKey::new(Self::Fork(idx))
     }
     #[cfg(feature = "host")]
     pub(crate) const fn morse(idx: u8) -> EntryKey<Morse> {
-        EntryKey::new_if::<{ crate::MAX_MORSES > 0 }>(Self::Morse(idx))
+        EntryKey::new(Self::Morse(idx))
     }
     #[cfg(all(feature = "_ble", feature = "split"))]
     pub(crate) const fn peer_address(id: u8) -> EntryKey<PeerAddress> {
@@ -359,7 +335,7 @@ impl StorageKey {
     }
     #[cfg(feature = "host")]
     pub(crate) const fn auto_mouse_layer(idx: u8) -> EntryKey<AutoMouseLayer> {
-        EntryKey::new_if::<{ crate::MAX_AUTO_MOUSE_LAYERS > 0 }>(Self::AutoMouseLayer(idx))
+        EntryKey::new(Self::AutoMouseLayer(idx))
     }
 }
 

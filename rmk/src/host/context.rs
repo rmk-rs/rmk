@@ -110,9 +110,6 @@ impl<'a> KeyboardContext<'a> {
     /// empty) and persist. No-op if `idx` is out of range.
     /// `Ok(false)` when `idx` is out of range (no slot written).
     pub async fn set_combo(&self, idx: u8, config: ComboConfig) -> Result<bool, ()> {
-        if crate::MAX_COMBOS == 0 {
-            return Ok(false);
-        }
         let combo = if config.actions.is_empty() && config.output == KeyAction::No {
             None
         } else {
@@ -138,9 +135,6 @@ impl<'a> KeyboardContext<'a> {
 
     /// Mutate the morse at `idx` and persist. No-op if `idx` is out of range.
     pub async fn update_morse(&self, idx: u8, f: impl FnOnce(&mut Morse)) -> Result<(), ()> {
-        if crate::MAX_MORSES == 0 {
-            return Ok(());
-        }
         #[cfg(feature = "storage")]
         {
             let updated = self.keymap.with_morse_mut(idx as usize, |morse| {
@@ -165,9 +159,6 @@ impl<'a> KeyboardContext<'a> {
     /// Replace auto-mouse layer `idx` and persist.
     /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
     pub async fn set_auto_mouse_layer(&self, idx: u8, config: AutoMouseLayer) -> Result<bool, ()> {
-        if crate::MAX_AUTO_MOUSE_LAYERS == 0 {
-            return Ok(false);
-        }
         if !self.keymap.set_auto_mouse_layer(idx as usize, &config) {
             return Ok(false);
         }
@@ -316,9 +307,6 @@ impl<'a> KeyboardContext<'a> {
     /// Replace the fork at `idx` with `fork` and persist.
     /// `Ok(false)` when `idx` is out of range (no slot written).
     pub async fn set_fork(&self, idx: u8, fork: Fork) -> Result<bool, ()> {
-        if crate::MAX_FORKS == 0 {
-            return Ok(false);
-        }
         let valid = self.keymap.with_forks_mut(|forks| {
             if let Some(slot) = forks.get_mut(idx as usize) {
                 *slot = fork;
