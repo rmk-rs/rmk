@@ -25,16 +25,16 @@ use rmk_types::keycode::KeyCode;
 use crate::MAX_AUTO_MOUSE_LAYERS;
 use crate::config::AutoMouseLayerConfig;
 use crate::core_traits::{Processor, Runnable};
-use crate::event::{ActionEvent, Axis, AxisValType, EventSubscriber, LayerChangeEvent, PointingEvent};
+use crate::event::{ActionEvent, Axis, AxisValType, EventSubscriber, PointingEvent};
 use crate::keymap::KeyMap;
 
 /// [`Runnable`] for the auto mouse layer task.
 ///
-/// Subscribes to [`PointingEvent`], [`LayerChangeEvent`], and [`ActionEvent`].
+/// Subscribes to [`PointingEvent`] and [`ActionEvent`].
 /// Construct with [`AutoMouseLayerRunner::new`] and pass to `run_all!`. If the keymap has no
 /// auto mouse layer configured (or every entry's layer is out of range), [`Runnable::run`] parks
 /// forever on [`core::future::pending`] so it can sit alongside the other tasks without doing anything.
-#[processor(subscribe = [PointingEvent, LayerChangeEvent, ActionEvent])]
+#[processor(subscribe = [PointingEvent, ActionEvent])]
 #[::rmk::macros::runnable_generated]
 pub struct AutoMouseLayerRunner<'a, 'k> {
     keymap: &'k KeyMap<'a>,
@@ -72,6 +72,7 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
     }
 
     async fn on_pointing_event(&mut self, event: PointingEvent) {
+        self.keymap.sync_auto_mouse_holds(&mut self.deadlines);
         let num_layer = self.keymap.num_layer();
         let Some((idx, target_layer)) = self.keymap.with_auto_mouse_layers(|configs| {
             let idx = match_entry(configs, num_layer, event.device_id)?;
@@ -84,7 +85,7 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
         }) else {
             return;
         };
-        let activated_by_us = self.keymap.activate_layer_if_inactive(target_layer);
+        let activated_by_us = self.keymap.activate_auto_mouse_layer(idx);
         let outcome = self.keymap.with_auto_mouse_layers(|configs| {
             pointing_step(
                 configs,
@@ -105,26 +106,11 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
         }
     }
 
-    async fn on_layer_change_event(&mut self, LayerChangeEvent(top): LayerChangeEvent) {
-        // Layer turned off externally (MO/TG key etc.) — release our hold.
-        let keymap = self.keymap;
-        keymap.with_auto_mouse_layers(|configs| {
-            for (i, cfg) in configs.iter().enumerate() {
-                if self.deadlines[i].is_some() && !keymap.is_layer_active(cfg.target_layer) {
-                    self.deadlines[i] = None;
-                    trace!(
-                        "auto_mouse_layer: cleared tracking for layer {} (top now {})",
-                        cfg.target_layer, top
-                    );
-                }
-            }
-        });
-    }
-
     async fn on_action_event(&mut self, event: ActionEvent) {
         if !event.keyboard_event.pressed {
             return;
         }
+        self.keymap.sync_auto_mouse_holds(&mut self.deadlines);
         if !self.deadlines.iter().any(Option::is_some) {
             return;
         }
@@ -139,18 +125,15 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
                 |idx, action| keymap.matches_auto_mouse_deactivate_except(idx, action, event.keyboard_event.source),
             )
         });
-        for layer in released {
-            self.keymap.deactivate_layer_if_active(layer);
-        }
+        self.keymap.release_auto_mouse_layers(&self.deadlines, &released);
     }
 
     async fn on_deadline(&mut self) {
+        self.keymap.sync_auto_mouse_holds(&mut self.deadlines);
         let released = self
             .keymap
             .with_auto_mouse_layers(|configs| timeout_step(configs, &mut self.deadlines, Instant::now()));
-        for layer in released {
-            self.keymap.deactivate_layer_if_active(layer);
-        }
+        self.keymap.release_auto_mouse_layers(&self.deadlines, &released);
     }
 }
 
@@ -950,5 +933,47 @@ mod tests {
         );
         assert!(released.is_empty());
         assert!(deadlines[0].is_none());
+    }
+
+    #[test]
+    fn external_deactivation_under_higher_layer_clears_auto_mouse_hold() {
+        use embassy_time::MockDriver;
+        use rmk_types::action::KeyAction;
+
+        use super::AutoMouseLayerRunner;
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::keymap::{KeyMap, KeymapData};
+        use crate::test_support::test_block_on;
+
+        test_block_on(async {
+            let mut data = KeymapData::<1, 1, 3>::new([[[KeyAction::No]], [[KeyAction::No]], [[KeyAction::No]]]);
+            let mut behavior = BehaviorConfig::default();
+            behavior
+                .auto_mouse_layer
+                .push(AutoMouseLayerConfig::new(None, 1, Duration::from_millis(500), 1))
+                .unwrap();
+            let positional = PositionalConfig::<1, 1>::default();
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let mut runner = AutoMouseLayerRunner::new(&keymap);
+
+            // Keep layer 2 active above target layer 1 so top layer stays 2 throughout.
+            keymap.activate_layer(2);
+            runner
+                .on_pointing_event(event([axis(Axis::X, 5), axis(Axis::Y, 0), axis(Axis::Z, 0)]))
+                .await;
+            assert!(keymap.is_layer_active(1));
+
+            // Externally toggle layer 1 off then manually back on while layer 2 stays top.
+            keymap.toggle_layer(1);
+            assert!(!keymap.is_layer_active(1));
+            keymap.toggle_layer(1);
+            assert!(keymap.is_layer_active(1));
+
+            // Timeout must not deactivate the manually re-enabled layer 1.
+            MockDriver::get().advance(Duration::from_millis(600));
+            runner.on_deadline().await;
+            assert!(keymap.is_layer_active(1));
+            assert!(keymap.is_layer_active(2));
+        });
     }
 }

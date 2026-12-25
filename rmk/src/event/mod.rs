@@ -181,11 +181,15 @@ impl<'a, M: RawMutex, T: Clone, const CAP: usize, const SUBS: usize, const PUBS:
 }
 
 // Implementations for embassy-sync Watch
-impl<'a, M: RawMutex, T: Clone + PartialEq, const N: usize> EventPublisher for watch::Sender<'a, M, T, N> {
+impl<'a, M: RawMutex, T: Clone + PartialEq + Default, const N: usize> EventPublisher for watch::Sender<'a, M, T, N> {
     type Event = T;
     fn publish(&self, message: T) {
         self.send_if_modified(|slot| {
-            if slot.as_ref() == Some(&message) {
+            let unchanged = match slot {
+                Some(current) => *current == message,
+                None => message == T::default(),
+            };
+            if unchanged {
                 false
             } else {
                 *slot = Some(message.clone());
@@ -195,7 +199,9 @@ impl<'a, M: RawMutex, T: Clone + PartialEq, const N: usize> EventPublisher for w
     }
 }
 
-impl<'a, M: RawMutex, T: Clone + PartialEq, const N: usize> AsyncEventPublisher for watch::Sender<'a, M, T, N> {
+impl<'a, M: RawMutex, T: Clone + PartialEq + Default, const N: usize> AsyncEventPublisher
+    for watch::Sender<'a, M, T, N>
+{
     type Event = T;
     async fn publish_async(&self, message: T) {
         self.publish(message);
@@ -293,20 +299,26 @@ mod tests {
         assert_eq!(TestStateEvent::current(), TestStateEvent(0));
         assert_eq!(current_state::<TestStateEvent>(), TestStateEvent(0));
 
+        // Publishing the initial Default value on a fresh/cleared state must not wake subscribers.
+        let mut sub = TestStateEvent::subscriber();
+        publish_event(TestStateEvent(0));
+        assert_eq!(sub.try_changed(), None);
+
         publish_event(TestStateEvent(10));
         assert_eq!(TestStateEvent::current(), TestStateEvent(10));
+        assert_eq!(test_block_on(sub.next_event()), TestStateEvent(10));
 
         // Subscribing aligns with the current value, so unchanged publishes do not wake it.
-        let mut sub = TestStateEvent::subscriber();
-        assert_eq!(sub.try_changed(), None);
+        let mut late_sub = TestStateEvent::subscriber();
+        assert_eq!(late_sub.try_changed(), None);
 
         publish_event(TestStateEvent(10));
-        assert_eq!(sub.try_changed(), None);
+        assert_eq!(late_sub.try_changed(), None);
 
         publish_event(TestStateEvent(20));
         assert_eq!(TestStateEvent::current(), TestStateEvent(20));
-        assert_eq!(test_block_on(sub.next_event()), TestStateEvent(20));
-        assert_eq!(sub.try_changed(), None);
+        assert_eq!(test_block_on(late_sub.next_event()), TestStateEvent(20));
+        assert_eq!(late_sub.try_changed(), None);
     }
 
     #[test]

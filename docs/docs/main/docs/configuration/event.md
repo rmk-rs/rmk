@@ -76,7 +76,7 @@ peripheral_battery.subs = 4
 | **Dongle Events**          |                               |                                 |
 | `dongle_state`             | `DongleStateEvent`            | subs only (default 0)           |
 | **DFU Events**             |                               |                                 |
-| `dfu_status`               | `DfuStatusEvent`              | subs only (default 1)           |
+| `dfu_status`               | `DfuStatusEvent`              | channel_size=2                  |
 | `dfu_cmd`                  | `DfuCmdEvent`                 | channel_size=4, subs=1 (+`num_split_peripherals` for `dfu_split`, +1 for `dfu_lock`) |
 | **Action Events**          |                               |                                 |
 | `action`                   | `ActionEvent`                 | channel_size=16, subs=0         |

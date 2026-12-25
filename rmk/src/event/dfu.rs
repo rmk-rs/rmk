@@ -70,8 +70,12 @@ impl DfuCmd {
 }
 
 /// DFU status changed event
-#[event(state, subs = crate::DFU_STATUS_EVENT_SUB_SIZE)]
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+#[event(
+    channel_size = crate::DFU_STATUS_EVENT_CHANNEL_SIZE,
+    pubs = crate::DFU_STATUS_EVENT_PUB_SIZE,
+    subs = crate::DFU_STATUS_EVENT_SUB_SIZE
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct DfuStatusEvent(pub DfuStatus);
 

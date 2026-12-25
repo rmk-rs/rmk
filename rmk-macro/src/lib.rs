@@ -140,15 +140,14 @@ pub fn input_device(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Unified macro for defining events with static channels.
 ///
 /// Generates `PublishableEvent`, `SubscribableEvent`, and `AsyncPublishableEvent`
-/// trait implementations.
+/// trait implementations, plus `StateEvent` when `state` is set.
 ///
 /// # Parameters
 ///
-/// - `channel_size`: Buffer size of the channel (default: 8 for MPSC, 1 for PubSub)
-/// - `subs`: Max subscribers (triggers PubSub mode, default: 4)
-/// - `pubs`: Max publishers (triggers PubSub mode, default: 1)
-///
-/// If `subs` or `pubs` is specified, PubSub channel is used; otherwise MPSC channel.
+/// - `state`: Bare flag selecting a retained `Watch` channel (`subs` only, deduplicates unchanged publishes, implements `StateEvent::current()`)
+/// - `channel_size`: Buffer size of the channel (default: 8 for MPSC, 1 for PubSub; disallowed with `state`)
+/// - `subs`: Max subscribers (default: 4 for PubSub and State; without `state`, triggers PubSub mode)
+/// - `pubs`: Max publishers (PubSub only, default: 1; disallowed with `state`)
 ///
 /// # Examples
 ///
@@ -158,9 +157,14 @@ pub fn input_device(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// #[derive(Clone, Copy, Debug)]
 /// pub struct KeyboardEvent { /* ... */ }
 ///
-/// // PubSub channel (multiple subscribers)
+/// // PubSub channel (multiple subscribers, discrete stream)
 /// #[event(channel_size = 4, subs = 8, pubs = 2)]
 /// #[derive(Clone, Copy, Debug)]
+/// pub struct CustomEvent { /* ... */ }
+///
+/// // Retained state (Watch channel, latest value readable via `StateEvent::current()`)
+/// #[event(state, subs = 8)]
+/// #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 /// pub struct LedIndicatorEvent { /* ... */ }
 /// ```
 #[proc_macro_attribute]

@@ -585,8 +585,7 @@ define_event_config!(
         sleep_state,
         battery_status,
         central_connected,
-        dongle_state,
-        dfu_status;
+        dongle_state;
     // Connection events
     connection_status_change,
     // Input events
@@ -603,6 +602,7 @@ define_event_config!(
     peripheral_battery,
     clear_peer,
     // DFU events
+    dfu_status,
     dfu_cmd,
     // Action events
     action,

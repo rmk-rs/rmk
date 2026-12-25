@@ -629,12 +629,12 @@ Some keys cannot be classified; they never trigger immediate deactivation (only 
 
 ::: note Event Configuration
 
-- **Subscriber Slots**: Increment `[event.pointing].subs` and `[event.layer_change].subs` by `1` each in your `keyboard.toml` to reserve slots for this task. `[event.action].subs` is reserved automatically whenever `[rmk].max_auto_mouse_layers` is non-zero. See [Event Configuration](./event.md).
-- **Buffer Size**: If pointing events are dropped under high-frequency input, increase `[event.pointing].channel_size` (default `8`). `[event.layer_change].channel_size` defaults to `1` and only needs raising if you burst many layer changes faster than subscribers consume them.
+- **Subscriber Slots**: Increment `[event.pointing].subs` by `1` in your `keyboard.toml` to reserve a slot for this task. `[event.action].subs` is reserved automatically whenever `[rmk].max_auto_mouse_layers` is non-zero. See [Event Configuration](./event.md).
+- **Buffer Size**: If pointing events are dropped under high-frequency input, increase `[event.pointing].channel_size` (default `8`).
   :::
 
 ::: note Rust API
-Configure the layer via `BehaviorConfig` and run the helper future alongside your other keyboard tasks. Subscriber slots are resolved from `keyboard.toml`'s `[event]` section at build time, so point `KEYBOARD_TOML_PATH` (set in `.cargo/config.toml`) to a `keyboard.toml` and increment `[event.pointing].subs` and `[event.layer_change].subs` by `1` there as well. `[event.action].subs` is reserved automatically when `[rmk].max_auto_mouse_layers` is non-zero.
+Configure the layer via `BehaviorConfig` and run the helper future alongside your other keyboard tasks. Subscriber slots are resolved from `keyboard.toml`'s `[event]` section at build time, so point `KEYBOARD_TOML_PATH` (set in `.cargo/config.toml`) to a `keyboard.toml` and increment `[event.pointing].subs` by `1` there as well. `[event.action].subs` is reserved automatically when `[rmk].max_auto_mouse_layers` is non-zero.
 
 The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override.
 
