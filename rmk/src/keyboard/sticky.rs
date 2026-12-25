@@ -327,7 +327,7 @@ impl Keyboard<'_> {
 fn is_consumable_action(action: Action) -> bool {
     match action {
         Action::Key(KeyCode::Hid(key)) if key.is_mouse_key() => {
-            (HidKeyCode::MouseBtn1 as u16..=HidKeyCode::MouseBtn8 as u16).contains(&(key as u16))
+            HidKeyCode::MouseBtn1 <= key && key <= HidKeyCode::MouseBtn8
         }
         Action::Key(_) | Action::KeyWithModifier(_, _) | Action::Modifier(_) | Action::LayerOnWithModifier(_, _) => {
             true

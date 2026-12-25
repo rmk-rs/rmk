@@ -135,16 +135,13 @@ impl BuiltinKeyGroup {
         }
         match action {
             Action::Key(KeyCode::Hid(hid)) => {
-                let code = hid as u16;
-                if (HidKeyCode::A as u16..=HidKeyCode::Z as u16).contains(&code) {
+                if HidKeyCode::A <= hid && hid <= HidKeyCode::Z {
                     self.alpha()
-                } else if (HidKeyCode::Kc1 as u16..=HidKeyCode::Kc0 as u16).contains(&code) {
+                } else if HidKeyCode::Kc1 <= hid && hid <= HidKeyCode::Kc0 {
                     self.number()
-                } else if (HidKeyCode::Minus as u16..=HidKeyCode::Slash as u16).contains(&code)
-                    || hid == HidKeyCode::NonusBackslash
-                {
+                } else if (HidKeyCode::Minus <= hid && hid <= HidKeyCode::Slash) || hid == HidKeyCode::NonusBackslash {
                     self.symbol()
-                } else if (HidKeyCode::Insert as u16..=HidKeyCode::Up as u16).contains(&code) {
+                } else if HidKeyCode::Insert <= hid && hid <= HidKeyCode::Up {
                     self.navigation()
                 } else if hid.is_modifier() {
                     self.modifier()
