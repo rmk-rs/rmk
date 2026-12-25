@@ -34,6 +34,10 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, TrySendError};
 use embassy_sync::signal::Signal;
 use embedded_io_async::{Error as _, ErrorKind, Read, Write};
+#[cfg(feature = "alloc")]
+use postcard::experimental::max_size::MaxSize;
+#[cfg(feature = "alloc")]
+use rmk_types::protocol::rynk::LayoutChunk;
 use rmk_types::protocol::rynk::command::Endpoint;
 use rmk_types::protocol::rynk::{
     Cmd, Deframer, DeviceCapabilities, RYNK_HEADER_SIZE, RynkError, RynkHeader, TopicEvent, encode_frame, max_wire_size,
@@ -138,6 +142,11 @@ impl From<RynkHostError> for wasm_bindgen::JsValue {
 /// the free-list until a slot opens. No-alloc builds hold a full frame buffer
 /// per slot, so they stay at one slot instead of paying RAM for four.
 pub const MAX_IN_FLIGHT: usize = if cfg!(feature = "alloc") { 4 } else { 1 };
+
+/// Worst-case wire size of a full `GetLayout` reply frame.
+#[cfg(feature = "alloc")]
+pub(crate) const LAYOUT_REPLY_WIRE_BYTES: usize =
+    max_wire_size(RYNK_HEADER_SIZE + <Result<LayoutChunk, RynkError> as MaxSize>::POSTCARD_MAX_SIZE);
 
 #[cfg(feature = "alloc")]
 struct Outgoing {
@@ -309,13 +318,39 @@ impl Client {
             first = self.message.receive().await;
         }
         let caps = &self.capabilities;
-        // Trailing requests share the firmware buffer with the macro reply.
-        let limit = match first.cmd {
-            Cmd::GetMacro => {
-                RYNK_HID_REPORT_SIZE.min(caps.max_payload_size.saturating_sub(caps.macro_space_size) as usize)
-            }
-            Cmd::GetFork | Cmd::GetEncoderAction => RYNK_HID_REPORT_SIZE,
-            _ => return first.frame,
+        let buf_size = max_wire_size(RYNK_HEADER_SIZE + caps.max_payload_size as usize);
+        let shared = RYNK_HID_REPORT_SIZE.min(buf_size);
+        let batch = |cmd: Cmd| match cmd {
+            // Trailing requests share the firmware buffer with a full macro or layout reply.
+            Cmd::GetMacro => Some((
+                0u8,
+                RYNK_HID_REPORT_SIZE.min(caps.max_payload_size.saturating_sub(caps.macro_space_size) as usize),
+            )),
+            Cmd::GetLayout => Some((
+                1,
+                RYNK_HID_REPORT_SIZE.min(buf_size.saturating_sub(LAYOUT_REPLY_WIRE_BYTES)),
+            )),
+            Cmd::GetKeymapBulk if caps.max_bulk_keys > 1 => Some((2, shared)),
+            Cmd::GetComboBulk | Cmd::GetMorseBulk if caps.max_bulk_items > 1 => Some((2, shared)),
+            Cmd::GetFork
+            | Cmd::GetEncoderAction
+            | Cmd::GetDeviceInfo
+            | Cmd::GetBehaviorConfig
+            | Cmd::GetDefaultLayer
+            | Cmd::GetLockStatus
+            | Cmd::GetBatteryStatus
+            | Cmd::GetCurrentLayer
+            | Cmd::GetLedIndicator
+            | Cmd::GetMatrixState
+            | Cmd::GetSleepState
+            | Cmd::GetWpm
+            | Cmd::GetConnectionType
+            | Cmd::GetConnectionStatus
+            | Cmd::GetPeripheralStatus => Some((2, shared)),
+            _ => None,
+        };
+        let Some((group, limit)) = batch(first.cmd) else {
+            return first.frame;
         };
         while first.frame.len() < limit
             && let Ok(next) = self.message.try_receive()
@@ -323,7 +358,7 @@ impl Client {
             if cancelled(&next) {
                 continue;
             }
-            if next.cmd != first.cmd || first.frame.len() + next.frame.len() > limit {
+            if batch(next.cmd) != Some((group, limit)) || first.frame.len() + next.frame.len() > limit {
                 *pending = Some(next);
                 break;
             }

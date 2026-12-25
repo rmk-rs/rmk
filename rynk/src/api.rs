@@ -28,10 +28,12 @@ use rmk_types::protocol::rynk::{
     StorageResetMode, command,
 };
 #[cfg(feature = "alloc")]
-use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, max_wire_size};
+use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, RYNK_HID_REPORT_SIZE, max_wire_size};
 #[cfg(feature = "alloc")]
 use serde::Serialize;
 
+#[cfg(feature = "alloc")]
+use crate::driver::LAYOUT_REPLY_WIRE_BYTES;
 use crate::driver::{Client, MAX_IN_FLIGHT, RynkHostError};
 #[cfg(feature = "alloc")]
 use crate::layout::LayoutInfo;
@@ -166,8 +168,9 @@ impl Client {
 
     /// Read one page of key actions starting at `(layer, start_row, start_col)`, walking
     /// column by column, then row by row, then layer by layer. A page holds up to
-    /// `max_bulk_keys` actions, the last possibly fewer; a start position outside the
-    /// keymap fails with `RynkError::Invalid`.
+    /// `max_bulk_keys` actions, and may be shorter (or `RynkError::Busy`) under concurrent
+    /// requests; advance by `actions.len()` or use `read_all_keymap`. A start position
+    /// outside the keymap fails with `RynkError::Invalid`.
     /// Requires [`DeviceCapabilities::bulk_transfer_supported`]; nothing is sent otherwise.
     pub async fn get_keymap_bulk(
         &self,
@@ -199,25 +202,37 @@ impl Client {
     #[cfg(feature = "alloc")]
     pub async fn get_layout(&self) -> Result<LayoutInfo, RynkHostError> {
         const MAX_LAYOUT_BLOB_LEN: usize = 64 * 1024;
-        let first = self.request::<command::GetLayout>(&0u32).await?;
+        let first = self.retry_busy::<command::GetLayout>(&0u32).await?;
         let total_len = first.total_len as usize;
         if total_len > MAX_LAYOUT_BLOB_LEN {
             return Err(RynkHostError::Layout(alloc::format!(
                 "advertised layout blob length {total_len} exceeds maximum {MAX_LAYOUT_BLOB_LEN}"
             )));
         }
-        // The first page fixes the page size, which is all [`Self::read_all`] needs to
-        // read the rest on lanes — one round trip per `MAX_IN_FLIGHT` pages instead of
-        // one each. It re-reads page 0, which rides an existing lane and costs nothing.
         let page = first.bytes.len();
-        let mut blob: Vec<u8> = if page == 0 || total_len <= page {
-            first.bytes.to_vec()
-        } else {
-            self.read_all(total_len, page, async |c, offset| {
-                Ok(c.request::<command::GetLayout>(&(offset as u32)).await?.bytes.to_vec())
+        let mut blob = Vec::with_capacity(total_len);
+        blob.extend_from_slice(&first.bytes);
+        if page > 0 && total_len > page {
+            let buf_size = max_wire_size(RYNK_HEADER_SIZE + self.capabilities.max_payload_size as usize);
+            let concurrent = buf_size.saturating_sub(LAYOUT_REPLY_WIRE_BYTES) >= MAX_IN_FLIGHT * RYNK_HID_REPORT_SIZE;
+            self.read_pages(total_len, page, concurrent, &mut blob, async |c, offset| {
+                let chunk = c.request::<command::GetLayout>(&(offset as u32)).await?;
+                if chunk.total_len as usize != total_len {
+                    return Err(RynkHostError::Layout(alloc::format!(
+                        "layout blob length changed from {total_len} to {}",
+                        chunk.total_len
+                    )));
+                }
+                Ok(chunk.bytes.to_vec())
             })
-            .await?
-        };
+            .await?;
+        }
+        if blob.len() < total_len {
+            return Err(RynkHostError::Layout(alloc::format!(
+                "layout blob truncated: got {} of {total_len} bytes",
+                blob.len()
+            )));
+        }
         blob.truncate(total_len);
         LayoutInfo::from_compressed_blob(&blob).map_err(RynkHostError::Layout)
     }
@@ -234,8 +249,9 @@ impl Client {
     }
 
     /// Read one page of combos starting at slot `start_index`. A page holds
-    /// up to `max_bulk_items` combos; the last one may hold fewer, and a
-    /// `start_index` past the last slot returns an empty page.
+    /// up to `max_bulk_items` combos, and may be shorter (or `RynkError::Busy`)
+    /// under concurrent requests; advance by `configs.len()` or use
+    /// `read_all_combos`. A `start_index` past the last slot returns an empty page.
     /// Requires [`DeviceCapabilities::bulk_transfer_supported`]; nothing is sent otherwise.
     pub async fn get_combo_bulk(&self, start_index: u8) -> Result<GetComboBulkResponse, RynkHostError> {
         self.require_bulk_transfer(Cmd::GetComboBulk)?;
@@ -274,8 +290,9 @@ impl Client {
     }
 
     /// Read one page of morses starting at slot `start_index`. A page holds
-    /// up to `max_bulk_items` morses; the last one may hold fewer, and a
-    /// `start_index` past the last slot returns an empty page.
+    /// up to `max_bulk_items` morses, and may be shorter (or `RynkError::Busy`)
+    /// under concurrent requests; advance by `configs.len()` or use
+    /// `read_all_morses`. A `start_index` past the last slot returns an empty page.
     /// Requires [`DeviceCapabilities::bulk_transfer_supported`]; nothing is sent otherwise.
     pub async fn get_morse_bulk(&self, start_index: u8) -> Result<GetMorseBulkResponse, RynkHostError> {
         self.require_bulk_transfer(Cmd::GetMorseBulk)?;
@@ -291,17 +308,21 @@ impl Client {
         self.request::<command::SetMorseBulk>(&request).await
     }
 
-    /// Read macro `index` whole: its ops in order, empty for an unset slot. An
-    /// index at or past [`DeviceCapabilities::max_macros`] fails with `RynkError::Invalid`.
-    pub async fn get_macro(&self, index: u8) -> Result<Macro, RynkHostError> {
-        // Other requests can temporarily leave too little space for a whole macro.
-        let mut retries = MAX_IN_FLIGHT - 1;
+    async fn retry_busy<E: command::Endpoint>(&self, req: &E::Request) -> Result<E::Response, RynkHostError> {
+        let mut retries = if MAX_IN_FLIGHT > 1 { 16 } else { 0 };
         loop {
-            match self.request::<command::GetMacro>(&index).await {
+            match self.request::<E>(req).await {
                 Err(RynkHostError::Rejected(RynkError::Busy)) if retries > 0 => retries -= 1,
                 result => return result,
             }
         }
+    }
+
+    /// Read macro `index` whole: its ops in order, empty for an unset slot. An
+    /// index at or past [`DeviceCapabilities::max_macros`] fails with `RynkError::Invalid`.
+    pub async fn get_macro(&self, index: u8) -> Result<Macro, RynkHostError> {
+        // Other requests can temporarily leave too little space for a whole macro.
+        self.retry_busy::<command::GetMacro>(&index).await
     }
 
     /// Replace macro `index` with `ops`. A macro past
@@ -419,7 +440,7 @@ impl Client {
         let (rows, cols) = (caps.num_rows as u16, caps.num_cols as u16);
         let total = caps.num_layers as usize * rows as usize * cols as usize;
         self.read_all(total, caps.max_bulk_keys.into(), async |c, start| {
-            let (layer, row, col) = keymap_pos(start, rows, cols);
+            let (layer, row, col) = keymap_pos(start as u16, rows, cols);
             c.get_keymap_bulk(layer, row, col).await.map(|r| r.actions)
         })
         .await
@@ -490,7 +511,8 @@ impl Client {
         .await
     }
 
-    /// Read a whole resource on [`MAX_IN_FLIGHT`] lanes concurrently.
+    /// Read a whole resource on [`MAX_IN_FLIGHT`] lanes concurrently when `advertised > 1`,
+    /// or sequentially on one lane when a page fits at most one item.
     /// `advertised` is the device's max items per page (`max_bulk_items`/`max_bulk_keys`).
     ///
     /// Each lane claims a `spacing`-size "window" and the windows together cover all the data.
@@ -499,15 +521,34 @@ impl Client {
         &self,
         total: usize,
         advertised: usize,
-        fetch: impl AsyncFn(&Self, u16) -> Result<Vec<Item>, RynkHostError>,
+        fetch: impl AsyncFn(&Self, usize) -> Result<Vec<Item>, RynkHostError>,
     ) -> Result<Vec<Item>, RynkHostError> {
         let frame = RYNK_HEADER_SIZE + self.capabilities.max_payload_size as usize;
-        let spacing = (advertised * frame.saturating_sub(MAX_IN_FLIGHT * PARKED_REQUEST_BYTES) / frame).max(1);
-        let next = AtomicUsize::new(0);
-        let lanes = join_array(core::array::from_fn::<_, MAX_IN_FLIGHT, _>(|_| async {
+        let concurrent = advertised > 1;
+        let spacing = if concurrent {
+            (advertised * frame.saturating_sub(MAX_IN_FLIGHT * PARKED_REQUEST_BYTES) / frame).max(1)
+        } else {
+            1
+        };
+        let mut out = Vec::with_capacity(total);
+        self.read_pages(total, spacing, concurrent, &mut out, fetch).await?;
+        Ok(out)
+    }
+
+    async fn read_pages<Item>(
+        &self,
+        total: usize,
+        spacing: usize,
+        concurrent: bool,
+        out: &mut Vec<Item>,
+        fetch: impl AsyncFn(&Self, usize) -> Result<Vec<Item>, RynkHostError>,
+    ) -> Result<(), RynkHostError> {
+        let next = AtomicUsize::new(out.len());
+        let fetch = &fetch;
+        let run_lane = async || {
             let mut pages = Vec::new();
-            loop {
-                let start = next.fetch_add(1, Ordering::Relaxed).saturating_mul(spacing);
+            'lane: loop {
+                let start = next.fetch_add(spacing, Ordering::Relaxed);
                 if start >= total {
                     break Ok::<_, RynkHostError>(pages);
                 }
@@ -517,31 +558,38 @@ impl Client {
                 let window = (start + spacing).min(total);
                 let (mut cursor, mut retries) = (start, 0);
                 while cursor < window {
-                    let page = match fetch(self, cursor as u16).await {
+                    let page = match fetch(self, cursor).await {
                         // A reply window squeezed to nothing at all comes back as `Busy`.
                         Err(RynkHostError::Rejected(RynkError::Busy)) if retries < 16 => {
                             retries += 1;
                             continue;
                         }
-                        page => page?,
+                        Ok(page) => page,
+                        Err(e) => {
+                            next.store(total, Ordering::Relaxed);
+                            break 'lane Err(e);
+                        }
                     };
                     // Only a start past the device's last item pages empty.
                     let len = page.len();
                     if len == 0 {
-                        break;
+                        next.store(total, Ordering::Relaxed);
+                        break 'lane Ok(pages);
                     }
                     pages.push((cursor, page));
                     cursor += len;
                 }
             }
-        }))
-        .await;
+        };
         let mut pages: Vec<(usize, Vec<Item>)> = Vec::new();
-        for lane in lanes {
-            pages.extend(lane?);
+        if concurrent {
+            for lane in join_array(core::array::from_fn::<_, MAX_IN_FLIGHT, _>(|_| run_lane())).await {
+                pages.extend(lane?);
+            }
+        } else {
+            pages = run_lane().await?;
         }
         pages.sort_unstable_by_key(|(start, _)| *start);
-        let mut out = Vec::with_capacity(total);
         for (start, page) in pages {
             if start > out.len() {
                 break; // an earlier window hit an empty page — the device has no more items
@@ -549,7 +597,7 @@ impl Client {
             let skip = out.len() - start;
             out.extend(page.into_iter().skip(skip));
         }
-        Ok(out)
+        Ok(())
     }
 
     /// Write a whole resource as non-overlapping pages, up to [`MAX_IN_FLIGHT`] in flight.

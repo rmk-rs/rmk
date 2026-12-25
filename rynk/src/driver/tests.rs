@@ -208,6 +208,156 @@ async fn macro_read_recovers_when_pipelined_frames_squeeze_its_reply() {
     assert_eq!(b.unwrap(), vec![MacroOp::Char(b'b')]);
 }
 
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn shared_reads_batch_by_group_and_respect_layout_budget() {
+    let (mut client, _) = raw_session(vec![]);
+    client.capabilities.max_bulk_keys = 4;
+    let mut pending = None;
+    let frames = [
+        (Cmd::GetLockStatus, frame(Cmd::GetLockStatus, 1, &())),
+        (Cmd::GetBatteryStatus, frame(Cmd::GetBatteryStatus, 2, &())),
+        (Cmd::GetKeymapBulk, frame(Cmd::GetKeymapBulk, 3, &[0u8, 0, 0])),
+        (Cmd::GetMacro, frame(Cmd::GetMacro, 4, &0u8)),
+    ];
+    for (cmd, frame) in &frames {
+        client
+            .message
+            .send(Outgoing {
+                cmd: *cmd,
+                waiter: None,
+                frame: frame.clone(),
+            })
+            .await;
+    }
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        [&frames[0].1[..], &frames[1].1, &frames[2].1].concat()
+    );
+    assert_eq!(client.next_write(&mut pending).await, frames[3].1);
+
+    // With room behind a full layout reply, layout reads batch with each other
+    // but stay separate from group-2 status reads.
+    let layout_frames = [
+        (Cmd::GetLayout, frame(Cmd::GetLayout, 5, &0u32)),
+        (Cmd::GetLayout, frame(Cmd::GetLayout, 6, &256u32)),
+        (Cmd::GetWpm, frame(Cmd::GetWpm, 7, &())),
+    ];
+    for (cmd, frame) in &layout_frames {
+        client
+            .message
+            .send(Outgoing {
+                cmd: *cmd,
+                waiter: None,
+                frame: frame.clone(),
+            })
+            .await;
+    }
+    assert_eq!(
+        client.next_write(&mut pending).await,
+        [&layout_frames[0].1[..], &layout_frames[1].1].concat()
+    );
+    assert_eq!(client.next_write(&mut pending).await, layout_frames[2].1);
+
+    // Single-item bulk reads stay unbatched so parked frames cannot squeeze them to Busy.
+    client.capabilities.max_bulk_keys = 1;
+    client.capabilities.max_bulk_items = 1;
+    let single_bulk = [
+        (Cmd::GetKeymapBulk, frame(Cmd::GetKeymapBulk, 8, &[0u8, 0, 0])),
+        (Cmd::GetComboBulk, frame(Cmd::GetComboBulk, 9, &0u8)),
+        (Cmd::GetMorseBulk, frame(Cmd::GetMorseBulk, 10, &0u8)),
+    ];
+    for (cmd, frame) in &single_bulk {
+        client
+            .message
+            .send(Outgoing {
+                cmd: *cmd,
+                waiter: None,
+                frame: frame.clone(),
+            })
+            .await;
+    }
+    for (_, expected) in &single_bulk {
+        assert_eq!(client.next_write(&mut pending).await, *expected);
+        assert!(pending.is_none());
+    }
+
+    // A tight buffer leaves no room behind a full layout reply, so layout reads go alone.
+    client.capabilities.max_payload_size = 256;
+    let mut reads = core::pin::pin!(join(client.get_layout(), client.get_layout()));
+    assert!(embassy_futures::poll_once(reads.as_mut()).is_pending());
+    assert_eq!(client.next_write(&mut pending).await, frame(Cmd::GetLayout, 1, &0u32));
+    assert!(pending.is_none());
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn layout_reads_reuse_first_chunk_pipeline_and_validate() {
+    use rmk_types::protocol::rynk::LayoutChunk;
+
+    let info = crate::layout::LayoutInfo::empty();
+    let blob = miniz_oxide::deflate::compress_to_vec(&postcard::to_allocvec(&info).unwrap(), 6);
+    assert!(blob.len() >= 4, "need at least 4 chunks to exercise concurrent lanes");
+    let chunks: Vec<&[u8]> = blob.chunks(1).collect();
+    let chunk = |total: usize, page: &[u8]| LayoutChunk {
+        total_len: total as u32,
+        bytes: heapless::Vec::from_slice(page).unwrap(),
+    };
+
+    // Generous buffer: chunk 0 retries Busy, is reused without re-fetching offset 0,
+    // and the remaining chunks pipeline concurrently.
+    let mut steps = vec![
+        Step::AwaitWrites(1),
+        Step::Chunk(frame(Cmd::GetLayout, 1, &Err::<(), _>(RynkError::Busy))),
+        Step::AwaitWrites(2),
+        Step::Chunk(reply(Cmd::GetLayout, 2, chunk(blob.len(), chunks[0]))),
+        Step::AwaitWrites(2 + (chunks.len() - 1).min(MAX_IN_FLIGHT)),
+    ];
+    for (i, page) in chunks.iter().enumerate().skip(1) {
+        let seq = (2 + i) as u8;
+        if i > MAX_IN_FLIGHT {
+            steps.push(Step::AwaitWrites(2 + i));
+        }
+        steps.push(Step::Chunk(reply(Cmd::GetLayout, seq, chunk(blob.len(), page))));
+    }
+    let wpm_seq = (2 + chunks.len()) as u8;
+    let trunc_seq = wpm_seq + 1;
+    steps.extend([
+        Step::AwaitWrites(wpm_seq as usize),
+        Step::Chunk(reply(Cmd::GetWpm, wpm_seq, 50u16)),
+        Step::AwaitWrites(trunc_seq as usize),
+        Step::Chunk(reply(Cmd::GetLayout, trunc_seq, chunk(blob.len(), &[]))),
+        Step::Hang,
+    ]);
+    let (client, mut driver) = raw_session(steps);
+    drive(&mut driver, &client, async {
+        assert_eq!(client.get_layout().await.unwrap(), info);
+        // Exact trailing WPM seq confirms chunk 0 was reused instead of re-requested.
+        assert_eq!(client.get_wpm().await.unwrap(), 50);
+        assert!(matches!(client.get_layout().await, Err(RynkHostError::Layout(_))));
+    })
+    .await;
+
+    // Tight buffer: falls back to sequential paging and rejects a mid-read length change
+    // without issuing speculative chunks ahead.
+    let (mut client, mut driver) = raw_session(vec![
+        Step::AwaitWrites(1),
+        Step::Chunk(reply(Cmd::GetLayout, 1, chunk(blob.len(), chunks[0]))),
+        Step::AwaitWrites(2),
+        Step::Chunk(reply(Cmd::GetLayout, 2, chunk(blob.len() + 1, chunks[1]))),
+        Step::AwaitWrites(3),
+        Step::Chunk(reply(Cmd::GetWpm, 3, 60u16)),
+        Step::Hang,
+    ]);
+    client.capabilities.max_payload_size = 256;
+    drive(&mut driver, &client, async {
+        assert!(matches!(client.get_layout().await, Err(RynkHostError::Layout(_))));
+        // WPM at seq 3 proves no speculative layout chunk was queued behind seq 2.
+        assert_eq!(client.get_wpm().await.unwrap(), 60);
+    })
+    .await;
+}
+
 /// Run `fut` with the driver pumping, expecting the link to outlive it.
 async fn drive<F: Future>(driver: &mut Driver<MockRead, MockWrite>, client: &Client, fut: F) -> F::Output {
     match select(driver.run(client), fut).await {
@@ -719,6 +869,67 @@ async fn read_all_keymap_concatenates_pages() {
         assert_eq!(client.read_all_keymap().await.unwrap(), keymap_page(0, 10).actions);
         // The distinct trailing command detects an unexpected fifth fetch.
         assert_eq!(client.get_wpm().await.unwrap(), 42);
+    })
+    .await;
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn read_all_single_item_pages_sequentially() {
+    let mut single = caps();
+    single.bulk_transfer_supported = true;
+    single.max_bulk_items = 1;
+    single.max_combos = 3;
+    let one = GetComboBulkResponse {
+        configs: vec![rmk_types::combo::Combo::empty()],
+    };
+    let empty = GetComboBulkResponse { configs: Vec::new() };
+    let (client, mut driver) = connect_session(
+        handshake_steps(single),
+        vec![
+            Step::AwaitWrites(3),
+            Step::Chunk(reply(Cmd::GetComboBulk, 3, one.clone())),
+            Step::AwaitWrites(4),
+            Step::Chunk(reply(Cmd::GetComboBulk, 4, empty)),
+            Step::AwaitWrites(5),
+            Step::Chunk(reply(Cmd::GetWpm, 5, 77u16)),
+            Step::Hang,
+        ],
+    )
+    .await;
+    drive(&mut driver, &client, async {
+        assert_eq!(client.read_all_combos().await.unwrap(), one.configs);
+        // WPM at seq 5 proves slot 2 was never speculatively fetched in parallel.
+        assert_eq!(client.get_wpm().await.unwrap(), 77);
+    })
+    .await;
+}
+
+#[cfg(feature = "alloc")]
+#[tokio::test]
+async fn read_all_stops_remaining_lanes_on_error() {
+    let mut wide = ten_key_caps();
+    wide.num_cols = 20;
+    let mut replies = frame(Cmd::GetKeymapBulk, 3, &Err::<(), _>(RynkError::Invalid));
+    replies.extend_from_slice(&reply(Cmd::GetKeymapBulk, 4, keymap_page(3, 4)));
+    replies.extend_from_slice(&reply(Cmd::GetKeymapBulk, 5, keymap_page(6, 4)));
+    replies.extend_from_slice(&reply(Cmd::GetKeymapBulk, 6, keymap_page(9, 4)));
+    let (client, mut driver) = connect_session(
+        handshake_steps(wide),
+        vec![
+            Step::AwaitWrites(6),
+            Step::Chunk(replies),
+            Step::AwaitWrites(7),
+            Step::Chunk(reply(Cmd::GetWpm, 7, 88u16)),
+            Step::Hang,
+        ],
+    )
+    .await;
+    drive(&mut driver, &client, async {
+        let err = client.read_all_keymap().await;
+        assert!(matches!(err, Err(RynkHostError::Rejected(RynkError::Invalid))));
+        // WPM at seq 7 proves sibling lanes stopped instead of claiming windows 12/15/18.
+        assert_eq!(client.get_wpm().await.unwrap(), 88);
     })
     .await;
 }
