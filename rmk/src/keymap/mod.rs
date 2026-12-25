@@ -957,7 +957,14 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn forks_is_empty(&self) -> bool {
-        self.inner.borrow().behavior.fork.forks.is_empty()
+        // Unused slots are padded with `Fork::empty()`.
+        self.inner
+            .borrow()
+            .behavior
+            .fork
+            .forks
+            .iter()
+            .all(|fork| *fork == Fork::empty())
     }
 
     pub(crate) fn morses_len(&self) -> usize {
