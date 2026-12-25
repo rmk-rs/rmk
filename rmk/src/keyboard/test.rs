@@ -1448,6 +1448,47 @@ fn layer_activation_supports_layers_above_32() {
 }
 
 #[test]
+fn sticky_layer_change_supports_layers_above_32() {
+    block_on(async {
+        let mut behavior = BehaviorConfig::default();
+        behavior.sticky_key.default_profile.release_on.set_layer_change(true);
+        let behavior_config: &'static mut BehaviorConfig = Box::leak(Box::new(behavior));
+        let per_key_config: &'static PositionalConfig<1, 2> = Box::leak(Box::new(PositionalConfig::default()));
+        let mut layers = [[[KeyAction::No; 2]; 1]; 35];
+        layers[0][0] = [
+            KeyAction::Single(Action::LayerOn(33)),
+            KeyAction::Sticky(
+                Action::Modifier(ModifierCombination::LSHIFT),
+                rmk_types::sticky::STICKY_PROFILE_DEFAULT,
+            ),
+        ];
+        layers[33][0] = [KeyAction::Transparent, KeyAction::Transparent];
+        let data = Box::leak(Box::new(crate::keymap::KeymapData::new(layers)));
+        let keymap = Box::leak(Box::new(KeyMap::new(data, behavior_config, per_key_config).await));
+        let mut kb = Keyboard::new(keymap);
+
+        // Armed on layer 33, leaving layer 33 releases the sticky modifier.
+        kb.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        assert_eq!(keymap.active_layer(), 33);
+        kb.process_inner(KeyboardEvent::key(0, 1, true)).await;
+        kb.process_inner(KeyboardEvent::key(0, 1, false)).await;
+        assert_eq!(kb.resolve_modifiers(false), ModifierCombination::LSHIFT);
+        kb.process_inner(KeyboardEvent::key(0, 0, false)).await;
+        assert_eq!(keymap.active_layer(), 0);
+        assert_eq!(kb.resolve_modifiers(false), ModifierCombination::new());
+
+        // Armed on layer 0, entering layer 33 releases the sticky modifier.
+        kb.process_inner(KeyboardEvent::key(0, 1, true)).await;
+        kb.process_inner(KeyboardEvent::key(0, 1, false)).await;
+        assert_eq!(kb.resolve_modifiers(false), ModifierCombination::LSHIFT);
+        kb.process_inner(KeyboardEvent::key(0, 0, true)).await;
+        assert_eq!(keymap.active_layer(), 33);
+        assert_eq!(kb.resolve_modifiers(false), ModifierCombination::new());
+        kb.process_inner(KeyboardEvent::key(0, 0, false)).await;
+    });
+}
+
+#[test]
 fn process_action_publishes_resolved_action_events() {
     use Action::*;
     use HidKeyCode as H;

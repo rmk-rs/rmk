@@ -117,8 +117,7 @@ pub enum StickyOnKeyReleaseMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StickyReleaseConditions {
     pub key: StickyOnKeyReleaseMode,
-    pub layer_enter: bool,
-    pub layer_exit: bool,
+    pub layer_change: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -530,25 +529,20 @@ fn is_valid_profile_name(name: &str) -> bool {
 fn parse_sticky_release_conditions(entries: &[String], context: &str) -> Result<StickyReleaseConditions, String> {
     let mut cond = StickyReleaseConditions {
         key: StickyOnKeyReleaseMode::None,
-        layer_enter: false,
-        layer_exit: false,
+        layer_change: false,
     };
     for entry in entries {
         let key = match entry.trim() {
             "before_next_press" => Some(StickyOnKeyReleaseMode::BeforePress),
             "after_next_press" => Some(StickyOnKeyReleaseMode::AfterPress),
             "after_next_release" => Some(StickyOnKeyReleaseMode::AfterRelease),
-            "layer_enter" => {
-                cond.layer_enter = true;
-                None
-            }
-            "layer_exit" => {
-                cond.layer_exit = true;
+            "layer_change" => {
+                cond.layer_change = true;
                 None
             }
             other => {
                 return Err(format!(
-                    "keyboard.toml: unknown release condition `{other}` in {context} (expected one of: before_next_press, after_next_press, after_next_release, layer_enter, layer_exit)"
+                    "keyboard.toml: unknown release condition `{other}` in {context} (expected one of: before_next_press, after_next_press, after_next_release, layer_change)"
                 ));
             }
         };
@@ -904,7 +898,7 @@ deactivate_except = []
             "[layout]\nrows = 2\ncols = 4\nmap = \"(0,0)\"\n\
              [behavior.sticky_key]\nwait_timeout = \"2s\"\nhold_timeout = \"150ms\"\n\
              release_on = [\"after_next_press\"]\nignore = [\"Modifier\", \"Tab\"]\n\
-             [behavior.sticky_key.profiles.alt_tab]\nrelease_on = [\"before_next_press\", \"layer_exit\"]\n\
+             [behavior.sticky_key.profiles.alt_tab]\nrelease_on = [\"before_next_press\", \"layer_change\"]\n\
              ignore = [\"Tab\", \"WM(Tab, LShift)\", \"(1, 2)\"]\nwait_timeout = \"0ms\"\n\
              [behavior.sticky_key.profiles.inherit]\nhold_timeout = \"0ms\"\n\
              [behavior.sticky_key.profiles.clear_ignore]\nignore = []\n",
@@ -915,13 +909,13 @@ deactivate_except = []
         let def = &sticky.default_profile;
         assert_eq!((def.wait_timeout_ms, def.hold_timeout_ms), (2000, 150));
         assert_eq!(def.release_on.key, StickyOnKeyReleaseMode::AfterPress);
-        assert!(!def.release_on.layer_enter && !def.release_on.layer_exit);
+        assert!(!def.release_on.layer_change);
         assert_eq!(def.ignore.builtins, ["MODIFIER"]);
         assert_eq!(def.ignore.items, [KeyGroupItem::Action("Tab".into())]);
 
         let alt = &sticky.profiles["alt_tab"];
         assert_eq!(alt.release_on.key, StickyOnKeyReleaseMode::BeforePress);
-        assert!(!alt.release_on.layer_enter && alt.release_on.layer_exit);
+        assert!(alt.release_on.layer_change);
         assert_eq!((alt.wait_timeout_ms, alt.hold_timeout_ms), (0, 150));
         assert!(alt.ignore.builtins.is_empty());
         assert_eq!(
@@ -946,8 +940,7 @@ deactivate_except = []
             empty_release,
             StickyReleaseConditions {
                 key: StickyOnKeyReleaseMode::None,
-                layer_enter: false,
-                layer_exit: false,
+                layer_change: false,
             }
         );
 

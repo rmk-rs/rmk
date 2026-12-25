@@ -20,8 +20,8 @@ wait_timeout = "1s"
 wait_timeout = "5s"
 ignore = ["Tab"]
 
-[behavior.sticky_key.profiles.layerexit]
-release_on = ["after_next_press", "layer_exit"]
+[behavior.sticky_key.profiles.layerchange]
+release_on = ["after_next_press", "layer_change"]
 
 [behavior.sticky_key.profiles.beforepress]
 release_on = ["before_next_press"]
@@ -31,13 +31,13 @@ ignore = ["LeftHand", "(0, 6)"]
 
 [[keymap.layer]]
 keys = """
-SK(LAlt, alttab)  Tab               A          MO(1)                 SK(A)                 SK(LShift, layerexit)  LCtrl        LShift  LM(1, LShift)          TG(1)
-No                SK(LM(1, LShift)) MouseBtn1  OSM(LCtrl)            SK(LAlt, left_exempt) MACRO(0)               OSM(LShift)  OSL(1)  OSM(LAlt, beforepress) OSM(LCtrl | LShift)
+SK(LAlt, alttab)  Tab               A          MO(1)                 SK(A)                 SK(LShift, layerchange)  LCtrl        LShift  LM(1, LShift)          TG(1)
+No                SK(LM(1, LShift)) MouseBtn1  OSM(LCtrl)            SK(LAlt, left_exempt) MACRO(0)                 OSM(LShift)  OSL(1)  OSM(LAlt, beforepress) OSM(LCtrl | LShift)
 """
 
 [[keymap.layer]]
 keys = """
-No  No  C  _  No  No  No  _  _  _
+No  No  C  _  No  _   No  _  _  _
 _   _   No B  No  No  No  _  _  _
 """
 
@@ -137,26 +137,25 @@ steps = [
 ]
 expect = [["LAlt"], [], ["A"], []]
 
-# 10. Entering a layer (including via OSL) releases another waiting `layer_enter` sticky.
+# 10. Switching to another layer (including via OSL) releases a waiting `layer_change` sticky.
 [[test]]
-name = "sticky_layer_enter_releases_waiting_sticky"
-behavior.sticky_key.profiles.layerexit.release_on = ["after_next_press", "layer_enter"]
+name = "sticky_layer_change_on_enter_releases_waiting_sticky"
 steps = [
-  { tap = { pos = [0, 5], duration = 10 } }, # SK(LShift, layerexit) waiting
-  { tap = { pos = [1, 7], duration = 10 } }, # OSL(1) enters layer 1 -> releases LShift, keeps OSL(1)
+  { tap = { pos = [0, 5], duration = 10 } }, # SK(LShift, layerchange) waiting on layer 0
+  { tap = { pos = [1, 7], duration = 10 } }, # OSL(1) switches to layer 1 -> releases LShift, keeps OSL(1)
   { tap = { pos = [0, 2], duration = 10 } }, # Layer 1 plain C
 ]
 expect = [["LShift"], [], ["C"], []]
 
-# 11. Leaving a layer releases a waiting `layer_exit` sticky key.
+# 11. Leaving the layer where a `layer_change` sticky was activated releases it.
 [[test]]
-name = "sticky_layer_exit_releases_waiting_sticky"
-behavior.sticky_key.profiles.layerexit.ignore = ["C"]
+name = "sticky_layer_change_on_exit_releases_waiting_sticky"
+behavior.sticky_key.profiles.layerchange.ignore = ["C"]
 steps = [
-  { tap = { pos = [0, 5], duration = 10 } }, # SK(LShift, layerexit) waiting
-  { press = [0, 3] },                        # MO(1)
-  { tap = { pos = [0, 2], duration = 10 } }, # Layer 1 C (ignored)
-  { release = [0, 3] },                      # Leaving layer 1 releases LShift
+  { press = [0, 3] },                        # MO(1) -> enter layer 1
+  { tap = { pos = [0, 5], duration = 10 } }, # SK(LShift, layerchange) armed on layer 1
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 1 C (ignored) -> keeps LShift
+  { release = [0, 3] },                      # Leaving layer 1 -> back to layer 0, releases LShift
   { tap = { pos = [0, 2], duration = 10 } }, # Layer 0 plain A
 ]
 expect = [["LShift"], ["LShift", "C"], ["LShift"], [], ["A"], []]
