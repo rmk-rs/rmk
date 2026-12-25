@@ -15,7 +15,7 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::pipe::Pipe;
 use rmk::config::{BehaviorConfig, PositionalConfig, RmkConfig};
 use rmk::core_traits::Runnable;
-use rmk::event::{LayerChangeEvent, publish_event};
+use rmk::event::{ActiveLayerEvent, publish_event};
 use rmk::host::HostService as RynkService;
 use rmk::keymap::{KeyMap, KeymapData};
 use rmk_types::action::{Action, KeyAction};
@@ -207,7 +207,7 @@ async fn client_against_run_session() {
         assert_eq!(layout.variants.len(), 2, "two render variants");
         assert_eq!(layout.variants[1].keys.len(), 2, "variant b hides one key");
 
-        publish_event(LayerChangeEvent::new(3));
+        publish_event(ActiveLayerEvent::new(3));
         let ev = client.next_topic().await;
         assert!(
             matches!(ev, TopicEvent::LayerChange(3)),

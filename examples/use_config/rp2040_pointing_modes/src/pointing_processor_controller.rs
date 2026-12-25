@@ -1,9 +1,9 @@
-use rmk::event::{LayerChangeEvent, PointingProcessorEvent, publish_event};
+use rmk::event::{ActiveLayerEvent, PointingProcessorEvent, publish_event};
 use rmk::input_device::pointing::PointingMode;
 use rmk::macros::processor;
 use rmk::types::keycode::HidKeyCode;
 
-#[processor(subscribe = [LayerChangeEvent])]
+#[processor(subscribe = [ActiveLayerEvent])]
 pub struct PointingProcessorController;
 
 impl PointingProcessorController {
@@ -11,7 +11,7 @@ impl PointingProcessorController {
         Self
     }
 
-    async fn on_layer_change_event(&mut self, event: LayerChangeEvent) {
+    async fn on_active_layer_event(&mut self, event: ActiveLayerEvent) {
         match event.0 {
             0 => {
                 publish_event(PointingProcessorEvent {

@@ -1,7 +1,7 @@
 //! WPM (Words Per Minute) processor for RMK
 use rmk_macro::processor;
 
-use crate::event::{KeyboardEvent, WpmUpdateEvent, publish_event};
+use crate::event::{KeyboardEvent, WpmEvent, publish_event};
 
 const CHARS_PER_WORD: u8 = 5;
 const SAMPLES: u8 = 5;
@@ -49,7 +49,7 @@ impl WpmProcessor {
 
         if avg_wpm != self.wpm {
             self.wpm = avg_wpm;
-            publish_event(WpmUpdateEvent::new(self.wpm));
+            publish_event(WpmEvent::new(self.wpm));
         }
 
         self.keys_pressed = 0;

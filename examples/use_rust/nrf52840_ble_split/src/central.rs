@@ -246,7 +246,7 @@ async fn main(spawner: Spawner) {
     use rmk::event::PeripheralBatteryEvent;
     use rmk::macros::processor;
 
-    #[processor(subscribe = [PeripheralBatteryEvent, BatteryStatusEvent, LayerChangeEvent])]
+    #[processor(subscribe = [PeripheralBatteryEvent, BatteryStatusEvent, ActiveLayerEvent])]
     struct PeripheralBatteryMonitor {}
 
     impl PeripheralBatteryMonitor {
@@ -256,7 +256,7 @@ async fn main(spawner: Spawner) {
         async fn on_battery_status_event(&mut self, event: BatteryStatusEvent) {
             info!("Central battery status: {:?}", event);
         }
-        async fn on_layer_change_event(&mut self, event: LayerChangeEvent) {
+        async fn on_active_layer_event(&mut self, event: ActiveLayerEvent) {
             info!("Layer changed to: {}", event.0);
         }
     }

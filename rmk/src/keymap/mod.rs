@@ -26,7 +26,7 @@ use self::key_groups::{KeyGroupHandle, KeyGroupPool};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
-use crate::event::{Direction, KeyboardEvent, KeyboardEventSource, LayerChangeEvent, publish_event};
+use crate::event::{ActiveLayerEvent, Direction, KeyboardEvent, KeyboardEventSource, publish_event};
 
 /// Recording the matrix pressed state for host unlock and matrix queries.
 #[cfg(feature = "host_lock")]
@@ -202,6 +202,14 @@ pub(crate) fn fill_vec<T: Default + Clone, const N: usize>(vector: &mut heapless
         .expect("impossible error, as we resize to the capacity of the vector!");
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LayerHolder {
+    Source(KeyboardEventSource),
+    AutoMouse(u8),
+}
+
+const MAX_HELD_LAYERS: usize = 8 + crate::MAX_AUTO_MOUSE_LAYERS;
+
 /// KeyMap with hidden interior mutability.
 ///
 /// Consumers use `&KeyMap` with plain method calls — no generics needed.
@@ -224,10 +232,8 @@ struct KeyMapInner<'a> {
     touchpads: &'a mut [TouchAction],
     /// Explicit layer state (toggles and direct activation).
     layer_state: &'a mut [bool],
-    /// Momentary layer holders, identified by the same sources as keyboard keys.
-    held_layers: heapless::Vec<(KeyboardEventSource, u8), 8>,
-    /// Auto-mouse ownership per entry; cleared synchronously whenever a layer turns off.
-    auto_mouse_held: [bool; crate::MAX_AUTO_MOUSE_LAYERS],
+    /// Momentary layer holders (keys and auto-mouse entries).
+    held_layers: heapless::Vec<(LayerHolder, u8), MAX_HELD_LAYERS>,
     /// Layer cache for keys: row * col
     layer_cache: &'a mut [u8],
     /// Layer cache for encoders: num_encoder * 2
@@ -304,7 +310,7 @@ impl KeyMapInner<'_> {
             return;
         }
         self.behavior.default_layer = layer_num;
-        publish_event(LayerChangeEvent::new(self.get_activated_layer()));
+        publish_event(ActiveLayerEvent::new(self.get_activated_layer()));
     }
 
     fn get_action_at(&self, source: KeyboardEventSource, layer_num: usize) -> KeyAction {
@@ -448,27 +454,10 @@ impl KeyMapInner<'_> {
         }
     }
 
-    fn is_auto_mouse_holding_layer(&self, layer: u8) -> bool {
-        self.auto_mouse_held
-            .iter()
-            .zip(self.behavior.auto_mouse_layer.iter())
-            .any(|(&held, cfg)| held && cfg.target_layer == layer)
-    }
-
-    fn sync_layer_change(&mut self) {
-        for i in 0..self.behavior.auto_mouse_layer.len() {
-            let target = self.behavior.auto_mouse_layer[i].target_layer as usize;
-            if self.auto_mouse_held[i] && (target >= self.num_layer || !self.is_layer_active(target)) {
-                self.auto_mouse_held[i] = false;
-            }
-        }
-        publish_event(LayerChangeEvent::new(self.get_activated_layer()));
-    }
-
     fn update_fn_layer_state(&mut self) {
         if self.num_layer > 3 {
             self.layer_state[3] = self.is_layer_active(1) && self.is_layer_active(2);
-            self.sync_layer_change();
+            publish_event(ActiveLayerEvent::new(self.get_activated_layer()));
         }
     }
 
@@ -477,17 +466,28 @@ impl KeyMapInner<'_> {
             self.layer_state[tri_layer[2] as usize] =
                 self.is_layer_active(tri_layer[0] as usize) && self.is_layer_active(tri_layer[1] as usize);
         }
-        self.sync_layer_change();
+        publish_event(ActiveLayerEvent::new(self.get_activated_layer()));
     }
 
     fn hold_layer(&mut self, layer_num: u8, event: KeyboardEvent) {
         if self.check_layer(layer_num).is_none() {
             return;
         }
-        self.held_layers.retain(|&(source, layer)| {
-            layer != layer_num || (source != event.source && (!event.pressed || source != KeyboardEventSource::Macro))
+        self.held_layers.retain(|&(holder, layer)| {
+            layer != layer_num
+                || match holder {
+                    LayerHolder::Source(source) => {
+                        source != event.source && (!event.pressed || source != KeyboardEventSource::Macro)
+                    }
+                    LayerHolder::AutoMouse(_) => true,
+                }
         });
-        if event.pressed && self.held_layers.push((event.source, layer_num)).is_err() {
+        if event.pressed
+            && self
+                .held_layers
+                .push((LayerHolder::Source(event.source), layer_num))
+                .is_err()
+        {
             warn!("Layer holder table full, dropped layer {}", layer_num);
         }
         self.update_tri_layer();
@@ -576,7 +576,6 @@ impl<'a> KeyMap<'a> {
                 touchpads,
                 layer_state,
                 held_layers: heapless::Vec::new(),
-                auto_mouse_held: [false; crate::MAX_AUTO_MOUSE_LAYERS],
                 layer_cache,
                 encoder_layer_cache,
                 touch_layer_cache,
@@ -594,7 +593,7 @@ impl<'a> KeyMap<'a> {
                 matrix_state: MatrixState::new(ROW, COL),
             }),
         };
-        publish_event(LayerChangeEvent::new(keymap.active_layer()));
+        publish_event(ActiveLayerEvent::new(keymap.active_layer()));
         keymap
     }
 
@@ -731,56 +730,51 @@ impl<'a> KeyMap<'a> {
         inner.update_tri_layer();
     }
 
-    /// Activate entry `idx`'s target layer if inactive, or join an existing auto-mouse hold.
+    /// Hold `layer` for `AutoMouse(idx)` unless `layer` is already active manually
+    /// (via `layer_state` or a key/source momentary hold).
     ///
-    /// Returns `true` only when this call transitioned the layer from inactive to active.
-    pub(crate) fn activate_auto_mouse_layer(&self, idx: usize) -> bool {
+    /// Returns `true` when `AutoMouse(idx)` holds `layer` after this call.
+    pub(crate) fn hold_auto_mouse_layer(&self, idx: u8, layer: u8) -> bool {
         let mut inner = self.inner.borrow_mut();
-        let Some(&cfg) = inner.behavior.auto_mouse_layer.get(idx) else {
+        let Some(layer_idx) = inner.check_layer(layer) else {
             return false;
         };
-        let target = cfg.target_layer as usize;
-        if target >= inner.num_layer {
+        let holder = LayerHolder::AutoMouse(idx);
+        if inner.held_layers.contains(&(holder, layer)) {
+            return true;
+        }
+        let manually_active = inner.layer_state[layer_idx]
+            || inner
+                .held_layers
+                .iter()
+                .any(|&(h, l)| l == layer && matches!(h, LayerHolder::Source(_)));
+        if manually_active {
             return false;
         }
-        if inner.is_layer_active(target) {
-            if inner.is_auto_mouse_holding_layer(cfg.target_layer) {
-                inner.auto_mouse_held[idx] = true;
-            }
+        let was_active = inner.is_layer_active(layer_idx);
+        if inner.held_layers.push((holder, layer)).is_err() {
+            warn!("Layer holder table full, dropped auto-mouse layer {}", layer);
             return false;
         }
-        inner.layer_state[target] = true;
-        inner.auto_mouse_held[idx] = true;
-        inner.update_tri_layer();
+        if !was_active {
+            inner.update_tri_layer();
+        }
         true
     }
 
-    /// Clear any deadline whose auto-mouse hold was invalidated externally.
-    pub(crate) fn sync_auto_mouse_holds(&self, deadlines: &mut [Option<embassy_time::Instant>]) {
-        let inner = self.inner.borrow();
-        for (deadline, &held) in deadlines.iter_mut().zip(inner.auto_mouse_held.iter()) {
-            if !held {
-                *deadline = None;
-            }
+    /// Release any layer held by `holder`.
+    pub(crate) fn release_layer_hold(&self, holder: LayerHolder) {
+        let mut inner = self.inner.borrow_mut();
+        let before = inner.held_layers.len();
+        inner.held_layers.retain(|&(h, _)| h != holder);
+        if inner.held_layers.len() != before {
+            inner.update_tri_layer();
         }
     }
 
-    /// Persist cleared auto-mouse holds and deactivate any layers no longer held.
-    pub(crate) fn release_auto_mouse_layers(&self, deadlines: &[Option<embassy_time::Instant>], released: &[u8]) {
-        let mut inner = self.inner.borrow_mut();
-        for (held, deadline) in inner.auto_mouse_held.iter_mut().zip(deadlines.iter()) {
-            *held &= deadline.is_some();
-        }
-        let mut changed = false;
-        for &layer_num in released {
-            if let Some(active @ true) = inner.layer_state.get_mut(layer_num as usize) {
-                *active = false;
-                changed = true;
-            }
-        }
-        if changed {
-            inner.update_tri_layer();
-        }
+    /// Whether `holder` currently holds any layer.
+    pub(crate) fn is_layer_held_by(&self, holder: LayerHolder) -> bool {
+        self.inner.borrow().held_layers.iter().any(|&(h, _)| h == holder)
     }
 
     pub(crate) fn with_auto_mouse_layers<R>(&self, f: impl FnOnce(&[crate::config::AutoMouseLayerConfig]) -> R) -> R {
@@ -842,14 +836,13 @@ impl<'a> KeyMap<'a> {
         }
         let old_layer = slot.target_layer;
         entry.update(slot);
-        // The auto-mouse task releases the configured `target_layer`, so it would never release the old one.
+        // Release any hold this entry has on the old layer before switching targets.
         if old_layer != entry.target_layer {
-            let was_held = core::mem::replace(&mut inner.auto_mouse_held[idx], false);
-            if was_held
-                && !inner.is_auto_mouse_holding_layer(old_layer)
-                && let Some(active @ true) = inner.layer_state.get_mut(old_layer as usize)
-            {
-                *active = false;
+            let before = inner.held_layers.len();
+            inner
+                .held_layers
+                .retain(|&(h, _)| h != LayerHolder::AutoMouse(idx as u8));
+            if inner.held_layers.len() != before {
                 inner.update_tri_layer();
             }
         }
@@ -1175,7 +1168,7 @@ mod test {
         assert!(keymap.get_auto_mouse_layer(0).unwrap().reset_timeout_on_key);
 
         // Moving the entry while it owns its layer turns the old layer off.
-        assert!(keymap.activate_auto_mouse_layer(0));
+        assert!(keymap.hold_auto_mouse_layer(0, 1));
         let moved = AutoMouseLayer {
             target_layer: 2,
             deactivate_except: KeyGroup::mouse().clone(),
@@ -1198,7 +1191,7 @@ mod test {
     #[test]
     fn build_seeds_layer_state_for_nonzero_default_layer() {
         use crate::config::{BehaviorConfig, PositionalConfig};
-        use crate::event::{LayerChangeEvent, StateEvent, SubscribableEvent};
+        use crate::event::{ActiveLayerEvent, StateEvent, SubscribableEvent};
         use crate::keymap::{KeyMap, KeymapData};
 
         let mut data = KeymapData::<1, 1, 3>::new([[[k!(A)]], [[k!(B)]], [[k!(C)]]]);
@@ -1209,12 +1202,12 @@ mod test {
         let positional = PositionalConfig::<1, 1>::default();
         let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
 
-        assert_eq!(LayerChangeEvent::current(), LayerChangeEvent(2));
+        assert_eq!(ActiveLayerEvent::current(), ActiveLayerEvent(2));
 
-        let mut sub = LayerChangeEvent::subscriber();
+        let mut sub = ActiveLayerEvent::subscriber();
         keymap.set_default_layer(0);
-        assert_eq!(LayerChangeEvent::current(), LayerChangeEvent(0));
-        assert_eq!(sub.try_changed(), Some(LayerChangeEvent(0)));
+        assert_eq!(ActiveLayerEvent::current(), ActiveLayerEvent(0));
+        assert_eq!(sub.try_changed(), Some(ActiveLayerEvent(0)));
     }
 
     #[test]

@@ -18,10 +18,10 @@ features = ["display"]
 events = [
     # display/mod.rs: DisplayProcessor subscribes to these events
     { name = "keyboard" },
-    { name = "wpm_update" },
+    { name = "wpm" },
     { name = "modifier" },
     { name = "sleep_state" },
-    { name = "layer_change" },
+    { name = "active_layer" },
     { name = "battery_status" },
     { name = "led_indicator" },
 ]
@@ -39,7 +39,7 @@ events = [
     # split/driver.rs: each PeripheralManager subscribes when display is enabled
     # (gated on #[cfg(feature = "display")] in driver.rs)
     # Covers up to 2 peripherals; for 3+ peripherals override subs in keyboard.toml
-    { name = "wpm_update", count = 2 },
+    { name = "wpm", count = 2 },
 ]
 
 # BatteryLedProcessor can run on USB-only boards too.
@@ -64,8 +64,8 @@ events = [
 features = ["rynk"]
 events = [
     { name = "battery_status" },
-    { name = "layer_change" },
-    { name = "wpm_update" },
+    { name = "active_layer" },
+    { name = "wpm" },
     { name = "connection_status_change" },
     { name = "sleep_state" },
     { name = "led_indicator" },
@@ -83,8 +83,8 @@ events = [
     # dongle/event.rs: keyboard side, one subscriber per row of DongleEvent.
     { name = "action" },
     { name = "modifier" },
-    { name = "layer_change" },
-    { name = "wpm_update" },
+    { name = "active_layer" },
+    { name = "wpm" },
     { name = "sleep_state" },
     { name = "battery_status" },
 ]
@@ -110,8 +110,8 @@ events = [
     # split/driver.rs: LedIndicatorEvent::subscriber()
     # Covers up to 2 peripherals; for 3+ peripherals override subs in keyboard.toml
     { name = "led_indicator", count = 2 },
-    # split/driver.rs: LayerChangeEvent::subscriber()
-    { name = "layer_change" },
+    # split/driver.rs: ActiveLayerEvent::subscriber()
+    { name = "active_layer" },
     # split/driver.rs: ConnectionStatusChangeEvent::subscriber()
     # Covers up to 2 peripherals; for 3+ peripherals override subs in keyboard.toml
     { name = "connection_status_change", count = 2 },

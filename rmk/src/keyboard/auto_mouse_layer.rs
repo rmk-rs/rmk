@@ -26,7 +26,7 @@ use crate::MAX_AUTO_MOUSE_LAYERS;
 use crate::config::AutoMouseLayerConfig;
 use crate::core_traits::{Processor, Runnable};
 use crate::event::{ActionEvent, Axis, AxisValType, EventSubscriber, PointingEvent};
-use crate::keymap::KeyMap;
+use crate::keymap::{KeyMap, LayerHolder};
 
 /// [`Runnable`] for the auto mouse layer task.
 ///
@@ -72,30 +72,27 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
     }
 
     async fn on_pointing_event(&mut self, event: PointingEvent) {
-        self.keymap.sync_auto_mouse_holds(&mut self.deadlines);
         let num_layer = self.keymap.num_layer();
-        let Some((idx, target_layer)) = self.keymap.with_auto_mouse_layers(|configs| {
+        let Some((idx, target_layer, timeout)) = self.keymap.with_auto_mouse_layers(|configs| {
             let idx = match_entry(configs, num_layer, event.device_id)?;
             // threshold == 0 would short-circuit motion detection — guard against
             // a misconfigured Rust-API caller bypassing AutoMouseLayerConfig::new.
             if !is_cursor_motion(&event, configs[idx].threshold.max(1)) {
                 return None;
             }
-            Some((idx, configs[idx].target_layer))
+            Some((idx, configs[idx].target_layer, configs[idx].timeout))
         }) else {
             return;
         };
-        let activated_by_us = self.keymap.activate_auto_mouse_layer(idx);
-        let outcome = self.keymap.with_auto_mouse_layers(|configs| {
-            pointing_step(
-                configs,
-                &mut self.deadlines,
-                &mut self.overlap_warned,
-                idx,
-                Instant::now(),
-                activated_by_us,
-            )
-        });
+        let held = self.keymap.hold_auto_mouse_layer(idx as u8, target_layer);
+        let outcome = pointing_step(
+            &mut self.deadlines,
+            &mut self.overlap_warned,
+            idx,
+            Instant::now(),
+            timeout,
+            held,
+        );
         if outcome == PointingOutcome::OverlapFirstSeen {
             warn!(
                 "auto_mouse_layer: layer {} is already active when motion was detected; \
@@ -110,7 +107,11 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
         if !event.keyboard_event.pressed {
             return;
         }
-        self.keymap.sync_auto_mouse_holds(&mut self.deadlines);
+        for (i, deadline) in self.deadlines.iter_mut().enumerate() {
+            if deadline.is_some() && !self.keymap.is_layer_held_by(LayerHolder::AutoMouse(i as u8)) {
+                *deadline = None;
+            }
+        }
         if !self.deadlines.iter().any(Option::is_some) {
             return;
         }
@@ -125,15 +126,15 @@ impl<'a, 'k> AutoMouseLayerRunner<'a, 'k> {
                 |idx, action| keymap.matches_auto_mouse_deactivate_except(idx, action, event.keyboard_event.source),
             )
         });
-        self.keymap.release_auto_mouse_layers(&self.deadlines, &released);
+        for idx in released {
+            self.keymap.release_layer_hold(LayerHolder::AutoMouse(idx));
+        }
     }
 
     async fn on_deadline(&mut self) {
-        self.keymap.sync_auto_mouse_holds(&mut self.deadlines);
-        let released = self
-            .keymap
-            .with_auto_mouse_layers(|configs| timeout_step(configs, &mut self.deadlines, Instant::now()));
-        self.keymap.release_auto_mouse_layers(&self.deadlines, &released);
+        for idx in timeout_step(&mut self.deadlines, Instant::now()) {
+            self.keymap.release_layer_hold(LayerHolder::AutoMouse(idx));
+        }
     }
 }
 
@@ -177,74 +178,43 @@ fn match_entry(configs: &[AutoMouseLayerConfig], num_layer: usize, device_id: u8
     configs.iter().position(|c| valid(c) && c.device_id.is_none())
 }
 
-fn layer_still_held(configs: &[AutoMouseLayerConfig], deadlines: &[Option<Instant>], layer: u8) -> bool {
-    configs
-        .iter()
-        .zip(deadlines)
-        .any(|(c, d)| d.is_some() && c.target_layer == layer)
-}
-
-/// Whether some entry other than `idx` currently holds `layer`.
-fn layer_shared_with_other(
-    configs: &[AutoMouseLayerConfig],
-    deadlines: &[Option<Instant>],
-    idx: usize,
-    layer: u8,
-) -> bool {
-    configs
-        .iter()
-        .zip(deadlines)
-        .enumerate()
-        .any(|(i, (c, d))| i != idx && d.is_some() && c.target_layer == layer)
-}
-
-fn timeout_step(
-    configs: &[AutoMouseLayerConfig],
-    deadlines: &mut [Option<Instant>],
-    now: Instant,
-) -> Vec<u8, MAX_AUTO_MOUSE_LAYERS> {
-    let mut released: Vec<u8, MAX_AUTO_MOUSE_LAYERS> = Vec::new();
-    for i in 0..configs.len() {
-        if !deadlines[i].is_some_and(|d| d <= now) {
-            continue;
-        }
-        deadlines[i] = None;
-        let layer = configs[i].target_layer;
-        if !layer_still_held(configs, deadlines, layer) {
-            let _ = released.push(layer);
+fn timeout_step(deadlines: &mut [Option<Instant>], now: Instant) -> Vec<u8, MAX_AUTO_MOUSE_LAYERS> {
+    let mut expired: Vec<u8, MAX_AUTO_MOUSE_LAYERS> = Vec::new();
+    for (i, deadline) in deadlines.iter_mut().enumerate() {
+        if deadline.is_some_and(|d| d <= now) {
+            *deadline = None;
+            let _ = expired.push(i as u8);
         }
     }
-    released
+    expired
 }
 
 fn pointing_step(
-    configs: &[AutoMouseLayerConfig],
     deadlines: &mut [Option<Instant>],
     overlap_warned: &mut [bool],
     idx: usize,
     now: Instant,
-    activated_by_us: bool,
+    timeout: Duration,
+    held: bool,
 ) -> PointingOutcome {
-    let target_layer = configs[idx].target_layer;
-    let shared_with_other = layer_shared_with_other(configs, deadlines, idx, target_layer);
-    if activated_by_us || shared_with_other {
+    if held {
         overlap_warned[idx] = false;
-        deadlines[idx] = Some(now + configs[idx].timeout);
+        deadlines[idx] = Some(now + timeout);
         PointingOutcome::Holding
-    } else if deadlines[idx].is_some() {
-        deadlines[idx] = Some(now + configs[idx].timeout);
-        PointingOutcome::Idle
-    } else if !overlap_warned[idx] {
-        overlap_warned[idx] = true;
-        PointingOutcome::OverlapFirstSeen
     } else {
-        PointingOutcome::Idle
+        deadlines[idx] = None;
+        if !overlap_warned[idx] {
+            overlap_warned[idx] = true;
+            PointingOutcome::OverlapFirstSeen
+        } else {
+            PointingOutcome::Idle
+        }
     }
 }
 
 /// Handle a key press for opt-in entries: release entries whose layer should deactivate,
 /// or extend the deadline for entries opted into `reset_timeout_on_key`. Returns the
-/// layers that no sibling still holds after this step.
+/// entry indices released in this step.
 ///
 /// Actions that emit no single keycode/modifier set (layer switches, macro triggers,
 /// user keys, keyboard controls, ...) are unclassifiable and never deactivate; resolved
@@ -283,10 +253,7 @@ fn keypress_step(
         if causes_deactivation {
             deadlines[i] = None;
             overlap_warned[i] = false;
-            let layer = cfg.target_layer;
-            if !layer_still_held(configs, deadlines, layer) {
-                let _ = released.push(layer);
-            }
+            let _ = released.push(i as u8);
         } else if cfg.reset_timeout_on_key {
             extend_deadline(&mut deadlines[i], now, cfg.timeout);
         }
@@ -481,136 +448,78 @@ mod tests {
     }
 
     #[test]
-    fn layer_still_held_and_shared_checks() {
-        let configs = [cfg(Some(1), 2), cfg(Some(2), 2)];
-        assert!(layer_still_held(&configs, &[Some(at(100)), None], 2));
-        assert!(!layer_still_held(&configs, &[None, None], 2));
-        assert!(layer_shared_with_other(&configs, &[Some(at(100)), Some(at(200))], 0, 2));
-        assert!(!layer_shared_with_other(&configs, &[Some(at(100)), None], 0, 2));
-    }
+    fn timeout_step_releases_expired_entries() {
+        let mut deadlines = [Some(at(100)), Some(at(500))];
 
-    #[test]
-    fn timeout_step_releases_layer_when_last_holder_expires() {
-        let configs = [cfg(Some(1), 3)];
-        let mut deadlines = [Some(at(100))];
+        let expired = timeout_step(&mut deadlines, at(150));
 
-        let released = timeout_step(&configs, &mut deadlines, at(150));
-
-        assert_eq!(released.as_slice(), &[3]);
-        assert!(deadlines[0].is_none());
-    }
-
-    #[test]
-    fn timeout_step_keeps_shared_layer_alive_while_a_sibling_still_holds_it() {
-        let configs = [cfg(Some(1), 2), cfg(Some(2), 2)];
-        let mut deadlines = [Some(at(50)), Some(at(500))];
-
-        let released = timeout_step(&configs, &mut deadlines, at(100));
-
-        assert!(released.is_empty());
+        assert_eq!(expired.as_slice(), &[0]);
         assert!(deadlines[0].is_none());
         assert_eq!(deadlines[1], Some(at(500)));
     }
 
     #[test]
-    fn timeout_step_releases_shared_layer_when_all_holders_expire_simultaneously() {
-        let configs = [cfg(Some(1), 4), cfg(Some(2), 4)];
-        let mut deadlines = [Some(at(50)), Some(at(80))];
-
-        let released = timeout_step(&configs, &mut deadlines, at(100));
-
-        assert_eq!(released.as_slice(), &[4]);
-        assert!(deadlines[0].is_none());
-        assert!(deadlines[1].is_none());
-    }
-
-    #[test]
-    fn timeout_step_releases_multiple_distinct_layers_that_expire_together() {
-        let configs = [cfg(Some(1), 3), cfg(Some(2), 5)];
+    fn timeout_step_releases_multiple_entries_that_expire_together() {
         let mut deadlines = [Some(at(100)), Some(at(150))];
 
-        let released = timeout_step(&configs, &mut deadlines, at(200));
+        let expired = timeout_step(&mut deadlines, at(200));
 
-        assert_eq!(released.len(), 2);
-        assert!(released.contains(&3));
-        assert!(released.contains(&5));
+        assert_eq!(expired.as_slice(), &[0, 1]);
         assert!(deadlines[0].is_none());
         assert!(deadlines[1].is_none());
     }
 
     #[test]
     fn timeout_step_expires_entry_when_deadline_equals_now() {
-        let configs = [cfg(Some(1), 3)];
         let mut deadlines = [Some(at(100))];
 
-        let released = timeout_step(&configs, &mut deadlines, at(100));
+        let expired = timeout_step(&mut deadlines, at(100));
 
-        assert_eq!(released.as_slice(), &[3]);
+        assert_eq!(expired.as_slice(), &[0]);
         assert!(deadlines[0].is_none());
     }
 
     #[test]
-    fn pointing_step_holds_layer_when_activation_succeeds() {
-        let configs = [cfg(Some(1), 2)];
+    fn pointing_step_holds_layer_and_extends_deadline() {
+        let timeout = Duration::from_millis(100);
         let mut deadlines = [None];
         let mut warned = [false];
 
-        let outcome = pointing_step(&configs, &mut deadlines, &mut warned, 0, at(1000), true);
-
+        let outcome = pointing_step(&mut deadlines, &mut warned, 0, at(1000), timeout, true);
         assert_eq!(outcome, PointingOutcome::Holding);
-        assert_eq!(deadlines[0], Some(at(1000) + configs[0].timeout));
+        assert_eq!(deadlines[0], Some(at(1100)));
+        assert!(!warned[0]);
+
+        let outcome = pointing_step(&mut deadlines, &mut warned, 0, at(1050), timeout, true);
+        assert_eq!(outcome, PointingOutcome::Holding);
+        assert_eq!(deadlines[0], Some(at(1150)));
         assert!(!warned[0]);
     }
 
     #[test]
-    fn pointing_step_piggybacks_on_a_sibling_that_already_holds_the_shared_layer() {
-        let configs = [cfg(Some(1), 2), cfg(Some(2), 2)];
-        let mut deadlines = [Some(at(500)), None];
-        let mut warned = [false; 2];
-
-        let outcome = pointing_step(&configs, &mut deadlines, &mut warned, 1, at(1000), false);
-
-        assert_eq!(outcome, PointingOutcome::Holding);
-        assert_eq!(deadlines[1], Some(at(1000) + configs[1].timeout));
-        assert_eq!(deadlines[0], Some(at(500)));
-    }
-
-    #[test]
-    fn pointing_step_warns_once_and_resets_when_we_regain_hold() {
-        let configs = [cfg(Some(1), 2)];
-        let mut deadlines = [None];
+    fn pointing_step_warns_once_clears_stale_deadline_and_resets_when_regained() {
+        let timeout = Duration::from_millis(100);
+        let mut deadlines = [Some(at(900))];
         let mut warned = [false];
 
         assert_eq!(
-            pointing_step(&configs, &mut deadlines, &mut warned, 0, at(1000), false),
+            pointing_step(&mut deadlines, &mut warned, 0, at(1000), timeout, false),
             PointingOutcome::OverlapFirstSeen
         );
         assert!(deadlines[0].is_none());
         assert!(warned[0]);
 
         assert_eq!(
-            pointing_step(&configs, &mut deadlines, &mut warned, 0, at(1100), false),
+            pointing_step(&mut deadlines, &mut warned, 0, at(1100), timeout, false),
             PointingOutcome::Idle
         );
 
         assert_eq!(
-            pointing_step(&configs, &mut deadlines, &mut warned, 0, at(1200), true),
+            pointing_step(&mut deadlines, &mut warned, 0, at(1200), timeout, true),
             PointingOutcome::Holding
         );
         assert!(!warned[0]);
-        assert_eq!(deadlines[0], Some(at(1200) + configs[0].timeout));
-    }
-
-    #[test]
-    fn pointing_step_extends_deadline_on_repeated_motion_from_holding_entry() {
-        let configs = [cfg(Some(1), 3)];
-        let mut deadlines = [Some(at(200))];
-        let mut warned = [false];
-
-        let outcome = pointing_step(&configs, &mut deadlines, &mut warned, 0, at(1000), false);
-
-        assert_eq!(outcome, PointingOutcome::Idle);
-        assert_eq!(deadlines[0], Some(at(1000) + configs[0].timeout));
+        assert_eq!(deadlines[0], Some(at(1300)));
     }
 
     // ── deactivate_on_key / deactivate_except ─────────────────────────────
@@ -649,7 +558,7 @@ mod tests {
                 Hand::Unknown,
                 at(2000),
             );
-            assert_eq!(released.as_slice(), &[3], "key {:?} should release layer", hid);
+            assert_eq!(released.as_slice(), &[0], "key {:?} should release entry", hid);
             assert!(deadlines[0].is_none());
         }
     }
@@ -706,7 +615,7 @@ mod tests {
             Hand::Unknown,
             at(2000),
         );
-        assert_eq!(released.as_slice(), &[3]);
+        assert_eq!(released.as_slice(), &[0]);
         assert!(deadlines[0].is_none());
     }
 
@@ -739,7 +648,7 @@ mod tests {
         ] {
             let mut deadlines = [Some(at(1000))];
             let released = step_key(&configs, &mut deadlines, Action::Key(kc), None, Hand::Unknown, at(2000));
-            assert_eq!(released.as_slice(), &[3]);
+            assert_eq!(released.as_slice(), &[0]);
             assert!(deadlines[0].is_none());
         }
     }
@@ -760,7 +669,7 @@ mod tests {
             at(2000),
         );
 
-        assert!(released.is_empty());
+        assert_eq!(released.as_slice(), &[0]);
         assert!(deadlines[0].is_none());
         assert!(deadlines[1].is_some());
     }
@@ -811,7 +720,7 @@ mod tests {
             Hand::Unknown,
             at(2000),
         );
-        assert_eq!(released.as_slice(), &[3]);
+        assert_eq!(released.as_slice(), &[0]);
         assert!(deadlines[0].is_none());
 
         // Side mismatch (RCtrl vs LCtrl) -> releases
@@ -824,7 +733,7 @@ mod tests {
             Hand::Unknown,
             at(2000),
         );
-        assert_eq!(released.as_slice(), &[3]);
+        assert_eq!(released.as_slice(), &[0]);
         assert!(deadlines[0].is_none());
     }
 
@@ -867,7 +776,7 @@ mod tests {
             Hand::Right,
             at(2000),
         );
-        assert_eq!(released.as_slice(), &[3]);
+        assert_eq!(released.as_slice(), &[0]);
         assert!(deadlines[0].is_none());
     }
 
@@ -902,7 +811,7 @@ mod tests {
             Hand::Unknown,
             at(2100),
         );
-        assert_eq!(released.as_slice(), &[3]);
+        assert_eq!(released.as_slice(), &[0]);
         assert!(deadlines[0].is_none());
     }
 
@@ -974,6 +883,59 @@ mod tests {
             runner.on_deadline().await;
             assert!(keymap.is_layer_active(1));
             assert!(keymap.is_layer_active(2));
+        });
+    }
+
+    #[test]
+    fn shared_target_layer_stays_active_until_all_holding_entries_expire() {
+        use embassy_time::MockDriver;
+        use rmk_types::action::KeyAction;
+
+        use super::AutoMouseLayerRunner;
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::keymap::{KeyMap, KeymapData};
+        use crate::test_support::test_block_on;
+
+        test_block_on(async {
+            let mut data = KeymapData::<1, 1, 3>::new([[[KeyAction::No]], [[KeyAction::No]], [[KeyAction::No]]]);
+            let mut behavior = BehaviorConfig::default();
+            behavior
+                .auto_mouse_layer
+                .push(AutoMouseLayerConfig::new(Some(1), 2, Duration::from_millis(100), 1))
+                .unwrap();
+            behavior
+                .auto_mouse_layer
+                .push(AutoMouseLayerConfig::new(Some(2), 2, Duration::from_millis(300), 1))
+                .unwrap();
+            let positional = PositionalConfig::<1, 1>::default();
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let mut runner = AutoMouseLayerRunner::new(&keymap);
+
+            let motion = |device_id| PointingEvent {
+                device_id,
+                axes: [axis(Axis::X, 5), axis(Axis::Y, 0), axis(Axis::Z, 0)],
+            };
+
+            runner.on_pointing_event(motion(1)).await;
+            assert!(keymap.is_layer_active(2));
+
+            // Sibling entry piggybacks on the auto-mouse hold without treating it as manual overlap.
+            runner.on_pointing_event(motion(2)).await;
+            assert!(runner.deadlines[1].is_some());
+            assert!(!runner.overlap_warned[1]);
+
+            // First entry expires; layer 2 stays active while entry 1 still holds it.
+            MockDriver::get().advance(Duration::from_millis(150));
+            runner.on_deadline().await;
+            assert!(keymap.is_layer_active(2));
+            assert!(runner.deadlines[0].is_none());
+            assert!(runner.deadlines[1].is_some());
+
+            // Second entry expires; layer 2 turns off.
+            MockDriver::get().advance(Duration::from_millis(200));
+            runner.on_deadline().await;
+            assert!(!keymap.is_layer_active(2));
+            assert!(runner.deadlines[1].is_none());
         });
     }
 }

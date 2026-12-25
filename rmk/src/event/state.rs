@@ -5,33 +5,33 @@ use rmk_macro::event;
 use rmk_types::led_indicator::LedIndicator;
 use serde::{Deserialize, Serialize};
 
-/// Active layer changed event
-#[event(state, subs = crate::LAYER_CHANGE_EVENT_SUB_SIZE)]
+/// Active layer state event
+#[event(state, subs = crate::ACTIVE_LAYER_EVENT_SUB_SIZE)]
 #[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct LayerChangeEvent(pub u8);
+pub struct ActiveLayerEvent(pub u8);
 
-impl LayerChangeEvent {
+impl ActiveLayerEvent {
     pub fn new(layer: u8) -> Self {
         Self(layer)
     }
 }
 
-impl_payload_wrapper!(LayerChangeEvent, u8);
+impl_payload_wrapper!(ActiveLayerEvent, u8);
 
-/// WPM updated event
-#[event(state, subs = crate::WPM_UPDATE_EVENT_SUB_SIZE)]
+/// WPM state event
+#[event(state, subs = crate::WPM_EVENT_SUB_SIZE)]
 #[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct WpmUpdateEvent(pub u16);
+pub struct WpmEvent(pub u16);
 
-impl WpmUpdateEvent {
+impl WpmEvent {
     pub fn new(wpm: u16) -> Self {
         Self(wpm)
     }
 }
 
-impl_payload_wrapper!(WpmUpdateEvent, u16);
+impl_payload_wrapper!(WpmEvent, u16);
 
 /// LED indicator state changed event
 #[event(state, subs = crate::LED_INDICATOR_EVENT_SUB_SIZE)]

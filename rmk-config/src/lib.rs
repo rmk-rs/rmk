@@ -579,8 +579,8 @@ macro_rules! define_event_config {
 define_event_config!(
     // Retained state events (Watch: subs only)
     state:
-        layer_change,
-        wpm_update,
+        active_layer,
+        wpm,
         led_indicator,
         sleep_state,
         battery_status,
@@ -1754,7 +1754,7 @@ mod tests {
         assert_eq!(config.modifier.pubs, 1);
         assert_eq!(config.modifier.subs, 2);
 
-        assert_eq!(config.layer_change.subs, 1);
+        assert_eq!(config.active_layer.subs, 1);
         assert_eq!(config.led_indicator.subs, 3);
         assert_eq!(config.battery_status.subs, 0);
 
@@ -1790,7 +1790,7 @@ channel_size = 32
         // Non-overridden values should use defaults
         assert_eq!(config.event.modifier.channel_size, 8);
         assert_eq!(config.event.modifier.subs, 2);
-        assert_eq!(config.event.layer_change.subs, 1);
+        assert_eq!(config.event.active_layer.subs, 1);
     }
 
     #[test]

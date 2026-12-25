@@ -183,8 +183,8 @@ impl crate::KeyboardTomlConfig {
         if active_features.contains(&"rynk") {
             for subs in [
                 &mut event_config.battery_status.subs,
-                &mut event_config.layer_change.subs,
-                &mut event_config.wpm_update.subs,
+                &mut event_config.active_layer.subs,
+                &mut event_config.wpm.subs,
                 &mut event_config.connection_status_change.subs,
                 &mut event_config.sleep_state.subs,
                 &mut event_config.led_indicator.subs,

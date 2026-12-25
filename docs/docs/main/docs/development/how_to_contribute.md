@@ -48,7 +48,7 @@ The `rmk` crate is the main crate. It provides several entry APIs to start the k
 Generally, there are 4-5 running tasks at the same time, depending on the user's config. Communication between tasks is done via channels. There are several built-in channels:
 
 - `FLASH_CHANNEL`: a multi-sender, single-receiver channel. Many tasks send `FlashOperationMessage`, such as the BLE task (which saves bond info) and the vial task (which saves keys), etc.
-- **Event channels**: RMK uses a type-safe event system where each event type (e.g., `KeyboardEvent`, `LayerChangeEvent`, `BatteryStatusEvent`) has its own `PubSubChannel`. Input devices publish events to their typed channels, and processors subscribe to the event types they care about.
+- **Event channels**: RMK uses a type-safe event system where each event type (e.g., `KeyboardEvent`, `ActiveLayerEvent`, `BatteryStatusEvent`) has its own channel (`PubSubChannel`, `Channel`, or `Watch` for state events). Input devices publish events to their typed channels, and processors subscribe to the event types they care about.
 - **Report channels**: each transport has its own report channel (`USB_REPORT_CHANNEL`, `BLE_REPORT_CHANNEL`). After a key event is processed, the keyboard task routes the resulting HID report to the active transport's channel, and the USB/BLE writer task drains it and sends the report to the host.
 
 ### Matrix Scanning & Key Processing

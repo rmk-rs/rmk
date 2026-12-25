@@ -10,10 +10,10 @@ flash_channel_size = 2
 [event.keyboard]
 subs = 5
 
-[event.layer_change]
+[event.active_layer]
 subs = 5
 
-[event.wpm_update]
+[event.wpm]
 subs = 5
 
 [event.led_indicator]

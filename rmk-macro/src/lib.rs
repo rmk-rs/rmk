@@ -199,17 +199,17 @@ pub fn event(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// # Example
 ///
 /// ```rust,ignore
-/// use rmk::event::LayerChangeEvent;
+/// use rmk::event::ActiveLayerEvent;
 /// use rmk::macros::processor;
 ///
-/// #[processor(subscribe = [LayerChangeEvent])]
+/// #[processor(subscribe = [ActiveLayerEvent])]
 /// #[derive(Default)]
 /// struct LayerTracker {
 ///     layer: u8,
 /// }
 ///
 /// impl LayerTracker {
-///     async fn on_layer_change_event(&mut self, event: LayerChangeEvent) {
+///     async fn on_active_layer_event(&mut self, event: ActiveLayerEvent) {
 ///         self.layer = event.0;
 ///     }
 /// }

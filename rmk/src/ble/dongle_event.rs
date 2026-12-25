@@ -6,8 +6,8 @@ use crate::ble::ble_server::Server;
 #[cfg(feature = "split")]
 use crate::event::PeripheralBatteryEvent;
 use crate::event::{
-    ActionEvent, BatteryStatusEvent, DONGLE_EVENT_MAX, DongleEvent, LayerChangeEvent, ModifierEvent, SleepStateEvent,
-    WpmUpdateEvent,
+    ActionEvent, ActiveLayerEvent, BatteryStatusEvent, DONGLE_EVENT_MAX, DongleEvent, ModifierEvent, SleepStateEvent,
+    WpmEvent,
 };
 
 /// Stream keyboard events to the dongle until the connection drops.
@@ -23,8 +23,8 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
     let queue: Channel<NoopRawMutex, DongleEvent, 8> = Channel::new();
     let mut action = ActionEvent::subscriber();
     let mut modifier = ModifierEvent::subscriber();
-    let mut layer = LayerChangeEvent::subscriber();
-    let mut wpm = WpmUpdateEvent::subscriber();
+    let mut layer = ActiveLayerEvent::subscriber();
+    let mut wpm = WpmEvent::subscriber();
     let mut sleep = SleepStateEvent::subscriber();
     let mut battery = BatteryStatusEvent::subscriber();
     #[cfg(feature = "split")]

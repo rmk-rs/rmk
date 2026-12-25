@@ -423,8 +423,8 @@ dongle_pairing_window_secs = 30
 
 # Event channel configuration.
 # Tune the pub/sub channel of a single event type with [event.<name>], where
-# <name> is one of: connection_status_change, modifier, keyboard, layer_change,
-# wpm_update, led_indicator, sleep_state, battery_status, battery_adc,
+# <name> is one of: connection_status_change, modifier, keyboard, active_layer,
+# wpm, led_indicator, sleep_state, battery_status, battery_adc,
 # charging_state, pointing, peripheral_connected, central_connected,
 # peripheral_battery, clear_peer, dongle_state, dfu_status, action.
 # All defaults are in rmk-config/src/default_config/event_default.toml

@@ -13,9 +13,3 @@ pub use rmk_types::connection::{ConnectionStatus, ConnectionType};
 pub struct ConnectionStatusChangeEvent(pub ConnectionStatus);
 
 impl_payload_wrapper!(ConnectionStatusChangeEvent, ConnectionStatus);
-
-impl super::StateEvent for ConnectionStatusChangeEvent {
-    fn current() -> Self {
-        Self(crate::state::current_connection_status())
-    }
-}

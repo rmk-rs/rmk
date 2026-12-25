@@ -16,13 +16,13 @@ use crate::ble_stack::ExtAdvCmds;
 #[cfg(feature = "dfu_split")]
 use crate::dfu::{SPLIT_RESPONSE_CHANNEL, SplitResponse};
 use crate::event::{
-    BatteryStatusEvent, EventSubscriber, KeyboardEvent, LayerChangeEvent, LedIndicatorEvent, PointingEvent,
+    ActiveLayerEvent, BatteryStatusEvent, EventSubscriber, KeyboardEvent, LedIndicatorEvent, PointingEvent,
     SleepStateEvent, StateEvent, SubscribableEvent, publish_event,
 };
 #[cfg(feature = "dfu_split")]
 use crate::event::{DfuCmd, DfuCmdEvent, DfuTarget};
 #[cfg(feature = "display")]
-use crate::event::{ModifierEvent, WpmUpdateEvent};
+use crate::event::{ModifierEvent, WpmEvent};
 #[cfg(not(feature = "_ble"))]
 use crate::split::serial::SerialSplitDriver;
 use crate::state::update_status;
@@ -142,10 +142,10 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                         }
                         SplitMessage::Layer(layer) => {
                             // Publish Layer event
-                            publish_event(LayerChangeEvent::new(layer));
+                            publish_event(ActiveLayerEvent::new(layer));
                         }
                         #[cfg(feature = "display")]
-                        SplitMessage::Wpm(wpm) => publish_event(WpmUpdateEvent::new(wpm)),
+                        SplitMessage::Wpm(wpm) => publish_event(WpmEvent::new(wpm)),
                         #[cfg(feature = "display")]
                         SplitMessage::Modifier(bits) => {
                             publish_event(ModifierEvent {

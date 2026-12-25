@@ -31,10 +31,10 @@ pubs = 2
 subs = 1
 
 # Keyboard state events (retained Watch channels: subs only)
-[event.layer_change]
+[event.active_layer]
 subs = 1
 
-[event.wpm_update]
+[event.wpm]
 subs = 1
 
 [event.led_indicator]

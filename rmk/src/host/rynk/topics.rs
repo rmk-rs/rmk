@@ -9,13 +9,13 @@ use futures::FutureExt;
 use rmk_types::protocol::rynk::TopicEvent;
 
 use crate::event::{
-    BatteryStatusEvent, ConnectionStatusChangeEvent, EventSubscriber, LayerChangeEvent, LedIndicatorEvent,
-    SleepStateEvent, SubscribableEvent, WpmUpdateEvent,
+    ActiveLayerEvent, BatteryStatusEvent, ConnectionStatusChangeEvent, EventSubscriber, LedIndicatorEvent,
+    SleepStateEvent, SubscribableEvent, WpmEvent,
 };
 
 pub(super) struct TopicSubscribers {
-    layer: <LayerChangeEvent as SubscribableEvent>::Subscriber,
-    wpm: <WpmUpdateEvent as SubscribableEvent>::Subscriber,
+    layer: <ActiveLayerEvent as SubscribableEvent>::Subscriber,
+    wpm: <WpmEvent as SubscribableEvent>::Subscriber,
     conn: <ConnectionStatusChangeEvent as SubscribableEvent>::Subscriber,
     sleep: <SleepStateEvent as SubscribableEvent>::Subscriber,
     led: <LedIndicatorEvent as SubscribableEvent>::Subscriber,
@@ -25,8 +25,8 @@ pub(super) struct TopicSubscribers {
 impl TopicSubscribers {
     pub(super) fn new() -> Self {
         Self {
-            layer: LayerChangeEvent::subscriber(),
-            wpm: WpmUpdateEvent::subscriber(),
+            layer: ActiveLayerEvent::subscriber(),
+            wpm: WpmEvent::subscriber(),
             conn: ConnectionStatusChangeEvent::subscriber(),
             sleep: SleepStateEvent::subscriber(),
             led: LedIndicatorEvent::subscriber(),

@@ -37,10 +37,10 @@ RMK provides built-in event types organized by category. All of them are exporte
 
 **State Events**:
 
-- `LayerChangeEvent` - Active layer changed
-- `LedIndicatorEvent` - LED indicator state changed (NumLock, CapsLock, ScrollLock)
-- `WpmUpdateEvent` - Words per minute updated
-- `SleepStateEvent` - Sleep state changed
+- `ActiveLayerEvent` - Active layer index
+- `LedIndicatorEvent` - LED indicator state (NumLock, CapsLock, ScrollLock)
+- `WpmEvent` - Words per minute estimate
+- `SleepStateEvent` - Sleep state
 
 **Battery Events**:
 
@@ -141,7 +141,7 @@ publish_event_async(MyCustomEvent(42)).await;
 
 `publish_event` never waits: on a full Channel the event is dropped, on a full PubSub the oldest unread event is overwritten, and on a State channel the latest value is updated and subscribers are woken when it changes. Use `publish_event_async` when every queued event must be delivered.
 
-Discrete events (`Channel` and `PubSub`) are not retained: a subscriber sees nothing until the next publish. State events (`#[event(state)]`) and `ConnectionStatusChangeEvent` implement `StateEvent`: to start from the current value, subscribe first and then read `E::current()`.
+Discrete events (`Channel` and `PubSub`) are not retained: a subscriber sees nothing until the next publish. State events (`#[event(state)]`) implement `StateEvent`: to start from the current value, subscribe first and then read `E::current()`.
 
 ## Related Documentation
 

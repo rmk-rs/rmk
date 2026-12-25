@@ -15,7 +15,7 @@ use rmk_types::protocol::rynk::{MATRIX_BITMAP_SIZE, MatrixState, RynkError};
 
 use super::super::RynkService;
 use super::Handle;
-use crate::event::{SleepStateEvent, StateEvent, WpmUpdateEvent};
+use crate::event::{SleepStateEvent, StateEvent, WpmEvent};
 
 impl Handle<GetCurrentLayer> for RynkService<'_> {
     async fn handle(&self, _: ()) -> Result<u8, RynkError> {
@@ -54,7 +54,7 @@ impl Handle<GetPeripheralStatus> for RynkService<'_> {
 
 impl Handle<GetWpm> for RynkService<'_> {
     async fn handle(&self, _: ()) -> Result<u16, RynkError> {
-        Ok(WpmUpdateEvent::current().0)
+        Ok(WpmEvent::current().0)
     }
 }
 
