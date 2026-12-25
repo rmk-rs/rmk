@@ -356,7 +356,7 @@ mod test {
             )),
             0x52A2
         );
-        // Non-OSM/OSL sticky keys and named profiles are not representable in VIA.
+        // Non-OSM/OSL sticky keys are not representable in VIA.
         assert_eq!(
             to_via_keycode(KeyAction::Sticky(
                 Action::Key(KeyCode::Hid(HidKeyCode::A)),
@@ -364,9 +364,10 @@ mod test {
             )),
             0
         );
+        // Named profiles export identically to the default profile (like TapHold).
         assert_eq!(
             to_via_keycode(KeyAction::Sticky(Action::Modifier(ModifierCombination::LSHIFT), 0)),
-            0
+            0x52A2
         );
 
         // DF(3)
@@ -646,7 +647,7 @@ mod test {
             to_via_keycode(KeyAction::Sticky(Action::LayerOn(32), STICKY_PROFILE_DEFAULT)),
             0
         );
-        assert_eq!(to_via_keycode(KeyAction::Sticky(Action::LayerOn(1), 0)), 0);
+        assert_eq!(to_via_keycode(KeyAction::Sticky(Action::LayerOn(1), 0)), 0x5281);
     }
 
     #[test]
