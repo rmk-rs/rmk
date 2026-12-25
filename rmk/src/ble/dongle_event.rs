@@ -32,22 +32,14 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
 
     let queue_events = async {
         loop {
-            let next_peripheral_battery = async {
-                #[cfg(feature = "split")]
-                {
-                    DongleEvent::PeripheralBattery(peripheral_battery.next_event().await)
-                }
-                #[cfg(not(feature = "split"))]
-                core::future::pending::<DongleEvent>().await
-            };
-            let event = futures::select_biased! {
+            let event = crate::select_biased_with_feature! {
                 e = action.next_event().fuse() => DongleEvent::Action(e),
                 e = modifier.next_event().fuse() => DongleEvent::Modifier(e),
                 e = layer.next_event().fuse() => DongleEvent::Layer(e),
                 e = wpm.next_event().fuse() => DongleEvent::Wpm(e),
                 e = sleep.next_event().fuse() => DongleEvent::Sleep(e),
                 e = battery.next_event().fuse() => DongleEvent::Battery(e),
-                e = next_peripheral_battery.fuse() => e,
+                with_feature("split"): e = peripheral_battery.next_event().fuse() => DongleEvent::PeripheralBattery(e),
             };
             if matches!(event, DongleEvent::Action(_) | DongleEvent::Modifier(_))
                 && crate::state::current_profile() != crate::channel::DONGLE_PROFILE
