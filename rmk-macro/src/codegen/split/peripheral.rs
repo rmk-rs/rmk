@@ -514,15 +514,13 @@ fn expand_split_peripheral_entry(
     };
 
     // Create processor task if there are processors
-    let processor_task = if !processors.is_empty() {
+    let processor_task = (!processors.is_empty()).then(|| {
         quote! {
             ::rmk::run_all! (
                 #(#processors),*
             )
         }
-    } else {
-        quote! {}
-    };
+    });
 
     let mut tasks = vec![device_task];
     let serial_init = match split_config.connection {
@@ -535,9 +533,7 @@ fn expand_split_peripheral_entry(
                 )
             };
             // Build task list: device, processor (if any), peripheral, registered_processors, dfu
-            if !processors.is_empty() {
-                tasks.push(processor_task);
-            }
+            tasks.extend(processor_task);
             tasks.push(peripheral_run);
             quote! {}
         }
@@ -555,22 +551,14 @@ fn expand_split_peripheral_entry(
                 ::rmk::split::peripheral::run_rmk_split_peripheral(#uart_instance)
             };
             tasks.push(peripheral_run);
-            if !processors.is_empty() {
-                tasks.push(processor_task);
-            }
+            tasks.extend(processor_task);
             serial_init
         }
     };
     tasks.extend(registered_processors);
-    if let Some(t) = &watchdog_task {
-        tasks.push(t.clone());
-    }
-    if let Some(t) = &usb_task_future {
-        tasks.push(t.clone());
-    }
-    if let Some(t) = &dfu_task {
-        tasks.push(t.clone());
-    }
+    tasks.extend(watchdog_task);
+    tasks.extend(usb_task_future);
+    tasks.extend(dfu_task);
 
     let run_rmk_peripheral = join_all_tasks(tasks);
     quote! {
