@@ -122,7 +122,7 @@ pub(crate) fn to_via_keycode(key_action: KeyAction) -> u16 {
             // Tap dance keycodes: 0x5700..=0x57FF
             0x5700 | (index as u16)
         }
-        KeyAction::Sticky(action, STICKY_PROFILE_DEFAULT) => match action {
+        KeyAction::Sticky(action, _) => match action {
             Action::LayerOn(l) if l < 32 => 0x5280 | l as u16,
             Action::Modifier(m) => 0x52A0 | m.into_packed_bits() as u16,
             Action::Key(KeyCode::Hid(k)) if k.is_modifier() => 0x52A0 | k.to_hid_modifiers().into_packed_bits() as u16,
