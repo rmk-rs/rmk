@@ -370,35 +370,6 @@ impl<'a, PIO: Instance + UartPioAccess> BufferedUart<'a, PIO> {
         self.sm_rx.set_pin_dirs(Direction::In, &[&self.pin_rx]);
     }
 
-    fn read_buffer<'c>(&'c self, buf: &'c mut [u8]) -> impl Future<Output = Result<usize, Error>> + 'c {
-        poll_fn(move |cx| {
-            if let Poll::Ready(r) = self.try_read(buf) {
-                return Poll::Ready(r);
-            }
-            PIO::uart_buffer().waker_rx.register(cx.waker());
-            Poll::Pending
-        })
-    }
-
-    fn try_read(&self, buf: &mut [u8]) -> Poll<Result<usize, Error>> {
-        if buf.len() == 0 {
-            return Poll::Ready(Ok(0));
-        }
-        self.read_ring(buf)
-    }
-
-    fn read_ring(&self, buf: &mut [u8]) -> Poll<Result<usize, Error>> {
-        let mut reader = unsafe { PIO::uart_buffer().buf_rx.reader() };
-        let data = reader.pop_slice();
-        if data.len() == 0 {
-            return Poll::Pending;
-        };
-        let n = data.len().min(buf.len());
-        buf[..n].copy_from_slice(&data[..n]);
-        reader.pop_done(n);
-        Poll::Ready(Ok(n))
-    }
-
     async fn write_buffer(&mut self, buf: &[u8]) -> Result<usize, Error> {
         if buf.is_empty() {
             return Ok(0);
@@ -539,7 +510,23 @@ impl<PIO: Instance + UartPioAccess> Handler<PIO::Interrupt> for UartInterruptHan
 
 impl<'a, PIO: Instance + UartPioAccess> Read for BufferedUart<'a, PIO> {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        self.read_buffer(buf).await.map_err(|e| e.into())
+        if buf.is_empty() {
+            return Ok(0);
+        }
+
+        poll_fn(|cx| {
+            PIO::uart_buffer().waker_rx.register(cx.waker());
+            let mut reader = unsafe { PIO::uart_buffer().buf_rx.reader() };
+            let data = reader.pop_slice();
+            if data.is_empty() {
+                return Poll::Pending;
+            }
+            let n = data.len().min(buf.len());
+            buf[..n].copy_from_slice(&data[..n]);
+            reader.pop_done(n);
+            Poll::Ready(Ok(n))
+        })
+        .await
     }
 }
 
