@@ -228,7 +228,7 @@ impl crate::KeyboardTomlConfig {
             .unwrap_or(crate::resolved::behavior::DEFAULT_MAX_AUTO_MOUSE_LAYERS);
         let max_sticky_profiles = self.validate_sticky_profile_capacity()?;
         if max_auto_mouse_layers > 0 {
-            // AutoMouseLayerRunner subscribes to ActionEvent unconditionally when active.
+            // AutoMouseLayerProcessor subscribes to ActionEvent unconditionally when active.
             event_config.action.subs += 1;
         }
 

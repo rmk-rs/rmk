@@ -25,7 +25,6 @@ use crate::keymap::KeyMap;
 use crate::sleep::report_activity;
 use crate::{MAX_FORKS, boot};
 
-pub(crate) mod auto_mouse_layer;
 mod caps_word;
 pub mod combo;
 pub(crate) mod fork;
@@ -272,12 +271,19 @@ impl<'a> Keyboard<'a> {
         // Report activity for sleep management
         report_activity();
 
-        if let KeyboardEventSource::KeyCode(keycode) = event.source {
-            return Some(QueueAction::dispatch(ResolvedAction::Normal(
-                Action::Key(KeyCode::Hid(keycode)),
-                event,
-                event_time,
-            )));
+        match event.source {
+            KeyboardEventSource::KeyCode(keycode) => {
+                return Some(QueueAction::dispatch(ResolvedAction::Normal(
+                    Action::Key(KeyCode::Hid(keycode)),
+                    event,
+                    event_time,
+                )));
+            }
+            KeyboardEventSource::TempLayer(layer) => {
+                self.keymap.hold_layer(layer, event);
+                return None;
+            }
+            _ => {}
         }
 
         let action = self.keymap.get_action_with_layer_cache(event);

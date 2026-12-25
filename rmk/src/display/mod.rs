@@ -79,7 +79,8 @@ use crate::event::ConnectionStatusChangeEvent;
 #[cfg(feature = "split")]
 use crate::event::PeripheralBatteryEvent;
 use crate::event::{
-    ActiveLayerEvent, BatteryStatusEvent, KeyboardEvent, LedIndicatorEvent, ModifierEvent, SleepStateEvent, WpmEvent,
+    ActiveLayerEvent, BatteryStatusEvent, KeyboardEvent, KeyboardEventSource, LedIndicatorEvent, ModifierEvent,
+    SleepStateEvent, WpmEvent,
 };
 #[cfg(feature = "split")]
 use crate::event::{CentralConnectedEvent, PeripheralConnectedEvent};
@@ -361,6 +362,9 @@ where
     }
 
     async fn on_keyboard_event(&mut self, event: KeyboardEvent) {
+        if matches!(event.source, KeyboardEventSource::TempLayer(_)) {
+            return;
+        }
         self.ctx.key_pressed = event.pressed;
         if event.pressed {
             self.ctx.key_press_latch = true;
