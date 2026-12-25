@@ -230,3 +230,53 @@ fn set_key_on_failing_flash_replies_storage_fault() {
             .await;
     });
 }
+
+/// A sticky profile write (including custom `ignore` key group items) survives
+/// restart over flash; a rejected flash write answers `StorageFault` without
+/// persisting the rejected update.
+#[cfg(feature = "storage")]
+#[test]
+fn sticky_profile_write_survives_restart_and_reports_a_storage_fault() {
+    const SET_DEFAULT_IGNORE_B: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease"},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":1000,"hold_timeout_ms":250}}"#;
+    const EXPECTED_DEFAULT: &str = r#"{"release_on":{"key":"AfterRelease","layer_change":false},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":1000,"hold_timeout_ms":250}"#;
+    const SET_DEFAULT_EMPTY: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease"},"ignore":{"builtin":{},"keys":[]},"wait_timeout_ms":400,"hold_timeout_ms":250}}"#;
+
+    let keys = || {
+        [[[
+            rmk::osm!(rmk::types::modifier::ModifierCombination::LSHIFT),
+            k!(B),
+            k!(C),
+        ]]]
+    };
+    let lshift = rmk::types::modifier::ModifierCombination::LSHIFT.into_bits();
+    test_block_on(async {
+        let flash = crate::simulator::Flash::new();
+        {
+            let mut keyboard = SimKeyboard::builder(keys()).build_with_flash(flash.clone()).await;
+            keyboard
+                .rynk::<command::SetStickyProfile>(SET_DEFAULT_IGNORE_B, RynkReply::Ok("null"))
+                .run()
+                .await;
+            flash.fail_writes(true);
+            keyboard
+                .rynk::<command::SetStickyProfile>(SET_DEFAULT_EMPTY, RynkReply::Err(RynkError::StorageFault))
+                .run()
+                .await;
+            flash.fail_writes(false);
+        }
+        let mut keyboard = SimKeyboard::builder(keys()).build_with_flash(flash).await;
+        keyboard
+            .rynk::<command::GetStickyProfile>("255", RynkReply::Ok(EXPECTED_DEFAULT))
+            .tap(0, 0, 10)
+            .expect_keys_with_mods(lshift, [])
+            .tap(0, 1, 10)
+            .expect_keys_with_mods(lshift, [HidKeyCode::B])
+            .expect_keys_with_mods(lshift, [])
+            .tap(0, 2, 10)
+            .expect_keys_with_mods(lshift, [HidKeyCode::C])
+            .expect_keys_with_mods(lshift, [])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}

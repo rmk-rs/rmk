@@ -312,7 +312,7 @@
           connected = true;
           log(`✓ connected via ${label} (${l.label}) — ${caps.num_layers}×${caps.num_rows}×${caps.num_cols} keymap, `
             + `${caps.max_combos} combos, ${caps.max_forks} forks, ${caps.max_morses} morse, `
-            + `${caps.max_macros} macros in ${caps.macro_space_size} bytes, ble=${caps.ble_enabled}\n`);
+            + `${caps.max_sticky_profiles} sticky profiles, ${caps.max_macros} macros in ${caps.macro_space_size} bytes, ble=${caps.ble_enabled}\n`);
 
           pumpTopics(client);
           logTopic("— listening; type on the keyboard —");
@@ -325,6 +325,8 @@
           await show("key L0(0,0)",     () => client.get_key(0, 0, 0));
           await show("key L0(0,1)",     () => client.get_key(0, 0, 1));
           await show("behavior",        () => client.get_behavior());
+          await show("sticky default",  () => client.get_sticky_profile(255));
+          if (caps.max_sticky_profiles > 0) await show("sticky 0", () => client.get_sticky_profile(0));
           if (caps.max_combos > 0) await show("combo 0", () => client.get_combo(0));
           if (caps.max_forks  > 0) await show("fork 0",  () => client.get_fork(0));
           if (caps.max_morses  > 0) await show("morse 0", () => client.get_morse(0));

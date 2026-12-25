@@ -726,6 +726,8 @@ mod tests {
             StorageKey::UserData(11),
             #[cfg(feature = "host")]
             StorageKey::AutoMouseLayer(12),
+            #[cfg(feature = "rynk")]
+            StorageKey::StickyProfile(13),
         ];
         let mut buffer = [0u8; 64];
         for (tag, key) in keys.iter().enumerate() {
@@ -764,6 +766,8 @@ mod tests {
                 &crate::config::AutoMouseLayerConfig::default(),
                 rmk_types::key_group::KeyGroup::mouse().clone(),
             )),
+            #[cfg(feature = "rynk")]
+            StorageValue::StickyProfile(rmk_types::sticky::StickyProfile::default()),
         ];
         let mut buffer = [0u8; BUFFER_SIZE];
         for (tag, item) in data.iter().enumerate() {
@@ -998,6 +1002,194 @@ mod tests {
             let cfg1 = keymap.get_auto_mouse_layer(1).unwrap();
             assert_eq!(cfg1.timeout_ms, 600);
             assert_eq!(cfg1.deactivate_except, DEFAULT_CUSTOM);
+        });
+    }
+
+    #[cfg(feature = "rynk")]
+    #[test]
+    fn max_size_sticky_profile_fits_in_storage_buffer() {
+        use rmk_types::action::Action;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::keycode::{ConsumerKey, KeyCode};
+        use rmk_types::sticky::{
+            STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions,
+        };
+
+        let mut ignore = KeyGroup::from_builtin(BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND);
+        for _ in 0..crate::KEY_GROUP_ITEMS {
+            ignore
+                .keys
+                .push(KeyGroupItem::Action(Action::Key(KeyCode::Consumer(
+                    ConsumerKey::PlayPause,
+                ))))
+                .unwrap();
+        }
+        let stored = StickyProfile {
+            release_on: StickyReleaseConditions::new()
+                .with_key(StickyOnKeyReleaseMode::BeforePress)
+                .with_layer_change(true),
+            ignore,
+            wait_timeout_ms: u16::MAX,
+            hold_timeout_ms: u16::MAX,
+        };
+
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
+            storage
+                .put(StorageItem::StickyProfile {
+                    idx: STICKY_PROFILE_DEFAULT,
+                    profile: stored.clone(),
+                })
+                .await
+                .unwrap();
+            let fetched = storage
+                .fetch(StorageKey::StickyProfile(STICKY_PROFILE_DEFAULT))
+                .await
+                .unwrap();
+            assert!(matches!(fetched, Some(StorageValue::StickyProfile(v)) if v == stored));
+        });
+    }
+
+    #[cfg(feature = "rynk")]
+    #[test]
+    fn sticky_profile_and_ignore_persist_across_reboot_and_clear_layout() {
+        use rmk_types::action::Action;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::key_position::{Hand, KeyPos};
+        use rmk_types::keycode::{HidKeyCode, KeyCode};
+        use rmk_types::sticky::{
+            STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions,
+        };
+
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::host::context::KeyboardContext;
+        use crate::keymap::{KeyMap, KeymapData};
+
+        static DEFAULT_IGNORE: KeyGroup = KeyGroup::from_array(
+            BuiltinKeyGroup::MODIFIER,
+            [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
+        );
+
+        let default_behavior = || {
+            let mut behavior = BehaviorConfig::default();
+            behavior.sticky_key.default_profile = crate::config::StickyProfile {
+                ignore: Some(&DEFAULT_IGNORE),
+                wait_timeout_ms: 800,
+                hold_timeout_ms: 200,
+                ..crate::config::StickyProfile::default()
+            };
+            behavior
+                .sticky_key
+                .profiles
+                .push(crate::config::StickyProfile {
+                    release_on: StickyReleaseConditions::new().with_key(StickyOnKeyReleaseMode::BeforePress),
+                    ignore: Some(&DEFAULT_IGNORE),
+                    wait_timeout_ms: 5000,
+                    hold_timeout_ms: 0,
+                })
+                .unwrap();
+            behavior
+        };
+
+        let edited_default = StickyProfile {
+            release_on: StickyReleaseConditions::new()
+                .with_key(StickyOnKeyReleaseMode::AfterPress)
+                .with_layer_change(true),
+            ignore: KeyGroup::from_array(
+                BuiltinKeyGroup::LEFT_HAND,
+                [
+                    KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Space))),
+                    KeyGroupItem::Pos(KeyPos { row: 0, col: 0 }),
+                ],
+            ),
+            wait_timeout_ms: 450,
+            hold_timeout_ms: 90,
+        };
+        let cleared_named = StickyProfile {
+            release_on: StickyReleaseConditions::default(),
+            ignore: KeyGroup::new(),
+            wait_timeout_ms: 1200,
+            hold_timeout_ms: 300,
+        };
+
+        let part = Part::new();
+        let positional = PositionalConfig { hand: [[Hand::Left]] };
+
+        // Boot 1: edit default + named sticky profiles over KeyboardContext.
+        with_storage_task(part.clone(), async {
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let ctx = KeyboardContext::new(&keymap);
+
+            assert!(
+                ctx.set_sticky_profile(STICKY_PROFILE_DEFAULT, edited_default.clone())
+                    .await
+                    .unwrap()
+            );
+            assert!(ctx.set_sticky_profile(0, cleared_named.clone()).await.unwrap());
+        });
+
+        // Boot 2: reboot with fresh RAM + compiled defaults; edits and cleared ignore survive.
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+
+            let def = keymap.get_sticky_profile(STICKY_PROFILE_DEFAULT).unwrap();
+            assert_eq!(def, edited_default);
+            assert!(keymap.matches_sticky_ignore(
+                STICKY_PROFILE_DEFAULT,
+                Action::Key(KeyCode::Hid(HidKeyCode::Space)),
+                crate::event::KeyboardEventSource::Macro,
+            ));
+            assert!(!keymap.matches_sticky_ignore(
+                STICKY_PROFILE_DEFAULT,
+                Action::Key(KeyCode::Hid(HidKeyCode::Tab)),
+                crate::event::KeyboardEventSource::Macro,
+            ));
+
+            let p0 = keymap.get_sticky_profile(0).unwrap();
+            assert_eq!(p0, cleared_named);
+            assert!(!keymap.matches_sticky_ignore(
+                0,
+                Action::Key(KeyCode::Hid(HidKeyCode::Tab)),
+                crate::event::KeyboardEventSource::Macro,
+            ));
+        });
+
+        // Boot 3: `clear_layout` rewrites compiled-in defaults over the stored edits.
+        block_on(async {
+            let mut storage = new_storage_configured(
+                async_flash_wrapper(part.clone()),
+                &RuntimeStorageConfig {
+                    clear_layout: true,
+                    ..RuntimeStorageConfig::default()
+                },
+            )
+            .await;
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let _keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+        });
+
+        // Boot 4: normal boot after `clear_layout` sees the compiled-in defaults again.
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = default_behavior();
+            let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+
+            let def = keymap.get_sticky_profile(STICKY_PROFILE_DEFAULT).unwrap();
+            assert_eq!(def.wait_timeout_ms, 800);
+            assert_eq!(def.hold_timeout_ms, 200);
+            assert_eq!(def.ignore, DEFAULT_IGNORE);
+
+            let p0 = keymap.get_sticky_profile(0).unwrap();
+            assert_eq!(p0.wait_timeout_ms, 5000);
+            assert_eq!(p0.hold_timeout_ms, 0);
+            assert_eq!(p0.ignore, DEFAULT_IGNORE);
         });
     }
 }

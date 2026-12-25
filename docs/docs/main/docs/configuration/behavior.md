@@ -97,6 +97,8 @@ The three next-key release modes are mutually exclusive:
 
 Attach a named profile in your keymap as an optional second argument: `OSM(LAlt, alt_tab)`, `OSM(LShift, quick)`, `OSL(1, quick)`, or `SK(A, quick)`.
 
+With Rynk enabled, both the default profile (`index = 255`) and named profiles (`0..max_sticky_profiles`)—including their `ignore` key groups—can be read and updated at runtime via `GetStickyProfile` / `SetStickyProfile` and persisted to flash. Custom `ignore` items share `[rmk].key_group_pool_size` with `auto_mouse_layer` (each non-empty custom list uses `items.len() + 1` pool entries; built-in groups use none). By default, sticky profiles are included in `key_group_pool_size` only when `[behavior.sticky_key]` is configured or `[rmk].max_sticky_profiles` is non-zero; otherwise set `[rmk].key_group_pool_size` explicitly to add custom `ignore` items at runtime.
+
 ## Combo
 
 In the `combo` sub-table, you can configure the keyboard's combo key functionality. Combo allows you to define a group of keys that, when pressed simultaneously, will trigger a specific output action.
@@ -628,7 +630,7 @@ Configure the layer via `BehaviorConfig` and run the helper future alongside you
 
 The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override.
 
-The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With Vial or Rynk enabled, custom items are stored in a shared pool of `[rmk].key_group_pool_size` entries (3 bytes each), and each non-empty group uses one extra entry. By default the pool fits a full group for every entry: `max_auto_mouse_layers × (max_key_group_items + 1)`.
+The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With Vial or Rynk enabled, custom items are stored in a shared pool of `[rmk].key_group_pool_size` entries (3 bytes each), and each non-empty group uses one extra entry. By default the pool fits a full group for every `auto_mouse_layer` entry, plus every configured sticky profile when Rynk is enabled (`(max_auto_mouse_layers + sticky_slots) × (max_key_group_items + 1)`).
 
 ```rust
 use embassy_time::Duration;

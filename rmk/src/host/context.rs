@@ -10,6 +10,8 @@ use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
+#[cfg(feature = "rynk")]
+use rmk_types::sticky::StickyProfile;
 
 use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::event::KeyboardEventSource;
@@ -180,10 +182,35 @@ impl<'a> KeyboardContext<'a> {
         Ok(true)
     }
 
+    #[cfg(feature = "rynk")]
+    pub fn get_sticky_profile(&self, idx: u8) -> Option<StickyProfile> {
+        self.keymap.get_sticky_profile(idx)
+    }
+
+    /// Replace sticky profile `idx` (`0..MAX_STICKY_PROFILES` or `STICKY_PROFILE_DEFAULT`) and persist.
+    /// Returns `Ok(false)` when `idx` is out of range, reserved bits in `release_on`/`ignore.builtin` are set,
+    /// or the key group pool is full.
+    #[cfg(feature = "rynk")]
+    pub async fn set_sticky_profile(&self, idx: u8, profile: StickyProfile) -> Result<bool, ()> {
+        #[cfg(feature = "storage")]
+        {
+            if !self.keymap.set_sticky_profile(idx, &profile) {
+                return Ok(false);
+            }
+            store(StorageItem::StickyProfile { idx, profile }).await?;
+            Ok(true)
+        }
+        #[cfg(not(feature = "storage"))]
+        {
+            Ok(self.keymap.set_sticky_profile(idx, &profile))
+        }
+    }
+
     pub fn combo_timeout(&self) -> Duration {
         self.keymap.combo_timeout()
     }
 
+    #[cfg(feature = "vial")]
     pub fn one_shot_timeout(&self) -> u16 {
         self.keymap.one_shot_timeout()
     }
@@ -211,6 +238,7 @@ impl<'a> KeyboardContext<'a> {
         Ok(())
     }
 
+    #[cfg(feature = "vial")]
     pub async fn set_one_shot_timeout(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_one_shot_timeout(ms);
         #[cfg(feature = "storage")]
@@ -250,7 +278,6 @@ impl<'a> KeyboardContext<'a> {
     pub async fn set_behavior_config(&self, cfg: BehaviorConfig) -> Result<(), ()> {
         self.keymap
             .set_combo_timeout(Duration::from_millis(cfg.combo_timeout_ms as u64));
-        self.keymap.set_one_shot_timeout(cfg.oneshot_timeout_ms);
         self.keymap.set_tap_interval(cfg.tap_interval_ms);
         self.keymap.set_tap_capslock_interval(cfg.tap_capslock_interval_ms);
         self.keymap.set_morse_default_profile(cfg.morse_default_profile);

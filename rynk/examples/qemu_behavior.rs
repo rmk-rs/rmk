@@ -16,12 +16,14 @@ use rynk::rmk_types::ble::BleStatus;
 use rynk::rmk_types::combo::Combo;
 use rynk::rmk_types::connection::{ConnectionType, UsbState};
 use rynk::rmk_types::fork::{Fork, StateBits};
+use rynk::rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
 use rynk::rmk_types::keyboard_macros::MacroOp;
 use rynk::rmk_types::keycode::{HidKeyCode, KeyCode};
 use rynk::rmk_types::led_indicator::LedIndicator;
 use rynk::rmk_types::modifier::ModifierCombination;
 use rynk::rmk_types::morse::{Morse, MorseProfile};
 use rynk::rmk_types::protocol::rynk::{ProtocolVersion, RynkError, StorageResetMode};
+use rynk::rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions};
 use rynk::{Client, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -118,6 +120,9 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(caps.max_morses, 8);
     assert_eq!(caps.max_patterns_per_key, 8);
     assert_eq!(caps.max_forks, 8);
+    assert_eq!(caps.max_sticky_profiles, 4);
+    assert_eq!(caps.max_key_group_items, 16);
+    assert_eq!(caps.key_group_pool_size, 119);
     assert!(!caps.storage_enabled);
     assert!(!caps.ble_enabled);
     assert!(!caps.is_split);
@@ -261,6 +266,36 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(client.get_behavior().await?, behavior);
     client.set_behavior(original_behavior).await?;
     assert_eq!(client.get_behavior().await?, original_behavior);
+
+    let default_sticky = client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await?;
+    assert_eq!(default_sticky, StickyProfile::default());
+    let changed_sticky = StickyProfile {
+        release_on: StickyReleaseConditions::new()
+            .with_key(StickyOnKeyReleaseMode::BeforePress)
+            .with_layer_change(true),
+        ignore: KeyGroup::from_array(
+            BuiltinKeyGroup::MODIFIER,
+            [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
+        ),
+        wait_timeout_ms: 500,
+        hold_timeout_ms: 100,
+    };
+    client
+        .set_sticky_profile(STICKY_PROFILE_DEFAULT, changed_sticky.clone())
+        .await?;
+    assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await?, changed_sticky);
+    client
+        .set_sticky_profile(STICKY_PROFILE_DEFAULT, default_sticky.clone())
+        .await?;
+    assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await?, default_sticky);
+    client.set_sticky_profile(0, changed_sticky.clone()).await?;
+    assert_eq!(client.get_sticky_profile(0).await?, changed_sticky);
+    client.set_sticky_profile(0, StickyProfile::default()).await?;
+    expect_rejected(
+        "get_sticky_profile out of range",
+        client.get_sticky_profile(250).await,
+        RynkError::Invalid,
+    );
 
     assert_eq!(client.get_current_layer().await?, 0);
     assert!(

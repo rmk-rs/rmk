@@ -1,10 +1,16 @@
-//! Sticky key release conditions and defaults.
+//! Sticky key release conditions, profiles, and defaults, shared by `SK`, `OSM` and `OSL`.
 
 use bitfield_struct::bitfield;
+use postcard::experimental::max_size::MaxSize;
+use serde::{Deserialize, Serialize};
+
+use crate::constants::{DEFAULT_STICKY_HOLD_TIMEOUT_MS, DEFAULT_STICKY_WAIT_TIMEOUT_MS};
+use crate::key_group::KeyGroup;
 
 /// When the next non-ignored input action ends a waiting sticky key.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 #[repr(u8)]
 pub enum StickyOnKeyReleaseMode {
     /// Do not end on subsequent input actions (timeout, layer change, or cancel only).
@@ -36,7 +42,7 @@ impl StickyOnKeyReleaseMode {
 /// Release conditions after source release; the first match wins.
 /// Waiting timeout, cancellation and hold behavior apply separately.
 #[bitfield(u8, order = Lsb, default = false, defmt = cfg(feature = "defmt"))]
-#[derive(PartialEq, Eq)]
+#[derive(MaxSize, PartialEq, Eq)]
 pub struct StickyReleaseConditions {
     /// Whether and when the next non-ignored input action ends the sticky key.
     #[bits(2)]
@@ -49,18 +55,111 @@ pub struct StickyReleaseConditions {
     _reserved: u8,
 }
 
+impl Serialize for StickyReleaseConditions {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if serializer.is_human_readable() {
+            #[derive(Serialize)]
+            struct Repr {
+                key: StickyOnKeyReleaseMode,
+                layer_change: bool,
+            }
+            Repr {
+                key: self.key(),
+                layer_change: self.layer_change(),
+            }
+            .serialize(serializer)
+        } else {
+            self.into_bits().serialize(serializer)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for StickyReleaseConditions {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if deserializer.is_human_readable() {
+            #[derive(Deserialize)]
+            #[serde(default, deny_unknown_fields)]
+            struct Repr {
+                key: StickyOnKeyReleaseMode,
+                layer_change: bool,
+            }
+            impl Default for Repr {
+                fn default() -> Self {
+                    Self {
+                        key: StickyOnKeyReleaseMode::None,
+                        layer_change: false,
+                    }
+                }
+            }
+            let r = Repr::deserialize(deserializer)?;
+            Ok(Self::new().with_key(r.key).with_layer_change(r.layer_change))
+        } else {
+            Ok(Self::from_bits(u8::deserialize(deserializer)?))
+        }
+    }
+}
+
+#[cfg(feature = "wasm")]
+const _: () = {
+    #[::wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
+    const TS_APPEND_CONTENT: &'static str =
+        "export type StickyReleaseConditions = { key: StickyOnKeyReleaseMode; layer_change: boolean; };";
+};
+
+crate::wasm_object_abi!(StickyReleaseConditions, "StickyReleaseConditions");
+
+impl StickyReleaseConditions {
+    /// Defined bit mask covering `key` (bits 0..2) and `layer_change` (bit 2).
+    const DEFINED_MASK: u8 = 0x07;
+
+    /// Returns `true` when reserved bits are zero.
+    pub const fn is_valid(self) -> bool {
+        (self.into_bits() & !Self::DEFINED_MASK) == 0
+    }
+}
+
 impl Default for StickyReleaseConditions {
     fn default() -> Self {
         Self::new().with_key(StickyOnKeyReleaseMode::AfterRelease)
     }
 }
 
-/// Default sticky profile index.
+/// Owned sticky key profile used by host APIs, Rynk protocol, and flash storage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
+pub struct StickyProfile {
+    /// Release conditions after source release; the first match wins.
+    pub release_on: StickyReleaseConditions,
+    /// Key group excluded from consumption and hold detection; presses restart the wait timer.
+    pub ignore: KeyGroup,
+    /// Milliseconds to wait after source release; `0` disables expiry.
+    pub wait_timeout_ms: u16,
+    /// Hold duration in milliseconds that ends the sticky on source release; `0` disables duration check.
+    pub hold_timeout_ms: u16,
+}
+
+impl Default for StickyProfile {
+    fn default() -> Self {
+        Self {
+            release_on: StickyReleaseConditions::default(),
+            ignore: KeyGroup::new(),
+            wait_timeout_ms: DEFAULT_STICKY_WAIT_TIMEOUT_MS,
+            hold_timeout_ms: DEFAULT_STICKY_HOLD_TIMEOUT_MS,
+        }
+    }
+}
+
+/// Default profile index shared by `SK`, `OSM` and `OSL`.
 pub const STICKY_PROFILE_DEFAULT: u8 = u8::MAX;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::action::Action;
+    use crate::key_group::{BuiltinKeyGroup, KeyGroupItem};
+    use crate::key_position::KeyPos;
+    use crate::keycode::{HidKeyCode, KeyCode};
 
     #[test]
     fn default_releases_after_next_release_only() {
@@ -84,7 +183,31 @@ mod tests {
                 let round = StickyReleaseConditions::from_bits(cond.into_bits());
                 assert_eq!(round.key(), key);
                 assert_eq!(round.layer_change(), layer_change);
+                assert!(round.is_valid());
             }
         }
+        assert!(!StickyReleaseConditions::from_bits(0x08).is_valid());
+    }
+
+    #[test]
+    fn sticky_profile_postcard_round_trip() {
+        let profile = StickyProfile {
+            release_on: StickyReleaseConditions::new()
+                .with_key(StickyOnKeyReleaseMode::BeforePress)
+                .with_layer_change(true),
+            ignore: KeyGroup::from_array(
+                BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND,
+                [
+                    KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab))),
+                    KeyGroupItem::Pos(KeyPos { row: 1, col: 2 }),
+                ],
+            ),
+            wait_timeout_ms: 5000,
+            hold_timeout_ms: 0,
+        };
+        let mut buf = [0u8; StickyProfile::POSTCARD_MAX_SIZE];
+        let encoded = postcard::to_slice(&profile, &mut buf).unwrap();
+        let decoded: StickyProfile = postcard::from_bytes(encoded).unwrap();
+        assert_eq!(decoded, profile);
     }
 }

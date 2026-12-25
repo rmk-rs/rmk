@@ -25,6 +25,7 @@ wasm = ["dep:tsify", "dep:wasm-bindgen", "dep:serde-wasm-bindgen", "host"]
 # Build-time only features: forwarded from rmk to control constant generation in build.rs.
 _ble = []
 _ext_adv = []
+_rynk_service = []
 dongle = []
 split = []
 display = []

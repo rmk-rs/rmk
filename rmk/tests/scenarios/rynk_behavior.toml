@@ -26,7 +26,7 @@ steps = [
     { Single = { Key = { Hid = "A" } } },
     { Single = { Key = { Hid = "B" } } },
   ], output = { Single = { Key = { Hid = "C" } } } } } } },
-  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 80, oneshot_timeout_ms = 1000, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = {}, morse_prior_idle_time_ms = 120 } } },
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 80, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = {}, morse_prior_idle_time_ms = 120 } } },
   # One combo key alone stays silent until the written timeout expires, which is
   # what proves the timeout came from the wire and not the compiled default.
   { press = [0, 0] },
@@ -98,8 +98,8 @@ expect = [["C"], [], ["A"], ["A", "B"], ["B"], []]
 [[test]]
 name = "behavior_config_read_returns_what_was_written"
 steps = [
-  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 42, oneshot_timeout_ms = 900, tap_interval_ms = 180, tap_capslock_interval_ms = 240, morse_default_profile = { unilateral_tap = true, mode = "PermissiveHold", hold_timeout_ms = 210, gap_timeout_ms = 160, quick_tap_timeout_ms = 110 }, morse_prior_idle_time_ms = 95 } } },
-  { rynk = { cmd = "GetBehaviorConfig", reply = { combo_timeout_ms = 42, oneshot_timeout_ms = 900, tap_interval_ms = 180, tap_capslock_interval_ms = 240, morse_default_profile = { unilateral_tap = true, mode = "PermissiveHold", hold_timeout_ms = 210, gap_timeout_ms = 160, quick_tap_timeout_ms = 110 }, morse_prior_idle_time_ms = 95 } } },
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 42, tap_interval_ms = 180, tap_capslock_interval_ms = 240, morse_default_profile = { unilateral_tap = true, mode = "PermissiveHold", hold_timeout_ms = 210, gap_timeout_ms = 160, quick_tap_timeout_ms = 110 }, morse_prior_idle_time_ms = 95 } } },
+  { rynk = { cmd = "GetBehaviorConfig", reply = { combo_timeout_ms = 42, tap_interval_ms = 180, tap_capslock_interval_ms = 240, morse_default_profile = { unilateral_tap = true, mode = "PermissiveHold", hold_timeout_ms = 210, gap_timeout_ms = 160, quick_tap_timeout_ms = 110 }, morse_prior_idle_time_ms = 95 } } },
 ]
 
 # Flow tap resolves through the default profile, so turning it on over the wire
@@ -109,12 +109,12 @@ steps = [
 [[test]]
 name = "flow_tap_written_to_the_default_profile_forces_a_tap"
 steps = [
-  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, oneshot_timeout_ms = 1000, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = { enable_flow_tap = true }, morse_prior_idle_time_ms = 120 } } },
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = { enable_flow_tap = true }, morse_prior_idle_time_ms = 120 } } },
   { delay = 200 },
   { tap = { pos = [0, 0], duration = 30 } },
   { delay = 50 },
   { tap = { pos = [0, 2], duration = 400 } },
-  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, oneshot_timeout_ms = 1000, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = {}, morse_prior_idle_time_ms = 120 } } },
+  { rynk = { cmd = "SetBehaviorConfig", payload = { combo_timeout_ms = 50, tap_interval_ms = 200, tap_capslock_interval_ms = 250, morse_default_profile = {}, morse_prior_idle_time_ms = 120 } } },
   { delay = 200 },
   { tap = { pos = [0, 0], duration = 30 } },
   { delay = 50 },
@@ -237,9 +237,9 @@ steps = [
   { rynk = { cmd = "GetMorse", payload = 0, reply = { profile = { mode = "Normal", hold_timeout_ms = 80, gap_timeout_ms = 80 }, actions = [[2, { Key = { Hid = "A" } }]] } } },
 ]
 
-# All three tables are filled to their compiled capacity, so slot 8 of an 8-slot
-# table is the first one that does not exist. A slot past the end is refused
-# rather than wrapping onto slot 0 or growing the table.
+# All four tables are filled to their compiled capacity (8 for combos/morses/forks,
+# 4 for sticky profiles), so the slot right past each table's end is the first one
+# that does not exist and must be refused rather than wrapping onto slot 0 or growing.
 [[test]]
 name = "out_of_range_slots_are_refused"
 steps = [
@@ -249,6 +249,46 @@ steps = [
   { rynk = { cmd = "SetMorse", payload = { index = 8, config = { profile = { mode = "Normal", hold_timeout_ms = 80, gap_timeout_ms = 80 }, actions = [[2, { Key = { Hid = "A" } }]] } }, error = "Invalid" } },
   { rynk = { cmd = "GetFork", payload = 8, error = "Invalid" } },
   { rynk = { cmd = "SetFork", payload = { index = 8, config = { trigger = { Single = { Key = { Hid = "A" } } }, negative_output = { Single = { Key = { Hid = "B" } } }, positive_output = { Single = { Key = { Hid = "C" } } }, match_any = { modifiers = { left_shift = true }, leds = {}, mouse = {} }, match_none = { modifiers = {}, leds = {}, mouse = {} }, kept_modifiers = {}, bindable = true, layers = 0xFFFFFFFF } }, error = "Invalid" } },
+  { rynk = { cmd = "GetStickyProfile", payload = 4, error = "Invalid" } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 4, config = { release_on = { key = "AfterRelease" }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } }, error = "Invalid" } },
+]
+
+[[test]]
+name = "sticky_profile_read_returns_what_was_written"
+steps = [
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "AfterRelease" }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "BeforePress", layer_change = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120 } } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "BeforePress", layer_change = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120 } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterPress" }, ignore = { builtin = { left_hand = true }, keys = [{ Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 400, hold_timeout_ms = 0 } } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 0, reply = { release_on = { key = "AfterPress" }, ignore = { builtin = { left_hand = true }, keys = [{ Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 400, hold_timeout_ms = 0 } } },
+]
+
+# Updating a sticky profile's `ignore` key group and `release_on` over Rynk takes
+# effect immediately on subsequent keypresses for both named and default profiles.
+[[test]]
+name = "sticky_profile_write_changes_live_ignore_and_release_behavior"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ Key = { Hid = "LShift" } }, 0] } } } },
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 2 }, action = { Single = { Key = { Hid = "C" } } } } } },
+  # Before writing profile 0, B consumes LShift under default after_next_release.
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  # Now profile 0 ignores B (by action) and releases on after_next_press.
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterPress" }, ignore = { builtin = {}, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  # Default profile (255) ignores (0, 1) by matrix position and releases before_next_press.
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ Key = { Hid = "LAlt" } }, 255] } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "BeforePress" }, ignore = { builtin = {}, keys = [{ Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+]
+expect = [
+  ["LShift"], ["LShift", "B"], ["LShift"], [],
+  ["LShift"], ["LShift", "B"], ["LShift"], ["LShift", "C"], ["C"], [],
+  ["LAlt"], ["LAlt", "B"], ["LAlt"], [], ["C"], [],
 ]
 
 # A bulk write is validated whole before any slot is touched, so a page that runs

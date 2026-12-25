@@ -119,6 +119,11 @@ impl BuiltinKeyGroup {
         Self::from_bits((self.into_bits() | other.into_bits()) & Self::DEFINED_MASK)
     }
 
+    /// Returns `true` when reserved upper bits are zero.
+    pub const fn is_valid(self) -> bool {
+        (self.into_bits() & !Self::DEFINED_MASK) == 0
+    }
+
     pub const fn is_empty(self) -> bool {
         (self.into_bits() & Self::DEFINED_MASK) == 0
     }
@@ -401,6 +406,8 @@ mod tests {
         assert!(empty.is_empty());
         assert!(!empty.matches(Some(Action::Key(KeyCode::Hid(HidKeyCode::A))), None, Hand::Unknown));
 
+        assert!(BuiltinKeyGroup::from_bits(0x01FF).is_valid());
+        assert!(!BuiltinKeyGroup::from_bits(0x0200).is_valid());
         assert_eq!(core::mem::size_of::<BuiltinKeyGroup>(), 2);
         assert_eq!(core::mem::size_of::<Action>(), 3);
         assert_eq!(core::mem::size_of::<KeyPos>(), 2);

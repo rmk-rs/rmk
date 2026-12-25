@@ -241,6 +241,9 @@ impl Keyboard<'_> {
             if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
+            #[cfg(feature = "rynk")]
+            let ignored = self.keymap.matches_sticky_ignore(sticky.profile, action, origin);
+            #[cfg(not(feature = "rynk"))]
             let ignored = p.ignore.is_some_and(|ignore| {
                 let (pos, hand) = self.keymap.source_pos_and_hand(origin);
                 ignore.matches(Some(action), pos, hand)

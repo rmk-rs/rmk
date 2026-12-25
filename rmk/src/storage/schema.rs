@@ -12,6 +12,8 @@ use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
 use rmk_types::morse::Morse;
 use rmk_types::morse::MorseProfile;
+#[cfg(feature = "rynk")]
+use rmk_types::sticky::StickyProfile;
 use sequential_storage::map::{Key as MapKey, PostcardValue, SerializationError};
 #[cfg(feature = "_ble")]
 use trouble_host::prelude::{Address, Identity, SecurityLevel};
@@ -138,6 +140,8 @@ pub(crate) enum StorageKey {
     UserData(u8),
     #[cfg(feature = "host")]
     AutoMouseLayer(u8),
+    #[cfg(feature = "rynk")]
+    StickyProfile(u8),
 }
 
 /// A Storage item is actually a storage (key, value) pair.
@@ -197,6 +201,11 @@ pub(crate) enum StorageItem {
         idx: u8,
         config: AutoMouseLayer,
     },
+    #[cfg(feature = "rynk")]
+    StickyProfile {
+        idx: u8,
+        profile: StickyProfile,
+    },
 }
 
 impl StorageItem {
@@ -236,6 +245,10 @@ impl StorageItem {
             #[cfg(feature = "host")]
             Self::AutoMouseLayer { idx, config } => {
                 (StorageKey::AutoMouseLayer(idx), StorageValue::AutoMouseLayer(config))
+            }
+            #[cfg(feature = "rynk")]
+            Self::StickyProfile { idx, profile } => {
+                (StorageKey::StickyProfile(idx), StorageValue::StickyProfile(profile))
             }
         }
     }
@@ -288,6 +301,8 @@ pub(crate) enum StorageValue {
     UserData(heapless::Vec<u8, USER_DATA_MAX_SIZE>),
     #[cfg(feature = "host")]
     AutoMouseLayer(AutoMouseLayer),
+    #[cfg(feature = "rynk")]
+    StickyProfile(StickyProfile),
 }
 
 impl<'a> PostcardValue<'a> for StorageValue {}
@@ -299,6 +314,7 @@ pub(crate) struct BehaviorConfig {
     pub(crate) prior_idle_time: u16,
     pub(crate) morse_default_profile: MorseProfile,
     pub(crate) combo_timeout: u16,
+    #[cfg(feature = "vial")]
     pub(crate) one_shot_timeout: u16,
     pub(crate) tap_interval: u16,
     // macOS treats capslock specially, so tapping it needs its own interval
@@ -307,11 +323,13 @@ pub(crate) struct BehaviorConfig {
 
 impl From<&config::BehaviorConfig> for BehaviorConfig {
     fn from(behavior: &config::BehaviorConfig) -> Self {
-        // default_layer persists under its own key (restored in `KeymapData::read_from_storage`), not here.
+        // default_layer (and under `rynk`, sticky_key.default_profile) persist under their own keys
+        // (restored in `KeymapData::read_from_storage`), not here.
         Self {
             prior_idle_time: behavior.morse.prior_idle_time.as_millis() as u16,
             morse_default_profile: behavior.morse.default_profile,
             combo_timeout: behavior.combo.timeout.as_millis() as u16,
+            #[cfg(feature = "vial")]
             one_shot_timeout: behavior.sticky_key.default_profile.wait_timeout_ms,
             tap_interval: behavior.tap.tap_interval,
             tap_capslock_interval: behavior.tap.tap_capslock_interval,

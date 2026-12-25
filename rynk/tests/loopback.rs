@@ -21,9 +21,11 @@ use rmk::keymap::{KeyMap, KeymapData};
 use rmk_types::action::{Action, KeyAction};
 use rmk_types::combo::Combo;
 use rmk_types::constants::RYNK_BUFFER_SIZE;
+use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
 use rmk_types::keyboard_macros::MacroOp;
 use rmk_types::keycode::{HidKeyCode, KeyCode};
 use rmk_types::protocol::rynk::{ProtocolVersion, RYNK_MAX_PAYLOAD_SIZE, RynkError, StorageResetMode};
+use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions};
 use rynk::layout::{Key, Rect, Variant};
 use rynk::{Client, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
 
@@ -184,6 +186,28 @@ async fn client_against_run_session() {
             let combo = Combo::new([KeyAction::Morse(1), KeyAction::Morse(2)], KeyAction::Morse(3), Some(0));
             client.set_combo(0, combo.clone()).await.unwrap();
             assert_eq!(client.get_combo(0).await.unwrap(), combo);
+        }
+
+        // Sticky profile round-trip (default + named slot) through real wire and storage.
+        let sticky = StickyProfile {
+            release_on: StickyReleaseConditions::new()
+                .with_key(StickyOnKeyReleaseMode::BeforePress)
+                .with_layer_change(true),
+            ignore: KeyGroup::from_array(
+                BuiltinKeyGroup::MODIFIER,
+                [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
+            ),
+            wait_timeout_ms: 450,
+            hold_timeout_ms: 120,
+        };
+        client
+            .set_sticky_profile(STICKY_PROFILE_DEFAULT, sticky.clone())
+            .await
+            .unwrap();
+        assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await.unwrap(), sticky);
+        if caps.max_sticky_profiles > 0 {
+            client.set_sticky_profile(0, sticky.clone()).await.unwrap();
+            assert_eq!(client.get_sticky_profile(0).await.unwrap(), sticky);
         }
 
         let _ = client.get_wpm().await.unwrap();
