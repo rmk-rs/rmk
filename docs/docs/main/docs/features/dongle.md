@@ -59,16 +59,15 @@ rmk = { path = "...", default-features = false, features = [
 rmk = { path = "...", default-features = false, features = [
     "defmt",
     "storage",
+    "rynk",       # or "vial"
     "dongle",
     "nrf52840_ble",
 ] }
 ```
 
 :::warning
-The two builds must agree on the host protocol. The dongle relays Rynk by
-default; to relay Vial, add the `vial` feature to **both** the keyboard and the
-dongle crate. A mismatch leaves the configurator unable to reach the keyboard,
-even though typing still works.
+The two builds must agree on the host protocol: enable the same protocol
+feature (`rynk` or `vial`) on **both** the keyboard and the dongle crate.
 :::
 
 The dongle binary is short — a USB transport, the dongle itself, and storage for

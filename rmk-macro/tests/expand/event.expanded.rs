@@ -32,12 +32,9 @@ mod mpsc {
         fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
             ::core::fmt::Formatter::debug_struct_field3_finish(
                 f,
-                "KeyboardEvent",
-                "row",
+                "KeyboardEvent row col pressed",
                 &self.row,
-                "col",
                 &self.col,
-                "pressed",
                 &&self.pressed,
             )
         }
@@ -113,12 +110,9 @@ mod pubsub {
         fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
             ::core::fmt::Formatter::debug_struct_field3_finish(
                 f,
-                "LedIndicatorEvent",
-                "caps_lock",
+                "LedIndicatorEvent caps_lock num_lock scroll_lock",
                 &self.caps_lock,
-                "num_lock",
                 &self.num_lock,
-                "scroll_lock",
                 &&self.scroll_lock,
             )
         }
@@ -206,7 +200,7 @@ mod tuple_struct {
     impl ::core::fmt::Debug for BatteryAdcEvent {
         #[inline]
         fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
-            ::core::fmt::Formatter::debug_tuple_field1_finish(
+            ::core::fmt::Formatter::debug_struct_field1_finish(
                 f,
                 "BatteryAdcEvent",
                 &&self.0,
@@ -282,8 +276,7 @@ mod default_size {
         fn fmt(&self, f: &mut ::core::fmt::Formatter) -> ::core::fmt::Result {
             ::core::fmt::Formatter::debug_struct_field1_finish(
                 f,
-                "LayerChangeEvent",
-                "layer",
+                "LayerChangeEvent layer",
                 &&self.layer,
             )
         }

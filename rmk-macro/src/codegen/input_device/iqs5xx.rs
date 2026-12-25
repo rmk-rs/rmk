@@ -3,6 +3,7 @@ use quote::{format_ident, quote};
 use rmk_config::resolved::hardware::{ChipModel, ChipSeries, Iqs5xxConfig};
 
 use super::{Initializer, expand_pointing_acceleration};
+use crate::codegen::chip::gpio::{convert_gpio_str_to_input_pin, get_input_pin_type};
 
 /// Expand IQS5xx device configuration.
 /// Returns (device initializers, processor initializers).
@@ -24,7 +25,7 @@ pub(crate) fn expand_iqs5xx_device(
     let mut device_initializers = vec![];
     let mut processor_initializers = vec![];
 
-    for (idx, sensor) in iqs5xx_config.iter().enumerate() {
+    for (idx, sensor) in iqs5xx_config.into_iter().enumerate() {
         let sensor_id = sensor.id.unwrap_or(0);
         let sensor_name = if sensor.name.is_empty() {
             format!("iqs5xx_{}_id{}", idx, sensor_id)
@@ -50,34 +51,12 @@ pub(crate) fn expand_iqs5xx_device(
         let acceleration = expand_pointing_acceleration(&sensor.acceleration);
         let scroll_acceleration = expand_pointing_acceleration(&sensor.scroll_acceleration);
 
-        let rdy_init = match (&sensor.rdy, &chip.series) {
-            (Some(rdy_pin), ChipSeries::Nrf52) => {
-                let rdy_pin_ident = format_ident!("{}", rdy_pin);
-                quote! {
-                    let #rdy_ident = Some(::embassy_nrf::gpio::Input::new_async(
-                        p.#rdy_pin_ident,
-                        Irqs,
-                        ::embassy_nrf::gpio::Pull::None,
-                    ));
-                }
-            }
-            (Some(rdy_pin), ChipSeries::Rp2040) => {
-                let rdy_pin_ident = format_ident!("{}", rdy_pin);
-                quote! {
-                    let #rdy_ident = Some(::embassy_rp::gpio::Input::new_async(
-                        p.#rdy_pin_ident,
-                        Irqs,
-                        ::embassy_rp::gpio::Pull::None,
-                    ));
-                }
-            }
-            (None, ChipSeries::Nrf52) => quote! {
-                let #rdy_ident: Option<::embassy_nrf::gpio::Input<'static, ::embassy_nrf::mode::Async>> = None;
-            },
-            (None, ChipSeries::Rp2040) => quote! {
-                let #rdy_ident: Option<::embassy_rp::gpio::Input<'static, ::embassy_rp::mode::Async>> = None;
-            },
-            _ => unreachable!(),
+        let rdy_init = if let Some(rdy_pin) = sensor.rdy {
+            let pin = convert_gpio_str_to_input_pin(chip, rdy_pin, true, None);
+            quote! { let #rdy_ident = Some(#pin); }
+        } else {
+            let pin_type = get_input_pin_type(chip, true);
+            quote! { let #rdy_ident: Option<#pin_type> = None; }
         };
 
         let i2c_init = match chip.series {

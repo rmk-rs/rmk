@@ -34,6 +34,5 @@ a bonded dongle opens one pairing window at power-on — no host involvement, an
 no reflashing.
 
 The dongle relays whichever host protocol its keyboard speaks. This example is
-Rynk; swapping `rynk` for `vial` on the central and adding `vial` to the dongle
-crate yields a Vial dongle instead, whose USB side is the standard Vial HID
-interface.
+Rynk; swapping `rynk` for `vial` on both the central and the dongle crate yields
+a Vial dongle instead, whose USB side is the standard Vial HID interface.

@@ -514,15 +514,13 @@ fn expand_split_peripheral_entry(
     };
 
     // Create processor task if there are processors
-    let processor_task = if !processors.is_empty() {
+    let processor_task = (!processors.is_empty()).then(|| {
         quote! {
             ::rmk::run_all! (
                 #(#processors),*
             )
         }
-    } else {
-        quote! {}
-    };
+    });
 
     let mut tasks = vec![device_task];
     let serial_init = match split_config.connection {
@@ -535,53 +533,32 @@ fn expand_split_peripheral_entry(
                 )
             };
             // Build task list: device, processor (if any), peripheral, registered_processors, dfu
-            if !processors.is_empty() {
-                tasks.push(processor_task);
-            }
+            tasks.extend(processor_task);
             tasks.push(peripheral_run);
             quote! {}
         }
         SplitConnection::Serial => {
             let peripheral_serial = peripheral_config
                 .serial
-                .clone()
+                .as_deref()
                 .expect("Missing peripheral serial config");
-            if peripheral_serial.len() != 1 {
+            let [serial] = peripheral_serial else {
                 panic!("Peripheral should have only one serial config");
-            }
+            };
             let serial_init = expand_serial_init(chip, peripheral_serial);
-
-            let uart_instance = format_ident!(
-                "{}",
-                peripheral_config
-                    .serial
-                    .as_ref()
-                    .expect("Missing peripheral serial config")
-                    .first()
-                    .expect("Peripheral should have only one serial config")
-                    .instance
-                    .to_lowercase()
-            );
+            let uart_instance = format_ident!("{}", serial.instance.to_lowercase());
             let peripheral_run = quote! {
                 ::rmk::split::peripheral::run_rmk_split_peripheral(#uart_instance)
             };
             tasks.push(peripheral_run);
-            if !processors.is_empty() {
-                tasks.push(processor_task);
-            }
+            tasks.extend(processor_task);
             serial_init
         }
     };
     tasks.extend(registered_processors);
-    if let Some(t) = &watchdog_task {
-        tasks.push(t.clone());
-    }
-    if let Some(t) = &usb_task_future {
-        tasks.push(t.clone());
-    }
-    if let Some(t) = &dfu_task {
-        tasks.push(t.clone());
-    }
+    tasks.extend(watchdog_task);
+    tasks.extend(usb_task_future);
+    tasks.extend(dfu_task);
 
     let run_rmk_peripheral = join_all_tasks(tasks);
     quote! {
@@ -614,15 +591,11 @@ pub(crate) fn expand_peripheral_input_device_config(
     let (battery_devices, battery_processors) = expand_battery_devices(chip, battery);
 
     for initializer in adc_device.into_iter().chain(battery_devices) {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     for initializer in battery_processors {
-        initializations.extend(initializer.initializer);
-        let processor_name = initializer.var_name;
-        processors.push(quote! { #processor_name });
+        initializer.append_to(&mut initializations, &mut processors);
     }
 
     // generate encoder configuration
@@ -636,9 +609,7 @@ pub(crate) fn expand_peripheral_input_device_config(
     );
 
     for initializer in encoder_devices {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     // generate PMW3610 configuration
@@ -646,9 +617,7 @@ pub(crate) fn expand_peripheral_input_device_config(
         expand_pmw3610_device(input_device.pmw3610.unwrap_or_default(), chip);
 
     for initializer in pmw3610_devices {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     // generate PMW33xx configuration
@@ -656,18 +625,14 @@ pub(crate) fn expand_peripheral_input_device_config(
         expand_pmw33xx_device(input_device.pmw33xx.unwrap_or_default(), chip);
 
     for initializer in pmw33xx_devices {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     // generate IQS5xx configuration
     let (iqs5xx_devices, _) = expand_iqs5xx_device(input_device.iqs5xx.unwrap_or_default(), chip);
 
     for initializer in iqs5xx_devices {
-        initializations.extend(initializer.initializer);
-        let device_name = initializer.var_name;
-        devices.push(quote! { #device_name });
+        initializer.append_to(&mut initializations, &mut devices);
     }
 
     (initializations, devices, processors)

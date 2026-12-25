@@ -307,26 +307,11 @@ impl<SPI: SpiBus, CS: OutputPin, MOTION: InputPin + Wait> Pmw3610<SPI, CS, MOTIO
 
         self.write_reg(PMW3610_SPI_PAGE0, SPI_PAGE0_1).await?;
 
-        let mut res_step_val = self.read_reg(PMW3610_RES_STEP).await?;
-
-        if self.config.swap_xy {
-            res_step_val |= 1 << RES_STEP_SWAP_XY_BIT;
-        } else {
-            res_step_val &= !(1 << RES_STEP_SWAP_XY_BIT);
-        }
-
-        if self.config.invert_x {
-            res_step_val |= 1 << RES_STEP_INV_X_BIT;
-        } else {
-            res_step_val &= !(1 << RES_STEP_INV_X_BIT);
-        }
-
-        if self.config.invert_y {
-            res_step_val |= 1 << RES_STEP_INV_Y_BIT;
-        } else {
-            res_step_val &= !(1 << RES_STEP_INV_Y_BIT);
-        }
-
+        let resolution = self.read_reg(PMW3610_RES_STEP).await? & RES_STEP_RES_MASK;
+        let res_step_val = resolution
+            | (u8::from(self.config.swap_xy) << RES_STEP_SWAP_XY_BIT)
+            | (u8::from(self.config.invert_x) << RES_STEP_INV_X_BIT)
+            | (u8::from(self.config.invert_y) << RES_STEP_INV_Y_BIT);
         self.write_reg(PMW3610_RES_STEP, res_step_val).await?;
         self.write_reg(PMW3610_SPI_PAGE1, SPI_PAGE1_0).await?;
 

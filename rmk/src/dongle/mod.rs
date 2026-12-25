@@ -2,19 +2,55 @@
 //! RMK keyboard to a USB host.
 //!
 //! Toward the keyboard it is a HID-over-GATT client; for everything else it is
-//! a relay. The keyboard's host protocol (Rynk frames, or Vial reports with the
-//! `vial` feature) passes through unparsed in both directions, so the dongle
-//! answers no command of its own and never tracks the protocol. Keymaps and
-//! storage stay on the keyboard; the dongle stores only one bond.
+//! a relay. When `rynk` or `vial` is enabled, host-protocol frames or reports
+//! pass through unparsed in both directions, so the dongle answers no command
+//! of its own and never tracks the protocol. Keymaps and storage stay on the
+//! keyboard; the dongle stores only one bond.
 //!
 //! Two tasks, joined by [`Dongle::run`]:
 //! - `ble_task`: the trouble runner, with the scan handler below;
 //! - [`DongleCentral::run`]: find a keyboard, connect, secure, relay, repeat.
 
-#[cfg(not(feature = "vial"))]
+#[cfg(feature = "rynk")]
 mod router;
 #[cfg(feature = "vial")]
 mod vial_router;
+#[cfg(not(feature = "host"))]
+mod router {
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    /// Tracks the dongle's BLE link state when no host configurator protocol is enabled.
+    pub struct DongleRouter {
+        link_connected: AtomicBool,
+    }
+
+    impl DongleRouter {
+        pub const fn new() -> Self {
+            Self {
+                link_connected: AtomicBool::new(false),
+            }
+        }
+
+        /// Whether a keyboard is connected and being relayed right now.
+        pub fn is_connected(&self) -> bool {
+            self.link_connected.load(Ordering::Relaxed)
+        }
+
+        pub(super) fn link_up(&self) {
+            self.link_connected.store(true, Ordering::Relaxed);
+        }
+
+        pub(super) fn link_down(&self) {
+            self.link_connected.store(false, Ordering::Relaxed);
+        }
+    }
+
+    impl Default for DongleRouter {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+}
 use core::cell::Cell;
 use core::ops::ControlFlow;
 
@@ -27,7 +63,7 @@ use embassy_sync::blocking_mutex::Mutex as BlockingMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use rmk_types::connection::UsbState;
-#[cfg(not(feature = "vial"))]
+#[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::{RYNK_BLE_CHUNK_SIZE, RYNK_INPUT_CHAR_UUID, RYNK_OUTPUT_CHAR_UUID, RYNK_SERVICE_UUID};
 pub use router::DongleRouter;
 #[cfg(feature = "vial")]
@@ -360,7 +396,7 @@ where
                 client.task(),
                 self.watch_connection(&conn),
                 self.discover_and_relay(
-                    #[cfg(not(feature = "vial"))]
+                    #[cfg(feature = "rynk")]
                     &conn,
                     &client,
                 ),
@@ -451,7 +487,7 @@ where
     /// ends the connection.
     async fn discover_and_relay(
         &self,
-        #[cfg(not(feature = "vial"))] conn: &Connection<'_, DefaultPacketPool>,
+        #[cfg(feature = "rynk")] conn: &Connection<'_, DefaultPacketPool>,
         client: &Client<'_, C>,
     ) -> Option<()> {
         let chars = KeyboardCharacteristics::discover(client).await?;
@@ -463,7 +499,7 @@ where
         self.set_state(DongleState::Connected);
         info!("[dongle] relaying");
         self.relay(
-            #[cfg(not(feature = "vial"))]
+            #[cfg(feature = "rynk")]
             conn,
             client,
             &mut listener,
@@ -478,14 +514,14 @@ where
     /// writing the number out here would tie RMK to one trouble build.
     async fn relay<const NOTIF_MTU: usize>(
         &self,
-        #[cfg(not(feature = "vial"))] conn: &Connection<'_, DefaultPacketPool>,
+        #[cfg(feature = "rynk")] conn: &Connection<'_, DefaultPacketPool>,
         client: &Client<'_, C>,
         listener: &mut NotificationListener<'_, NOTIF_MTU>,
         chars: &KeyboardCharacteristics,
     ) {
         // Largest single write to the Rynk characteristic: ATT MTU minus the
         // 3-byte write header. Vial reports are 32 bytes and are sent whole.
-        #[cfg(not(feature = "vial"))]
+        #[cfg(feature = "rynk")]
         let chunk_size = RYNK_BLE_CHUNK_SIZE
             .min((conn.att_mtu() as usize).saturating_sub(3))
             .max(1);
@@ -494,14 +530,11 @@ where
             loop {
                 let notification = listener.next().await;
                 let (handle, data) = (notification.handle(), notification.as_ref());
-                #[cfg(feature = "custom_message")]
-                let is_custom_message = chars.custom_to_dongle.as_ref().is_some_and(|ch| ch.handle == handle);
-                #[cfg(not(feature = "custom_message"))]
-                let is_custom_message = false;
                 // The config stream is the only one not parsed; it goes straight to the host.
+                #[cfg(feature = "host")]
                 if handle == chars.config_input.handle {
                     // A full pipe usually means the host is a moment behind, so wait 20ms at most.
-                    #[cfg(not(feature = "vial"))]
+                    #[cfg(feature = "rynk")]
                     if with_timeout(Duration::from_millis(20), self.router.to_host.write_all(data))
                         .await
                         .is_err()
@@ -520,9 +553,11 @@ where
                         }
                         Err(_) => warn!("[dongle] non-report-size vial notify dropped"),
                     }
-                } else if is_custom_message {
+                    continue;
+                }
+                #[cfg(feature = "custom_message")]
+                if chars.custom_to_dongle.as_ref().is_some_and(|ch| ch.handle == handle) {
                     // The dongle is an end of the chain: nothing to forward to.
-                    #[cfg(feature = "custom_message")]
                     match postcard::from_bytes::<crate::custom_message::CustomMessage>(data) {
                         // An end of the chain: it delivers what names it and has nowhere
                         // to relay the rest to.
@@ -533,7 +568,9 @@ where
                         }
                         Err(_) => warn!("[dongle] undecodable custom message dropped"),
                     }
-                } else if chars.event.as_ref().is_some_and(|ch| ch.handle == handle) {
+                    continue;
+                }
+                if chars.event.as_ref().is_some_and(|ch| ch.handle == handle) {
                     // One notification is one whole event, so there is nothing to reassemble.
                     match postcard::from_bytes::<DongleEvent>(data) {
                         Ok(event) => publish_event(event),
@@ -584,11 +621,12 @@ where
 
         // One characteristic write per loop turn: Rynk reads one write's worth of
         // bytes (the read does the chunking); Vial takes one unsplittable report.
-        #[cfg(not(feature = "vial"))]
+        #[cfg(feature = "rynk")]
         let mut request = [0u8; RYNK_BLE_CHUNK_SIZE];
         let request_to_keyboard = async {
+            #[cfg(feature = "host")]
             loop {
-                #[cfg(not(feature = "vial"))]
+                #[cfg(feature = "rynk")]
                 {
                     let n = self.router.to_keyboard.read(&mut request[..chunk_size]).await;
                     let _ = client
@@ -603,6 +641,8 @@ where
                         .await;
                 }
             }
+            #[cfg(not(feature = "host"))]
+            core::future::pending::<()>().await;
         };
 
         // Independent loops, not one combined one: an LED update must not wait
@@ -649,7 +689,9 @@ struct KeyboardCharacteristics {
     system: Characteristic<[u8]>,
     /// The host-protocol pair: from rynk's custom service, or the two 32-byte
     /// report characteristics of vial's own HID service.
+    #[cfg(feature = "host")]
     config_input: Characteristic<[u8]>,
+    #[cfg(feature = "host")]
     config_output: Characteristic<[u8]>,
     /// `None` on a keyboard whose firmware has no event service; the relay
     /// works without it, there is just nothing to publish.
@@ -683,7 +725,7 @@ impl KeyboardCharacteristics {
             .await
             .ok()?;
 
-        #[cfg(not(feature = "vial"))]
+        #[cfg(feature = "rynk")]
         let (config_input, config_output) = {
             let rynk = client
                 .services_by_uuid(&RYNK_SERVICE_UUID.into())
@@ -741,7 +783,9 @@ impl KeyboardCharacteristics {
             mouse,
             media,
             system,
+            #[cfg(feature = "host")]
             config_input,
+            #[cfg(feature = "host")]
             config_output,
             event,
             #[cfg(feature = "custom_message")]
@@ -753,25 +797,20 @@ impl KeyboardCharacteristics {
 
     /// Subscribe to everything the keyboard notifies on by writing each CCCD once.
     async fn subscribe<C: Controller>(&self, client: &Client<'_, C>) -> Option<()> {
-        for ch in [
+        let notifications = [
             &self.keyboard_input,
             &self.mouse,
             &self.media,
             &self.system,
+            #[cfg(feature = "host")]
             &self.config_input,
         ]
         .into_iter()
-        .chain(self.event.as_ref())
-        .chain({
-            #[cfg(feature = "custom_message")]
-            {
-                self.custom_to_dongle.as_ref()
-            }
-            #[cfg(not(feature = "custom_message"))]
-            {
-                None
-            }
-        }) {
+        .chain(self.event.as_ref());
+        #[cfg(feature = "custom_message")]
+        let notifications = notifications.chain(self.custom_to_dongle.as_ref());
+
+        for ch in notifications {
             if let Some(cccd) = ch.cccd_handle {
                 client.write_handle(cccd, &[0x01, 0x00]).await.ok()?;
             }
@@ -947,5 +986,16 @@ mod tests {
         assert!(handler.seeking_keyboard.signaled());
         assert!(!handler.bonded_seen.signaled());
         assert!(!handler.bonded_asked.signaled());
+    }
+
+    #[cfg(not(feature = "host"))]
+    #[test]
+    fn hid_only_router_tracks_link_state() {
+        let router = DongleRouter::new();
+        assert!(!router.is_connected());
+        router.link_up();
+        assert!(router.is_connected());
+        router.link_down();
+        assert!(!router.is_connected());
     }
 }
