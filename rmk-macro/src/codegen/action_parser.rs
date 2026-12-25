@@ -486,11 +486,7 @@ pub(crate) fn parse_key(key: String, profiles: &ActionProfiles) -> TokenStream2 
             let layer = parse_numeric_arg(&keys[0], "layer");
             quote! { ::rmk::types::action::Action::LayerOn(#layer) }
         } else {
-            let lower_inner = keys[0].to_lowercase();
-            if lower_inner == "no"
-                || lower_inner.starts_with("osm(")
-                || lower_inner.starts_with("osl(")
-            {
+            if keys[0].eq_ignore_ascii_case("no") {
                 panic!(
                     "\n\u{274c} keyboard.toml: `{}` cannot be wrapped inside sticky action `{key}`",
                     keys[0]
@@ -867,13 +863,13 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "cannot be wrapped inside sticky action")]
+    #[should_panic(expected = "cannot be used where a single Action is required")]
     fn sticky_action_rejects_osm() {
         let _ = expand("SK(OSM(LShift))");
     }
 
     #[test]
-    #[should_panic(expected = "cannot be wrapped inside sticky action")]
+    #[should_panic(expected = "cannot be used where a single Action is required")]
     fn sticky_action_rejects_osl() {
         let _ = expand("SK(OSL(1))");
     }

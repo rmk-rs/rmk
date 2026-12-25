@@ -101,7 +101,7 @@ impl Keyboard<'_> {
     }
 
     pub(super) fn fork_reads_mouse_button(&self, key: HidKeyCode) -> bool {
-        if !(HidKeyCode::MouseBtn1..=HidKeyCode::MouseBtn8).contains(&key) {
+        if !key.is_mouse_button() {
             return false;
         }
         let button = MouseButtons::from_bits(1 << (key as u8 - HidKeyCode::MouseBtn1 as u8));

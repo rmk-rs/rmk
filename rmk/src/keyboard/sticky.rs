@@ -2,7 +2,7 @@
 
 use embassy_time::{Duration, Instant};
 use rmk_types::action::Action;
-use rmk_types::keycode::{HidKeyCode, KeyCode};
+use rmk_types::keycode::KeyCode;
 use rmk_types::modifier::ModifierCombination;
 use rmk_types::sticky::{StickyOnKeyReleaseMode, StickyReleaseConditions};
 
@@ -30,8 +30,8 @@ pub(super) enum StickyReleaseReport {
 enum Phase {
     Held,
     HeldConsumed,
-    /// Waiting for a consumer; `time == Instant::MAX` disables expiry (`wait_timeout_ms == 0`).
     Waiting,
+    WaitingForever,
     Consuming(KeyboardEventSource),
     Releasing,
 }
@@ -41,14 +41,18 @@ impl Phase {
         matches!(self, Self::Held | Self::HeldConsumed)
     }
 
+    fn is_waiting(&self) -> bool {
+        matches!(self, Self::Waiting | Self::WaitingForever)
+    }
+
     fn is_cancellable(&self) -> bool {
-        matches!(self, Self::Waiting | Self::Consuming(_))
+        matches!(self, Self::Waiting | Self::WaitingForever | Self::Consuming(_))
     }
 }
 
 /// One held sticky output; its slot index supplies its stable `Sticky(slot)` identity.
 struct StickyEntry {
-    /// Hold start time in `Held`; expiry deadline in `Waiting` (`Instant::MAX` = no expiry).
+    /// Hold start time in `Held`; expiry deadline in `Waiting`.
     time: Instant,
     trigger: Action,
     target: Action,
@@ -59,17 +63,17 @@ struct StickyEntry {
 
 impl StickyEntry {
     fn enter_waiting(&mut self, at: Instant, wait_timeout_ms: u16) {
-        let deadline = if wait_timeout_ms == 0 {
-            Instant::MAX
+        if wait_timeout_ms == 0 {
+            self.phase = Phase::WaitingForever;
         } else {
-            at + Duration::from_millis(wait_timeout_ms as u64)
-        };
-        self.time = if matches!(self.phase, Phase::Waiting) {
-            self.time.max(deadline)
-        } else {
-            deadline
-        };
-        self.phase = Phase::Waiting;
+            let deadline = at + Duration::from_millis(wait_timeout_ms as u64);
+            self.time = if matches!(self.phase, Phase::Waiting) {
+                self.time.max(deadline)
+            } else {
+                deadline
+            };
+            self.phase = Phase::Waiting;
+        }
     }
 }
 
@@ -156,10 +160,7 @@ impl Keyboard<'_> {
             .iter()
             .flatten()
             .filter_map(|e| {
-                (matches!(e.phase, Phase::Waiting)
-                    && e.time != Instant::MAX
-                    && !self.held_buffer.blocks_deadline(e.time))
-                .then_some(e.time)
+                (matches!(e.phase, Phase::Waiting) && !self.held_buffer.blocks_deadline(e.time)).then_some(e.time)
             })
             .min()
     }
@@ -203,7 +204,6 @@ impl Keyboard<'_> {
         let mut expired = false;
         for sticky in self.stickies.slots.iter_mut().flatten() {
             if matches!(sticky.phase, Phase::Waiting)
-                && sticky.time != Instant::MAX
                 && sticky.time <= now
                 && !self.held_buffer.blocks_deadline(sticky.time)
             {
@@ -227,7 +227,7 @@ impl Keyboard<'_> {
         }
         let mut released = false;
         for sticky in self.stickies.slots.iter_mut().flatten() {
-            let waiting = matches!(sticky.phase, Phase::Waiting);
+            let waiting = sticky.phase.is_waiting();
             if !waiting && (holder.is_none() || !matches!(sticky.phase, Phase::Held)) {
                 continue;
             }
@@ -275,19 +275,16 @@ impl Keyboard<'_> {
         if self.stickies.is_empty() {
             return;
         }
-        const LAYER_ENTER: u8 = StickyReleaseConditions::new().with_layer_enter(true).into_bits();
-        const LAYER_EXIT: u8 = StickyReleaseConditions::new().with_layer_exit(true).into_bits();
-
         let mut before = None;
         let mut keyboard_report = false;
-        let mut layer_bits = 0u8;
+        let mut layer_events = StickyReleaseConditions::new();
         loop {
             let mask = self.keymap.effective_layer_mask();
             if (mask & !self.stickies.layer_mask) != 0 {
-                layer_bits |= LAYER_ENTER;
+                layer_events.set_layer_enter(true);
             }
             if (self.stickies.layer_mask & !mask) != 0 {
-                layer_bits |= LAYER_EXIT;
+                layer_events.set_layer_exit(true);
             }
             self.stickies.layer_mask = mask;
             let slot = self.stickies.slots.iter().enumerate().position(|(i, entry)| {
@@ -300,9 +297,11 @@ impl Keyboard<'_> {
                                 | Action::TriLayerLower
                                 | Action::TriLayerUpper
                         ) && !self.keymap.holds_layer(KeyboardEventSource::Sticky(i as u8)))
-                        || (layer_bits != 0
+                        || (layer_events.into_bits() != 0
                             && s.phase.is_cancellable()
-                            && (self.keymap.sticky_profile(s.profile).release_on.into_bits() & layer_bits) != 0)
+                            && (self.keymap.sticky_profile(s.profile).release_on.into_bits()
+                                & layer_events.into_bits())
+                                != 0)
                 })
             });
             let Some(slot) = slot else { break };
@@ -326,9 +325,7 @@ impl Keyboard<'_> {
 /// Whether a resolved `action` can consume a sticky key (before checking `ignore`).
 fn is_consumable_action(action: Action) -> bool {
     match action {
-        Action::Key(KeyCode::Hid(key)) if key.is_mouse_key() => {
-            HidKeyCode::MouseBtn1 <= key && key <= HidKeyCode::MouseBtn8
-        }
+        Action::Key(KeyCode::Hid(key)) if key.is_mouse_key() => key.is_mouse_button(),
         Action::Key(_) | Action::KeyWithModifier(_, _) | Action::Modifier(_) | Action::LayerOnWithModifier(_, _) => {
             true
         }
