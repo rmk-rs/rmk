@@ -84,6 +84,8 @@ use crate::event::{
     ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent,
     StateEvent, SubscribableEvent, publish_event,
 };
+#[cfg(feature = "vial")]
+use crate::hid::VIAL_BLE_REPORT_ID;
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
 use crate::state::{current_usb_state, send_hid_report};
 use crate::storage::schema::ProfileInfo;
@@ -734,11 +736,12 @@ impl KeyboardCharacteristics {
                     .ok()?,
             )
         };
-        // Vial's own HID service carries one report with no id: input and output.
+        // Vial's own HID service carries its input and output reports. Current
+        // firmware numbers them; older firmware left the report ID as 0.
         #[cfg(feature = "vial")]
         let (config_input, config_output) = {
             let mut vial = ReportCharacteristics::discover(client, &hid_services.next()?).await?;
-            (vial.take(0, 1)?, vial.take(0, 2)?)
+            (vial.take_vial(1)?, vial.take_vial(2)?)
         };
 
         let mut event = None;
@@ -873,6 +876,18 @@ impl ReportCharacteristics {
     fn take(&mut self, report_id: u8, report_type: u8) -> Option<Characteristic<[u8]>> {
         self.0.remove(&(report_id, report_type))
     }
+
+    #[cfg(feature = "vial")]
+    fn take_vial(&mut self, report_type: u8) -> Option<Characteristic<[u8]>> {
+        let report_id = vial_report_id(|id| self.0.contains_key(&(id, report_type)))?;
+        self.take(report_id, report_type)
+    }
+}
+
+/// Pick the numbered Vial report, or the unnumbered report older keyboards advertise.
+#[cfg(feature = "vial")]
+fn vial_report_id(present: impl Fn(u8) -> bool) -> Option<u8> {
+    [VIAL_BLE_REPORT_ID, 0].into_iter().find(|&id| present(id))
 }
 
 /// Release whatever the keyboard was holding when the link dropped, so nothing
@@ -976,6 +991,25 @@ mod tests {
         assert!(handler.seeking_keyboard.signaled());
         assert!(!handler.bonded_seen.signaled());
         assert!(!handler.bonded_asked.signaled());
+    }
+
+    #[cfg(all(feature = "dongle", feature = "vial"))]
+    #[test]
+    fn vial_lookup_accepts_numbered_and_legacy_reports() {
+        use crate::hid::VIAL_BLE_REPORT_ID;
+
+        let numbered = [(VIAL_BLE_REPORT_ID, 1), (VIAL_BLE_REPORT_ID, 2)];
+        for report_type in [1, 2] {
+            assert_eq!(
+                vial_report_id(|id| numbered.contains(&(id, report_type))),
+                Some(VIAL_BLE_REPORT_ID)
+            );
+        }
+
+        let legacy = [(0, 1), (0, 2)];
+        for report_type in [1, 2] {
+            assert_eq!(vial_report_id(|id| legacy.contains(&(id, report_type))), Some(0));
+        }
     }
 
     #[cfg(not(feature = "host"))]

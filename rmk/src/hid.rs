@@ -54,6 +54,31 @@ pub struct ViaReport {
     pub(crate) output_data: [u8; 32],
 }
 
+/// Report ID of the BLE Vial report. BLE HID reports are numbered so Linux/BlueZ
+/// strips the report ID before writing the 32-byte output characteristic; for an
+/// unnumbered report it leaves the leading `0` report ID in the GATT write.
+#[cfg(all(feature = "_ble", feature = "vial"))]
+pub(crate) const VIAL_BLE_REPORT_ID: u8 = 0x05;
+
+#[cfg(all(feature = "_ble", feature = "vial"))]
+#[gen_hid_descriptor(
+    (collection = APPLICATION, usage_page = 0xFF60, usage = 0x61) = {
+        (report_id = 0x05,) = {
+            (usage = 0x62, logical_min = 0x0) = {
+                #[item_settings(data,variable,absolute)] input_data=input;
+            };
+            (usage = 0x63, logical_min = 0x0) = {
+                #[item_settings(data,variable,absolute)] output_data=output;
+            };
+        };
+    }
+)]
+#[derive(Default)]
+pub struct ViaBleReport {
+    pub(crate) input_data: [u8; 32],
+    pub(crate) output_data: [u8; 32],
+}
+
 /// Vendor HID report carrying the Rynk config protocol over HID.
 #[cfg(feature = "rynk")]
 #[gen_hid_descriptor(
@@ -416,6 +441,21 @@ mod ble_report_map_tests {
                 assert!(keyboard < id, "keyboard collection must own ReportID 1");
             }
         }
+    }
+
+    #[cfg(feature = "vial")]
+    #[test]
+    fn via_ble_report_map_is_numbered() {
+        let desc = super::ViaBleReport::desc();
+        let vial_usage = desc
+            .windows(5)
+            .position(|w| w == [0x06, 0x60, 0xFF, 0x09, 0x61])
+            .expect("missing Vial usage page/usage");
+        let report_id = desc
+            .windows(2)
+            .position(|w| w == [0x85, super::VIAL_BLE_REPORT_ID])
+            .expect("missing Vial report ID");
+        assert!(vial_usage < report_id);
     }
 }
 
