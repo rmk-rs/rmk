@@ -5,7 +5,7 @@ use rmk_macro::event;
 use rmk_types::led_indicator::LedIndicator;
 use serde::{Deserialize, Serialize};
 
-/// Active layer state event
+/// Topmost active layer index (changes to lower layers masked by a higher active layer do not emit updates).
 #[event(state, subs = crate::ACTIVE_LAYER_EVENT_SUB_SIZE)]
 #[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
