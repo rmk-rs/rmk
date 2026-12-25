@@ -447,7 +447,7 @@ steps = [
   { tap = { pos = [0, 0], duration = 10 } }, { tap = { pos = [1, 2], duration = 10 } },
   { delay = 10 }, { press = [1, 4] }, { release = [1, 4] }, { delay = 300 },
 ]
-expect = [["A"], [], ["B"], [], [], ["W"], [], ["E"], []]
+expect = [["LShift"], ["A"], [], ["B"], [], [], ["W"], [], ["E"], []]
 
 [[test]]
 name = "held_morse_overlaps_a_queued_key_before_its_release"

@@ -288,7 +288,6 @@ mod tests {
 
         assert!(BuiltinKeyGroup::MODIFIER.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::LCtrl))));
         assert!(BuiltinKeyGroup::MODIFIER.matches_action(Action::Modifier(ModifierCombination::LSHIFT)));
-        assert!(BuiltinKeyGroup::MODIFIER.matches_action(Action::OneShotModifier(ModifierCombination::LALT)));
 
         assert!(BuiltinKeyGroup::MEDIA.matches_action(Action::Key(KeyCode::Consumer(ConsumerKey::Mute))));
         assert!(BuiltinKeyGroup::MEDIA.matches_action(Action::Key(KeyCode::Hid(HidKeyCode::AudioVolUp))));

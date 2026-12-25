@@ -1,0 +1,342 @@
+# Unified sticky key (`SK`) actions, profiles, release conditions, overlapping
+# sticky modifiers, and interactions with fork, macro, mouse, layers, and holds.
+# Each test case verifies one scenario.
+
+[layout]
+rows = 2
+cols = 10
+map = """
+(0,0,L) (0,1,L) (0,2,L) (0,3,L) (0,4,L) (0,5,R) (0,6,R) (0,7,R) (0,8,R) (0,9,R)
+(1,0,L) (1,1,L) (1,2,L) (1,3,L) (1,4,L) (1,5,R) (1,6,R) (1,7,R) (1,8,R) (1,9,R)
+"""
+
+[behavior.macro]
+macros = [{ operations = [{ operation = "tap", keycode = "A" }] }]
+
+[behavior.sticky_key]
+wait_timeout = "1s"
+
+[behavior.sticky_key.profiles.alttab]
+wait_timeout = "5s"
+ignore = ["Tab"]
+
+[behavior.sticky_key.profiles.layerchange]
+release_on = ["after_next_press", "layer_change"]
+
+[behavior.sticky_key.profiles.beforepress]
+release_on = ["before_next_press"]
+
+[behavior.sticky_key.profiles.left_exempt]
+ignore = ["LeftHand", "(0, 6)"]
+
+[[keymap.layer]]
+keys = """
+SK(LAlt, alttab)  Tab               A          MO(1)                 SK(A)                 SK(LShift, layerchange)  LCtrl        LShift  LM(1, LShift)          TG(1)
+No                SK(LM(1, LShift)) MouseBtn1  OSM(LCtrl)            SK(LAlt, left_exempt) MACRO(0)                 OSM(LShift)  OSL(1)  OSM(LAlt, beforepress) OSM(LCtrl | LShift)
+"""
+
+[[keymap.layer]]
+keys = """
+No  No  C  _  No  _   No  _  _  _
+_   _   No B  No  No  No  _  _  _
+"""
+
+# 1. SK(A) holds a plain keycode until the next key releases.
+[[test]]
+name = "sk_plain_keycode"
+steps = [
+  { tap = { pos = [0, 4], duration = 10 } }, # SK(A)
+  { tap = { pos = [0, 1], duration = 10 } }, # Tab
+]
+expect = [["A"], ["A", "Tab"], ["A"], []]
+
+# 2. `wait_timeout = "0ms"` disables expiration so the sticky key waits indefinitely.
+[[test]]
+name = "sticky_wait_timeout_zero_never_expires"
+behavior.sticky_key.wait_timeout = "0ms"
+steps = [
+  { tap = { pos = [1, 6], duration = 10 } }, # OSM(LShift)
+  { delay = 3000 },                          # Far past default 1s wait_timeout
+  { tap = { pos = [0, 2], duration = 10 } }, # Still shifted
+]
+expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
+
+# 3. SK(LM(1, LShift)) holds both layer 1 and LShift until the next key releases.
+[[test]]
+name = "sk_layer_with_modifier"
+steps = [
+  { tap = { pos = [1, 1], duration = 10 } }, # SK(LM(1, LShift))
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 1 C with LShift
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 0 plain A
+]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], [], ["A"], []]
+
+# 4. Tapping an already-waiting sticky key a second time cancels and releases it immediately.
+[[test]]
+name = "sticky_double_tap_cancels"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } }, # SK(LAlt, alttab)
+  { tap = { pos = [0, 0], duration = 10 } }, # Second tap cancels LAlt
+  { tap = { pos = [0, 2], duration = 10 } }, # Plain A
+]
+expect = [["LAlt"], [], ["A"], []]
+
+# 5. `wait_timeout` is measured from release time, not press time.
+[[test]]
+name = "sticky_wait_timeout_starts_on_release"
+behavior.sticky_key.wait_timeout = "100ms"
+steps = [
+  { tap = { pos = [1, 6], duration = 80 } }, # OSM(LShift) held 80ms (< 250ms hold_timeout)
+  { delay = 60 },                            # 140ms from press (> 100ms), 60ms from release (< 100ms)
+  { tap = { pos = [0, 2], duration = 10 } }, # Still shifted
+]
+expect = [["LShift"], ["LShift", "A"], ["LShift"], []]
+
+# 6. Holding a sticky key past `hold_timeout` ends it on release instead of waiting.
+[[test]]
+name = "sticky_hold_timeout_ends_on_release"
+steps = [
+  { press = [1, 6] },                        # OSM(LShift) with default 250ms hold_timeout
+  { delay = 300 },
+  { release = [1, 6] },
+  { tap = { pos = [0, 2], duration = 10 } }, # Plain A
+]
+expect = [["LShift"], [], ["A"], []]
+
+# 7. `hold_timeout = "0ms"` disables the hold duration check so long presses still wait.
+[[test]]
+name = "sticky_hold_timeout_zero_keeps_waiting"
+behavior.sticky_key.profiles.alttab.hold_timeout = "0ms"
+steps = [
+  { press = [0, 0] },                        # SK(LAlt, alttab)
+  { delay = 300 },
+  { release = [0, 0] },
+  { tap = { pos = [0, 2], duration = 10 } }, # Still armed -> LAlt + A
+]
+expect = [["LAlt"], ["LAlt", "A"], ["LAlt"], []]
+
+# 8. A physically held sticky key does not expire or get stuck when `wait_timeout` passes.
+[[test]]
+name = "held_sticky_survives_wait_timeout"
+behavior.sticky_key.wait_timeout = "100ms"
+steps = [
+  { press = [0, 4] },                        # Hold SK(A)
+  { delay = 150 },                           # Past 100ms wait_timeout while still pressed
+  { tap = { pos = [0, 1], duration = 10 } }, # Tab still sees A held
+  { release = [0, 4] },                      # Physical release clears A cleanly
+]
+expect = [["A"], ["A", "Tab"], ["A"], []]
+
+# 9. `before_next_press` releases the sticky key before the next key evaluates Fork.
+[[test]]
+name = "sticky_release_before_next_press"
+behavior.fork = { forks = [{ trigger = "A", negative_output = "A", positive_output = "B", match_any = "LAlt" }] }
+steps = [
+  { tap = { pos = [1, 8], duration = 10 } }, # OSM(LAlt, beforepress)
+  { tap = { pos = [0, 2], duration = 10 } }, # Releases LAlt first -> plain A, fork does not fire
+]
+expect = [["LAlt"], [], ["A"], []]
+
+# 10. Switching to another layer (including via OSL) releases a waiting `layer_change` sticky.
+[[test]]
+name = "sticky_layer_change_on_enter_releases_waiting_sticky"
+steps = [
+  { tap = { pos = [0, 5], duration = 10 } }, # SK(LShift, layerchange) waiting on layer 0
+  { tap = { pos = [1, 7], duration = 10 } }, # OSL(1) switches to layer 1 -> releases LShift, keeps OSL(1)
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 1 plain C
+]
+expect = [["LShift"], [], ["C"], []]
+
+# 11. Leaving the layer where a `layer_change` sticky was activated releases it.
+[[test]]
+name = "sticky_layer_change_on_exit_releases_waiting_sticky"
+behavior.sticky_key.profiles.layerchange.ignore = ["C"]
+steps = [
+  { press = [0, 3] },                        # MO(1) -> enter layer 1
+  { tap = { pos = [0, 5], duration = 10 } }, # SK(LShift, layerchange) armed on layer 1
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 1 C (ignored) -> keeps LShift
+  { release = [0, 3] },                      # Leaving layer 1 -> back to layer 0, releases LShift
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 0 plain A
+]
+expect = [["LShift"], ["LShift", "C"], ["LShift"], [], ["A"], []]
+
+# 12. Alt-Tab workflow: ignored Tab taps keep LAlt active and refill `wait_timeout`.
+[[test]]
+name = "sticky_ignore_alt_tab_refills_timeout"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } }, # SK(LAlt, alttab), 5s timeout
+  { delay = 3000 },
+  { tap = { pos = [0, 1], duration = 10 } }, # Tab refills 5s timeout
+  { delay = 3000 },                          # 6s since arm, still within refilled window
+  { tap = { pos = [0, 1], duration = 10 } }, # Tab still under LAlt
+  { tap = { pos = [0, 2], duration = 10 } }, # A consumes LAlt
+]
+expect = [["LAlt"], ["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], ["LAlt", "A"], ["LAlt"], []]
+
+# 13. KeyGroup ignore supports hand builtins (`LeftHand`) and explicit matrix positions.
+[[test]]
+name = "sticky_ignore_key_group"
+steps = [
+  { tap = { pos = [1, 4], duration = 10 } }, # SK(LAlt, left_exempt)
+  { tap = { pos = [0, 2], duration = 10 } }, # (0,2) LeftHand -> ignored
+  { tap = { pos = [0, 6], duration = 10 } }, # (0,6) RightHand explicit pos -> ignored
+  { tap = { pos = [0, 7], duration = 10 } }, # (0,7) RightHand LShift -> consumes
+  { tap = { pos = [0, 2], duration = 10 } }, # Plain A
+]
+expect = [
+  ["LAlt"],
+  ["LAlt", "A"],
+  ["LAlt"],
+  ["LAlt", "LCtrl"],
+  ["LAlt"],
+  ["LAlt", "LShift"],
+  ["LAlt"],
+  [],
+  ["A"],
+  [],
+]
+
+# 14. Releasing one held overlapping OSM preserves modifier bits held by the remaining OSM.
+[[test]]
+name = "overlapping_held_osm_keeps_shared_modifier"
+steps = [
+  { press = [1, 3] },                        # Hold OSM(LCtrl)
+  { press = [1, 9] },                        # Hold OSM(LCtrl | LShift)
+  { tap = { pos = [0, 2], duration = 10 } }, # LCtrl + LShift + A
+  { release = [1, 3] },                      # Release OSM(LCtrl); LCtrl | LShift stays held
+  { tap = { pos = [0, 2], duration = 10 } }, # Still LCtrl + LShift + A
+  { release = [1, 9] },
+]
+expect = [
+  ["LCtrl"],
+  ["LCtrl", "LShift"],
+  ["LCtrl", "LShift", "A"],
+  ["LCtrl", "LShift"],
+  ["LCtrl", "LShift", "A"],
+  ["LCtrl", "LShift"],
+  [],
+]
+
+# 15. Releasing the first overlapping OSM before the key keeps the second OSM held across later keys.
+[[test]]
+name = "overlapping_osm_release_first_before_key_keeps_second_held"
+steps = [
+  { press = [1, 9] },                        # Hold OSM(LCtrl | LShift)
+  { press = [1, 3] },                        # Hold OSM(LCtrl)
+  { release = [1, 9] },                      # Release first OSM before A -> enters waiting
+  { tap = { pos = [0, 2], duration = 10 } }, # First A gets LCtrl + LShift, consumes first OSM
+  { tap = { pos = [0, 2], duration = 10 } }, # Second A still gets LCtrl while second OSM is held
+  { release = [1, 3] },
+]
+expect = [
+  ["LCtrl", "LShift"],
+  ["LCtrl", "LShift"],
+  ["LCtrl", "LShift", "A"],
+  ["LCtrl", "LShift"],
+  ["LCtrl"],
+  ["LCtrl", "A"],
+  ["LCtrl"],
+  [],
+]
+
+# 16. Rolling/releasing both overlapping OSMs before the key applies both once and leaves nothing stuck.
+[[test]]
+name = "overlapping_osm_release_both_before_key_clears_after_tap"
+steps = [
+  { press = [1, 9] },                        # Press OSM(LCtrl | LShift)
+  { press = [1, 3] },                        # Press OSM(LCtrl)
+  { release = [1, 9] },                      # Release both before A
+  { release = [1, 3] },
+  { tap = { pos = [0, 2], duration = 10 } }, # First A gets LCtrl + LShift
+  { tap = { pos = [0, 2], duration = 10 } }, # Second A is plain (no stuck LCtrl)
+]
+expect = [
+  ["LCtrl", "LShift"],
+  ["LCtrl", "LShift"],
+  ["LCtrl", "LShift", "A"],
+  ["LCtrl", "LShift"],
+  [],
+  ["A"],
+  [],
+]
+
+# 17. Sticky modifier triggers a Fork (key override) and respects fork modifier suppression.
+[[test]]
+name = "sticky_with_fork_suppresses_modifier"
+behavior.fork = { forks = [{ trigger = "A", negative_output = "A", positive_output = "B", match_any = "LShift" }] }
+steps = [
+  { tap = { pos = [1, 6], duration = 10 } }, # OSM(LShift)
+  { tap = { pos = [0, 2], duration = 10 } }, # A + LShift -> Fork emits B without LShift
+  { tap = { pos = [0, 2], duration = 10 } }, # Next A arrives plain
+]
+expect = [["LShift"], [], ["B"], [], ["A"], []]
+
+# 18. Macro receives and consumes a waiting sticky modifier.
+[[test]]
+name = "sticky_with_macro"
+steps = [
+  { tap = { pos = [1, 3], duration = 10 } }, # OSM(LCtrl)
+  { tap = { pos = [1, 5], duration = 10 } }, # MACRO(0): tap A under LCtrl
+  { tap = { pos = [0, 2], duration = 10 } }, # Next A arrives plain
+]
+expect = [["LCtrl"], ["LCtrl", "A"], ["LCtrl"], [], ["A"], []]
+
+# 19. LM taking over an unreleased macro modifier releases the consuming sticky modifier.
+[[test]]
+name = "sticky_macro_modifier_handed_off_to_lm"
+behavior.macro = { macros = [{ operations = [{ operation = "down", keycode = "LShift" }] }] }
+steps = [
+  { tap = { pos = [1, 3], duration = 10 } }, # OSM(LCtrl)
+  { tap = { pos = [1, 5], duration = 10 } }, # MACRO(0): down LShift (consumes OSM on release)
+  { tap = { pos = [0, 8], duration = 10 } }, # LM(1, LShift) takes over macro LShift, releasing OSM(LCtrl)
+  { tap = { pos = [0, 2], duration = 10 } }, # Plain A (LCtrl must not remain stuck)
+]
+expect = [["LCtrl"], ["LCtrl", "LShift"], ["LCtrl", "LShift"], ["LShift"], [], ["A"], []]
+
+# 20. Sticky modifier stays held around a mouse click and releases right after the click.
+[[test]]
+name = "sticky_modifier_around_mouse_click"
+steps = [
+  { tap = { pos = [1, 3], duration = 10 } }, # OSM(LCtrl)
+  { tap = { pos = [1, 2], duration = 10 } }, # Ctrl-click consumes LCtrl
+  { tap = { pos = [0, 2], duration = 10 } }, # Plain A
+]
+expect = [["LCtrl"], { mouse = { buttons = 1 } }, { mouse = {} }, [], ["A"], []]
+
+# 21. Physical MO(1) joined during OSL(1) keeps layer 1 active after OSL(1) consumes.
+[[test]]
+name = "sticky_layer_keeps_physical_mo_holder"
+steps = [
+  { tap = { pos = [1, 7], duration = 10 } }, # OSL(1)
+  { press = [0, 3] },                        # Hold MO(1)
+  { tap = { pos = [0, 2], duration = 10 } }, # C (consumes OSL)
+  { tap = { pos = [0, 2], duration = 10 } }, # Still C while MO(1) is held
+  { release = [0, 3] },
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 0 A
+]
+expect = [["C"], [], ["C"], [], ["A"], []]
+
+# 22. OSL(1) releasing does not clear an active TG(1) on the same layer.
+[[test]]
+name = "sticky_layer_release_preserves_toggle"
+steps = [
+  { tap = { pos = [0, 9], duration = 10 } }, # TG(1) on
+  { tap = { pos = [1, 7], duration = 10 } }, # OSL(1)
+  { tap = { pos = [0, 2], duration = 10 } }, # C (consumes OSL)
+  { tap = { pos = [0, 2], duration = 10 } }, # Still C from TG(1)
+  { tap = { pos = [0, 9], duration = 10 } }, # TG(1) off
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 0 A
+]
+expect = [["C"], [], ["C"], [], ["A"], []]
+
+# 23. Consuming a sticky modifier leaves a physically held copy of that modifier active.
+[[test]]
+name = "sticky_release_keeps_physical_modifier"
+steps = [
+  { press = [0, 6] },                        # Hold physical LCtrl
+  { tap = { pos = [1, 3], duration = 10 } }, # OSM(LCtrl)
+  { tap = { pos = [0, 2], duration = 10 } }, # Consumes sticky LCtrl
+  { tap = { pos = [0, 2], duration = 10 } }, # Still LCtrl + A
+  { release = [0, 6] },
+]
+expect = [["LCtrl"], ["LCtrl"], ["LCtrl", "A"], ["LCtrl"], ["LCtrl", "A"], ["LCtrl"], []]
