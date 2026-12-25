@@ -437,8 +437,8 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Resolve a dequeued key press/release synchronously (layer refresh, forks, before-press
-    /// stickies, sticky edge, morse state). Returns `Err(())` when waiting `before_next_press`
+    /// Resolve a dequeued key press/release synchronously (layer refresh, before-press stickies,
+    /// forks, sticky edge, morse state). Returns `Err(())` when waiting `before_next_press`
     /// stickies were marked for release and must drain before retrying `key`.
     fn resolve_key(&mut self, key: &mut HeldKey) -> Result<Option<QueueStep>, ()> {
         let KeyState::Queued { pressed, reread_layer } = &mut key.state else {
@@ -454,8 +454,6 @@ impl<'a> Keyboard<'a> {
         let mut key_action = key.action;
         let mut hide_fork_mods = false;
         if pressed {
-            let fork = self.resolve_fork(key_action, source);
-            key_action = fork.map_or(key_action, |(_, active, _)| active.replacement);
             if !self.stickies.is_empty()
                 && !self
                     .held_buffer
@@ -478,6 +476,8 @@ impl<'a> Keyboard<'a> {
                     return Err(());
                 }
             }
+            let fork = self.resolve_fork(key_action, source);
+            key_action = fork.map_or(key_action, |(_, active, _)| active.replacement);
             if let Some(i) = self.previous_morse(key, key_action) {
                 // Finishing the old binding may change this press's layer.
                 let decision = self.decide_morse(i, Some(key.time));

@@ -137,6 +137,29 @@ steps = [
 ]
 expect = [["LAlt"], [], ["A"], []]
 
+# Regression: `before_next_press` must release before Fork runs even when the fork output is `No`
+# (non-consumable); otherwise Fork fires under LAlt and skips the pre-press release.
+[[test]]
+name = "sticky_before_next_press_releases_before_non_consumable_fork"
+behavior.fork = { forks = [{ trigger = "A", negative_output = "A", positive_output = "No", match_any = "LAlt" }] }
+steps = [
+  { tap = { pos = [1, 8], duration = 10 } }, # OSM(LAlt, beforepress)
+  { tap = { pos = [0, 2], duration = 10 } }, # Releases LAlt before Fork -> plain A
+]
+expect = [["LAlt"], [], ["A"], []]
+
+# Regression: a key in a `before_next_press` profile's `ignore` list must keep the sticky modifier
+# active for Fork even when the fork's output is not ignored.
+[[test]]
+name = "sticky_before_next_press_ignored_key_keeps_fork"
+behavior.sticky_key.profiles.beforepress.ignore = ["Tab"]
+behavior.fork = { forks = [{ trigger = "Tab", negative_output = "Tab", positive_output = "B", match_any = "LAlt" }] }
+steps = [
+  { tap = { pos = [1, 8], duration = 10 } }, # OSM(LAlt, beforepress)
+  { tap = { pos = [0, 1], duration = 10 } }, # Tab is ignored -> LAlt stays for Fork -> B
+]
+expect = [["LAlt"], [], ["B"], []]
+
 # 10. Switching to another layer (including via OSL) releases a waiting `layer_change` sticky.
 [[test]]
 name = "sticky_layer_change_on_enter_releases_waiting_sticky"
