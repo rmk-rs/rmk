@@ -515,10 +515,10 @@ impl<'a, PIO: Instance + UartPioAccess> Read for BufferedUart<'a, PIO> {
         }
 
         poll_fn(|cx| {
+            PIO::uart_buffer().waker_rx.register(cx.waker());
             let mut reader = unsafe { PIO::uart_buffer().buf_rx.reader() };
             let data = reader.pop_slice();
             if data.is_empty() {
-                PIO::uart_buffer().waker_rx.register(cx.waker());
                 return Poll::Pending;
             }
             let n = data.len().min(buf.len());
