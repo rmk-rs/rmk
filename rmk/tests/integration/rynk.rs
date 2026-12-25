@@ -10,9 +10,7 @@
 //! Endpoint coverage lives in `tests/scenarios/rynk_*.toml`; this file keeps the
 //! cases TOML cannot express.
 
-use rmk::event::{
-    ConnectionStatusChangeEvent, LedIndicatorEvent, SleepStateEvent, WpmUpdateEvent, publish_event_async,
-};
+use rmk::event::{ConnectionStatusChangeEvent, LedIndicatorEvent, SleepStateEvent, WpmEvent, publish_event_async};
 use rmk::k;
 use rmk::test_support::test_block_on;
 use rmk::types::keycode::HidKeyCode;
@@ -64,7 +62,7 @@ impl SimKeyboard {
     /// `LayerChange` is caused by pressing a layer key.
     pub(crate) fn rynk_publish(&mut self, cmd: Cmd, json: &str) -> &mut Self {
         match cmd {
-            Cmd::WpmUpdate => self.publish(publish_event_async(WpmUpdateEvent(payload(json, "topic")))),
+            Cmd::WpmUpdate => self.publish(publish_event_async(WpmEvent(payload(json, "topic")))),
             Cmd::SleepState => self.publish(publish_event_async(SleepStateEvent(payload(json, "topic")))),
             Cmd::LedIndicatorChange => self.publish(publish_event_async(LedIndicatorEvent(payload(json, "topic")))),
             Cmd::ConnectionChange => {

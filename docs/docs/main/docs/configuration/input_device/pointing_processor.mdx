@@ -124,13 +124,13 @@ subs = 1
 :::
 
 ```rust title="src/pointing_processor_controller.rs"
-use rmk::event::{ActionEvent, LayerChangeEvent, PointingProcessorEvent, publish_event};
+use rmk::event::{ActionEvent, ActiveLayerEvent, PointingProcessorEvent, publish_event};
 use rmk::input_device::pointing::{PointingMode, ScrollAxis, ScrollConfig};
 use rmk::macros::processor;
 use rmk::types::action::Action;
 use rmk::types::keycode::HidKeyCode;
 
-#[processor(subscribe = [LayerChangeEvent, ActionEvent])]
+#[processor(subscribe = [ActiveLayerEvent, ActionEvent])]
 pub struct PointingProcessorController;
 
 impl PointingProcessorController {
@@ -138,7 +138,7 @@ impl PointingProcessorController {
         Self
     }
 
-    async fn on_layer_change_event(&mut self, event: LayerChangeEvent) {
+    async fn on_active_layer_event(&mut self, event: ActiveLayerEvent) {
         match event.0 {
             0 => {
                 publish_event(PointingProcessorEvent {

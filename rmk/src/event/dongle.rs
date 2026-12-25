@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "split")]
 use crate::event::PeripheralBatteryEvent;
-use crate::event::{ActionEvent, BatteryStatusEvent, LayerChangeEvent, ModifierEvent, SleepStateEvent, WpmUpdateEvent};
+use crate::event::{ActionEvent, ActiveLayerEvent, BatteryStatusEvent, ModifierEvent, SleepStateEvent, WpmEvent};
 
 pub(crate) const DONGLE_EVENT_MAX: usize = DongleEvent::POSTCARD_MAX_SIZE;
 
@@ -14,8 +14,8 @@ pub(crate) const DONGLE_EVENT_MAX: usize = DongleEvent::POSTCARD_MAX_SIZE;
 pub(crate) enum DongleEvent {
     Action(ActionEvent),
     Modifier(ModifierEvent),
-    Layer(LayerChangeEvent),
-    Wpm(WpmUpdateEvent),
+    Layer(ActiveLayerEvent),
+    Wpm(WpmEvent),
     Sleep(SleepStateEvent),
     Battery(BatteryStatusEvent),
     #[cfg(feature = "split")]
@@ -34,8 +34,8 @@ pub enum DongleState {
     Connected,
 }
 
-#[event(channel_size = crate::DONGLE_STATE_EVENT_CHANNEL_SIZE, pubs = crate::DONGLE_STATE_EVENT_PUB_SIZE, subs = crate::DONGLE_STATE_EVENT_SUB_SIZE)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[event(state, subs = crate::DONGLE_STATE_EVENT_SUB_SIZE)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct DongleStateEvent(pub DongleState);
 

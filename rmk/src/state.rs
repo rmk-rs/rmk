@@ -3,7 +3,6 @@ use core::cell::Cell;
 use core::cell::RefCell;
 use core::future::{Future, poll_fn};
 use core::pin::pin;
-use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
@@ -29,17 +28,6 @@ use crate::hid::{HidReaderTrait, Report};
 #[cfg(feature = "_ble")]
 pub(crate) static LAST_KEY_TIMESTAMP: Watch<RawMutex, u32, { crate::NUM_HOST_LINKS }> = Watch::new();
 
-/// LED states for the keyboard HID report (updated by `run_led_reader`).
-pub(crate) static LOCK_LED_STATES: AtomicU8 = AtomicU8::new(0u8);
-
-/// Latched keyboard sleep state (`true` = idle/sleeping, `false` = awake).
-pub(crate) static SLEEPING_STATE: AtomicBool = AtomicBool::new(false);
-
-/// Read the current host-driven lock LED state as a typed [`LedIndicator`].
-pub(crate) fn current_led_indicator() -> LedIndicator {
-    LedIndicator::from_bits(LOCK_LED_STATES.load(Ordering::Relaxed))
-}
-
 /// Single source of truth for transport state and routing. All writes go
 /// through the mutator helpers below so the active-output cascade runs and
 /// change events fire on every transition.
@@ -60,11 +48,6 @@ pub fn current_connection_status() -> ConnectionStatus {
 
 pub(crate) fn current_usb_state() -> UsbState {
     current_connection_status().usb
-}
-
-/// Current unibody/central sleep state for host polling and split synchronization.
-pub(crate) fn current_sleep_state() -> bool {
-    SLEEPING_STATE.load(Ordering::Acquire)
 }
 
 /// The selected BLE profile's status, with the same subscribe-first rule as [`current_connection_status`].
@@ -199,7 +182,6 @@ pub(crate) fn try_send_hid_report(report: Report) {
 /// [`LedIndicatorEvent`]s whenever `kind` is the active output transport.
 pub(crate) fn set_host_led_indicator(kind: ConnectionType, indicator: LedIndicator) {
     if active_transport() == Some(kind) {
-        LOCK_LED_STATES.store(indicator.into_bits(), Ordering::Relaxed);
         publish_event(LedIndicatorEvent::new(indicator));
     }
 }

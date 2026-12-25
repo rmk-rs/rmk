@@ -1,14 +1,12 @@
 use rmk_types::action::{Action, KeyAction};
 use rmk_types::fork::StateBits;
 use rmk_types::keycode::HidKeyCode;
-use rmk_types::led_indicator::LedIndicator;
 use rmk_types::modifier::ModifierCombination;
 use rmk_types::mouse_button::MouseButtons;
 
 use crate::MAX_FORKS;
-use crate::event::KeyboardEventSource;
+use crate::event::{KeyboardEventSource, LedIndicatorEvent, StateEvent};
 use crate::keyboard::Keyboard;
-use crate::state::LOCK_LED_STATES;
 
 #[derive(Copy, Clone, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -36,7 +34,7 @@ impl Keyboard<'_> {
         let held = self.resolve_explicit_modifiers(true);
         let mut state = StateBits {
             modifiers: held,
-            leds: LedIndicator::from_bits(LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed)),
+            leds: LedIndicatorEvent::current().0,
             mouse: MouseButtons::from_bits(self.mouse.buttons),
         };
         let layer = 1u32.checked_shl(self.keymap.pressed_layer(source).into()).unwrap_or(0);

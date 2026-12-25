@@ -37,10 +37,11 @@ impl From<bool> for ChargeState {
 }
 
 /// Battery status used for both status queries and event notifications.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub enum BatteryStatus {
+    #[default]
     Unavailable,
     Available {
         charge_state: ChargeState,

@@ -4,8 +4,9 @@
 //! - Event infrastructure (traits, publish/subscribe patterns, implementations)
 //! - Built-in events (battery, connection, input, state, split, etc.)
 //!
-//! All events use PubSubChannel for unified publish/subscribe semantics,
-//! supporting multiple subscribers per event type.
+//! All discrete events use `PubSubChannel` (or `Channel`) for publish/subscribe
+//! semantics, while retained state events (`#[event(state)]`) use `Watch` so
+//! readers can query the latest value synchronously via [`StateEvent::current`].
 //!
 //! ## Module organization
 //!
@@ -77,7 +78,7 @@ pub use input::{
 pub use split::ClearPeerEvent;
 #[cfg(feature = "split")]
 pub use split::{CentralConnectedEvent, PeripheralBatteryEvent, PeripheralConnectedEvent};
-pub use state::{LayerChangeEvent, LedIndicatorEvent, SleepStateEvent, WpmUpdateEvent};
+pub use state::{ActiveLayerEvent, LedIndicatorEvent, SleepStateEvent, WpmEvent};
 
 /// Trait for event publishers
 pub trait EventPublisher {
@@ -132,6 +133,12 @@ pub trait SubscribableEvent: Clone + Send {
     fn subscriber() -> Self::Subscriber;
 }
 
+/// Trait for state events that retain their latest value and can be read
+/// synchronously without consuming a subscriber slot.
+pub trait StateEvent: SubscribableEvent {
+    fn current() -> Self;
+}
+
 /// Combined trait for events that support both publish and subscribe.
 ///
 /// Most concrete event types implement this trait.
@@ -174,18 +181,31 @@ impl<'a, M: RawMutex, T: Clone, const CAP: usize, const SUBS: usize, const PUBS:
 }
 
 // Implementations for embassy-sync Watch
-impl<'a, M: RawMutex, T: Clone, const N: usize> EventPublisher for watch::Sender<'a, M, T, N> {
+impl<'a, M: RawMutex, T: Clone + PartialEq + Default, const N: usize> EventPublisher for watch::Sender<'a, M, T, N> {
     type Event = T;
     fn publish(&self, message: T) {
-        self.send(message);
+        self.send_if_modified(|slot| match slot {
+            Some(current) if *current == message => false,
+            None if message == T::default() => false,
+            _ => {
+                *slot = Some(message.clone());
+                true
+            }
+        });
+    }
+}
+
+impl<'a, M: RawMutex, T: Clone + PartialEq + Default, const N: usize> AsyncEventPublisher
+    for watch::Sender<'a, M, T, N>
+{
+    type Event = T;
+    async fn publish_async(&self, message: T) {
+        self.publish(message);
     }
 }
 
 impl<'a, M: RawMutex, T: Clone, const N: usize> EventSubscriber for watch::Receiver<'a, M, T, N> {
     type Event = T;
-    // WARNING: it won't work when using `XEvent::subscriber().next_event().await`,
-    // because `subscriber()` creates a new subscriber, which will immediately return when `changed()` is called.
-    // A possible solution is to call `changed()` twice in `next_event()`, but it looks ugly.
     async fn next_event(&mut self) -> Self::Event {
         self.changed().await
     }
@@ -244,5 +264,57 @@ pub async fn publish_event_async<E: AsyncPublishableEvent>(e: E) {
             }
         };
         publisher.publish_async(e).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rmk_macro::event;
+
+    use super::{EventSubscriber, PublishableEvent, StateEvent, SubscribableEvent, publish_event};
+    use crate::test_support::test_block_on;
+
+    #[event(state, subs = 2)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    struct TestStateEvent(u8);
+
+    #[event(state, subs = 0)]
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    struct ZeroSubStateEvent(u8);
+
+    #[test]
+    fn state_event_retains_latest_value_and_deduplicates_notifications() {
+        TestStateEvent::publisher().clear();
+        assert_eq!(TestStateEvent::current(), TestStateEvent(0));
+
+        // Publishing the initial Default value on a fresh/cleared state must not wake subscribers.
+        let mut sub = TestStateEvent::subscriber();
+        publish_event(TestStateEvent(0));
+        assert_eq!(sub.try_changed(), None);
+
+        publish_event(TestStateEvent(10));
+        assert_eq!(TestStateEvent::current(), TestStateEvent(10));
+        assert_eq!(test_block_on(sub.next_event()), TestStateEvent(10));
+
+        // Subscribing aligns with the current value, so unchanged publishes do not wake it.
+        let mut late_sub = TestStateEvent::subscriber();
+        assert_eq!(late_sub.try_changed(), None);
+
+        publish_event(TestStateEvent(10));
+        assert_eq!(late_sub.try_changed(), None);
+
+        publish_event(TestStateEvent(20));
+        assert_eq!(TestStateEvent::current(), TestStateEvent(20));
+        assert_eq!(test_block_on(late_sub.next_event()), TestStateEvent(20));
+        assert_eq!(late_sub.try_changed(), None);
+    }
+
+    #[test]
+    fn state_event_with_zero_subscribers_still_retains_value() {
+        ZeroSubStateEvent::publisher().clear();
+        assert_eq!(ZeroSubStateEvent::current(), ZeroSubStateEvent(0));
+
+        publish_event(ZeroSubStateEvent(42));
+        assert_eq!(ZeroSubStateEvent::current(), ZeroSubStateEvent(42));
     }
 }

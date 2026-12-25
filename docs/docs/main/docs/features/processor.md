@@ -32,17 +32,17 @@ Add `#[processor]` to a struct and list the events it should receive. For each e
 This processor keeps track of the active layer:
 
 ```rust title="src/layer_tracker.rs"
-use rmk::event::LayerChangeEvent;
+use rmk::event::ActiveLayerEvent;
 use rmk::macros::processor;
 
-#[processor(subscribe = [LayerChangeEvent])]
+#[processor(subscribe = [ActiveLayerEvent])]
 #[derive(Default)]
 pub struct LayerTracker {
     layer: u8,
 }
 
 impl LayerTracker {
-    async fn on_layer_change_event(&mut self, event: LayerChangeEvent) {
+    async fn on_active_layer_event(&mut self, event: ActiveLayerEvent) {
         self.layer = event.0;
     }
 }
@@ -196,10 +196,10 @@ Callbacks run one at a time and finish before another callback starts. When seve
 List each event in `subscribe` and provide a handler for each one:
 
 ```rust title="src/status.rs"
-use rmk::event::{LayerChangeEvent, LedIndicatorEvent};
+use rmk::event::{ActiveLayerEvent, LedIndicatorEvent};
 use rmk::macros::processor;
 
-#[processor(subscribe = [LayerChangeEvent, LedIndicatorEvent])]
+#[processor(subscribe = [ActiveLayerEvent, LedIndicatorEvent])]
 #[derive(Default)]
 pub struct Status {
     layer: u8,
@@ -207,7 +207,7 @@ pub struct Status {
 }
 
 impl Status {
-    async fn on_layer_change_event(&mut self, event: LayerChangeEvent) {
+    async fn on_active_layer_event(&mut self, event: ActiveLayerEvent) {
         self.layer = event.0;
     }
 
@@ -217,7 +217,7 @@ impl Status {
 }
 ```
 
-Event names use snake case: `LayerChangeEvent` maps to `on_layer_change_event`, and `LedIndicatorEvent` maps to `on_led_indicator_event`. Ensure each event has enough subscriber slots; see [event configuration](../configuration/event).
+Event names use snake case: `ActiveLayerEvent` maps to `on_active_layer_event`, and `LedIndicatorEvent` maps to `on_led_indicator_event`. Ensure each event has enough subscriber slots; see [event configuration](../configuration/event).
 
 ## Attribute reference
 

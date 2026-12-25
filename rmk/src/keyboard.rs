@@ -11,8 +11,8 @@ use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
 use crate::core_traits::Runnable;
 use crate::event::{
-    ActionEvent, KeyboardEvent, KeyboardEventSource, ModifierEvent, SubscribableEvent, publish_event,
-    publish_event_async,
+    ActionEvent, KeyboardEvent, KeyboardEventSource, LedIndicatorEvent, ModifierEvent, StateEvent, SubscribableEvent,
+    publish_event, publish_event_async,
 };
 use crate::hid::{KeyboardReport, Report};
 use crate::keyboard::caps_word::CapsWordState;
@@ -43,7 +43,7 @@ mod user_action;
 use crate::keyboard::user_action::UserHold;
 #[cfg(feature = "_ble")]
 use crate::state::LAST_KEY_TIMESTAMP;
-use crate::state::{LOCK_LED_STATES, send_hid_report};
+use crate::state::send_hid_report;
 
 impl Runnable for Keyboard<'_> {
     /// Main keyboard processing task, it receives input devices result, processes keys.
@@ -941,7 +941,7 @@ impl<'a> Keyboard<'a> {
         let report = KeyboardReport {
             modifier: modifiers.into_bits(),
             reserved: 0,
-            leds: LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed),
+            leds: LedIndicatorEvent::current().0.into_bits(),
             keycodes,
         };
         self.send_report(Report::KeyboardReport(report))

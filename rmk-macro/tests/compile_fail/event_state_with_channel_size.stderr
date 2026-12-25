@@ -1,0 +1,5 @@
+error: `#[event(state)]` keeps only the latest value and does not accept `channel_size`
+ --> tests/compile_fail/event_state_with_channel_size.rs:3:31
+  |
+3 | #[event(state, channel_size = 2)]
+  |                               ^

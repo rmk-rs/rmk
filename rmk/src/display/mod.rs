@@ -79,8 +79,7 @@ use crate::event::ConnectionStatusChangeEvent;
 #[cfg(feature = "split")]
 use crate::event::PeripheralBatteryEvent;
 use crate::event::{
-    BatteryStatusEvent, KeyboardEvent, LayerChangeEvent, LedIndicatorEvent, ModifierEvent, SleepStateEvent,
-    WpmUpdateEvent,
+    ActiveLayerEvent, BatteryStatusEvent, KeyboardEvent, LedIndicatorEvent, ModifierEvent, SleepStateEvent, WpmEvent,
 };
 #[cfg(feature = "split")]
 use crate::event::{CentralConnectedEvent, PeripheralConnectedEvent};
@@ -210,7 +209,7 @@ pub trait DisplayRenderer<C: PixelColor> {
 
 /// Processor that renders keyboard state on a display.
 ///
-/// Subscribes to [`LayerChangeEvent`], [`WpmUpdateEvent`], [`LedIndicatorEvent`],
+/// Subscribes to [`ActiveLayerEvent`], [`WpmEvent`], [`LedIndicatorEvent`],
 /// and [`BatteryStatusEvent`], redrawing the screen whenever any of these change.
 ///
 /// The rendering is delegated to a [`DisplayRenderer`].  Use [`new`](Self::new)
@@ -221,7 +220,7 @@ pub trait DisplayRenderer<C: PixelColor> {
 ///
 /// - `D` — display driver, must implement [`DisplayDriver`].
 /// - `R` — the renderer, defaults to [`LogoRenderer`].
-#[processor(subscribe = [KeyboardEvent, LayerChangeEvent, WpmUpdateEvent, LedIndicatorEvent, ModifierEvent, BatteryStatusEvent, SleepStateEvent])]
+#[processor(subscribe = [KeyboardEvent, ActiveLayerEvent, WpmEvent, LedIndicatorEvent, ModifierEvent, BatteryStatusEvent, SleepStateEvent])]
 #[cfg_attr(feature = "_ble", processor(subscribe = [ConnectionStatusChangeEvent]))]
 #[cfg_attr(feature = "split", processor(subscribe = [PeripheralConnectedEvent, CentralConnectedEvent]))]
 #[cfg_attr(feature = "split", processor(subscribe = [PeripheralBatteryEvent]))]
@@ -341,12 +340,12 @@ where
         self.last_render = Instant::now();
     }
 
-    async fn on_layer_change_event(&mut self, event: LayerChangeEvent) {
+    async fn on_active_layer_event(&mut self, event: ActiveLayerEvent) {
         self.ctx.layer = event.0;
         self.render().await;
     }
 
-    async fn on_wpm_update_event(&mut self, event: WpmUpdateEvent) {
+    async fn on_wpm_event(&mut self, event: WpmEvent) {
         self.ctx.wpm = event.0;
     }
 
@@ -420,14 +419,29 @@ where
     R: DisplayRenderer<D::Color>,
 {
     async fn run(&mut self) -> ! {
-        use crate::event::EventSubscriber;
+        use crate::event::{EventSubscriber, StateEvent};
         let mut sub = <Self as Processor>::subscriber();
 
         // Prime from current state after subscribing, so the first render
         // reflects state that was set before the processor started.
+        self.ctx.layer = ActiveLayerEvent::current().0;
+        self.ctx.wpm = WpmEvent::current().0;
+        let led = LedIndicatorEvent::current().0;
+        self.ctx.caps_lock = led.caps_lock();
+        self.ctx.num_lock = led.num_lock();
+        self.ctx.battery = BatteryStatusEvent::current();
+        self.ctx.sleeping = SleepStateEvent::current().0;
         #[cfg(feature = "_ble")]
         {
             self.ctx.connection = crate::state::current_connection_status();
+        }
+        #[cfg(feature = "split")]
+        {
+            self.ctx.central_connected = CentralConnectedEvent::current().connected;
+        }
+        #[cfg(feature = "dongle")]
+        {
+            self.ctx.dongle_state = DongleStateEvent::current().0;
         }
 
         self.pending_render = true;

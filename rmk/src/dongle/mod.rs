@@ -82,10 +82,10 @@ use crate::ble_stack::{CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE
 use crate::core_traits::Runnable;
 use crate::event::{
     ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent,
-    SubscribableEvent, publish_event,
+    StateEvent, SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
-use crate::state::{current_led_indicator, current_usb_state, send_hid_report};
+use crate::state::{current_usb_state, send_hid_report};
 use crate::storage::schema::ProfileInfo;
 use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex};
 
@@ -238,7 +238,6 @@ where
             scan: &scan,
             router: self.router,
             profiles: &profile_manager,
-            state: Cell::new(DongleState::default()),
         };
 
         join3(
@@ -258,21 +257,12 @@ struct DongleCentral<'b, 's: 'b, C: Controller + ControllerCmdAsync<LeSetPhy>> {
     scan: &'b ScanHandler,
     router: &'b DongleRouter,
     profiles: &'b ProfileManager<1>,
-    /// The last state published, so a path that ends where it began says nothing.
-    state: Cell<DongleState>,
 }
 
 impl<'b, 's: 'b, C> DongleCentral<'b, 's, C>
 where
     C: Controller + CentralCmds + ControllerCmdAsync<LeSetPhy> + ControllerCmdSync<LeReadLocalSupportedFeatures>,
 {
-    /// Publish current `DongleState` if it is a change.
-    fn set_state(&self, state: DongleState) {
-        if self.state.replace(state) != state {
-            publish_event(DongleStateEvent(state));
-        }
-    }
-
     async fn run(&mut self) -> ! {
         wait_for_stack_started().await;
 
@@ -292,7 +282,7 @@ where
             self.scan.bonded_addr.lock(|a| a.set(bonded.map(|addr| addr.addr)));
 
             if let Some(addr) = bonded {
-                self.set_state(DongleState::Searching);
+                publish_event(DongleStateEvent(DongleState::Searching));
                 // Connect only once the keyboard asks for the dongle; its bare address
                 // would match its host advertising too. The accept list drops other traffic.
                 self.scan.bonded_asked.reset();
@@ -344,7 +334,7 @@ where
     /// user before the (re)plug — that beats the automatic reconnect.
     async fn run_pairing_window(&self) -> Option<(AddrKind, BdAddr)> {
         info!("[dongle] pairing window open for {}s", DONGLE_PAIRING_WINDOW_SECS);
-        self.set_state(DongleState::Pairing);
+        publish_event(DongleStateEvent(DongleState::Pairing));
         self.scan.seeking_keyboard.reset();
         self.scan.bonded_seen.reset();
         let deadline = Instant::now() + Duration::from_secs(DONGLE_PAIRING_WINDOW_SECS as u64);
@@ -496,7 +486,7 @@ where
         let mut listener = client.listen_all().ok()?;
 
         self.router.link_up();
-        self.set_state(DongleState::Connected);
+        publish_event(DongleStateEvent(DongleState::Connected));
         info!("[dongle] relaying");
         self.relay(
             #[cfg(feature = "rynk")]
@@ -604,7 +594,7 @@ where
 
         let led_to_keyboard = async {
             let mut led_events = LedIndicatorEvent::subscriber();
-            let mut bits = current_led_indicator().into_bits();
+            let mut bits = LedIndicatorEvent::current().0.into_bits();
             let mut last_sent = None;
             loop {
                 if last_sent != Some(bits)

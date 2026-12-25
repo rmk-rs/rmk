@@ -16,8 +16,8 @@ pub struct PeripheralConnectedEvent {
 }
 
 /// Connected to central state changed event
-#[event(channel_size = crate::CENTRAL_CONNECTED_EVENT_CHANNEL_SIZE, pubs = crate::CENTRAL_CONNECTED_EVENT_PUB_SIZE, subs = crate::CENTRAL_CONNECTED_EVENT_SUB_SIZE)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[event(state, subs = crate::CENTRAL_CONNECTED_EVENT_SUB_SIZE)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CentralConnectedEvent {
     pub connected: bool,

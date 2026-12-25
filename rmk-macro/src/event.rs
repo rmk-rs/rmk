@@ -1,7 +1,7 @@
 //! Unified event macro implementation.
 //!
 //! Generates static channels and trait implementations for events.
-//! Supports both MPSC (Channel) and PubSub (PubSubChannel) modes.
+//! Supports MPSC (`Channel`), PubSub (`PubSubChannel`), and retained state (`Watch`) modes.
 
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -12,9 +12,11 @@ use crate::utils::to_upper_snake_case;
 
 /// Configuration for the unified `#[event]` macro.
 pub struct EventConfig {
+    /// Retained state backed by `Watch` instead of a message queue
+    pub state: bool,
     /// Buffer size of the channel
     pub channel_size: Option<TokenStream>,
-    /// Max subscribers (pubsub only)
+    /// Max subscribers (pubsub and state)
     pub subs: Option<TokenStream>,
     /// Max publishers (pubsub only)
     pub pubs: Option<TokenStream>,
@@ -22,17 +24,46 @@ pub struct EventConfig {
 
 /// Parse event config from attribute tokens.
 ///
-/// Channel type is automatically inferred: if `subs` or `pubs` is specified, PubSub is used;
-/// otherwise MPSC.
+/// Channel type is inferred from the attributes:
+/// - `state` selects a retained `Watch` channel (`subs` only).
+/// - Otherwise, specifying `subs` or `pubs` selects `PubSubChannel`.
+/// - Otherwise, an MPSC `Channel` is used.
 ///
-/// Returns an error if unknown attribute keys are found.
+/// Returns an error if unknown or incompatible attributes are found.
 pub fn parse_event_config(tokens: impl Into<TokenStream>) -> Result<EventConfig, TokenStream> {
-    let parser = AttributeParser::new_validated(tokens, &["channel_size", "subs", "pubs"])?;
+    let parser = AttributeParser::new_validated_with_flags(
+        tokens,
+        &["channel_size", "subs", "pubs"],
+        &["state"],
+    )?;
+
+    let state = parser.has_flag("state");
+    let channel_size = parser.get_expr_tokens("channel_size");
+    let subs = parser.get_expr_tokens("subs");
+    let pubs = parser.get_expr_tokens("pubs");
+
+    if state {
+        if let Some(ts) = &channel_size {
+            return Err(syn::Error::new_spanned(
+                ts,
+                "`#[event(state)]` keeps only the latest value and does not accept `channel_size`",
+            )
+            .to_compile_error());
+        }
+        if let Some(ts) = &pubs {
+            return Err(syn::Error::new_spanned(
+                ts,
+                "`#[event(state)]` has no publisher slot limit and does not accept `pubs`",
+            )
+            .to_compile_error());
+        }
+    }
 
     Ok(EventConfig {
-        channel_size: parser.get_expr_tokens("channel_size"),
-        subs: parser.get_expr_tokens("subs"),
-        pubs: parser.get_expr_tokens("pubs"),
+        state,
+        channel_size,
+        subs,
+        pubs,
     })
 }
 
@@ -206,6 +237,94 @@ fn generate_pubsub_channel(
     (channel_static, quote! { #empty_method #trait_impls })
 }
 
+/// Generate Watch static and trait implementations for a retained state event.
+fn generate_state_watch(
+    type_name: &syn::Ident,
+    ty_generics: &syn::TypeGenerics,
+    impl_generics: &syn::ImplGenerics,
+    where_clause: Option<&syn::WhereClause>,
+    subs: Option<TokenStream>,
+) -> (TokenStream, TokenStream) {
+    let watch_name = syn::Ident::new(
+        &format!(
+            "{}_EVENT_WATCH",
+            to_upper_snake_case(&type_name.to_string())
+        ),
+        type_name.span(),
+    );
+
+    let subs_val = subs.unwrap_or_else(|| quote! { 4 });
+
+    let watch_static = quote! {
+        #[doc(hidden)]
+        static #watch_name: ::embassy_sync::watch::Watch<
+            ::rmk::RawMutex,
+            #type_name #ty_generics,
+            { #subs_val }
+        > = ::embassy_sync::watch::Watch::new();
+    };
+
+    let trait_impls = quote! {
+        impl #impl_generics ::rmk::event::PublishableEvent for #type_name #ty_generics #where_clause {
+            type Publisher = ::embassy_sync::watch::Sender<
+                'static,
+                ::rmk::RawMutex,
+                #type_name #ty_generics,
+                { #subs_val }
+            >;
+            // State retains its latest value for synchronous readers even when `subs == 0`.
+            const PUBLISH_IS_NOOP: bool = false;
+
+            fn publisher() -> Self::Publisher {
+                #watch_name.sender()
+            }
+        }
+
+        impl #impl_generics ::rmk::event::SubscribableEvent for #type_name #ty_generics #where_clause {
+            type Subscriber = ::embassy_sync::watch::Receiver<
+                'static,
+                ::rmk::RawMutex,
+                #type_name #ty_generics,
+                { #subs_val }
+            >;
+
+            fn subscriber() -> Self::Subscriber {
+                let mut receiver = #watch_name.receiver().expect(
+                    concat!(
+                        "Failed to create subscriber for ",
+                        stringify!(#type_name),
+                        ". The 'subs' limit has been exceeded. Increase 'subs' for this event in keyboard.toml [event] (or #[event(state, subs = N)] for custom state events)."
+                    )
+                );
+                // Align with the current value so `next_event()` waits for subsequent changes.
+                let _ = receiver.try_get();
+                receiver
+            }
+        }
+
+        impl #impl_generics ::rmk::event::AsyncPublishableEvent for #type_name #ty_generics #where_clause {
+            type AsyncPublisher = ::embassy_sync::watch::Sender<
+                'static,
+                ::rmk::RawMutex,
+                #type_name #ty_generics,
+                { #subs_val }
+            >;
+
+            fn publisher_async() -> Result<Self::AsyncPublisher, ::embassy_sync::pubsub::Error> {
+                Ok(#watch_name.sender())
+            }
+        }
+
+        impl #impl_generics ::rmk::event::StateEvent for #type_name #ty_generics #where_clause {
+            fn current() -> Self {
+                #watch_name.try_get().unwrap_or_default()
+            }
+        }
+    };
+
+    (watch_static, trait_impls)
+}
+
 /// Implementation of the unified `#[event]` macro.
 pub fn event_impl(
     attr: proc_macro::TokenStream,
@@ -228,8 +347,16 @@ pub fn event_impl(
     let generics = input.generics.clone();
     let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
 
-    // Infer channel type: if subs or pubs is specified, use PubSub; otherwise MPSC
-    let (channel_static, trait_impls) = if config.subs.is_some() || config.pubs.is_some() {
+    // Infer channel type: `state` uses Watch; otherwise `subs`/`pubs` selects PubSub, else MPSC.
+    let (channel_static, trait_impls) = if config.state {
+        generate_state_watch(
+            &type_name,
+            &ty_generics,
+            &impl_generics,
+            where_clause,
+            config.subs.clone(),
+        )
+    } else if config.subs.is_some() || config.pubs.is_some() {
         generate_pubsub_channel(
             &type_name,
             &ty_generics,

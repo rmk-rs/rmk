@@ -1417,16 +1417,15 @@ fn layer_activation_supports_layers_above_32() {
         let layers = [[[KeyAction::No; 1]; 1]; 35];
         let data = Box::leak(Box::new(crate::keymap::KeymapData::new(layers)));
         let keymap = Box::leak(Box::new(KeyMap::new(data, behavior_config, per_key_config).await));
-        let mut sub = crate::event::LayerChangeEvent::subscriber();
-        while sub.try_next_message_pure().is_some() {}
+        let mut sub = crate::event::ActiveLayerEvent::subscriber();
 
         keymap.activate_layer(33);
         assert_eq!(keymap.active_layer(), 33);
-        assert_eq!(sub.try_next_message_pure(), Some(crate::event::LayerChangeEvent(33)));
+        assert_eq!(sub.try_changed(), Some(crate::event::ActiveLayerEvent(33)));
 
         keymap.deactivate_layer(33);
         assert_eq!(keymap.active_layer(), 0);
-        assert_eq!(sub.try_next_message_pure(), Some(crate::event::LayerChangeEvent(0)));
+        assert_eq!(sub.try_changed(), Some(crate::event::ActiveLayerEvent(0)));
     });
 }
 
