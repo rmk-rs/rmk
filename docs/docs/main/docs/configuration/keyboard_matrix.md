@@ -59,7 +59,7 @@ GPIO pin names vary by microcontroller. Here are the correct formats for each su
 
 ### Matrix Type Configuration
 
-RMK supports two matrix types:
+RMK supports three matrix types:
 
 ```toml
 [matrix]
@@ -68,7 +68,12 @@ RMK supports two matrix types:
 
 # Or: direct pin connection (no matrix)
 matrix_type = "direct_pin"
+
+# Or, on the nRF52840: a normal matrix whose held key is sampled in hardware, so the CPU sleeps while it is held
+matrix_type = "ppi"
 ```
+
+`"ppi"` takes `row_pins` and `col_pins` like `"normal"`, with additional nRF52840 requirements; see [PPI Matrix](../features/matrix#ppi-matrix-nrf52840).
 
 ### Direct Pin Configuration
 

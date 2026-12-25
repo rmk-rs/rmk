@@ -24,7 +24,7 @@ use super::keyboard_config::{
     read_keyboard_toml_config,
 };
 use super::keymap::expand_default_keymap;
-use super::matrix::{expand_bootmagic_check, expand_matrix_config};
+use super::matrix::{expand_bootmagic_check, expand_matrix_config, expand_ppi_matrix_new};
 use super::registered_processor::expand_registered_processor_init;
 use super::split::central::expand_split_central_config;
 use super::watchdog::expand_watchdog_init;
@@ -555,6 +555,19 @@ pub(crate) fn expand_matrix_and_keyboard_init(hardware: &Hardware) -> TokenStrea
                         let mut matrix = ::rmk::matrix::Matrix::<_, _, _, ROW, COL, #col2row>::new(row_pins, col_pins, debouncer);
                     }
                 }
+                MatrixType::Ppi => {
+                    let matrix_new = expand_ppi_matrix_new(
+                        quote!(ROW),
+                        quote!(COL),
+                        0,
+                        0,
+                        matrix_config.ppi.as_ref(),
+                    );
+                    quote! {
+                        #bootmagic
+                        #matrix_new
+                    }
+                }
                 MatrixType::DirectPin => {
                     let low_active = matrix_config.direct_pin_low_active;
                     quote! {
@@ -580,6 +593,19 @@ pub(crate) fn expand_matrix_and_keyboard_init(hardware: &Hardware) -> TokenStrea
                         #bootmagic
                         let debouncer = #debouncer_type::new();
                         let mut matrix = ::rmk::matrix::Matrix::<_, _, _, #central_row, #central_col, #col2row, #central_row_offset, #central_col_offset>::new(row_pins, col_pins, debouncer);
+                    }
+                }
+                MatrixType::Ppi => {
+                    let matrix_new = expand_ppi_matrix_new(
+                        quote!(#central_row),
+                        quote!(#central_col),
+                        central_row_offset,
+                        central_col_offset,
+                        split_config.central.matrix.ppi.as_ref(),
+                    );
+                    quote! {
+                        #bootmagic
+                        #matrix_new
                     }
                 }
                 MatrixType::DirectPin => {
