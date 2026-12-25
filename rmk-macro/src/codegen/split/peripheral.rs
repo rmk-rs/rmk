@@ -544,24 +544,13 @@ fn expand_split_peripheral_entry(
         SplitConnection::Serial => {
             let peripheral_serial = peripheral_config
                 .serial
-                .clone()
+                .as_deref()
                 .expect("Missing peripheral serial config");
-            if peripheral_serial.len() != 1 {
+            let [serial] = peripheral_serial else {
                 panic!("Peripheral should have only one serial config");
-            }
+            };
             let serial_init = expand_serial_init(chip, peripheral_serial);
-
-            let uart_instance = format_ident!(
-                "{}",
-                peripheral_config
-                    .serial
-                    .as_ref()
-                    .expect("Missing peripheral serial config")
-                    .first()
-                    .expect("Peripheral should have only one serial config")
-                    .instance
-                    .to_lowercase()
-            );
+            let uart_instance = format_ident!("{}", serial.instance.to_lowercase());
             let peripheral_run = quote! {
                 ::rmk::split::peripheral::run_rmk_split_peripheral(#uart_instance)
             };

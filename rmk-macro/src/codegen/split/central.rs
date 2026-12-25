@@ -4,35 +4,28 @@ use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use rmk_config::SplitConnection;
 use rmk_config::resolved::Hardware;
-use rmk_config::resolved::hardware::{
-    BoardConfig, ChipModel, ChipSeries, SerialConfig, SplitConfig,
-};
+use rmk_config::resolved::hardware::{BoardConfig, ChipModel, ChipSeries, SerialConfig};
 
 pub(crate) fn expand_split_central_config(hardware: &Hardware) -> proc_macro2::TokenStream {
-    if let BoardConfig::Split(split_config) = &hardware.board {
-        expand_split_communication_config(&hardware.chip, split_config)
-    } else {
-        quote! {}
-    }
-}
-
-fn expand_split_communication_config(chip: &ChipModel, split_config: &SplitConfig) -> TokenStream2 {
+    let BoardConfig::Split(split_config) = &hardware.board else {
+        return quote! {};
+    };
     match split_config.connection {
         // The BLE transport loads its peripherals' addresses itself.
         SplitConnection::Ble => quote! {},
         SplitConnection::Serial => {
             // We need to initialize serial instance for serial
-            let serial_config: Vec<SerialConfig> = split_config
+            let serial_config = split_config
                 .central
                 .serial
-                .clone()
+                .as_deref()
                 .expect("central.serial is required");
-            expand_serial_init(chip, serial_config)
+            expand_serial_init(&hardware.chip, serial_config)
         }
     }
 }
 
-pub(crate) fn expand_serial_init(chip: &ChipModel, serial: Vec<SerialConfig>) -> TokenStream2 {
+pub(crate) fn expand_serial_init(chip: &ChipModel, serial: &[SerialConfig]) -> TokenStream2 {
     let mut uart_initializers = proc_macro2::TokenStream::new();
     serial.iter().enumerate().for_each(|(idx, s)| {
         let tx_buf_static = format_ident!("TX_BUF{}", idx);
@@ -129,7 +122,7 @@ fn pio_uart_rx_drive() {
                 "instance = 'PIO0'\ntx_pin = 'PIN_0'\nrx_pin = '{rx}'\n{setting}"
             ))
             .unwrap();
-            let generated = expand_serial_init(&ChipModel::default(), vec![serial]).to_string();
+            let generated = expand_serial_init(&ChipModel::default(), &[serial]).to_string();
             let expected = if rx == "PIN_0" {
                 quote!(new_half_duplex_with_rx_drive(p.PIO0, p.PIN_0, rx_buf0, #drive, IrqsUart0,))
             } else {
