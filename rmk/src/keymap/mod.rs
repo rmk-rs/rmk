@@ -442,25 +442,6 @@ impl KeyMapInner<'_> {
         self.layer_state[layer] || self.held_layers.iter().any(|(_, held)| *held as usize == layer)
     }
 
-    fn effective_layer_mask(&self) -> u32 {
-        let mut mask = self
-            .layer_state
-            .iter()
-            .enumerate()
-            .take(32)
-            .fold(0u32, |m, (l, &a)| m | (u32::from(a) << l));
-        for &(_, l) in &self.held_layers {
-            if l < 32 {
-                mask |= 1u32 << l;
-            }
-        }
-        let def = self.behavior.default_layer;
-        if (def as usize) < self.num_layer && def < 32 {
-            mask |= 1u32 << def;
-        }
-        mask
-    }
-
     fn source_pos_and_hand(&self, source: KeyboardEventSource) -> (Option<rmk_types::key_position::KeyPos>, Hand) {
         match source {
             KeyboardEventSource::Key(p) => {
@@ -765,10 +746,6 @@ impl<'a> KeyMap<'a> {
 
     pub(crate) fn holds_layer(&self, source: KeyboardEventSource) -> bool {
         self.inner.borrow().held_layers.iter().any(|&(s, _)| s == source)
-    }
-
-    pub(crate) fn effective_layer_mask(&self) -> u32 {
-        self.inner.borrow().effective_layer_mask()
     }
 
     pub(crate) fn source_pos_and_hand(

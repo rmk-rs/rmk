@@ -4,7 +4,7 @@ use embassy_time::{Duration, Instant};
 use rmk_types::action::Action;
 use rmk_types::keycode::KeyCode;
 use rmk_types::modifier::ModifierCombination;
-use rmk_types::sticky::{StickyOnKeyReleaseMode, StickyReleaseConditions};
+use rmk_types::sticky::StickyOnKeyReleaseMode;
 
 use crate::MAX_ACTIVE_STICKIES;
 use crate::event::{KeyboardEvent, KeyboardEventSource};
@@ -59,6 +59,8 @@ struct StickyEntry {
     origin: KeyboardEventSource,
     phase: Phase,
     profile: u8,
+    /// Active layer when this sticky key was armed, for `layer_change` release.
+    layer: u8,
 }
 
 impl StickyEntry {
@@ -77,17 +79,15 @@ impl StickyEntry {
     }
 }
 
-/// Active sticky keys and the last observed effective layer bitmask.
+/// Active sticky keys.
 pub(super) struct StickyState {
     slots: [Option<StickyEntry>; MAX_ACTIVE_STICKIES],
-    layer_mask: u32,
 }
 
 impl Default for StickyState {
     fn default() -> Self {
         Self {
             slots: [const { None }; MAX_ACTIVE_STICKIES],
-            layer_mask: 0,
         }
     }
 }
@@ -140,9 +140,6 @@ impl Keyboard<'_> {
         origin: KeyboardEventSource,
         profile: u8,
     ) {
-        if self.stickies.is_empty() {
-            self.stickies.layer_mask = self.keymap.effective_layer_mask();
-        }
         self.stickies.slots[slot as usize] = Some(StickyEntry {
             time: self.input_time,
             trigger,
@@ -150,6 +147,7 @@ impl Keyboard<'_> {
             origin,
             phase: Phase::Held,
             profile,
+            layer: self.keymap.active_layer(),
         });
     }
 
@@ -198,20 +196,27 @@ impl Keyboard<'_> {
         if cancel { StickyEdge::Release } else { StickyEdge::Arm }
     }
 
-    /// Mark waiting stickies expired by `now` (and not blocked) for release; returns whether
-    /// `release_stickies` needs to drain any expiry or external layer change.
+    /// Mark waiting stickies expired by `now` (and not blocked) or invalidated by an external
+    /// layer change for release; returns whether `release_stickies` needs to run.
     pub(super) fn mark_expired_stickies(&mut self, now: Instant) -> bool {
-        let mut expired = false;
+        if self.stickies.is_empty() {
+            return false;
+        }
+        let active_layer = self.keymap.active_layer();
+        let mut release = false;
         for sticky in self.stickies.slots.iter_mut().flatten() {
-            if matches!(sticky.phase, Phase::Waiting)
+            if (matches!(sticky.phase, Phase::Waiting)
                 && sticky.time <= now
-                && !self.held_buffer.blocks_deadline(sticky.time)
+                && !self.held_buffer.blocks_deadline(sticky.time))
+                || (sticky.phase.is_cancellable()
+                    && sticky.layer != active_layer
+                    && self.keymap.sticky_profile(sticky.profile).release_on.layer_change())
             {
                 sticky.phase = Phase::Releasing;
-                expired = true;
+                release = true;
             }
         }
-        expired || (!self.stickies.is_empty() && self.keymap.effective_layer_mask() != self.stickies.layer_mask)
+        release
     }
 
     /// Apply pre-press (`holder: None`) or post-press (`Some(holder)`) sticky transitions.
@@ -277,16 +282,8 @@ impl Keyboard<'_> {
         }
         let mut before = None;
         let mut keyboard_report = false;
-        let mut layer_events = StickyReleaseConditions::new();
         loop {
-            let mask = self.keymap.effective_layer_mask();
-            if (mask & !self.stickies.layer_mask) != 0 {
-                layer_events.set_layer_enter(true);
-            }
-            if (self.stickies.layer_mask & !mask) != 0 {
-                layer_events.set_layer_exit(true);
-            }
-            self.stickies.layer_mask = mask;
+            let active_layer = self.keymap.active_layer();
             let slot = self.stickies.slots.iter().enumerate().position(|(i, entry)| {
                 entry.as_ref().is_some_and(|s| {
                     matches!(s.phase, Phase::Releasing)
@@ -297,11 +294,9 @@ impl Keyboard<'_> {
                                 | Action::TriLayerLower
                                 | Action::TriLayerUpper
                         ) && !self.keymap.holds_layer(KeyboardEventSource::Sticky(i as u8)))
-                        || (layer_events.into_bits() != 0
-                            && s.phase.is_cancellable()
-                            && (self.keymap.sticky_profile(s.profile).release_on.into_bits()
-                                & layer_events.into_bits())
-                                != 0)
+                        || (s.phase.is_cancellable()
+                            && s.layer != active_layer
+                            && self.keymap.sticky_profile(s.profile).release_on.layer_change())
                 })
             });
             let Some(slot) = slot else { break };

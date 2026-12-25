@@ -116,7 +116,7 @@ pub struct Keyboard<'a> {
     /// Last HID keycode executed, replayed by the Repeat and Again keys.
     last_key_code: HidKeyCode,
 
-    /// Active sticky keys and last observed effective layer mask
+    /// Active sticky keys
     stickies: StickyState,
 
     /// The pending User-key hold gesture, or the latest input time while idle.
