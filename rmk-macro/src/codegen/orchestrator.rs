@@ -560,7 +560,7 @@ pub(crate) fn expand_matrix_and_keyboard_init(hardware: &Hardware) -> TokenStrea
                     quote! {
                         #bootmagic
                         let debouncer = #debouncer_type::new();
-                        let mut matrix = ::rmk::matrix::direct_pin::DirectPinMatrix::<_, _, ROW, COL, SIZE>::new(direct_pins, debouncer, #low_active);
+                        let mut matrix = ::rmk::matrix::direct_pin::DirectPinMatrix::<_, _, ROW, COL, { ROW * COL }>::new(direct_pins, debouncer, #low_active);
                     }
                 }
             }
