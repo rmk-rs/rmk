@@ -32,6 +32,12 @@ Each sample produces `output = delta * multiplier / divisor`, keeping the remain
 
 Cursor mode can also accelerate: `PointingProcessorConfig::acceleration`, or `acceleration` in `keyboard.toml`, scales up motion faster than a threshold before the multiplier and divisor apply, so a slow, precise cursor still crosses the screen with a quick move.
 
+#### Mouse speed keys
+
+To use the same speed keys for a trackpad or trackball, set `follow_mouse_accel = true` in its `[[input_device.iqs5xx]]`, `[[input_device.pmw3610]]` or `[[input_device.pmw33xx]]` table. In Rust, set `PointingProcessorConfig::follow_mouse_accel` to `true`. The setting defaults to `false` for each device.
+
+Hold `MouseAccel0` for ¼×, `MouseAccel1` for ½× or `MouseAccel2` for 2× the current Cursor or Sniper speed. For example, a layer that doubles cursor movement gives you normal sensor speed while you hold `MouseAccel1`. The fastest held key wins for the pointing device. Releasing the last key immediately restores the layer's speed. Scroll mode, the device's own scrolling and Caret mode are unaffected.
+
 ### Scroll
 
 Maps X to horizontal pan and Y to vertical wheel scrolling.
