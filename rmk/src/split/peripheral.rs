@@ -27,7 +27,7 @@ use crate::event::{ModifierEvent, WpmUpdateEvent};
 use crate::split::serial::SerialSplitDriver;
 use crate::state::update_status;
 #[cfg(all(feature = "_ble", feature = "storage"))]
-use crate::storage::schema::{PeerAddress, StorageItem};
+use crate::storage::schema::{PeerAddress, StorageKey};
 #[cfg(all(feature = "_ble", feature = "storage"))]
 use crate::storage::store_unchecked;
 
@@ -134,7 +134,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                         #[cfg(all(feature = "_ble", feature = "storage"))]
                         SplitMessage::ClearPeer => {
                             // Clear the peer address
-                            store_unchecked(StorageItem::PeerAddress(PeerAddress::new(0, false, [0; 6]))).await;
+                            store_unchecked(StorageKey::peer_address(0), PeerAddress::new(0, false, [0; 6])).await;
                         }
                         SplitMessage::KeyboardIndicator(indicator) => {
                             // Publish KeyboardIndicator event

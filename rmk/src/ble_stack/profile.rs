@@ -13,8 +13,8 @@ use trouble_host::prelude::*;
 use crate::channel::{BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::event::{LedIndicatorEvent, publish_event};
 use crate::state::{LOCK_LED_STATES, active_transport, current_profile, select_ble_profile, set_ble_bonded};
-use crate::storage::schema::{CCCD_TABLE_SIZE, ProfileInfo, StorageItem, StorageKey, StorageValue};
-use crate::storage::{read, store};
+use crate::storage::schema::{CCCD_TABLE_SIZE, ProfileInfo, StorageKey};
+use crate::storage::{encode_store, read, store_encoded};
 
 /// A fixed profile address that preserves the base address's random-address type bits.
 pub(crate) fn profile_address(base: [u8; 6], profile: u8) -> [u8; 6] {
@@ -65,15 +65,15 @@ impl<const PROFILES: usize> ProfileManager<PROFILES> {
             pairing: Cell::new(None),
         };
         for (profile, state) in manager.profiles.iter_mut().enumerate() {
-            *state = match read(StorageKey::BondInfo(profile as u8)).await {
-                Ok(Some(StorageValue::BondInfo(info))) if !info.removed => Watch::new_with(info),
+            *state = match read(StorageKey::bond_info(profile as u8)).await {
+                Ok(Some(info)) if !info.removed => Watch::new_with(info),
                 _ => Watch::new(),
             };
         }
 
-        let selected = match read(StorageKey::ActiveBleProfile).await {
+        let selected = match read(StorageKey::active_ble_profile()).await {
             // A build with more profiles may have saved a profile this build lacks.
-            Ok(Some(StorageValue::ActiveBleProfile(profile))) if (profile as usize) < PROFILES => {
+            Ok(Some(profile)) if (profile as usize) < PROFILES => {
                 debug!("Loaded active profile: {}", profile);
                 profile
             }
@@ -161,16 +161,17 @@ impl<const PROFILES: usize> ProfileManager<PROFILES> {
             .each_ref()
             .map(|state| state.receiver().expect("one profile saver"));
         loop {
-            let item = match select(
+            // Encode before awaiting so the selected `ProfileInfo` is dropped first.
+            let write = match select(
                 select_array(receivers.each_mut().map(|receiver| receiver.changed())),
                 self.updated_active_profile.wait(),
             )
             .await
             {
-                Either::First((info, _)) => StorageItem::BondInfo(info),
-                Either::Second(()) => StorageItem::ActiveBleProfile(current_profile()),
+                Either::First((info, _)) => encode_store(StorageKey::bond_info(info.profile), &info),
+                Either::Second(()) => encode_store(StorageKey::active_ble_profile(), &current_profile()),
             };
-            if store(item).await.is_err() {
+            if store_encoded(write).await.is_err() {
                 error!("Failed to save BLE profile");
             }
         }
@@ -231,7 +232,7 @@ mod tests {
 
         use crate::config::StorageConfig;
         use crate::core_traits::Runnable;
-        use crate::storage::schema::StorageItem;
+        use crate::storage::schema::StorageKey;
         use crate::storage::{Storage, async_flash_wrapper, store};
         use crate::test_support::{InMemoryFlash, clear_flash_channel, reset_connection_status};
 
@@ -241,7 +242,7 @@ mod tests {
             let flash = async_flash_wrapper(InMemoryFlash::<16_384, 4_096, 1>::new());
             let mut storage = Box::pin(Storage::new(flash, &StorageConfig::default())).await;
             select(storage.run(), async {
-                store(StorageItem::ActiveBleProfile(2)).await.unwrap();
+                store(StorageKey::active_ble_profile(), 2).await.unwrap();
                 ProfileManager::<2>::new().await;
             })
             .await;

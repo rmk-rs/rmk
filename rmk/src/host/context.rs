@@ -15,7 +15,7 @@ use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::event::KeyboardEventSource;
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
-use crate::storage::schema::StorageItem;
+use crate::storage::schema::StorageKey;
 #[cfg(feature = "storage")]
 use crate::storage::store;
 
@@ -56,13 +56,7 @@ impl<'a> KeyboardContext<'a> {
         self.keymap
             .set_action_at(KeyboardEventSource::key_pos(col, row), layer as usize, action);
         #[cfg(feature = "storage")]
-        store(StorageItem::Keymap {
-            layer,
-            row,
-            col,
-            action,
-        })
-        .await?;
+        store(StorageKey::keymap(layer, row, col), action).await?;
         Ok(())
     }
 
@@ -88,12 +82,7 @@ impl<'a> KeyboardContext<'a> {
             .set_encoder_direction(layer as usize, idx as usize, clockwise, action);
         #[cfg(feature = "storage")]
         if let Some(encoder) = updated {
-            store(StorageItem::Encoder {
-                layer,
-                idx,
-                action: encoder,
-            })
-            .await?;
+            store(StorageKey::encoder(layer, idx), encoder).await?;
         }
         #[cfg(not(feature = "storage"))]
         let _ = updated;
@@ -106,7 +95,7 @@ impl<'a> KeyboardContext<'a> {
         let written = self.keymap.set_encoder(layer as usize, idx as usize, action);
         #[cfg(feature = "storage")]
         if written {
-            store(StorageItem::Encoder { layer, idx, action }).await?;
+            store(StorageKey::encoder(layer, idx), action).await?;
         }
         #[cfg(not(feature = "storage"))]
         let _ = written;
@@ -130,7 +119,7 @@ impl<'a> KeyboardContext<'a> {
             return Ok(false);
         }
         #[cfg(feature = "storage")]
-        store(StorageItem::Combo { idx, config }).await?;
+        store(StorageKey::combo(idx), config).await?;
         #[cfg(not(feature = "storage"))]
         let _ = config;
         Ok(true)
@@ -153,7 +142,7 @@ impl<'a> KeyboardContext<'a> {
                 morse.clone()
             });
             if let Some(morse) = updated {
-                store(StorageItem::Morse { idx, morse }).await?;
+                store(StorageKey::morse(idx), morse).await?;
             }
         }
         #[cfg(not(feature = "storage"))]
@@ -174,7 +163,7 @@ impl<'a> KeyboardContext<'a> {
             return Ok(false);
         }
         #[cfg(feature = "storage")]
-        store(StorageItem::AutoMouseLayer { idx, config }).await?;
+        store(StorageKey::auto_mouse_layer(idx), config).await?;
         #[cfg(not(feature = "storage"))]
         let _ = config;
         Ok(true)
@@ -207,42 +196,42 @@ impl<'a> KeyboardContext<'a> {
     pub async fn set_combo_timeout(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_combo_timeout(Duration::from_millis(ms as u64));
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_one_shot_timeout(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_one_shot_timeout(Duration::from_millis(ms as u64));
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_tap_interval(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_tap_interval(ms);
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_tap_capslock_interval(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_tap_capslock_interval(ms);
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_morse_default_profile(&self, profile: MorseProfile) -> Result<(), ()> {
         self.keymap.set_morse_default_profile(profile);
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_morse_prior_idle_time(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_morse_prior_idle_time(Duration::from_millis(ms as u64));
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
@@ -258,14 +247,14 @@ impl<'a> KeyboardContext<'a> {
         self.keymap
             .set_morse_prior_idle_time(Duration::from_millis(cfg.morse_prior_idle_time_ms as u64));
         #[cfg(feature = "storage")]
-        store(StorageItem::BehaviorConfig(self.keymap.behavior_snapshot())).await?;
+        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_layout_options(&self, opts: u32) -> Result<(), ()> {
         self.keymap.set_layout_option(opts);
         #[cfg(feature = "storage")]
-        store(StorageItem::LayoutOption(opts)).await?;
+        store(StorageKey::layout_option(), opts).await?;
         Ok(())
     }
 
@@ -301,7 +290,7 @@ impl<'a> KeyboardContext<'a> {
     pub async fn set_default_layer(&self, layer: u8) -> Result<(), ()> {
         self.keymap.set_default_layer(layer);
         #[cfg(feature = "storage")]
-        store(StorageItem::DefaultLayer(layer)).await?;
+        store(StorageKey::default_layer(), layer).await?;
         Ok(())
     }
 
@@ -328,7 +317,7 @@ impl<'a> KeyboardContext<'a> {
         });
         #[cfg(feature = "storage")]
         if valid {
-            store(StorageItem::Fork { idx, fork }).await?;
+            store(StorageKey::fork(idx), fork).await?;
         }
         Ok(valid)
     }

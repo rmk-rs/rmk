@@ -764,6 +764,9 @@ impl<'a> KeyMap<'a> {
 
     #[cfg(feature = "host")]
     pub(crate) fn get_auto_mouse_layer(&self, idx: usize) -> Option<crate::config::behavior::AutoMouseLayer> {
+        if idx >= crate::MAX_AUTO_MOUSE_LAYERS {
+            return None;
+        }
         let inner = self.inner.borrow();
         let cfg = inner.behavior.auto_mouse_layer.get(idx)?;
         let deactivate_except = inner.key_groups.read(inner.auto_mouse_deactivate_except[idx]);
@@ -775,6 +778,9 @@ impl<'a> KeyMap<'a> {
 
     #[cfg(feature = "host")]
     pub(crate) fn set_auto_mouse_layer(&self, idx: usize, entry: &crate::config::behavior::AutoMouseLayer) -> bool {
+        if idx >= crate::MAX_AUTO_MOUSE_LAYERS {
+            return false;
+        }
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
         let Some(slot) = inner.behavior.auto_mouse_layer.get_mut(idx) else {
@@ -937,19 +943,31 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn get_morse(&self, idx: usize) -> Option<Ref<'_, Morse>> {
+        if idx >= crate::MAX_MORSES {
+            return None;
+        }
         Ref::filter_map(self.inner.borrow(), |inner| inner.behavior.morse.morses.get(idx)).ok()
     }
 
     pub(crate) fn with_morse_mut<R>(&self, idx: usize, f: impl FnOnce(&mut Morse) -> R) -> Option<R> {
+        if idx >= crate::MAX_MORSES {
+            return None;
+        }
         self.inner.borrow_mut().behavior.morse.morses.get_mut(idx).map(f)
     }
 
     pub(crate) fn with_forks<R>(&self, f: impl FnOnce(&[Fork]) -> R) -> R {
+        if crate::MAX_FORKS == 0 {
+            return f(&[]);
+        }
         let inner = self.inner.borrow();
         f(&inner.behavior.fork.forks)
     }
 
     pub(crate) fn with_forks_mut<R>(&self, f: impl FnOnce(&mut [Fork]) -> R) -> R {
+        if crate::MAX_FORKS == 0 {
+            return f(&mut []);
+        }
         let mut inner = self.inner.borrow_mut();
         f(&mut inner.behavior.fork.forks)
     }
