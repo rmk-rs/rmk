@@ -1484,3 +1484,40 @@ fn process_action_publishes_resolved_action_events() {
         }
     });
 }
+
+#[test]
+fn temporary_layer_release_preserves_a_macro_layer_hold() {
+    block_on(async {
+        let mut keyboard = create_test_keyboard();
+        let macro_press = KeyboardEvent {
+            source: KeyboardEventSource::Macro,
+            pressed: true,
+        };
+        keyboard.process_action(Action::LayerOn(1), macro_press).await;
+        keyboard.process_inner(KeyboardEvent::temp_layer(1, true)).await;
+        keyboard.process_inner(KeyboardEvent::temp_layer(1, false)).await;
+        keyboard.process_inner(KeyboardEvent::key(0, 2, true)).await;
+        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::F2);
+        keyboard.process_inner(KeyboardEvent::key(0, 2, false)).await;
+        keyboard
+            .process_action(
+                Action::LayerOn(1),
+                KeyboardEvent {
+                    pressed: false,
+                    ..macro_press
+                },
+            )
+            .await;
+        assert!(!keyboard.keymap.is_layer_active(1));
+
+        // A physical MO press still takes ownership from the macro.
+        keyboard.process_action(Action::LayerOn(1), macro_press).await;
+        keyboard
+            .process_action(Action::LayerOn(1), KeyboardEvent::key(4, 9, true))
+            .await;
+        keyboard
+            .process_action(Action::LayerOn(1), KeyboardEvent::key(4, 9, false))
+            .await;
+        assert!(!keyboard.keymap.is_layer_active(1));
+    });
+}
