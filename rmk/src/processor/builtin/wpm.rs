@@ -1,7 +1,7 @@
 //! WPM (Words Per Minute) processor for RMK
 use rmk_macro::processor;
 
-use crate::event::{KeyboardEvent, WpmEvent, publish_event};
+use crate::event::{KeyboardEvent, KeyboardEventSource, WpmEvent, publish_event};
 
 const CHARS_PER_WORD: u8 = 5;
 const SAMPLES: u8 = 5;
@@ -30,7 +30,7 @@ impl WpmProcessor {
     }
 
     async fn on_keyboard_event(&mut self, event: KeyboardEvent) {
-        if let KeyboardEvent { pressed: false, .. } = event {
+        if !event.pressed && !matches!(event.source, KeyboardEventSource::TempLayer(_)) {
             self.keys_pressed += 1
         }
     }
