@@ -8,38 +8,36 @@ use std::collections::HashSet;
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::parse::Parser;
-use syn::{Attribute, GenericParam, Meta};
+use syn::punctuated::Punctuated;
+use syn::{Attribute, GenericParam, Meta, Token};
 
 /// Generic attribute parser for extracting values from macro attributes.
 ///
 /// Parses attribute tokens in the form of `name = value` or `name = [value1, value2]`.
 pub struct AttributeParser {
-    metas: Vec<Meta>,
+    metas: Punctuated<Meta, Token![,]>,
 }
 
 impl AttributeParser {
-    /// Create a new parser from attribute tokens.
-    pub fn new(tokens: impl Into<TokenStream>) -> Result<Self, syn::Error> {
-        use syn::Token;
-        use syn::punctuated::Punctuated;
-
-        let parser = Punctuated::<Meta, Token![,]>::parse_terminated;
-        let tokens: TokenStream = tokens.into();
-        let metas = parser.parse2(tokens)?;
-        Ok(Self {
-            metas: metas.into_iter().collect(),
-        })
-    }
-
-    /// Create a new parser and validate keys in one step.
-    ///
-    /// This is more ergonomic than calling `new()` followed by `validate_keys()`.
+    /// Accept only key/value attributes.
     pub fn new_validated(
         tokens: impl Into<TokenStream>,
         allowed_keys: &[&str],
     ) -> Result<Self, TokenStream> {
-        let parser = Self::new(tokens).map_err(|e| e.to_compile_error())?;
-        parser.validate_keys(allowed_keys)?;
+        Self::new_validated_with_flags(tokens, allowed_keys, &[])
+    }
+
+    /// Also accept bare flags such as `deadline`.
+    pub fn new_validated_with_flags(
+        tokens: impl Into<TokenStream>,
+        allowed_keys: &[&str],
+        allowed_flags: &[&str],
+    ) -> Result<Self, TokenStream> {
+        let metas = Punctuated::<Meta, Token![,]>::parse_terminated
+            .parse2(tokens.into())
+            .map_err(|err| err.to_compile_error())?;
+        let parser = Self { metas };
+        parser.validate(allowed_keys, allowed_flags)?;
         Ok(parser)
     }
 
@@ -142,17 +140,6 @@ impl AttributeParser {
         })
     }
 
-    /// Create a new parser that also accepts the bare `flags`, e.g. `deadline`.
-    pub fn new_validated_with_flags(
-        tokens: impl Into<TokenStream>,
-        allowed_keys: &[&str],
-        allowed_flags: &[&str],
-    ) -> Result<Self, TokenStream> {
-        let parser = Self::new(tokens).map_err(|e| e.to_compile_error())?;
-        parser.validate(allowed_keys, allowed_flags)?;
-        Ok(parser)
-    }
-
     /// Whether the bare flag `name` is present.
     pub fn has_flag(&self, name: &str) -> bool {
         self.metas
@@ -160,16 +147,7 @@ impl AttributeParser {
             .any(|meta| matches!(meta, Meta::Path(path) if path.is_ident(name)))
     }
 
-    /// Validate attribute key/value pairs against the allowed set.
-    ///
-    /// Enforces `key = value` syntax and rejects unknown keys.
-    pub fn validate_keys(&self, allowed: &[&str]) -> Result<(), TokenStream> {
-        self.validate(allowed, &[])
-    }
-
-    /// [`Self::validate_keys`], plus the bare `flags`.
-    ///
-    /// Without flags the errors are exactly [`Self::validate_keys`]'s. With flags, every error
+    /// Require `key = value` unless bare flags are allowed. With flags, every error
     /// lists what the attribute accepts, and a key or flag written the wrong way says so.
     fn validate(&self, allowed: &[&str], flags: &[&str]) -> Result<(), TokenStream> {
         let expected = || {
@@ -282,8 +260,7 @@ pub fn deduplicate_type_generics(generics: &syn::Generics) -> TokenStream {
 /// This function parses the derive attribute properly to avoid false positives.
 /// For example, searching for "Clone" won't match "CloneInto" or "DeepClone".
 pub fn has_derive(attrs: &[Attribute], derive_name: &str) -> bool {
-    use syn::punctuated::Punctuated;
-    use syn::{Path, Token};
+    use syn::Path;
 
     attrs.iter().any(|attr| {
         if !attr.path().is_ident("derive") {
