@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{ToTokens, quote};
 use syn::parse::Parser;
 use syn::{Attribute, GenericParam, Meta};
 
@@ -245,28 +245,13 @@ pub fn deduplicate_type_generics(generics: &syn::Generics) -> TokenStream {
     let mut unique_params = Vec::new();
 
     for param in &generics.params {
-        let name = match param {
-            GenericParam::Type(t) => t.ident.to_string(),
-            GenericParam::Lifetime(l) => l.lifetime.to_string(),
-            GenericParam::Const(c) => c.ident.to_string(),
+        let argument = match param {
+            GenericParam::Type(t) => t.ident.to_token_stream(),
+            GenericParam::Lifetime(l) => l.lifetime.to_token_stream(),
+            GenericParam::Const(c) => c.ident.to_token_stream(),
         };
-
-        if seen.insert(name) {
-            // First occurrence.
-            match param {
-                GenericParam::Type(t) => {
-                    let ident = &t.ident;
-                    unique_params.push(quote! { #ident });
-                }
-                GenericParam::Lifetime(l) => {
-                    let lifetime = &l.lifetime;
-                    unique_params.push(quote! { #lifetime });
-                }
-                GenericParam::Const(c) => {
-                    let ident = &c.ident;
-                    unique_params.push(quote! { #ident });
-                }
-            }
+        if seen.insert(argument.to_string()) {
+            unique_params.push(argument);
         }
     }
 
