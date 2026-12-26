@@ -25,21 +25,19 @@ const LOCK_DOT_SPACING: i32 = LOCK_DOT_DIAMETER as i32 + 2;
 
 /// Display orientation derived from dimensions.
 enum Orientation {
-    /// w > h (e.g. 128x64, 128x32)
+    /// w >= h (e.g. 128x64, 128x32)
     Landscape,
     /// h > w (e.g. 32x128)
     Portrait,
 }
 
-/// Pre-computed layout: vertical zone boundaries for each section.
+/// Pre-computed layout for the current display.
 struct Layout {
     orientation: Orientation,
     w: i32,
     h: i32,
-    /// Y positions of horizontal separators between zones.
-    /// Landscape: 3 zones  (info | modifiers | status)
-    /// Portrait:  4 zones  (info | mods_top | mods_bot | status)
-    zones: [i32; 5],
+    /// Landscape has three zones and portrait has four. The bottom zone takes the remainder.
+    zone_height: i32,
 }
 
 impl Layout {
@@ -48,39 +46,23 @@ impl Layout {
         let w = bbox.size.width as i32;
         let h = bbox.size.height as i32;
 
-        let (orientation, zones) = if w >= h {
-            // Landscape: 3 equal zones
-            let z = h / 3;
-            (Orientation::Landscape, [0, z, 2 * z, h, h])
+        let (orientation, zone_height) = if w >= h {
+            (Orientation::Landscape, h / 3)
         } else {
-            // Portrait: 4 equal zones
-            let z = h / 4;
-            (Orientation::Portrait, [0, z, 2 * z, 3 * z, h])
+            (Orientation::Portrait, h / 4)
         };
 
         Self {
             orientation,
             w,
             h,
-            zones,
+            zone_height,
         }
     }
 
-    /// Vertical center baseline for text in zone `z`.
-    fn zone_center_y(&self, z: usize) -> i32 {
-        let top = self.zones[z];
-        let bot = self.zones[z + 1];
-        top + (bot - top) / 2
-    }
-
-    /// Top of zone `z`.
-    fn zone_top(&self, z: usize) -> i32 {
-        self.zones[z]
-    }
-
-    /// Height of zone `z`.
-    fn zone_height(&self, z: usize) -> i32 {
-        self.zones[z + 1] - self.zones[z]
+    /// Vertical center of a non-final zone.
+    fn zone_center_y(&self, z: i32) -> i32 {
+        z * self.zone_height + self.zone_height / 2
     }
 
     /// Horizontal center for `n` characters (FONT_5X8, char width = 5).
@@ -188,14 +170,9 @@ fn draw_mod_row<D: DrawTarget<Color = BinaryColor>>(display: &mut D, mods: &[(&[
 }
 
 fn draw_status_zone<D: DrawTarget<Color = BinaryColor>>(ctx: &RenderContext, display: &mut D, layout: &Layout) {
-    let status_zone = match layout.orientation {
-        Orientation::Landscape => 2,
-        Orientation::Portrait => 3,
-    };
-
     // Lock indicator dots (bottom-left of zone)
     let lock_h = LOCK_DOT_DIAMETER as i32 + LOCK_DOT_SPACING;
-    let lock_y = layout.zone_top(status_zone) + layout.zone_height(status_zone) - lock_h;
+    let lock_y = layout.h - lock_h;
     draw_lock_dots(ctx, display, 2, lock_y);
 
     // Battery (right side)
@@ -231,12 +208,8 @@ fn draw_battery_icon<D: DrawTarget<Color = BinaryColor>>(
 
     const TOTAL_H: i32 = NUB_H + BODY_H;
 
-    let status_zone = match layout.orientation {
-        Orientation::Landscape => 2,
-        Orientation::Portrait => 3,
-    };
     // Pin battery to the bottom of the status zone
-    let top_y = layout.zone_top(status_zone) + layout.zone_height(status_zone) - TOTAL_H;
+    let top_y = layout.h - TOTAL_H;
 
     let body_x = layout.w - BODY_W;
     let nub_x = body_x + (BODY_W - NUB_W) / 2;
@@ -327,7 +300,7 @@ fn draw_ble_indicator<D: DrawTarget<Color = BinaryColor>>(connected: bool, displ
     const GAP: i32 = 2;
 
     let bt_x = layout.w - BT_W - 2;
-    let bt_y = layout.zone_top(0) + 2;
+    let bt_y = 2;
 
     let bt_raw: ImageRaw<BinaryColor> = ImageRaw::new(&icons::BT_ICON, icons::BT_ICON_W);
     Image::new(&bt_raw, Point::new(bt_x, bt_y)).draw(display).ok();
