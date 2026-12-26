@@ -14,6 +14,12 @@ use crate::event::{KeyboardEvent, KeyboardEventSource, TouchPos};
 use crate::test_support::test_block_on as block_on;
 use crate::{a, k, layer, mo, th, thp};
 
+impl Keyboard<'_> {
+    fn held_keycodes(&self) -> [HidKeyCode; 6] {
+        self.report_keycodes().map(|c| HidKeyCode::from_repr(c).unwrap())
+    }
+}
+
 #[rustfmt::skip]
 pub const fn get_keymap() -> [[[KeyAction; 14]; 5]; 2] {
     [

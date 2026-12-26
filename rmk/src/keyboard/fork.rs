@@ -25,6 +25,8 @@ impl Keyboard<'_> {
     }
 
     /// Compute a single fork chain. The caller installs it once the previous binding has ended.
+    // Not inlined: keeps the `used` scratch array and fork scan loop out of `process_queued`'s poll frame.
+    #[inline(never)]
     pub(super) fn resolve_fork(
         &self,
         trigger: KeyAction,

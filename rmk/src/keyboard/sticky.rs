@@ -219,6 +219,19 @@ impl Keyboard<'_> {
         release
     }
 
+    /// Expire waiting stickies whose deadlines have passed by `now` and are not blocked.
+    pub(super) fn expire_stickies(&mut self, now: Instant) -> impl Future<Output = ()> {
+        let expired = self.mark_expired_stickies(now);
+        if expired {
+            self.input_time = now;
+        }
+        async move {
+            if expired {
+                self.release_stickies(StickyReleaseReport::Resolved(false)).await;
+            }
+        }
+    }
+
     /// Apply pre-press (`holder: None`) or post-press (`Some(holder)`) sticky transitions.
     /// Returns `true` if any sticky transitioned to `Phase::Releasing`.
     pub(super) fn on_sticky_press(
@@ -300,7 +313,7 @@ impl Keyboard<'_> {
                 })
             });
             let Some(slot) = slot else { break };
-            before.get_or_insert_with(|| (self.sticky_report_mods(report).0, self.boot_keycodes()));
+            before.get_or_insert_with(|| (self.sticky_report_mods(report).0, self.report_keycodes()));
             let StickyEntry { target, origin, .. } = self.stickies.slots[slot].take().unwrap();
             let source = KeyboardEventSource::Sticky(slot as u8);
             // Mark consumers before awaiting so neither `StickyEntry` nor `source` stays live across `.await`.
@@ -310,7 +323,7 @@ impl Keyboard<'_> {
         }
         if keyboard_report {
             let (after_mods, send_mods) = self.sticky_report_mods(report);
-            if before != Some((after_mods, self.boot_keycodes())) {
+            if before != Some((after_mods, self.report_keycodes())) {
                 self.send_keyboard_report(send_mods).await;
             }
         }
