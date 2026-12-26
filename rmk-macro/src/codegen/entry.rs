@@ -56,7 +56,7 @@ pub(crate) fn rmk_entry_select(
     let auto_mouse_layer_enabled = !behavior.auto_mouse_layer.is_empty();
     let auto_mouse_layer_prelude = auto_mouse_layer_enabled.then(|| {
         quote! {
-            let mut auto_mouse_layer = ::rmk::AutoMouseLayerRunner::new(&keymap);
+            let mut auto_mouse_layer = ::rmk::processor::builtin::auto_mouse_layer::AutoMouseLayerProcessor::new(&keymap);
         }
     });
     let devices_task = {
@@ -65,15 +65,16 @@ pub(crate) fn rmk_entry_select(
         if hardware.storage.is_some() {
             devs.push(quote! {storage});
         }
-        if auto_mouse_layer_enabled {
-            devs.push(quote! {auto_mouse_layer});
-        }
         quote! {
             ::rmk::run_all! (
                 #(#devs),*
             )
         }
     };
+    let mut processors = processors;
+    if auto_mouse_layer_enabled {
+        processors.push(quote! {auto_mouse_layer});
+    }
     let processors_task = (!processors.is_empty()).then(|| {
         quote! {
             ::rmk::run_all! (

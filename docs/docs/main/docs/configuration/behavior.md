@@ -613,7 +613,7 @@ reset_timeout_on_key = true
 `deactivate_except` actions are matched against the resolved action too: `GraveEscape` matches as `Escape` or `Grave`, `Repeat` as the key it repeats, and a modifier key or modifier-only `WM` as its modifiers.
 
 ::: warning
-Prefer a dedicated layer that is not bound to any manual keys (like `MO` or `TG`). The auto-mouse task releases its ownership when keyboard-driven changes deactivate the layer, so transient overlap is handled cleanly. Layer state is still a single boolean, however, so pressing `TG(target_layer)` while auto-mouse is active toggles the layer off instead of pinning it on.
+Prefer a dedicated layer that is not bound to any manual keys (like `MO` or `TG`). The auto-mouse processor holds `target_layer` like a momentary `MO` key, so releasing it never turns off a manual `TG`/`TO` or another held `MO`/`LT` key. Pressing `TG(target_layer)` while auto-mouse is active toggles the layer off instead of pinning it on.
 
 Entries that share the same `target_layer` cooperate: the layer stays active until the last device stops moving, so per-device `timeout`/`threshold` differences on a shared layer are safe.
 :::
@@ -687,7 +687,7 @@ let behavior_config = BehaviorConfig {
 };
 
 // include it in `run_all!` alongside the rest:
-let mut auto_mouse_layer = rmk::AutoMouseLayerRunner::new(&keymap);
+let mut auto_mouse_layer = rmk::processor::builtin::auto_mouse_layer::AutoMouseLayerProcessor::new(&keymap);
 run_all!(
     matrix,
     keyboard,

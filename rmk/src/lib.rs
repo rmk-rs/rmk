@@ -76,10 +76,6 @@ pub use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex as RawMutex;
 pub use embassy_time;
 pub use futures;
 pub use heapless;
-// Re-exported here so generated code from `#[rmk_keyboard]` and pure-Rust API
-// users can spawn the auto mouse layer task without depending on internal
-// module paths.
-pub use keyboard::auto_mouse_layer::AutoMouseLayerRunner;
 use keymap::KeyMap;
 pub use keymap::KeymapData;
 #[cfg(feature = "log")]

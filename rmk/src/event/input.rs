@@ -231,6 +231,14 @@ impl KeyboardEvent {
             source: KeyboardEventSource::KeyCode(keycode),
         }
     }
+
+    /// A momentary layer hold, bypassing keymap, combo and fork lookup.
+    pub fn temp_layer(layer: u8, active: bool) -> Self {
+        Self {
+            pressed: active,
+            source: KeyboardEventSource::TempLayer(layer),
+        }
+    }
 }
 
 /// The source of a keyboard event: a keymap position, a behavior's output,
@@ -250,6 +258,8 @@ pub enum KeyboardEventSource {
     Virtual(u8),
     /// A direct keycode, independent of the active layer.
     KeyCode(HidKeyCode),
+    /// A momentary layer hold, independent of the keymap.
+    TempLayer(u8),
 }
 
 impl KeyboardEventSource {
@@ -430,6 +440,11 @@ mod tests {
             let encoded = postcard::to_slice(&event, &mut bytes).unwrap();
             assert_eq!(encoded[1], 6);
             assert_eq!(postcard::from_bytes::<KeyboardEvent>(encoded).unwrap(), event);
+
+            let temp = KeyboardEvent::temp_layer(3, pressed);
+            let encoded = postcard::to_slice(&temp, &mut bytes).unwrap();
+            assert_eq!(encoded[1], 7);
+            assert_eq!(postcard::from_bytes::<KeyboardEvent>(encoded).unwrap(), temp);
         }
     }
 }
