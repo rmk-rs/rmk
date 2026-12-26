@@ -70,7 +70,12 @@ impl Keyboard<'_> {
             };
             self.expire_stickies(Instant::now()).await;
             if event.is_none() {
-                self.fire_expired().await;
+                #[cfg(feature = "_ble")]
+                self.fire_user_hold().await;
+                if let Some(report) = self.update_mouse(None) {
+                    self.send_report(report).await;
+                }
+                self.fire_macro().await;
             }
             crate::poll_separately(core::pin::pin!(self.process_queued(event))).await;
         }
@@ -212,7 +217,7 @@ impl<'a> Keyboard<'a> {
     }
 
     /// The earliest time `run()` must wake up. Every deadline returned here has to be
-    /// cleared or moved forward by `fire_expired` or `process_queued`, otherwise `run()` busy-loops on it.
+    /// cleared or moved forward in `run_keyboard` or `process_queued`, otherwise `run()` busy-loops on it.
     fn next_deadline(&self) -> Option<Instant> {
         [
             self.next_sticky_deadline(),
@@ -228,15 +233,6 @@ impl<'a> Keyboard<'a> {
         .into_iter()
         .flatten()
         .min()
-    }
-
-    /// Handle every deadline that is due. Each step checks its own deadline, so
-    /// calling this too early does nothing.
-    async fn fire_expired(&mut self) {
-        #[cfg(feature = "_ble")]
-        self.fire_user_hold().await;
-        self.update_mouse(None).await;
-        self.fire_macro().await;
     }
 
     /// Process an input source's press or release.
@@ -291,229 +287,217 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Replay buffered inputs in order once the earlier key is decided.
-    fn process_queued(&mut self, event: Option<KeyboardEvent>) -> impl Future<Output = ()> {
-        let mut overflow = event.and_then(|e| self.receive_input(e));
-        async move {
-            loop {
-                let mut release_stickies = false;
-                let mut finish_fork = None;
-                if let Some(fut) = {
-                    let mut dispatch = None;
-                    let mut sticky_profile = None;
-                    let mut hide_fork_mods = false;
+    async fn process_queued(&mut self, mut event: Option<KeyboardEvent>) {
+        loop {
+            let mut release_stickies = false;
+            let mut finish_fork = None;
+            if let Some(fut) = {
+                let mut dispatch = None;
+                let mut sticky_profile = None;
+                let mut hide_fork_mods = false;
 
-                    let key = if let Some(key) = overflow.take() {
-                        Some(key)
-                    } else {
-                        loop {
-                            if !self.held_buffer.keys.is_full()
-                                && let Some((source, at)) = self.paused_combo_release.take()
+                let mut key = event.take().and_then(|e| self.receive_input(e));
+                while key.is_none() {
+                    if !self.held_buffer.keys.is_full()
+                        && let Some((source, at)) = self.paused_combo_release.take()
+                    {
+                        self.release_triggered_combos(source, at);
+                    }
+                    self.held_buffer.sort_by_press_time();
+                    // Later input waits for it, so at most one morse key is undecided.
+                    let keys = &self.held_buffer.keys;
+                    let head = keys.iter().position(|k| k.state.is_undecided());
+                    // Hold queued input while a replay-started macro finishes, unless an undecided morse
+                    // key is active or the buffer is full.
+                    if self.macro_holds_queue
+                        && (head.is_some() || keys.is_full() || !self.keymap.macros(|m| m.is_playing()))
+                    {
+                        self.macro_holds_queue = false;
+                    }
+                    let front = keys.iter().position(|k| matches!(k.state, KeyState::Queued { .. }));
+                    let next = if self.macro_holds_queue {
+                        None
+                    } else if let Some(h) = head {
+                        for key in &mut self.held_buffer.keys[h + 1..] {
+                            if let KeyState::Queued {
+                                pressed: true,
+                                reread_layer,
+                            }
+                            | KeyState::WaitingCombo { reread_layer } = &mut key.state
                             {
-                                self.release_triggered_combos(source, at);
+                                *reread_layer = true;
                             }
-                            self.held_buffer.sort_by_press_time();
-                            // Later input waits for it, so at most one morse key is undecided.
-                            let keys = &self.held_buffer.keys;
-                            let head = keys.iter().position(|k| k.state.is_undecided());
-                            // Hold queued input while a replay-started macro finishes, unless an undecided morse
-                            // key is active or the buffer is full.
-                            if self.macro_holds_queue
-                                && (head.is_some() || keys.is_full() || !self.keymap.macros(|m| m.is_playing()))
-                            {
-                                self.macro_holds_queue = false;
-                            }
-                            let front = keys.iter().position(|k| matches!(k.state, KeyState::Queued { .. }));
-                            let next = if self.macro_holds_queue {
-                                None
-                            } else if let Some(h) = head {
-                                for key in &mut self.held_buffer.keys[h + 1..] {
-                                    if let KeyState::Queued {
-                                        pressed: true,
-                                        reread_layer,
-                                    }
-                                    | KeyState::WaitingCombo { reread_layer } = &mut key.state
-                                    {
-                                        *reread_layer = true;
-                                    }
-                                }
-                                if let Some(d) = self.decide_morse(h, None) {
-                                    dispatch = Some(d);
-                                    break None;
-                                }
-                                self.next_morse_input(h, front)
-                            } else {
-                                front
-                            };
-                            let keys = &self.held_buffer.keys;
-                            let at = next.map_or_else(Instant::now, |i| keys[i].time);
-                            if let Some((i, deadline)) = self.next_buffered_key().filter(|&(_, d)| d <= at) {
-                                match keys[i].state {
-                                    KeyState::WaitingCombo { .. } => {
-                                        let expired = keys[i];
-                                        self.dispatch_combos(Some(expired), deadline);
-                                    }
-                                    KeyState::QuickTap | KeyState::EarlyFired(_) => {
-                                        self.held_buffer.keys.remove(i);
-                                    }
-                                    _ => {
-                                        if let Some(d) = self.decide_morse(i, Some(deadline)) {
-                                            dispatch = Some(d);
-                                            break None;
-                                        }
-                                    }
-                                }
-                                continue;
-                            }
-                            if self.mark_expired_stickies(at) {
-                                self.input_time = at;
-                                release_stickies = true;
-                                break None;
-                            }
-                            if let Some(index) = next {
-                                break Some(self.held_buffer.keys.remove(index));
-                            } else if head.is_some()
-                                && let Some(index) = self.held_buffer.keys.iter().position(|k| {
-                                    matches!(k.state, KeyState::Queued { pressed: false, .. })
-                                        && self
-                                            .registered
-                                            .iter()
-                                            .any(|r| r.source == k.source && !r.is_held_modifier())
-                                        && !self
-                                            .fork_states
-                                            .iter()
-                                            .flatten()
-                                            .any(|f| f.source == k.source && f.hidden.into_bits() != 0)
-                                        && !self.stickies.is_consuming(k.source)
-                                })
-                            {
-                                // Stopping a report output can't change how a queued press resolves, unless the release
-                                // restores a modifier its fork hid or releases a sticky key consuming it.
-                                break Some(self.held_buffer.keys.remove(index));
-                            }
-                            break None;
                         }
+                        if let Some(d) = self.decide_morse(h, None) {
+                            dispatch = Some(d);
+                            break;
+                        }
+                        self.next_morse_input(h, front)
+                    } else {
+                        front
                     };
-
-                    if let Some(mut key) = key {
-                        let KeyState::Queued { pressed, reread_layer } = key.state else {
-                            unreachable!()
-                        };
-                        let source = key.source;
-                        let key_event = KeyboardEvent { source, pressed };
-                        let mut key_action = key.action;
-                        let mut requeued = false;
-
-                        if pressed && !matches!(source, KeyboardEventSource::KeyCode(_)) {
-                            if reread_layer && source.is_physical() {
-                                key_action = self.keymap.get_action_with_layer_cache(key_event);
+                    let keys = &self.held_buffer.keys;
+                    let at = next.map_or_else(Instant::now, |i| keys[i].time);
+                    if let Some((i, deadline)) = self.next_buffered_key().filter(|&(_, d)| d <= at) {
+                        match keys[i].state {
+                            KeyState::WaitingCombo { .. } => {
+                                let expired = keys[i];
+                                self.dispatch_combos(Some(expired), deadline);
                             }
-                            if !self.stickies.is_empty()
-                                && !self
-                                    .held_buffer
-                                    .keys
-                                    .iter()
-                                    .any(|k| k.source == source && matches!(k.state, KeyState::Released(_)))
-                                && let Some(action) = match key_action {
-                                    KeyAction::Single(a) | KeyAction::Tap(a) => Some(a),
-                                    KeyAction::Sticky(a, p) if !self.stickies.matches_sticky_press(source, a, p) => {
-                                        Some(a)
-                                    }
-                                    _ => None,
+                            KeyState::QuickTap | KeyState::EarlyFired(_) => {
+                                self.held_buffer.keys.remove(i);
+                            }
+                            _ => {
+                                if let Some(d) = self.decide_morse(i, Some(deadline)) {
+                                    dispatch = Some(d);
+                                    break;
                                 }
-                                && self.on_sticky_press(self.resolve_action(action, key_event), source, None)
-                            {
-                                self.input_time = key.time;
+                            }
+                        }
+                        continue;
+                    }
+                    if self.mark_expired_stickies(at) {
+                        self.input_time = at;
+                        release_stickies = true;
+                        break;
+                    }
+                    if let Some(index) = next {
+                        key = Some(self.held_buffer.keys.remove(index));
+                    } else if head.is_some()
+                        && let Some(index) = self.held_buffer.keys.iter().position(|k| {
+                            matches!(k.state, KeyState::Queued { pressed: false, .. })
+                                && self
+                                    .registered
+                                    .iter()
+                                    .any(|r| r.source == k.source && !r.is_held_modifier())
+                                && !self
+                                    .fork_states
+                                    .iter()
+                                    .flatten()
+                                    .any(|f| f.source == k.source && f.hidden.into_bits() != 0)
+                                && !self.stickies.is_consuming(k.source)
+                        })
+                    {
+                        // Stopping a report output can't change how a queued press resolves, unless the release
+                        // restores a modifier its fork hid or releases a sticky key consuming it.
+                        key = Some(self.held_buffer.keys.remove(index));
+                    } else {
+                        break;
+                    }
+                }
+
+                if let Some(mut key) = key {
+                    let KeyState::Queued { pressed, reread_layer } = key.state else {
+                        unreachable!()
+                    };
+                    let source = key.source;
+                    let key_event = KeyboardEvent { source, pressed };
+                    let mut key_action = key.action;
+                    let mut requeued = false;
+
+                    if pressed && !matches!(source, KeyboardEventSource::KeyCode(_)) {
+                        if reread_layer && source.is_physical() {
+                            key_action = self.keymap.get_action_with_layer_cache(key_event);
+                        }
+                        if !self.stickies.is_empty()
+                            && !self
+                                .held_buffer
+                                .keys
+                                .iter()
+                                .any(|k| k.source == source && matches!(k.state, KeyState::Released(_)))
+                            && let Some(action) = match key_action {
+                                KeyAction::Single(a) | KeyAction::Tap(a) => Some(a),
+                                KeyAction::Sticky(a, p) if !self.stickies.matches_sticky_press(source, a, p) => Some(a),
+                                _ => None,
+                            }
+                            && self.on_sticky_press(self.resolve_action(action, key_event), source, None)
+                        {
+                            self.input_time = key.time;
+                            key.state = KeyState::Queued {
+                                pressed: true,
+                                reread_layer: true,
+                            };
+                            self.held_buffer.push(key);
+                            release_stickies = true;
+                            requeued = true;
+                        } else {
+                            let fork = self.resolve_fork(key_action, source);
+                            key_action = fork.map_or(key_action, |(_, active, _)| active.replacement);
+                            if let Some(i) = self.previous_morse(&key, key_action) {
+                                // Finishing the old binding may change this press's layer.
+                                dispatch = self.decide_morse(i, Some(key.time));
+                                self.held_buffer.remove_source(source);
                                 key.state = KeyState::Queued {
                                     pressed: true,
                                     reread_layer: true,
                                 };
-                                if self.held_buffer.keys.is_full() {
-                                    overflow = Some(key);
-                                } else {
-                                    self.held_buffer.push(key);
-                                }
-                                release_stickies = true;
+                                self.held_buffer.push(key);
                                 requeued = true;
                             } else {
-                                let fork = self.resolve_fork(key_action, source);
-                                key_action = fork.map_or(key_action, |(_, active, _)| active.replacement);
-                                if let Some(i) = self.previous_morse(&key, key_action) {
-                                    // Finishing the old binding may change this press's layer.
-                                    dispatch = self.decide_morse(i, Some(key.time));
-                                    self.held_buffer.remove_source(source);
-                                    key.state = KeyState::Queued {
-                                        pressed: true,
-                                        reread_layer: true,
-                                    };
-                                    self.held_buffer.push(key);
-                                    requeued = true;
-                                } else {
-                                    let keys = &mut self.held_buffer.keys;
-                                    if source.is_physical()
-                                        && let Some(next) =
-                                            keys.iter_mut().find(|k| k.queued_from(source) && k.seq() > key.seq())
-                                        && matches!(next.state, KeyState::Queued { pressed: false, .. })
-                                    {
-                                        next.action = key_action;
-                                    }
-                                    if let Some(binding) = fork {
-                                        hide_fork_mods = self.activate_fork(binding);
-                                    }
+                                let keys = &mut self.held_buffer.keys;
+                                if source.is_physical()
+                                    && let Some(next) =
+                                        keys.iter_mut().find(|k| k.queued_from(source) && k.seq() > key.seq())
+                                    && matches!(next.state, KeyState::Queued { pressed: false, .. })
+                                {
+                                    next.action = key_action;
                                 }
-                            }
-                        } else if !pressed && let Some(fork) = self.active_fork(source) {
-                            key_action = fork.replacement;
-                        }
-
-                        if !requeued {
-                            self.input_time = key.time;
-                            finish_fork = (!pressed).then_some(source);
-                            match key_action {
-                                KeyAction::No | KeyAction::Transparent => {}
-                                KeyAction::Single(action) => dispatch = Some((action, key_event, None)),
-                                KeyAction::Tap(action) if pressed => {
-                                    dispatch = Some((action, key_event, Some(key.time)));
-                                }
-                                KeyAction::Tap(_) => {}
-                                KeyAction::Sticky(action, profile) => {
-                                    match self.sticky_edge(action, profile, key_event, key.time) {
-                                        StickyEdge::Arm => {
-                                            sticky_profile = Some(profile);
-                                            dispatch = Some((action, key_event, None));
-                                        }
-                                        StickyEdge::Release => release_stickies = true,
-                                        StickyEdge::Done => {}
-                                    }
-                                }
-                                KeyAction::TapHold(..) | KeyAction::Morse(..) => {
-                                    dispatch =
-                                        self.process_key_action_morse(&key_action, key_event, key.time, key.order);
-                                }
-                                _ => {
-                                    warn!("KeyAction variant not supported: {:?}", key_action);
+                                if let Some(binding) = fork {
+                                    hide_fork_mods = self.activate_fork(binding);
                                 }
                             }
                         }
-                    } else if dispatch.is_none() && !release_stickies {
-                        return;
+                    } else if !pressed && let Some(fork) = self.active_fork(source) {
+                        key_action = fork.replacement;
                     }
 
-                    if hide_fork_mods {
-                        self.send_keyboard_report_with_resolved_modifiers(false).await;
+                    if !requeued {
+                        self.input_time = key.time;
+                        finish_fork = (!pressed).then_some(source);
+                        match key_action {
+                            KeyAction::No | KeyAction::Transparent => {}
+                            KeyAction::Single(action) => dispatch = Some((action, key_event, None)),
+                            KeyAction::Tap(action) if pressed => {
+                                dispatch = Some((action, key_event, Some(key.time)));
+                            }
+                            KeyAction::Tap(_) => {}
+                            KeyAction::Sticky(action, profile) => {
+                                match self.sticky_edge(action, profile, key_event, key.time) {
+                                    StickyEdge::Arm => {
+                                        sticky_profile = Some(profile);
+                                        dispatch = Some((action, key_event, None));
+                                    }
+                                    StickyEdge::Release => release_stickies = true,
+                                    StickyEdge::Done => {}
+                                }
+                            }
+                            KeyAction::TapHold(..) | KeyAction::Morse(..) => {
+                                dispatch = self.process_key_action_morse(&key_action, key_event, key.time, key.order);
+                            }
+                            _ => {
+                                warn!("KeyAction variant not supported: {:?}", key_action);
+                            }
+                        }
                     }
-                    dispatch.map(|(action, key_event, tap_release)| {
-                        self.dispatch(action, key_event, tap_release, sticky_profile)
-                    })
-                } {
-                    fut.await;
-                } else if release_stickies {
-                    self.release_stickies(StickyReleaseReport::Resolved(false)).await;
+                } else if dispatch.is_none() && !release_stickies {
+                    return;
                 }
-                if let Some(source) = finish_fork
-                    && self.finish_fork(source)
-                {
+
+                if hide_fork_mods {
                     self.send_keyboard_report_with_resolved_modifiers(false).await;
                 }
+                dispatch.map(|(action, key_event, tap_release)| {
+                    self.dispatch(action, key_event, tap_release, sticky_profile)
+                })
+            } {
+                fut.await;
+            } else if release_stickies {
+                self.release_stickies(StickyReleaseReport::Resolved(false)).await;
+            }
+            if let Some(source) = finish_fork
+                && self.finish_fork(source)
+            {
+                self.send_keyboard_report_with_resolved_modifiers(false).await;
             }
         }
     }
@@ -877,20 +861,26 @@ impl<'a> Keyboard<'a> {
             self.send_keyboard_report_with_resolved_modifiers(true).await;
         }
         let mut keyboard_report = false;
-        if let Some(report) = other_report(key, event.pressed) {
-            self.send_other_report(event, report).await;
+        let report = if let Some(report) = other_report(key, event.pressed) {
+            self.update_output(event, Output::Other, ModifierCombination::new());
+            Some(report)
         } else if let KeyCode::Hid(hid) = key {
             if hid.is_mouse_key() {
                 // Skip `Output::Other` so a fork-observed mouse button's release stays ordered behind undecided morse keys.
                 if !self.fork_reads_mouse_button(hid) {
                     self.update_output(event, Output::Other, ModifierCombination::new());
                 }
-                self.update_mouse(Some((hid, event))).await;
+                self.update_mouse(Some((hid, event)))
             } else {
                 keyboard_report = self.update_hid_keycode(hid, mods, event);
+                None
             }
         } else {
             warn!("KeyCode variant not supported: {:?}", key);
+            None
+        };
+        if let Some(report) = report {
+            self.send_report(report).await;
         }
         if hold_mods && !event.pressed {
             self.update_output(event, Output::Modifier, mods);
@@ -899,22 +889,15 @@ impl<'a> Keyboard<'a> {
         keyboard_report
     }
 
-    /// Send a consumer or system control report, marking its source as `Output::Other`.
-    fn send_other_report(&mut self, event: KeyboardEvent, report: Report) -> impl Future<Output = ()> {
-        self.update_output(event, Output::Other, ModifierCombination::new());
-        self.send_report(report)
-    }
-
-    /// Process a mouse key event, or fire any repeats due at the timer wakeup.
-    async fn update_mouse(&mut self, event: Option<(HidKeyCode, KeyboardEvent)>) {
+    /// Process a mouse key event, or compute any repeat report due at the timer wakeup.
+    fn update_mouse(&mut self, event: Option<(HidKeyCode, KeyboardEvent)>) -> Option<Report> {
         let now = Instant::now();
         let config = self.keymap.mouse_key_config();
-        if let Some(report) = self.mouse.update(event, now, config) {
-            if event.is_some() {
-                self.keymap.set_mouse_buttons(report.buttons);
-            }
-            self.send_report(Report::MouseReport(report)).await;
+        let report = self.mouse.update(event, now, config)?;
+        if event.is_some() {
+            self.keymap.set_mouse_buttons(report.buttons);
         }
+        Some(Report::MouseReport(report))
     }
 
     /// Run the macro op that is due. One op per call, so `run()` handles a queued

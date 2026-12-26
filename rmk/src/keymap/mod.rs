@@ -442,14 +442,11 @@ impl KeyMapInner<'_> {
         self.layer_state[layer] || self.held_layers.iter().any(|(_, held)| *held as usize == layer)
     }
 
-    fn source_pos_and_hand(&self, source: KeyboardEventSource) -> (Option<rmk_types::key_position::KeyPos>, Hand) {
-        match source {
-            KeyboardEventSource::Key(p) => {
-                let i = self.cache_index(p.row as usize, p.col as usize);
-                (Some(p), self.hand.get(i).copied().unwrap_or(Hand::Unknown))
-            }
-            _ => (None, Hand::Unknown),
-        }
+    fn hand(&self, source: KeyboardEventSource) -> Hand {
+        source.as_key_pos().map_or(Hand::Unknown, |p| {
+            let i = self.cache_index(p.row as usize, p.col as usize);
+            self.hand.get(i).copied().unwrap_or(Hand::Unknown)
+        })
     }
 
     fn check_layer(&self, layer_num: u8) -> Option<usize> {
@@ -748,11 +745,8 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().held_layers.iter().any(|&(s, _)| s == source)
     }
 
-    pub(crate) fn source_pos_and_hand(
-        &self,
-        source: KeyboardEventSource,
-    ) -> (Option<rmk_types::key_position::KeyPos>, Hand) {
-        self.inner.borrow().source_pos_and_hand(source)
+    pub(crate) fn hand(&self, source: KeyboardEventSource) -> Hand {
+        self.inner.borrow().hand(source)
     }
 
     pub(crate) fn with_auto_mouse_layers<R>(&self, f: impl FnOnce(&[crate::config::AutoMouseLayerConfig]) -> R) -> R {
@@ -766,7 +760,7 @@ impl<'a> KeyMap<'a> {
         source: KeyboardEventSource,
     ) -> bool {
         let inner = self.inner.borrow();
-        let (pos, hand) = inner.source_pos_and_hand(source);
+        let (pos, hand) = (source.as_key_pos(), inner.hand(source));
         #[cfg(feature = "host")]
         {
             inner
@@ -859,16 +853,6 @@ impl<'a> KeyMap<'a> {
 
     pub(crate) fn get_keymap_config(&self) -> (usize, usize, usize) {
         self.inner.borrow().get_keymap_config()
-    }
-
-    pub(crate) fn hand_at(&self, row: usize, col: usize) -> Hand {
-        let inner = self.inner.borrow();
-        let idx = inner.cache_index(row, col);
-        if idx < inner.hand.len() {
-            inner.hand[idx]
-        } else {
-            Hand::Unknown
-        }
     }
 
     pub(crate) fn combo_timeout(&self) -> Duration {

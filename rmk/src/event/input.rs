@@ -261,6 +261,13 @@ impl KeyboardEventSource {
         matches!(self, Self::Key(_) | Self::RotaryEncoder(_) | Self::Touch(_))
     }
 
+    pub(crate) fn as_key_pos(self) -> Option<KeyPos> {
+        match self {
+            Self::Key(p) => Some(p),
+            _ => None,
+        }
+    }
+
     pub(crate) fn key_pos(col: u8, row: u8) -> Self {
         Self::Key(KeyPos { row, col })
     }

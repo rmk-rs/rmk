@@ -429,10 +429,7 @@ impl<'a> Keyboard<'a> {
 
     /// Whether `key` taps when a key at `source` interrupts it: unilateral tap is on and both are on the same hand.
     fn is_unilateral_tap(&self, key: &HeldKey, source: KeyboardEventSource) -> bool {
-        let hand = |source| match source {
-            KeyboardEventSource::Key(p) => self.keymap.hand_at(p.row as usize, p.col as usize),
-            _ => rmk_types::key_position::Hand::Unknown,
-        };
-        Self::is_unilateral_tap_enabled(self.keymap, &key.action) && hand(key.source).is_same_side(hand(source))
+        Self::is_unilateral_tap_enabled(self.keymap, &key.action)
+            && self.keymap.hand(key.source).is_same_side(self.keymap.hand(source))
     }
 }

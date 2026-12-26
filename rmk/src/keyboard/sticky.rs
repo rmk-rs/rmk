@@ -77,6 +77,12 @@ impl StickyEntry {
             self.phase = Phase::Waiting;
         }
     }
+
+    fn is_layer_invalidated(&self, keymap: &crate::keymap::KeyMap, active_layer: u8) -> bool {
+        self.phase.is_cancellable()
+            && self.layer != active_layer
+            && keymap.sticky_profile(self.profile).release_on.layer_change()
+    }
 }
 
 /// Active sticky keys.
@@ -208,9 +214,7 @@ impl Keyboard<'_> {
             if (matches!(sticky.phase, Phase::Waiting)
                 && sticky.time <= now
                 && !self.held_buffer.blocks_deadline(sticky.time))
-                || (sticky.phase.is_cancellable()
-                    && sticky.layer != active_layer
-                    && self.keymap.sticky_profile(sticky.profile).release_on.layer_change())
+                || sticky.is_layer_invalidated(self.keymap, active_layer)
             {
                 sticky.phase = Phase::Releasing;
                 release = true;
@@ -220,15 +224,10 @@ impl Keyboard<'_> {
     }
 
     /// Expire waiting stickies whose deadlines have passed by `now` and are not blocked.
-    pub(super) fn expire_stickies(&mut self, now: Instant) -> impl Future<Output = ()> {
-        let expired = self.mark_expired_stickies(now);
-        if expired {
+    pub(super) async fn expire_stickies(&mut self, now: Instant) {
+        if self.mark_expired_stickies(now) {
             self.input_time = now;
-        }
-        async move {
-            if expired {
-                self.release_stickies(StickyReleaseReport::Resolved(false)).await;
-            }
+            self.release_stickies(StickyReleaseReport::Resolved(false)).await;
         }
     }
 
@@ -254,10 +253,9 @@ impl Keyboard<'_> {
             if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
-            let ignored = p.ignore.is_some_and(|ignore| {
-                let (pos, hand) = self.keymap.source_pos_and_hand(origin);
-                ignore.matches(Some(action), pos, hand)
-            });
+            let ignored = p
+                .ignore
+                .is_some_and(|ignore| ignore.matches(Some(action), origin.as_key_pos(), self.keymap.hand(origin)));
             match (holder, waiting, ignored, mode) {
                 (None, true, false, StickyOnKeyReleaseMode::BeforePress)
                 | (Some(_), true, false, StickyOnKeyReleaseMode::AfterPress) => {
@@ -295,9 +293,9 @@ impl Keyboard<'_> {
         }
         let mut before = None;
         let mut keyboard_report = false;
-        loop {
+        while let Some(slot) = {
             let active_layer = self.keymap.active_layer();
-            let slot = self.stickies.slots.iter().enumerate().position(|(i, entry)| {
+            self.stickies.slots.iter().enumerate().position(|(i, entry)| {
                 entry.as_ref().is_some_and(|s| {
                     matches!(s.phase, Phase::Releasing)
                         || (matches!(
@@ -307,12 +305,10 @@ impl Keyboard<'_> {
                                 | Action::TriLayerLower
                                 | Action::TriLayerUpper
                         ) && !self.keymap.holds_layer(KeyboardEventSource::Sticky(i as u8)))
-                        || (s.phase.is_cancellable()
-                            && s.layer != active_layer
-                            && self.keymap.sticky_profile(s.profile).release_on.layer_change())
+                        || s.is_layer_invalidated(self.keymap, active_layer)
                 })
-            });
-            let Some(slot) = slot else { break };
+            })
+        } {
             before.get_or_insert_with(|| (self.sticky_report_mods(report).0, self.report_keycodes()));
             let StickyEntry { target, origin, .. } = self.stickies.slots[slot].take().unwrap();
             let source = KeyboardEventSource::Sticky(slot as u8);

@@ -478,13 +478,11 @@ fn other_reports_do_not_take_keyboard_slots() {
         let mut keyboard = create_test_keyboard();
         for i in 0..keyboard.registered.capacity() as u8 {
             let event = KeyboardEvent::key(i / 14, i % 14, true);
+            keyboard.update_output(event, Output::Other, ModifierCombination::new());
             keyboard
-                .send_other_report(
-                    event,
-                    Report::MediaKeyboardReport(MediaKeyboardReport {
-                        usage_id: ConsumerKey::VolumeIncrement.into(),
-                    }),
-                )
+                .send_report(Report::MediaKeyboardReport(MediaKeyboardReport {
+                    usage_id: ConsumerKey::VolumeIncrement.into(),
+                }))
                 .await;
         }
         keyboard.process_inner(KeyboardEvent::key(3, 0, true)).await;
