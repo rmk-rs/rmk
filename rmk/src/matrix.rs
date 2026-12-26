@@ -11,7 +11,7 @@ pub use crate::driver::gpio::MatrixInputPin;
 use crate::event::{KeyboardEvent, publish_event_async};
 use crate::input_device::InputDevice;
 #[cfg(feature = "host_lock")]
-pub use crate::keymap::MatrixState;
+pub use crate::matrix_state::MatrixState;
 pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;

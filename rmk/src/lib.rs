@@ -112,6 +112,8 @@ pub mod storage;
 // ============================================================================
 pub mod keyboard;
 pub mod keymap;
+#[cfg(feature = "host_lock")]
+mod matrix_state;
 pub mod sleep;
 
 // ============================================================================
