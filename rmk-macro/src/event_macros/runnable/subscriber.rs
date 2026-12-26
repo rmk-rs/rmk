@@ -22,55 +22,21 @@ pub fn generate_event_subscriber(
     enum_name: &syn::Ident,
     vis: &syn::Visibility,
 ) -> TokenStream {
-    let num_events = event_types.len();
-
-    // Subscriber field names
-    let sub_fields: Vec<_> = (0..num_events).map(|i| format_ident!("sub{}", i)).collect();
-
-    // Struct field definitions with types
-    let field_defs: Vec<_> = event_types
-        .iter()
-        .zip(&sub_fields)
-        .map(|(event_type, field_name)| {
-            quote! {
-                #field_name: <#event_type as ::rmk::event::SubscribableEvent>::Subscriber
-            }
-        })
-        .collect();
-
-    // Field initializations in new()
-    let field_inits: Vec<_> = event_types
-        .iter()
-        .zip(&sub_fields)
-        .map(|(event_type, field_name)| {
-            quote! {
-                #field_name: <#event_type as ::rmk::event::SubscribableEvent>::subscriber()
-            }
-        })
-        .collect();
-
-    // select_biased! arms for next_event
-    let select_arms: Vec<_> = sub_fields
-        .iter()
-        .zip(variant_names)
-        .map(|(field_name, variant_name)| {
-            quote! {
-                event = self.#field_name.next_event().fuse() => #enum_name::#variant_name(event),
-            }
-        })
+    let sub_fields: Vec<_> = (0..event_types.len())
+        .map(|i| format_ident!("sub{}", i))
         .collect();
 
     quote! {
         /// Event subscriber for aggregated events
         #vis struct #subscriber_name {
-            #(#field_defs),*
+            #(#sub_fields: <#event_types as ::rmk::event::SubscribableEvent>::Subscriber),*
         }
 
         impl #subscriber_name {
             /// Create a new event subscriber
             pub fn new() -> Self {
                 Self {
-                    #(#field_inits),*
+                    #(#sub_fields: <#event_types as ::rmk::event::SubscribableEvent>::subscriber()),*
                 }
             }
         }
@@ -83,7 +49,9 @@ pub fn generate_event_subscriber(
                 use ::rmk::futures::FutureExt;
 
                 ::rmk::futures::select_biased! {
-                    #(#select_arms)*
+                    #(
+                        event = self.#sub_fields.next_event().fuse() => #enum_name::#variant_names(event),
+                    )*
                 }
             }
         }
@@ -96,26 +64,6 @@ pub fn generate_event_subscriber(
             }
         }
     }
-}
-
-/// Generate process match arms.
-///
-/// This is used by the `#[processor]` macro.
-pub fn generate_event_match_arms(
-    event_types: &[Path],
-    variant_names: &[syn::Ident],
-    enum_name: &syn::Ident,
-) -> Vec<TokenStream> {
-    event_types
-        .iter()
-        .zip(variant_names)
-        .map(|(event_type, variant_name)| {
-            let method_name = event_type_to_handler_method_name(event_type);
-            quote! {
-                #enum_name::#variant_name(event) => self.#method_name(event).await
-            }
-        })
-        .collect()
 }
 
 /// Generate event enum, subscriber, and dispatch body for a subscriber-based macro.
@@ -156,15 +104,7 @@ pub fn generate_event_enum_and_dispatch(
         let subscriber_name = format_ident!("{}ProcessorEventSubscriber", struct_name);
         let variant_names = generate_unique_variant_names(event_types);
 
-        let enum_variants: Vec<TokenStream> = event_types
-            .iter()
-            .zip(&variant_names)
-            .map(|(event_type, variant_name)| {
-                quote! { #variant_name(#event_type) }
-            })
-            .collect();
-
-        let match_arms = generate_event_match_arms(event_types, &variant_names, &enum_name);
+        let handler_names = event_types.iter().map(event_type_to_handler_method_name);
 
         let subscriber_impl = generate_event_subscriber(
             &subscriber_name,
@@ -177,7 +117,7 @@ pub fn generate_event_enum_and_dispatch(
         let enum_def = quote! {
             #[derive(Clone)]
             #vis enum #enum_name {
-                #(#enum_variants),*
+                #(#variant_names(#event_types)),*
             }
         };
 
@@ -187,7 +127,7 @@ pub fn generate_event_enum_and_dispatch(
             subscriber_impl,
             quote! {
                 match event {
-                    #(#match_arms),*
+                    #(#enum_name::#variant_names(event) => self.#handler_names(event).await),*
                 }
             },
         )
