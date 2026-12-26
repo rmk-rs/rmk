@@ -70,8 +70,6 @@ pub fn parse_event_config(tokens: impl Into<TokenStream>) -> Result<EventConfig,
 /// Generate MPSC channel static and trait implementations.
 fn generate_mpsc_channel(
     type_name: &syn::Ident,
-    ty_generics: &syn::TypeGenerics,
-    impl_generics: &syn::ImplGenerics,
     where_clause: Option<&syn::WhereClause>,
     channel_size: Option<TokenStream>,
 ) -> (TokenStream, TokenStream) {
@@ -89,17 +87,17 @@ fn generate_mpsc_channel(
         #[doc(hidden)]
         static #channel_name: ::embassy_sync::channel::Channel<
             ::rmk::RawMutex,
-            #type_name #ty_generics,
+            #type_name,
             { #cap }
         > = ::embassy_sync::channel::Channel::new();
     };
 
     let trait_impls = quote! {
-        impl #impl_generics ::rmk::event::PublishableEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::PublishableEvent for #type_name #where_clause {
             type Publisher = ::embassy_sync::channel::Sender<
                 'static,
                 ::rmk::RawMutex,
-                #type_name #ty_generics,
+                #type_name,
                 { #cap }
             >;
             // A MPSC channel has a single consumer by definition.
@@ -110,11 +108,11 @@ fn generate_mpsc_channel(
             }
         }
 
-        impl #impl_generics ::rmk::event::SubscribableEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::SubscribableEvent for #type_name #where_clause {
             type Subscriber = ::embassy_sync::channel::Receiver<
                 'static,
                 ::rmk::RawMutex,
-                #type_name #ty_generics,
+                #type_name,
                 { #cap }
             >;
 
@@ -123,11 +121,11 @@ fn generate_mpsc_channel(
             }
         }
 
-        impl #impl_generics ::rmk::event::AsyncPublishableEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::AsyncPublishableEvent for #type_name #where_clause {
             type AsyncPublisher = ::embassy_sync::channel::Sender<
                 'static,
                 ::rmk::RawMutex,
-                #type_name #ty_generics,
+                #type_name,
                 { #cap }
             >;
 
@@ -143,8 +141,6 @@ fn generate_mpsc_channel(
 /// Generate PubSub channel static and trait implementations.
 fn generate_pubsub_channel(
     type_name: &syn::Ident,
-    ty_generics: &syn::TypeGenerics,
-    impl_generics: &syn::ImplGenerics,
     where_clause: Option<&syn::WhereClause>,
     config: &EventConfig,
 ) -> (TokenStream, TokenStream) {
@@ -164,7 +160,7 @@ fn generate_pubsub_channel(
         #[doc(hidden)]
         static #channel_name: ::embassy_sync::pubsub::PubSubChannel<
             ::rmk::RawMutex,
-            #type_name #ty_generics,
+            #type_name,
             { #cap },
             { #subs_val },
             { #pubs_val }
@@ -172,7 +168,7 @@ fn generate_pubsub_channel(
     };
 
     let empty_method = quote! {
-        impl #type_name #ty_generics {
+        impl #type_name {
             /// Returns `true` when every subscriber has consumed every published message.
             pub(crate) fn empty() -> bool {
                 #channel_name.is_empty()
@@ -181,11 +177,11 @@ fn generate_pubsub_channel(
     };
 
     let trait_impls = quote! {
-        impl #impl_generics ::rmk::event::PublishableEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::PublishableEvent for #type_name #where_clause {
             type Publisher = ::embassy_sync::pubsub::ImmediatePublisher<
                 'static,
                 ::rmk::RawMutex,
-                #type_name #ty_generics,
+                #type_name,
                 { #cap },
                 { #subs_val },
                 { #pubs_val }
@@ -197,11 +193,11 @@ fn generate_pubsub_channel(
             }
         }
 
-        impl #impl_generics ::rmk::event::SubscribableEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::SubscribableEvent for #type_name #where_clause {
             type Subscriber = ::embassy_sync::pubsub::Subscriber<
                 'static,
                 ::rmk::RawMutex,
-                #type_name #ty_generics,
+                #type_name,
                 { #cap },
                 { #subs_val },
                 { #pubs_val }
@@ -218,11 +214,11 @@ fn generate_pubsub_channel(
             }
         }
 
-        impl #impl_generics ::rmk::event::AsyncPublishableEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::AsyncPublishableEvent for #type_name #where_clause {
             type AsyncPublisher = ::embassy_sync::pubsub::Publisher<
                 'static,
                 ::rmk::RawMutex,
-                #type_name #ty_generics,
+                #type_name,
                 { #cap },
                 { #subs_val },
                 { #pubs_val }
@@ -240,8 +236,6 @@ fn generate_pubsub_channel(
 /// Generate Watch static and trait implementations for a retained state event.
 fn generate_state_watch(
     type_name: &syn::Ident,
-    ty_generics: &syn::TypeGenerics,
-    impl_generics: &syn::ImplGenerics,
     where_clause: Option<&syn::WhereClause>,
     subs: Option<TokenStream>,
 ) -> (TokenStream, TokenStream) {
@@ -259,17 +253,17 @@ fn generate_state_watch(
         #[doc(hidden)]
         static #watch_name: ::embassy_sync::watch::Watch<
             ::rmk::RawMutex,
-            #type_name #ty_generics,
+            #type_name,
             { #subs_val }
         > = ::embassy_sync::watch::Watch::new();
     };
 
     let trait_impls = quote! {
-        impl #impl_generics ::rmk::event::PublishableEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::PublishableEvent for #type_name #where_clause {
             type Publisher = ::embassy_sync::watch::Sender<
                 'static,
                 ::rmk::RawMutex,
-                #type_name #ty_generics,
+                #type_name,
                 { #subs_val }
             >;
             // State retains its latest value for synchronous readers even when `subs == 0`.
@@ -280,11 +274,11 @@ fn generate_state_watch(
             }
         }
 
-        impl #impl_generics ::rmk::event::SubscribableEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::SubscribableEvent for #type_name #where_clause {
             type Subscriber = ::embassy_sync::watch::Receiver<
                 'static,
                 ::rmk::RawMutex,
-                #type_name #ty_generics,
+                #type_name,
                 { #subs_val }
             >;
 
@@ -302,11 +296,11 @@ fn generate_state_watch(
             }
         }
 
-        impl #impl_generics ::rmk::event::AsyncPublishableEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::AsyncPublishableEvent for #type_name #where_clause {
             type AsyncPublisher = ::embassy_sync::watch::Sender<
                 'static,
                 ::rmk::RawMutex,
-                #type_name #ty_generics,
+                #type_name,
                 { #subs_val }
             >;
 
@@ -315,7 +309,7 @@ fn generate_state_watch(
             }
         }
 
-        impl #impl_generics ::rmk::event::StateEvent for #type_name #ty_generics #where_clause {
+        impl ::rmk::event::StateEvent for #type_name #where_clause {
             fn current() -> Self {
                 #watch_name.try_get().unwrap_or_default()
             }
@@ -343,35 +337,16 @@ pub fn event_impl(
         return error.into();
     }
 
-    let type_name = input.ident.clone();
-    let generics = input.generics.clone();
-    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+    let type_name = &input.ident;
+    let where_clause = input.generics.where_clause.as_ref();
 
     // Infer channel type: `state` uses Watch; otherwise `subs`/`pubs` selects PubSub, else MPSC.
     let (channel_static, trait_impls) = if config.state {
-        generate_state_watch(
-            &type_name,
-            &ty_generics,
-            &impl_generics,
-            where_clause,
-            config.subs.clone(),
-        )
+        generate_state_watch(type_name, where_clause, config.subs)
     } else if config.subs.is_some() || config.pubs.is_some() {
-        generate_pubsub_channel(
-            &type_name,
-            &ty_generics,
-            &impl_generics,
-            where_clause,
-            &config,
-        )
+        generate_pubsub_channel(type_name, where_clause, &config)
     } else {
-        generate_mpsc_channel(
-            &type_name,
-            &ty_generics,
-            &impl_generics,
-            where_clause,
-            config.channel_size.clone(),
-        )
+        generate_mpsc_channel(type_name, where_clause, config.channel_size)
     };
 
     let expanded = quote! {
