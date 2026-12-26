@@ -4,8 +4,6 @@ use std::collections::{BTreeMap, HashMap};
 pub struct Behavior {
     pub mouse_key: Option<MouseKey>,
     pub tri_layer: Option<[u8; 3]>,
-    pub one_shot_timeout_ms: Option<u64>,
-    pub one_shot_modifiers: OneShot,
     pub sticky_key: StickyKey,
     pub combos: Option<Combos>,
     pub macros: Option<Macros>,
@@ -90,8 +88,6 @@ pub const DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD: u16 = 1;
 
 /// Fallback for `max_auto_mouse_layers` when no `keyboard.toml` is loaded.
 pub const DEFAULT_MAX_AUTO_MOUSE_LAYERS: usize = 2;
-
-pub type OneShot = crate::OneShotModifiersConfig;
 
 /// Default waiting timeout after source release, in milliseconds.
 pub const DEFAULT_STICKY_WAIT_TIMEOUT_MS: u16 = 1000;
@@ -233,8 +229,6 @@ impl crate::KeyboardTomlConfig {
         let toml_behavior = self.get_behavior_config()?;
 
         let tri_layer = toml_behavior.tri_layer.map(|t| [t.upper, t.lower, t.adjust]);
-
-        let one_shot_timeout_ms = toml_behavior.one_shot.and_then(|o| o.timeout.map(|t| t.0));
 
         let s = toml_behavior.sticky_key;
         let default_raw = crate::StickyProfile {
@@ -418,8 +412,6 @@ impl crate::KeyboardTomlConfig {
         Ok(Behavior {
             mouse_key: toml_behavior.mouse_key,
             tri_layer,
-            one_shot_timeout_ms,
-            one_shot_modifiers: toml_behavior.one_shot_modifiers,
             sticky_key,
             combos,
             macros,

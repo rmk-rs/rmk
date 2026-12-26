@@ -25,22 +25,24 @@ impl Keyboard<'_> {
     }
 
     /// Compute a single fork chain. The caller installs it once the previous binding has ended.
+    // Not inlined: keeps the `used` scratch array and fork scan loop out of `process_queued`'s poll frame.
+    #[inline(never)]
     pub(super) fn resolve_fork(
         &self,
         trigger: KeyAction,
         source: KeyboardEventSource,
     ) -> Option<(usize, ActiveFork, ModifierCombination)> {
-        if self.keymap.forks_is_empty() {
-            return None;
-        }
-        let held = self.resolve_explicit_modifiers(true);
-        let mut state = StateBits {
-            modifiers: held,
-            leds: LedIndicator::from_bits(LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed)),
-            mouse: MouseButtons::from_bits(self.mouse.buttons),
-        };
-        let layer = 1u32.checked_shl(self.keymap.pressed_layer(source).into()).unwrap_or(0);
         self.keymap.with_forks(|forks| {
+            if forks.is_empty() {
+                return None;
+            }
+            let held = self.held_modifiers();
+            let mut state = StateBits {
+                modifiers: held,
+                leds: LedIndicator::from_bits(LOCK_LED_STATES.load(core::sync::atomic::Ordering::Relaxed)),
+                mouse: MouseButtons::from_bits(self.mouse.buttons),
+            };
+            let layer = 1u32.checked_shl(self.keymap.pressed_layer(source).into()).unwrap_or(0);
             let mut used = [false; MAX_FORKS];
             let mut first = None;
             let mut replacement = trigger;
@@ -101,7 +103,7 @@ impl Keyboard<'_> {
     }
 
     pub(super) fn fork_reads_mouse_button(&self, key: HidKeyCode) -> bool {
-        if !(HidKeyCode::MouseBtn1..=HidKeyCode::MouseBtn8).contains(&key) {
+        if !key.is_mouse_button() {
             return false;
         }
         let button = MouseButtons::from_bits(1 << (key as u8 - HidKeyCode::MouseBtn1 as u8));

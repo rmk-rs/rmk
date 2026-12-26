@@ -250,6 +250,8 @@ pub enum KeyboardEventSource {
     Virtual(u8),
     /// A direct keycode, independent of the active layer.
     KeyCode(HidKeyCode),
+    /// Output of the sticky key held in this active slot.
+    Sticky(u8),
 }
 
 impl KeyboardEventSource {
@@ -257,6 +259,13 @@ impl KeyboardEventSource {
     /// synthesized output.
     pub(crate) fn is_physical(self) -> bool {
         matches!(self, Self::Key(_) | Self::RotaryEncoder(_) | Self::Touch(_))
+    }
+
+    pub(crate) fn as_key_pos(self) -> Option<KeyPos> {
+        match self {
+            Self::Key(p) => Some(p),
+            _ => None,
+        }
     }
 
     pub(crate) fn key_pos(col: u8, row: u8) -> Self {

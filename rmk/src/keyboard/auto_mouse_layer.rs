@@ -265,7 +265,7 @@ fn pointing_step(
 ///
 /// Actions that emit no single keycode/modifier set (layer switches, macro triggers,
 /// user keys, keyboard controls, ...) are unclassifiable and never deactivate; resolved
-/// actions (including `Again`/`Repeat` and `GraveEscape`) are classified directly.
+/// actions (including `SK`/`OSM`, `Again`/`Repeat`, `GraveEscape`) are classified directly.
 fn keypress_step(
     configs: &[AutoMouseLayerConfig],
     deadlines: &mut [Option<Instant>],
@@ -277,15 +277,15 @@ fn keypress_step(
     let mut released: Vec<u8, MAX_AUTO_MOUSE_LAYERS> = Vec::new();
     let classifiable = matches!(
         action,
-        Action::Key(_) | Action::KeyWithModifier(_, _) | Action::OneShotKey(_) | Action::Modifier(_)
+        Action::Key(_) | Action::KeyWithModifier(_, _) | Action::Modifier(_)
     );
     let mut is_deactivate_except = |idx: usize| -> bool {
         if matches_deactivate_except(idx, action) {
             return true;
         }
-        // For `KeyWithModifier(hid, _)` / `OneShotKey(hid)`, also check the underlying keycode
+        // For `KeyWithModifier(hid, _)`, also check the underlying keycode
         // (so e.g. Shift+MouseBtn1 stays covered by `BuiltinKeyGroup::MOUSE`).
-        if let Action::KeyWithModifier(hid, _) | Action::OneShotKey(hid) = action {
+        if let Action::KeyWithModifier(hid, _) = action {
             return matches_deactivate_except(idx, Action::Key(KeyCode::Hid(hid)));
         }
         false
