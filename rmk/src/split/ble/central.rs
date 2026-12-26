@@ -17,7 +17,7 @@ use crate::ble_stack::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, st
 use crate::ble_stack::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
 use crate::event::{EventSubscriber, SleepStateEvent, StateEvent, SubscribableEvent};
 use crate::sleep::report_activity;
-use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+use crate::split::driver::{PeripheralKeys, PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
 use crate::state::set_peripheral_connected;
 use crate::storage::schema::{PeerAddress, StorageItem, StorageKey, StorageValue};
@@ -431,12 +431,15 @@ async fn run_central_manager_task<
     info!("Updating connection parameters for peripheral");
     update_conn_params(stack, conn, &default_split_conn_params()).await;
 
+    // Outlives the session futures, which are cancelled when the link drops.
+    let mut keys = PeripheralKeys::new(matrix_config);
     let (Either3::First(e) | Either3::Second(e) | Either3::Third(e)) = select3(
         ble_central_task(&client, conn),
-        discover_and_run_manager(id, &client, matrix_config),
+        discover_and_run_manager(id, &client, &mut keys),
         update_conn_params_on_sleep_change(stack, conn),
     )
     .await;
+    keys.release_all().await;
     e
 }
 
@@ -466,7 +469,7 @@ async fn ble_central_task<'a, C: Controller + ControllerCmdAsync<LeSetPhy>, P: P
 async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool>(
     id: usize,
     client: &GattClient<'_, C, P, 10>,
-    matrix_config: PeripheralMatrixConfig,
+    keys: &mut PeripheralKeys,
 ) -> Result<(), BleHostError<C::Error>> {
     let services = client
         .services_by_uuid(&Uuid::new_long(SPLIT_SERVICE_UUID.to_le_bytes()))
@@ -490,7 +493,7 @@ async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, 
         client,
     };
     #[cfg(not(feature = "custom_message"))]
-    PeripheralManager::new(split_ble_driver, id, matrix_config).run().await;
+    PeripheralManager::new(split_ble_driver, id, keys).run().await;
     // A peripheral built without `custom_message` has no such characteristics;
     #[cfg(feature = "custom_message")]
     {
@@ -550,7 +553,7 @@ async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, 
         };
 
         select3(
-            PeripheralManager::new(split_ble_driver, id, matrix_config).run(),
+            PeripheralManager::new(split_ble_driver, id, keys).run(),
             from_peripheral,
             to_this_peripheral,
         )

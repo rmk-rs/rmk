@@ -145,9 +145,14 @@ fn validate_matrix_dims(matrix: &MatrixConfig, rows: usize, cols: usize, ctx: &s
     Ok(())
 }
 
+/// Most keys the central can track as held on one peripheral, the capacity of
+/// `rmk`'s `MatrixState`.
+const MAX_PERIPHERAL_KEYS: usize = 256;
+
 /// Split invariants that per-board dimension checks don't cover: the transport
-/// fields must be consistent with `split.connection`, and every board's region
-/// of the unified matrix must fit `[layout]` without overlapping another board.
+/// fields must be consistent with `split.connection`, every peripheral must fit
+/// the central's held-key tracking, and every board's region of the unified
+/// matrix must fit `[layout]` without overlapping another board.
 fn validate_split_config(split: &SplitConfig, layout: Option<&LayoutTomlConfig>) -> Result<(), String> {
     let boards = || {
         std::iter::once((&split.central, "[split.central]".to_string())).chain(
@@ -192,6 +197,15 @@ fn validate_split_config(split: &SplitConfig, layout: Option<&LayoutTomlConfig>)
                     ));
                 }
             }
+        }
+    }
+
+    for (i, peri) in split.peripheral.iter().enumerate() {
+        if peri.rows * peri.cols > MAX_PERIPHERAL_KEYS {
+            return Err(format!(
+                "keyboard.toml: [[split.peripheral]] #{i} has {} keys; a peripheral supports at most {MAX_PERIPHERAL_KEYS}",
+                peri.rows * peri.cols
+            ));
         }
     }
 
@@ -401,6 +415,22 @@ mod tests {
         split.central.serial = Some(vec![SerialConfig::default()]);
         let err = validate_split_config(&split, None).unwrap_err();
         assert!(err.contains("exactly 1 serial port, got 0"), "{err}");
+    }
+
+    #[test]
+    fn peripheral_matrix_must_fit_held_key_tracking() {
+        // Below a 2x2 central, in a layout big enough for either peripheral.
+        let layout = LayoutTomlConfig {
+            rows: 18,
+            cols: 17,
+            ..layout_4x3()
+        };
+        let mut split = ble_split();
+        split.peripheral[0] = board(16, 16, 2, 0);
+        assert!(validate_split_config(&split, Some(&layout)).is_ok());
+        split.peripheral[0] = board(16, 17, 2, 0);
+        let err = validate_split_config(&split, Some(&layout)).unwrap_err();
+        assert!(err.contains("at most 256"), "{err}");
     }
 
     #[test]

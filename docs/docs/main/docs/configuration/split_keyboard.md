@@ -62,6 +62,8 @@ col_pins = ["P0_30"]
 
 Note that each board's region (`rows`/`cols` plus `row_offset`/`col_offset`) must not overlap another board's region in the whole keyboard's matrix — overlapping regions are rejected at build time.
 
+A peripheral can have at most 256 keys (`rows * cols`). The central tracks which of them are held. When a BLE peripheral disconnects, the central releases them, so a held layer or modifier key doesn't stay active. A serial central can't detect an unplugged cable, so it doesn't release them.
+
 Each board can configure its [battery ADC](./wireless.md#split-battery-adc-configuration). For [left/right BLE battery reporting](./wireless.md#peripheral-battery-reporting-over-ble-gatt) on a measured pair, set `central_side = "left"` or `"right"` in `[split]`.
 
 ## Split keyboard matrix configuration

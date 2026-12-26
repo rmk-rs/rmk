@@ -2,11 +2,13 @@
 //!
 use embassy_futures::select::{Either, select};
 use futures::FutureExt;
+use rmk_types::key_position::KeyPos;
 
 use super::{PeripheralMatrixConfig, SplitMessage};
 #[cfg(feature = "dfu_split")]
 use crate::event::DfuCmdEvent;
 use crate::event::{KeyboardEvent, KeyboardEventSource, SubscribableEvent, publish_event, publish_event_async};
+use crate::matrix_state::MatrixState;
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -29,15 +31,69 @@ pub(crate) trait SplitWriter {
     async fn write(&mut self, message: &SplitMessage) -> Result<usize, SplitDriverError>;
 }
 
+/// The keys one peripheral holds, in its own matrix coordinates. This is the only
+/// place that maps them to the peripheral's region of the central's keymap.
+///
+/// The caller owns it outside the session, so that after the session ends,
+/// including by cancellation, it can release what is still held.
+pub(crate) struct PeripheralKeys {
+    /// This peripheral's matrix size and placement in the central's keymap
+    matrix_config: PeripheralMatrixConfig,
+    pressed: MatrixState,
+}
+
+impl PeripheralKeys {
+    pub(crate) fn new(matrix_config: PeripheralMatrixConfig) -> Self {
+        Self {
+            matrix_config,
+            pressed: MatrixState::new(matrix_config.rows as usize, matrix_config.cols as usize),
+        }
+    }
+
+    async fn forward(&mut self, event: KeyboardEvent, pos: KeyPos) {
+        if pos.row >= self.matrix_config.rows || pos.col >= self.matrix_config.cols {
+            error!("Invalid peripheral row/col: {} {}", pos.row, pos.col);
+            return;
+        }
+        publish_event_async(KeyboardEvent::key(
+            pos.row + self.matrix_config.row_offset,
+            pos.col + self.matrix_config.col_offset,
+            event.pressed,
+        ))
+        .await;
+        // Record only once published, so a session cancelled mid-publish
+        // never leaves a release for a press the keymap didn't see.
+        self.pressed.update(&event);
+    }
+
+    /// Release every key still held, so a held layer or modifier key doesn't
+    /// stay active once the peripheral's session has ended.
+    pub(crate) async fn release_all(&mut self) {
+        for row in 0..self.matrix_config.rows {
+            for col in 0..self.matrix_config.cols {
+                if self.pressed.read(row, col) {
+                    publish_event_async(KeyboardEvent::key(
+                        row + self.matrix_config.row_offset,
+                        col + self.matrix_config.col_offset,
+                        false,
+                    ))
+                    .await;
+                    self.pressed.update(&KeyboardEvent::key(row, col, false));
+                }
+            }
+        }
+    }
+}
+
 /// PeripheralManager runs on the central and manages communication with one split peripheral.
 /// It publishes input events from that peripheral and sends the central's state changes back.
-pub(crate) struct PeripheralManager<T: SplitReader + SplitWriter> {
+pub(crate) struct PeripheralManager<'a, T: SplitReader + SplitWriter> {
     /// Receiver
     pub(crate) transceiver: T,
     /// Peripheral id
     pub(crate) id: usize,
-    /// This peripheral's matrix size and placement in the central's keymap
-    matrix_config: PeripheralMatrixConfig,
+    /// Keys this peripheral holds, owned by the caller beyond the session
+    keys: &'a mut PeripheralKeys,
     #[cfg(feature = "dfu_split")]
     pub(crate) passthrough_crc: crate::crc32::Crc32,
     /// Whether to skip hash comparison and always flash firmware.
@@ -48,17 +104,17 @@ pub(crate) struct PeripheralManager<T: SplitReader + SplitWriter> {
     pub(crate) dfu_aborted: bool,
 }
 
-impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
+impl<'a, T: SplitReader + SplitWriter> PeripheralManager<'a, T> {
     pub(crate) fn new(
         transceiver: T,
         id: usize,
-        matrix_config: PeripheralMatrixConfig,
+        keys: &'a mut PeripheralKeys,
         #[cfg(feature = "dfu_split")] policy: crate::split::dfu::UpdatePolicy,
     ) -> Self {
         Self {
             transceiver,
-            matrix_config,
             id,
+            keys,
             #[cfg(feature = "dfu_split")]
             passthrough_crc: crate::crc32::Crc32::new(),
             #[cfg(feature = "dfu_split")]
@@ -175,23 +231,11 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
     }
 
     /// Process a single message from the peripheral.
-    async fn process_peripheral_message(&self, split_message: SplitMessage) {
+    async fn process_peripheral_message(&mut self, split_message: SplitMessage) {
         trace!("Got message from peripheral: {:?}", split_message);
         match split_message {
             SplitMessage::Key(e) => match e.source {
-                KeyboardEventSource::Key(key_pos) => {
-                    // Verify the row/col
-                    if key_pos.row >= self.matrix_config.rows || key_pos.col >= self.matrix_config.cols {
-                        error!("Invalid peripheral row/col: {} {}", key_pos.row, key_pos.col);
-                        return;
-                    }
-                    publish_event_async(KeyboardEvent::key(
-                        key_pos.row + self.matrix_config.row_offset,
-                        key_pos.col + self.matrix_config.col_offset,
-                        e.pressed,
-                    ))
-                    .await;
-                }
+                KeyboardEventSource::Key(pos) => self.keys.forward(e, pos).await,
                 _ => publish_event_async(e).await,
             },
             // Non-key events are drop-on-full to keep the split read loop responsive.
@@ -216,10 +260,12 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
 
 #[cfg(test)]
 mod tests {
+    use embassy_futures::select::{Either, select};
     use rmk_types::battery::ChargeState;
 
-    use crate::event::{PeripheralBatteryEvent, SubscribableEvent};
-    use crate::split::SplitMessage;
+    use super::{PeripheralKeys, PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+    use crate::event::{EventSubscriber, KeyboardEvent, PeripheralBatteryEvent, SubscribableEvent};
+    use crate::split::{PeripheralMatrixConfig, SplitMessage};
     use crate::state::{current_peripheral_battery_status, set_peripheral_battery};
 
     #[test]
@@ -250,5 +296,53 @@ mod tests {
         let encoded = postcard::to_slice(&SplitMessage::BatteryStatus(status.into()), &mut buffer).unwrap();
         let decoded: SplitMessage = postcard::from_bytes(encoded).unwrap();
         assert!(matches!(decoded, SplitMessage::BatteryStatus(event) if event.0 == status));
+    }
+
+    /// Delivers `incoming` in order, then stays silent like a link that has gone quiet.
+    struct ScriptedLink(std::vec::Vec<SplitMessage>);
+
+    impl SplitReader for ScriptedLink {
+        async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+            if self.0.is_empty() {
+                core::future::pending().await
+            } else {
+                Ok(self.0.remove(0))
+            }
+        }
+    }
+
+    impl SplitWriter for ScriptedLink {
+        async fn write(&mut self, _: &SplitMessage) -> Result<usize, SplitDriverError> {
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn session_end_releases_held_keys_at_central_positions() {
+        let matrix = PeripheralMatrixConfig {
+            rows: 2,
+            cols: 9,
+            row_offset: 1,
+            col_offset: 3,
+        };
+        let mut keys = KeyboardEvent::subscriber();
+        crate::test_support::test_block_on(async {
+            let mut peripheral_keys = PeripheralKeys::new(matrix);
+            let manager = PeripheralManager::new(
+                ScriptedLink(std::vec![SplitMessage::Key(KeyboardEvent::key(1, 8, true))]),
+                0,
+                &mut peripheral_keys,
+                #[cfg(feature = "dfu_split")]
+                crate::split::dfu::UpdatePolicy::MatchHash,
+            );
+            // Cancel the session once the press is through, as a dropped link does.
+            let Either::Second(pressed) = select(manager.run(), keys.next_event()).await else {
+                unreachable!("the scripted link never ends the session")
+            };
+            assert_eq!(pressed, KeyboardEvent::key(2, 11, true));
+
+            peripheral_keys.release_all().await;
+            assert_eq!(keys.try_next_message_pure(), Some(KeyboardEvent::key(2, 11, false)));
+        });
     }
 }
