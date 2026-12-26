@@ -1484,3 +1484,34 @@ fn process_action_publishes_resolved_action_events() {
         }
     });
 }
+
+#[cfg(feature = "_ble")]
+#[test]
+fn temporary_layer_timeout_preserves_user_hold() {
+    use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
+
+    block_on(async {
+        let mut keyboard = create_test_keyboard();
+        keyboard.keymap.set_action_at(
+            KeyboardEventSource::key_pos(1, 1),
+            0,
+            KeyAction::Single(Action::User(0)),
+        );
+        BLE_PROFILE_CHANNEL.clear();
+        keyboard.process_inner(KeyboardEvent::temp_layer(1, true)).await;
+        keyboard.process_inner(KeyboardEvent::key(1, 1, true)).await;
+        assert!(matches!(
+            BLE_PROFILE_CHANNEL.try_receive(),
+            Ok(BleProfileAction::Switch(0))
+        ));
+
+        embassy_time::MockDriver::get().advance(Duration::from_millis(500));
+        keyboard.process_inner(KeyboardEvent::temp_layer(1, false)).await;
+        embassy_time::MockDriver::get().advance(Duration::from_millis(4500));
+        keyboard.fire_user_hold().await;
+        assert!(matches!(
+            BLE_PROFILE_CHANNEL.try_receive(),
+            Ok(BleProfileAction::Disconnect(0))
+        ));
+    });
+}

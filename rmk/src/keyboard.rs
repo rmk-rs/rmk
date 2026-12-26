@@ -251,6 +251,11 @@ impl<'a> Keyboard<'a> {
     }
 
     fn receive_input(&mut self, event: KeyboardEvent) -> Option<QueueAction> {
+        if let KeyboardEventSource::TempLayer(layer) = event.source {
+            self.keymap.hold_layer(layer, event);
+            return None;
+        }
+
         // Capture the event time once so all downstream checks share one timestamp.
         let event_time = Instant::now();
 
@@ -278,10 +283,6 @@ impl<'a> Keyboard<'a> {
                     event,
                     event_time,
                 )));
-            }
-            KeyboardEventSource::TempLayer(layer) => {
-                self.keymap.hold_layer(layer, event);
-                return None;
             }
             _ => {}
         }
