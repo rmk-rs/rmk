@@ -235,19 +235,21 @@ impl From<MorseProfile> for u64 {
 }
 
 // Wire stays packed; human-readable serializers expose named fields.
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "Repr")]
+struct MorseProfileFields {
+    unilateral_tap: Option<bool>,
+    enable_flow_tap: Option<bool>,
+    mode: Option<MorseMode>,
+    hold_timeout_ms: Option<u16>,
+    gap_timeout_ms: Option<u16>,
+    quick_tap_timeout_ms: Option<u16>,
+}
+
 impl Serialize for MorseProfile {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if serializer.is_human_readable() {
-            #[derive(Serialize)]
-            struct Repr {
-                unilateral_tap: Option<bool>,
-                enable_flow_tap: Option<bool>,
-                mode: Option<MorseMode>,
-                hold_timeout_ms: Option<u16>,
-                gap_timeout_ms: Option<u16>,
-                quick_tap_timeout_ms: Option<u16>,
-            }
-            Repr {
+            MorseProfileFields {
                 unilateral_tap: self.unilateral_tap(),
                 enable_flow_tap: self.enable_flow_tap(),
                 mode: self.mode(),
@@ -265,16 +267,7 @@ impl Serialize for MorseProfile {
 impl<'de> Deserialize<'de> for MorseProfile {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         if deserializer.is_human_readable() {
-            #[derive(Deserialize)]
-            struct Repr {
-                unilateral_tap: Option<bool>,
-                enable_flow_tap: Option<bool>,
-                mode: Option<MorseMode>,
-                hold_timeout_ms: Option<u16>,
-                gap_timeout_ms: Option<u16>,
-                quick_tap_timeout_ms: Option<u16>,
-            }
-            let r = Repr::deserialize(deserializer)?;
+            let r = MorseProfileFields::deserialize(deserializer)?;
             Ok(
                 MorseProfile::new(r.unilateral_tap, r.mode, r.hold_timeout_ms, r.gap_timeout_ms)
                     .with_enable_flow_tap(r.enable_flow_tap)
@@ -286,7 +279,7 @@ impl<'de> Deserialize<'de> for MorseProfile {
     }
 }
 
-// TS shape mirrors the `Repr` above; `Option<T>` renders as `T | undefined`.
+// TS shape mirrors `MorseProfileFields` above; `Option<T>` renders as `T | undefined`.
 #[cfg(feature = "wasm")]
 const _: () = {
     #[::wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
