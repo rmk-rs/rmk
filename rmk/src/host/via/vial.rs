@@ -32,18 +32,12 @@ pub(crate) async fn process_vial<'a>(
         }
         VialCommand::GetKeyboardDef => {
             let page = LittleEndian::read_u16(&report.output_data[2..4]) as usize;
-            let start = page * VIAL_EP_SIZE;
-            let mut end = start + VIAL_EP_SIZE;
-            let vial_keyboard_def = &vial_config.vial_keyboard_def;
-            if end < start || start >= vial_keyboard_def.len() {
+            let Some(chunk) = vial_config.vial_keyboard_def.chunks(VIAL_EP_SIZE).nth(page) else {
                 return;
-            }
-            if end > vial_keyboard_def.len() {
-                end = vial_keyboard_def.len();
-            }
-            vial_keyboard_def[start..end].iter().enumerate().for_each(|(i, v)| {
-                report.input_data[i] = *v;
-            });
+            };
+            report.input_data[..chunk.len()].copy_from_slice(chunk);
+            let start = page * VIAL_EP_SIZE;
+            let end = start + chunk.len();
             debug!(
                 "Vial return: page:{} start:{} end: {}, data: {:?}",
                 page, start, end, report.input_data
