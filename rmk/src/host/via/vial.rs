@@ -185,42 +185,23 @@ pub(crate) async fn process_vial<'a>(
                     let _ = ctx.set_tap_capslock_interval(tap_capslock_interval).await;
                 }
 
-                SettingKey::PermissiveHold => {
+                setting @ (SettingKey::PermissiveHold | SettingKey::HoldOnOtherKeyPress) => {
                     let enabled = report.output_data[4] == 1;
-                    let old = ctx.morse_default_profile();
-                    let new_mode = if enabled {
-                        // Hold On Other Key Press has higher priority
-                        if old.mode() == Some(MorseMode::HoldOnOtherPress) {
-                            old.mode()
-                        } else {
-                            // Enable: Set to Permissive Hold
-                            Some(MorseMode::PermissiveHold)
-                        }
+                    let requested = if setting == SettingKey::PermissiveHold {
+                        MorseMode::PermissiveHold
                     } else {
-                        // Disable: Only set to Normal if currently PermissiveHold
-                        if old.mode() == Some(MorseMode::PermissiveHold) {
-                            Some(MorseMode::Normal)
-                        } else {
-                            old.mode() // Keep current mode unchanged
-                        }
+                        MorseMode::HoldOnOtherPress
                     };
-                    let _ = ctx.set_morse_default_profile(old.with_mode(new_mode)).await;
-                }
-                SettingKey::HoldOnOtherKeyPress => {
-                    let enabled = report.output_data[4] == 1;
-                    let old = ctx.morse_default_profile();
-                    let new_mode = if enabled {
-                        // Enable: Set to HoldOnOtherPress (will override other modes)
-                        Some(MorseMode::HoldOnOtherPress)
-                    } else {
-                        // Disable: Only set to Normal if currently HoldOnOtherPress
-                        if old.mode() == Some(MorseMode::HoldOnOtherPress) {
-                            Some(MorseMode::Normal)
-                        } else {
-                            old.mode() // Keep current mode unchanged
-                        }
+                    let profile = ctx.morse_default_profile();
+                    let current = profile.mode();
+                    let next = match (enabled, current) {
+                        // Hold On Other Key Press takes precedence over Permissive Hold.
+                        (true, Some(MorseMode::HoldOnOtherPress)) => current,
+                        (true, _) => Some(requested),
+                        (false, Some(mode)) if mode == requested => Some(MorseMode::Normal),
+                        (false, _) => current,
                     };
-                    let _ = ctx.set_morse_default_profile(old.with_mode(new_mode)).await;
+                    let _ = ctx.set_morse_default_profile(profile.with_mode(next)).await;
                 }
                 SettingKey::QuickTapTerm => {
                     let timeout_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
