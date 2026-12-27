@@ -30,7 +30,7 @@ const _: () = core::assert!(MAX_STORED_LEN <= u8::MAX as usize);
 
 /// Compact, 1-byte-aligned byte buffer for encoded storage values.
 #[derive(Debug)]
-pub(crate) struct StoredBytes {
+struct StoredBytes {
     len: u8,
     buf: [u8; MAX_STORED_LEN],
 }
@@ -160,17 +160,27 @@ fn send_unchecked(mut message: Option<FlashOperationMessage>) -> impl Future<Out
     poll_fn(move |cx| poll_send(&mut message, None, cx))
 }
 
+/// Drops a write reply's unused `Option<StoredBytes>` without a second coroutine frame or panic string.
+struct IgnoreReply<F>(F);
+
+impl<F: Future<Output = Result<Option<StoredBytes>, ()>>> Future for IgnoreReply<F> {
+    type Output = Result<(), ()>;
+
+    fn poll(self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
+        // SAFETY: `self.0` is structurally pinned (`IgnoreReply` has no `Drop` or manual `Unpin`).
+        let inner = unsafe { self.map_unchecked_mut(|s| &mut s.0) };
+        inner.poll(cx).map(|r| r.map(|_| ()))
+    }
+}
+
 /// Send a pre-encoded [`StoreRequest`] and wait until it has landed on flash.
-pub(crate) fn store_encoded(req: StoreRequest) -> impl Future<Output = Result<Option<StoredBytes>, ()>> {
-    request(req.0)
+pub(crate) fn store_encoded(req: StoreRequest) -> impl Future<Output = Result<(), ()>> {
+    IgnoreReply(request(req.0))
 }
 
 /// Write `value` under `key`, resolving once it has landed on flash.
-pub(crate) fn store<V: serde::Serialize>(
-    key: EntryKey<V>,
-    value: V,
-) -> impl Future<Output = Result<Option<StoredBytes>, ()>> {
-    request(encode_store(key, &value).0)
+pub(crate) fn store<V: serde::Serialize>(key: EntryKey<V>, value: V) -> impl Future<Output = Result<(), ()>> {
+    store_encoded(encode_store(key, &value))
 }
 
 /// Write `value` under `key` without waiting for the result.
@@ -549,7 +559,7 @@ mod tests {
         };
         assert!(write.as_mut().poll(&mut cx).is_pending());
         REPLY.signal((id, Ok(None)));
-        assert!(matches!(write.as_mut().poll(&mut cx), Poll::Ready(Ok(None))));
+        assert!(matches!(write.as_mut().poll(&mut cx), Poll::Ready(Ok(()))));
     }
 
     // Boxed: the flash part is 16 KB by value and the `new` future copies it several times.
