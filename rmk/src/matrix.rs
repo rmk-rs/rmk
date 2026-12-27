@@ -15,6 +15,8 @@ pub use crate::keymap::MatrixState;
 pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;
+#[cfg(feature = "async_matrix")]
+pub mod watched;
 
 fn wait_output_settle() {
     #[cfg(cortex_m)]

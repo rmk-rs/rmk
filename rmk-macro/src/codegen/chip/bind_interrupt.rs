@@ -406,7 +406,7 @@ pub(crate) fn bind_interrupt_default(
     }
 }
 
-/// Bind the per-pin handlers needed by the active matrix and input devices.
+/// Bind the per-pin handlers needed by the active matrix and input devices, and the counters of a PPI matrix.
 pub(crate) fn expand_gpio_interrupts(
     chip: &ChipModel,
     matrix: &MatrixConfig,
@@ -420,7 +420,7 @@ pub(crate) fn expand_gpio_interrupts(
     let mut pins = BTreeSet::new();
     if async_matrix {
         match matrix.matrix_type {
-            MatrixType::Normal => {
+            MatrixType::Normal | MatrixType::Ppi => {
                 let inputs = if matrix.row2col {
                     &matrix.col_pins
                 } else {
@@ -515,6 +515,15 @@ pub(crate) fn expand_gpio_interrupts(
             ChipSeries::Esp32 => unreachable!(),
         };
         interrupts.entry(interrupt).or_default().push(handler);
+    }
+    // The PPI matrix wakes the CPU through its counters.
+    if matches!(matrix.matrix_type, MatrixType::Ppi) {
+        for timer in ["TIMER1", "TIMER2", "TIMER3", "TIMER4"] {
+            interrupts
+                .entry(format_ident!("{timer}"))
+                .or_default()
+                .push(quote! { ::rmk::matrix::watched::nrf_pwm::PwmInterruptHandler });
+        }
     }
     interrupts
         .into_iter()
