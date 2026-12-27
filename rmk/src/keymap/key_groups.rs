@@ -88,25 +88,15 @@ impl<'a> KeyGroupPool<'a> {
 
     fn alloc_slot(&mut self, items: &[KeyGroupItem]) -> Option<u8> {
         // Reuse an empty interior slot (`[None]`) if one exists.
-        let mut start = 0usize;
-        let mut current = 0usize;
-        let mut empty_slot = None;
         let used = self.used_len();
-        for (i, entry) in self.pool[..used].iter().enumerate() {
-            if entry.is_none() {
-                if i == start {
-                    empty_slot = Some(u8::try_from(current).ok()?);
-                    break;
-                }
-                current += 1;
-                start = i + 1;
+        let mut slot = 0u8;
+        for group in self.pool[..used].split_inclusive(Option::is_none) {
+            if group.len() == 1 {
+                return self.set_slot(slot, items).then_some(slot);
             }
-        }
-        if let Some(slot) = empty_slot {
-            return self.set_slot(slot, items).then_some(slot);
+            slot = slot.checked_add(1)?;
         }
 
-        let slot = u8::try_from(current).ok()?;
         let end = used + items.len();
         if end + 1 > self.pool.len() {
             return None;
