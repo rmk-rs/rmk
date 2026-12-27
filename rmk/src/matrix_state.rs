@@ -1,23 +1,19 @@
 use rmk_types::key_position::KeyPos;
 
+use crate::MAX_MATRIX_KEYS;
 use crate::event::{KeyboardEvent, KeyboardEventSource};
 
-/// Most positions a [`MatrixState`] can track.
-pub(crate) const MATRIX_STATE_MAX_KEYS: usize = 256;
-
-/// Pressed state of a key matrix, one bit per position.
+/// Pressed state of a key matrix, one bit per key in row-major order.
 pub struct MatrixState {
-    // One bit per key, row-major.
-    state: [u8; MATRIX_STATE_MAX_KEYS / 8],
+    state: [u8; MAX_MATRIX_KEYS.div_ceil(8)],
     row: usize,
     col: usize,
 }
 
 impl MatrixState {
     pub fn new(row: usize, col: usize) -> Self {
-        assert!(row * col <= MATRIX_STATE_MAX_KEYS, "Matrix too large for MatrixState");
         Self {
-            state: [0; MATRIX_STATE_MAX_KEYS / 8],
+            state: [0; MAX_MATRIX_KEYS.div_ceil(8)],
             row,
             col,
         }
@@ -25,17 +21,21 @@ impl MatrixState {
 
     pub fn update(&mut self, event: &KeyboardEvent) {
         if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
-            if row as usize >= self.row || col as usize >= self.col {
-                warn!("Matrix read out of bounds");
+            let Some(index) = self.index(row, col) else {
+                warn!("Matrix update out of bounds");
                 return;
-            }
-            let index = row as usize * self.col + col as usize;
-            let mask = 1 << (index % 8);
-            if event.pressed {
-                self.state[index / 8] |= mask;
-            } else {
-                self.state[index / 8] &= !mask;
-            }
+            };
+            self.set(index, event.pressed);
+        }
+    }
+
+    /// `index` comes from [`Self::index`].
+    pub(crate) fn set(&mut self, index: usize, pressed: bool) {
+        let mask = 1 << (index % 8);
+        if pressed {
+            self.state[index / 8] |= mask;
+        } else {
+            self.state[index / 8] &= !mask;
         }
     }
 
@@ -57,11 +57,19 @@ impl MatrixState {
     }
 
     pub fn read(&self, row: u8, col: u8) -> bool {
-        if row as usize >= self.row || col as usize >= self.col {
+        let Some(index) = self.index(row, col) else {
             warn!("Matrix read out of bounds");
             return false;
-        }
-        let index = row as usize * self.col + col as usize;
+        };
         self.state[index / 8] & (1 << (index % 8)) != 0
+    }
+
+    /// `None` for a position outside the matrix or past `max_matrix_keys`.
+    pub(crate) fn index(&self, row: u8, col: u8) -> Option<usize> {
+        let index = row as usize * self.col + col as usize;
+        if row as usize >= self.row || col as usize >= self.col || index >= MAX_MATRIX_KEYS {
+            return None;
+        }
+        Some(index)
     }
 }

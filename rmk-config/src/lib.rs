@@ -334,6 +334,8 @@ pub(crate) struct RmkConstantsConfig {
     pub flash_channel_size: usize,
     /// The number of the split peripherals
     pub num_split_peripherals: usize,
+    /// Maximum number of keys in the whole matrix (used for `split` or `host_lock` only)
+    pub max_matrix_keys: usize,
     /// The number of available BLE profiles
     pub num_ble_profiles: usize,
     /// Unibody/split central sleep timeout in seconds, independent of transport (0 = disabled).
@@ -483,6 +485,7 @@ impl Default for RmkConstantsConfig {
             vial_channel_size: 4,
             flash_channel_size: 4,
             num_split_peripherals: 0,
+            max_matrix_keys: 256,
             num_ble_profiles: 3,
             split_central_sleep_timeout_seconds: 0,
             max_auto_mouse_layers: None,

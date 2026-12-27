@@ -400,6 +400,8 @@ macro_space_size = 256
 # Default debounce time in ms
 debounce_time = 20
 matrix_scan_interval_us = 100
+# Maximum number of keys in the whole matrix (used for `split` or `host_lock` only)
+max_matrix_keys = 256
 # Report channel size
 report_channel_size = 16
 # Vial channel size

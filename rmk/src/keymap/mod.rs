@@ -194,7 +194,7 @@ struct KeyMapInner<'a> {
     auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
     /// Matrix state for vial lock
     #[cfg(feature = "host_lock")]
-    matrix_state: crate::matrix_state::MatrixState,
+    matrix_state: MatrixState,
 }
 
 impl KeyMapInner<'_> {
@@ -465,20 +465,17 @@ impl<'a> KeyMap<'a> {
         behavior: &'a mut BehaviorConfig,
         positional_config: &'a PositionalConfig<ROW, COL>,
     ) -> Self {
-        // `core::assert!`: a `defmt` build's crate-level `assert!` isn't const-callable.
-        #[cfg(feature = "host_lock")]
+        #[cfg(any(feature = "host_lock", feature = "split"))]
         const {
             core::assert!(
-                ROW * COL <= crate::matrix_state::MATRIX_STATE_MAX_KEYS,
-                "matrix too large for MatrixState"
+                ROW * COL <= crate::MAX_MATRIX_KEYS,
+                "matrix exceeds `max_matrix_keys`, raise it in the `[rmk]` section of keyboard.toml"
             )
         };
-        // Hosts read the matrix state with each row padded to whole bytes.
-        // Vial's matrix tester, which needs `host_lock`, sends it after a 2-byte
-        // header in a 32-byte report.
         #[cfg(all(feature = "vial", feature = "host_lock"))]
         const {
             core::assert!(
+                // 32-byte report minus its 2-byte header
                 ROW * COL.div_ceil(8) <= 30,
                 "matrix too large for the Vial matrix tester"
             )
@@ -544,7 +541,7 @@ impl<'a> KeyMap<'a> {
                 #[cfg(feature = "host")]
                 auto_mouse_deactivate_except,
                 #[cfg(feature = "host_lock")]
-                matrix_state: crate::matrix_state::MatrixState::new(ROW, COL),
+                matrix_state: MatrixState::new(ROW, COL),
             }),
         };
         publish_event(ActiveLayerEvent::new(keymap.active_layer()));

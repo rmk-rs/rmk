@@ -46,6 +46,7 @@ pub struct BuildConstants {
     pub vial_channel_size: usize,
     pub flash_channel_size: usize,
     pub num_split_peripherals: usize,
+    pub max_matrix_keys: usize,
     /// Side of the central when both halves expose standard left/right batteries.
     pub paired_battery_central_side: Option<SplitSide>,
     pub central_battery_user_description: String,
@@ -311,6 +312,7 @@ impl crate::KeyboardTomlConfig {
             vial_channel_size: rmk.vial_channel_size,
             flash_channel_size: rmk.flash_channel_size,
             num_split_peripherals,
+            max_matrix_keys: rmk.max_matrix_keys,
             paired_battery_central_side: pair_side,
             central_battery_user_description: central_battery
                 .battery_user_description
