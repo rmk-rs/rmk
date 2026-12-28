@@ -64,7 +64,7 @@ impl MatrixState {
         self.state[index / 8] & (1 << (index % 8)) != 0
     }
 
-    /// `None` for a position outside the matrix or past `max_matrix_keys`.
+    /// `None` for a position outside the matrix or past `MAX_MATRIX_KEYS`.
     pub(crate) fn index(&self, row: u8, col: u8) -> Option<usize> {
         let index = row as usize * self.col + col as usize;
         if row as usize >= self.row || col as usize >= self.col || index >= MAX_MATRIX_KEYS {

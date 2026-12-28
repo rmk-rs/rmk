@@ -46,6 +46,7 @@ pub struct BuildConstants {
     pub vial_channel_size: usize,
     pub flash_channel_size: usize,
     pub num_split_peripherals: usize,
+    /// Maximum number of keys in the whole matrix, derived from `[layout]`'s `rows * cols` (256 when unset).
     pub max_matrix_keys: usize,
     /// Side of the central when both halves expose standard left/right batteries.
     pub paired_battery_central_side: Option<SplitSide>,
@@ -296,6 +297,12 @@ impl crate::KeyboardTomlConfig {
         validate_u8_capability("max_macros", rmk.max_macros)?;
         validate_u16_capability("macro_space_size", rmk.macro_space_size)?;
         validate_u16_capability("rynk_buffer_size", rmk.rynk_buffer_size)?;
+        let max_matrix_keys = self
+            .layout
+            .as_ref()
+            .map(|l| usize::from(l.rows) * usize::from(l.cols))
+            .unwrap_or(256);
+
         Ok(BuildConstants {
             max_custom_message_size: rmk.max_custom_message_size,
             max_combos: rmk.max_combos,
@@ -312,7 +319,7 @@ impl crate::KeyboardTomlConfig {
             vial_channel_size: rmk.vial_channel_size,
             flash_channel_size: rmk.flash_channel_size,
             num_split_peripherals,
-            max_matrix_keys: rmk.max_matrix_keys,
+            max_matrix_keys,
             paired_battery_central_side: pair_side,
             central_battery_user_description: central_battery
                 .battery_user_description

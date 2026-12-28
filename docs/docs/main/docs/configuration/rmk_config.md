@@ -25,8 +25,6 @@ macro_space_size = 256
 # Default debounce time in ms
 debounce_time = 20
 matrix_scan_interval_us = 100
-# Maximum number of keys in the whole matrix (used for `split` or `host_lock` only)
-max_matrix_keys = 256
 # Report channel size
 report_channel_size = 16
 # Vial channel size
@@ -70,7 +68,6 @@ Increasing the number of combos, forks, morses (tap dances), and macros will inc
 
 - `debounce_time`: Default key debounce time in milliseconds, default value is 20.
 - `matrix_scan_interval_us`: Gap after complete normal-matrix active or polling scans, in microseconds. Defaults to 100 (0.1 ms); `0` removes the timed gap but still yields. Async GPIO idle wake and other matrix types are unchanged. This is not a fixed scan period or transport polling rate; nonzero waits are limited by the time driver's resolution.
-- `max_matrix_keys`: Maximum number of keys (`rows * cols`) in the whole keyboard's matrix, default value is 256. Used only with the `split` or `host_lock` feature, which track held keys. A larger matrix fails to compile until you raise it. Each tracked matrix takes one bit of RAM per key. Vial with `host_lock` and Rynk have their own, lower limits, which this doesn't raise.
 
 ### Channel Configuration
 
