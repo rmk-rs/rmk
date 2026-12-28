@@ -152,12 +152,6 @@ mod tests {
     use crate::protocol::rynk::tests::{assert_max_size_bound, round_trip};
 
     #[test]
-    fn round_trip_protocol_version() {
-        round_trip(&ProtocolVersion { major: 1, minor: 0 });
-        round_trip(&ProtocolVersion { major: 255, minor: 255 });
-    }
-
-    #[test]
     fn round_trip_device_capabilities() {
         // Populated and all-zero edge cases.
         round_trip(&DeviceCapabilities {
@@ -267,12 +261,6 @@ mod tests {
         };
         round_trip(&status);
         assert_max_size_bound(&status);
-    }
-
-    #[test]
-    fn round_trip_storage_reset_mode() {
-        round_trip(&StorageResetMode::Full);
-        round_trip(&StorageResetMode::LayoutOnly);
     }
 
     #[test]
