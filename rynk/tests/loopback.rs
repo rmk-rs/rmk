@@ -62,8 +62,13 @@ async fn with_session(device: DuplexDevice<'_>, script: impl AsyncFnOnce(&Client
     }
 }
 
+/// Events are global, and building a `KeyMap` publishes one, so tests that do
+/// must not overlap.
+static EVENTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test(flavor = "current_thread")]
 async fn client_against_run_session() {
+    let _guard = EVENTS.lock().await;
     // Firmware side.
     let mut behavior = BehaviorConfig::default();
     let positional: PositionalConfig<2, 2> = PositionalConfig::default();
@@ -230,6 +235,7 @@ async fn client_against_run_session() {
 /// `host::lock` / `host::rynk` tests.
 #[tokio::test(flavor = "current_thread")]
 async fn lock_gate_rejects_and_reports() {
+    let _guard = EVENTS.lock().await;
     let mut behavior = BehaviorConfig::default();
     let positional: PositionalConfig<2, 2> = PositionalConfig::default();
     let mut data: KeymapData<2, 2, 1, 0> = KeymapData::new([[[KeyAction::No; 2]; 2]; 1]);
