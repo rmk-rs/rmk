@@ -316,27 +316,10 @@ impl MotionAccumulator {
     /// Accumulate motion and return the divided output, keeping remainder.
     /// A divisor of 0 disables that axis (always outputs 0).
     pub fn accumulate(&mut self, dx: i16, dy: i16, ratio_x: (u8, u8), ratio_y: (u8, u8)) -> (i16, i16) {
-        let out_x = if ratio_x.1 == 0 {
-            self.remainder_x = 0;
-            0
-        } else {
-            let total_x = self.remainder_x.saturating_add(dx * ratio_x.0 as i16);
-            let out = total_x / ratio_x.1 as i16;
-            self.remainder_x = total_x - out * ratio_x.1 as i16;
-            out
-        };
-
-        let out_y = if ratio_y.1 == 0 {
-            self.remainder_y = 0;
-            0
-        } else {
-            let total_y = self.remainder_y.saturating_add(dy * ratio_y.0 as i16);
-            let out = total_y / ratio_y.1 as i16;
-            self.remainder_y = total_y - out * ratio_y.1 as i16;
-            out
-        };
-
-        (out_x, out_y)
+        (
+            scale_motion(dx, ratio_x.0, ratio_x.1, &mut self.remainder_x),
+            scale_motion(dy, ratio_y.0, ratio_y.1, &mut self.remainder_y),
+        )
     }
 
     /// Accumulate motion and return the divided output, keeping remainder.
@@ -1580,6 +1563,73 @@ mod tests {
             );
             inverted.on_pointing_event(scroll(i16::MIN, 0)).await;
             assert_eq!(mouse(USB_REPORT_CHANNEL.try_receive().unwrap()), (0, 0, 0, i16::MAX));
+        });
+    }
+
+    #[cfg(not(feature = "_no_usb"))]
+    #[test]
+    fn scroll_and_sniper_scale_before_narrowing() {
+        use rmk_types::action::KeyAction;
+        use rmk_types::connection::UsbState;
+
+        use crate::channel::USB_REPORT_CHANNEL;
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::keymap::KeymapData;
+
+        block_on(async {
+            crate::state::set_usb_state(UsbState::Configured);
+            USB_REPORT_CHANNEL.clear();
+            let mut behavior = BehaviorConfig::default();
+            let positional = PositionalConfig::<1, 1>::default();
+            let mut data = KeymapData::<1, 1, 1, 0>::new([[[KeyAction::No]]]);
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let mut processor = PointingProcessor::new(&keymap, PointingProcessorConfig::default());
+            let axis = ScrollAxis {
+                multiplier: 100,
+                divisor: 200,
+                invert: false,
+            };
+            for mode in [
+                PointingMode::Scroll(ScrollConfig { wheel: axis, pan: axis }),
+                PointingMode::Sniper(SniperConfig {
+                    multiplier: 100,
+                    divisor: 200,
+                    ..Default::default()
+                }),
+            ] {
+                processor.set_pointing_mode(mode);
+                for expected in [256, 257] {
+                    processor
+                        .on_pointing_event(PointingEvent {
+                            device_id: 0,
+                            axes: [
+                                AxisEvent {
+                                    typ: AxisValType::Rel,
+                                    axis: Axis::X,
+                                    value: 513,
+                                },
+                                AxisEvent {
+                                    typ: AxisValType::Rel,
+                                    axis: Axis::Y,
+                                    value: -513,
+                                },
+                                AxisEvent {
+                                    typ: AxisValType::Rel,
+                                    axis: Axis::Z,
+                                    value: 0,
+                                },
+                            ],
+                        })
+                        .await;
+                    let Report::MouseReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
+                        panic!("expected mouse report");
+                    };
+                    match mode {
+                        PointingMode::Scroll(_) => assert_eq!((report.pan, report.wheel), (expected, expected)),
+                        _ => assert_eq!((report.x, report.y), (expected, -expected)),
+                    }
+                }
+            }
         });
     }
 
