@@ -50,9 +50,10 @@ fn expand_sticky_profile(
 
     quote! {
         ::rmk::config::StickyProfile {
-            release_on: ::rmk::types::sticky::StickyReleaseConditions::new()
-                .with_key(#key)
-                .with_layer_change(#layer_change),
+            release_on: ::rmk::types::sticky::StickyReleaseConditions {
+                key: #key,
+                layer_change: #layer_change,
+            },
             ignore: #ignore,
             wait_timeout_ms: #wait_timeout_ms,
             hold_timeout_ms: #hold_timeout_ms,

@@ -64,7 +64,7 @@ impl StickyEntry {
     fn is_layer_invalidated(&self, keymap: &crate::keymap::KeyMap, active_layer: u8) -> bool {
         self.phase.is_cancellable()
             && self.layer != active_layer
-            && keymap.sticky_profile(self.profile).release_on.layer_change()
+            && keymap.sticky_profile(self.profile).release_on.layer_change
     }
 }
 
@@ -237,7 +237,7 @@ impl Keyboard<'_> {
                 continue;
             }
             let p = self.keymap.sticky_profile(sticky.profile);
-            let mode = p.release_on.key();
+            let mode = p.release_on.key;
             if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
