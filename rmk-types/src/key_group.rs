@@ -31,7 +31,7 @@ pub struct BuiltinKeyGroup {
     /// `Insert..=Up`
     #[bits(1)]
     pub navigation: bool,
-    /// `LCtrl..=RGui`, `Action::Modifier`, and `Action::OneShotModifier`
+    /// `LCtrl..=RGui` and `Action::Modifier`
     #[bits(1)]
     pub modifier: bool,
     /// `KeyCode::Consumer(_)` and HID consumer aliases
@@ -135,26 +135,24 @@ impl BuiltinKeyGroup {
         }
         match action {
             Action::Key(KeyCode::Hid(hid)) => {
-                if (HidKeyCode::A..=HidKeyCode::Z).contains(&hid) {
+                if HidKeyCode::A <= hid && hid <= HidKeyCode::Z {
                     self.alpha()
-                } else if (HidKeyCode::Kc1..=HidKeyCode::Kc0).contains(&hid) {
+                } else if HidKeyCode::Kc1 <= hid && hid <= HidKeyCode::Kc0 {
                     self.number()
-                } else if (HidKeyCode::Minus..=HidKeyCode::Slash).contains(&hid) || hid == HidKeyCode::NonusBackslash {
+                } else if (HidKeyCode::Minus <= hid && hid <= HidKeyCode::Slash) || hid == HidKeyCode::NonusBackslash {
                     self.symbol()
-                } else if (HidKeyCode::Insert..=HidKeyCode::Up).contains(&hid) {
+                } else if HidKeyCode::Insert <= hid && hid <= HidKeyCode::Up {
                     self.navigation()
                 } else if hid.is_modifier() {
                     self.modifier()
                 } else if hid.is_mouse_key() {
                     self.mouse()
-                } else if hid.process_as_consumer().is_some() {
-                    self.media()
                 } else {
-                    false
+                    self.media() && hid.process_as_consumer().is_some()
                 }
             }
             Action::Key(KeyCode::Consumer(_)) => self.media(),
-            Action::Modifier(_) | Action::OneShotModifier(_) => self.modifier(),
+            Action::Modifier(mods) => mods.into_bits() != 0 && self.modifier(),
             _ => false,
         }
     }

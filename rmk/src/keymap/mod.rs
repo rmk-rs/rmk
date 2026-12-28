@@ -25,7 +25,7 @@ use self::combo::ComboState;
 use self::key_groups::{KeyGroupHandle, KeyGroupPool};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
-use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
+use crate::config::{BehaviorConfig, MouseKeyConfig, PositionalConfig, StickyProfile};
 use crate::event::{ActiveLayerEvent, Direction, KeyboardEvent, KeyboardEventSource, publish_event};
 #[cfg(feature = "host_lock")]
 pub use crate::matrix_state::MatrixState;
@@ -286,7 +286,8 @@ impl KeyMapInner<'_> {
             | KeyboardEventSource::Macro
             | KeyboardEventSource::Virtual(_)
             | KeyboardEventSource::KeyCode(_)
-            | KeyboardEventSource::TempLayer(_) => KeyAction::No,
+            | KeyboardEventSource::TempLayer(_)
+            | KeyboardEventSource::Sticky(_) => KeyAction::No,
         }
     }
 
@@ -317,7 +318,8 @@ impl KeyMapInner<'_> {
             | KeyboardEventSource::Macro
             | KeyboardEventSource::Virtual(_)
             | KeyboardEventSource::KeyCode(_)
-            | KeyboardEventSource::TempLayer(_) => {}
+            | KeyboardEventSource::TempLayer(_)
+            | KeyboardEventSource::Sticky(_) => {}
         }
     }
 
@@ -372,7 +374,8 @@ impl KeyMapInner<'_> {
             | KeyboardEventSource::Macro
             | KeyboardEventSource::Virtual(_)
             | KeyboardEventSource::KeyCode(_)
-            | KeyboardEventSource::TempLayer(_) => None,
+            | KeyboardEventSource::TempLayer(_)
+            | KeyboardEventSource::Sticky(_) => None,
         };
         cache.map_or(default_layer, |cache| core::mem::replace(cache, layer))
     }
@@ -420,8 +423,9 @@ impl KeyMapInner<'_> {
         if self.check_layer(layer_num).is_none() {
             return;
         }
+        let evict_macro = event.pressed && !matches!(event.source, KeyboardEventSource::Sticky(_));
         self.held_layers.retain(|&(source, layer)| {
-            layer != layer_num || (source != event.source && (!event.pressed || source != KeyboardEventSource::Macro))
+            layer != layer_num || (source != event.source && (!evict_macro || source != KeyboardEventSource::Macro))
         });
         if event.pressed && self.held_layers.push((event.source, layer_num)).is_err() {
             warn!("Layer holder table full, dropped layer {}", layer_num);
@@ -636,7 +640,8 @@ impl<'a> KeyMap<'a> {
             | KeyboardEventSource::Macro
             | KeyboardEventSource::Virtual(_)
             | KeyboardEventSource::KeyCode(_)
-            | KeyboardEventSource::TempLayer(_) => None,
+            | KeyboardEventSource::TempLayer(_)
+            | KeyboardEventSource::Sticky(_) => None,
         };
         cache.copied().unwrap_or_else(|| inner.get_activated_layer())
     }
@@ -691,6 +696,10 @@ impl<'a> KeyMap<'a> {
 
     pub(crate) fn hand(&self, source: KeyboardEventSource) -> Hand {
         self.inner.borrow().hand(source)
+    }
+
+    pub(crate) fn holds_layer(&self, source: KeyboardEventSource) -> bool {
+        self.inner.borrow().held_layers.iter().any(|&(s, _)| s == source)
     }
 
     pub(crate) fn with_auto_mouse_layers<R>(&self, f: impl FnOnce(&[crate::config::AutoMouseLayerConfig]) -> R) -> R {
@@ -806,12 +815,14 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().behavior.combo.prior_idle_time
     }
 
-    pub(crate) fn one_shot_timeout(&self) -> Duration {
-        self.inner.borrow().behavior.one_shot.timeout
+    pub(crate) fn sticky_profile(&self, profile: u8) -> StickyProfile {
+        let inner = self.inner.borrow();
+        let sk = &inner.behavior.sticky_key;
+        *sk.profiles.get(profile as usize).unwrap_or(&sk.default_profile)
     }
 
-    pub(crate) fn one_shot_modifiers_config(&self) -> OneShotModifiersConfig {
-        self.inner.borrow().behavior.one_shot_modifiers
+    pub(crate) fn one_shot_timeout(&self) -> u16 {
+        self.inner.borrow().behavior.sticky_key.default_profile.wait_timeout_ms
     }
 
     pub(crate) fn tap_interval(&self) -> u16 {
@@ -850,10 +861,6 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().behavior.mouse_key
     }
 
-    pub(crate) fn forks_is_empty(&self) -> bool {
-        self.inner.borrow().behavior.fork.forks.is_empty()
-    }
-
     pub(crate) fn morses_len(&self) -> usize {
         self.inner.borrow().behavior.morse.morses.len()
     }
@@ -862,8 +869,13 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().behavior.combo.timeout = timeout;
     }
 
-    pub(crate) fn set_one_shot_timeout(&self, timeout: Duration) {
-        self.inner.borrow_mut().behavior.one_shot.timeout = timeout;
+    pub(crate) fn set_one_shot_timeout(&self, ms: u16) {
+        self.inner
+            .borrow_mut()
+            .behavior
+            .sticky_key
+            .default_profile
+            .wait_timeout_ms = ms;
     }
 
     pub(crate) fn set_tap_interval(&self, interval: u16) {

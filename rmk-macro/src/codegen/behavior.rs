@@ -26,22 +26,6 @@ fn expand_tri_layer(tri_layer: &Option<[u8; 3]>) -> proc_macro2::TokenStream {
     }
 }
 
-fn expand_one_shot(one_shot_timeout_ms: &Option<u64>) -> proc_macro2::TokenStream {
-    let default = quote! {::rmk::config::OneShotConfig::default()};
-    match one_shot_timeout_ms {
-        Some(millis) => {
-            let timeout = quote! {::embassy_time::Duration::from_millis(#millis)};
-
-            quote! {
-                ::rmk::config::OneShotConfig {
-                    timeout: #timeout,
-                }
-            }
-        }
-        None => default,
-    }
-}
-
 fn expand_sticky_profile(
     profile: &StickyProfile,
     ignore: proc_macro2::TokenStream,
@@ -81,10 +65,18 @@ fn expand_sticky_key(sticky: &StickyKey) -> proc_macro2::TokenStream {
     if *sticky == StickyKey::default() {
         return quote! {};
     }
+    let expand_ignore = |group: &KeyGroup| {
+        if group.builtins.is_empty() && group.items.is_empty() {
+            quote! { ::core::option::Option::None }
+        } else {
+            let group = expand_key_group(group);
+            quote! { ::core::option::Option::Some(#group) }
+        }
+    };
     let default_stmt = (sticky.default_profile != StickyProfile::default()).then(|| {
         let default_profile = expand_sticky_profile(
             &sticky.default_profile,
-            expand_key_group(&sticky.default_profile.ignore),
+            expand_ignore(&sticky.default_profile.ignore),
         );
         quote! { behavior_config.sticky_key.default_profile = #default_profile; }
     });
@@ -92,7 +84,7 @@ fn expand_sticky_key(sticky: &StickyKey) -> proc_macro2::TokenStream {
         let ignore = if profile.ignore == sticky.default_profile.ignore {
             quote! { behavior_config.sticky_key.default_profile.ignore }
         } else {
-            expand_key_group(&profile.ignore)
+            expand_ignore(&profile.ignore)
         };
         expand_sticky_profile(profile, ignore)
     });
@@ -530,9 +522,6 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
     let profiles = ActionProfiles::from_behavior(behavior);
 
     let tri_layer = expand_tri_layer(&behavior.tri_layer);
-    let one_shot = expand_one_shot(&behavior.one_shot_timeout_ms);
-    let activate_on_keypress = behavior.one_shot_modifiers.activate_on_keypress;
-    let quick_release = behavior.one_shot_modifiers.quick_release;
     let sticky_key = expand_sticky_key(&behavior.sticky_key);
     let combos = expand_combos(&behavior.combos, &profiles);
     let macros = expand_macros(&behavior.macros);
@@ -566,11 +555,6 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
     quote! {
         let mut behavior_config = ::rmk::config::BehaviorConfig::default();
         behavior_config.tri_layer = #tri_layer;
-        behavior_config.one_shot = #one_shot;
-        behavior_config.one_shot_modifiers = ::rmk::config::OneShotModifiersConfig {
-            activate_on_keypress: #activate_on_keypress,
-            quick_release: #quick_release,
-        };
         #sticky_key
         behavior_config.keyboard_macros = #macros;
         behavior_config.mouse_key = #mouse_key;
@@ -697,6 +681,14 @@ mod tests {
                 ..StickyProfile::default()
             },
         );
+        profiles.insert(
+            "m_clear".to_string(),
+            StickyProfile {
+                ignore: KeyGroup::default(),
+                wait_timeout_ms: 400,
+                ..StickyProfile::default()
+            },
+        );
 
         let tokens = expand_sticky_key(&StickyKey {
             default_profile,
@@ -704,6 +696,8 @@ mod tests {
         })
         .to_string();
         assert!(tokens.contains("default_profile ="));
+        assert!(tokens.contains("ignore : :: core :: option :: Option :: Some ("));
+        assert!(tokens.contains("ignore : :: core :: option :: Option :: None ,"));
         assert!(tokens.contains("behavior_config . sticky_key . default_profile . ignore"));
         let pos_a = tokens
             .find("wait_timeout_ms : 300u16")

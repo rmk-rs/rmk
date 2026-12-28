@@ -11,8 +11,8 @@ pub(crate) mod via_keycode;
 mod vial;
 
 pub use behavior::{
-    AutoMouseLayerConfig, BehaviorConfig, CombosConfig, ForksConfig, MorsesConfig, MouseKeyConfig, OneShotConfig,
-    OneShotModifiersConfig, StickyKeyConfig, StickyProfile, TapConfig,
+    AutoMouseLayerConfig, BehaviorConfig, CombosConfig, ForksConfig, MorsesConfig, MouseKeyConfig, StickyKeyConfig,
+    StickyProfile, TapConfig,
 };
 #[cfg(feature = "_ble")]
 pub use ble_battery::BleBatteryConfig;
