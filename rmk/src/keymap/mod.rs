@@ -7,6 +7,7 @@ mod storage;
 
 use core::cell::{Ref, RefCell};
 
+use bitfield_struct::bitfield;
 use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
@@ -31,43 +32,11 @@ use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, Posi
 use crate::event::{ActiveLayerEvent, Direction, KeyboardEvent, KeyboardEventSource, publish_event};
 
 /// Per-key runtime state in [`KeyMap`]: cached layer on press (bits 0..7) and pressed flag (bit 7).
-#[derive(Clone, Copy, Default)]
-struct MatrixKeyState(u8);
-
-impl MatrixKeyState {
-    const LAYER_MASK: u8 = 0x7F;
-    const PRESSED_BIT: u8 = 0x80;
-
-    #[inline]
-    const fn new() -> Self {
-        Self(0)
-    }
-
-    #[inline]
-    const fn layer(self) -> u8 {
-        self.0 & Self::LAYER_MASK
-    }
-
-    #[inline]
-    fn set_layer(&mut self, layer: u8) {
-        self.0 = (self.0 & Self::PRESSED_BIT) | (layer & Self::LAYER_MASK);
-    }
-
-    #[cfg(any(feature = "host_lock", feature = "split"))]
-    #[inline]
-    const fn pressed(self) -> bool {
-        self.0 & Self::PRESSED_BIT != 0
-    }
-
-    #[cfg(any(feature = "host_lock", feature = "split"))]
-    #[inline]
-    fn set_pressed(&mut self, pressed: bool) {
-        if pressed {
-            self.0 |= Self::PRESSED_BIT;
-        } else {
-            self.0 &= !Self::PRESSED_BIT;
-        }
-    }
+#[bitfield(u8, order = Lsb)]
+struct MatrixKeyState {
+    #[bits(7)]
+    layer: u8,
+    pressed: bool,
 }
 
 /// All allocated data needed to build a [`KeyMap`].
@@ -401,7 +370,7 @@ impl KeyMapInner<'_> {
                     return default_layer;
                 };
                 let prev = state.layer();
-                state.set_layer(layer);
+                state.set_layer(layer & 0x7F);
                 prev
             }
             KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
@@ -666,7 +635,7 @@ impl<'a> KeyMap<'a> {
             KeyboardEventSource::Key(key_pos) => inner
                 .key_index(key_pos.row, key_pos.col)
                 .and_then(|idx| inner.key_state.get(idx))
-                .map(|s| s.layer()),
+                .map(MatrixKeyState::layer),
             KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
                 let ci = inner.encoder_cache_index(encoder_pos.id as usize, encoder_pos.direction as usize);
                 inner.encoder_layer_cache.get(ci).copied()
@@ -1070,7 +1039,12 @@ impl<'a> KeyMap<'a> {
         for row in 0..inner.row {
             for col in 0..inner.col {
                 let byte = row * row_len + col / 8;
-                if byte < n && inner.key_state.get(row * inner.col + col).is_some_and(|s| s.pressed()) {
+                if byte < n
+                    && inner
+                        .key_state
+                        .get(row * inner.col + col)
+                        .is_some_and(MatrixKeyState::pressed)
+                {
                     target[byte] |= 1 << (col % 8);
                 }
             }
@@ -1101,7 +1075,11 @@ impl<'a> KeyMap<'a> {
             .min(u8::MAX as usize + 1);
         for row in matrix.row_offset as usize..row_end {
             for col in matrix.col_offset as usize..col_end {
-                if inner.key_state.get(row * inner.col + col).is_some_and(|s| s.pressed()) {
+                if inner
+                    .key_state
+                    .get(row * inner.col + col)
+                    .is_some_and(MatrixKeyState::pressed)
+                {
                     return Some((row as u8, col as u8));
                 }
             }

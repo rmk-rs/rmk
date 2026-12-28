@@ -1373,52 +1373,54 @@ fn peripheral_disconnect_publishes_releases_for_its_held_keys() {
     use embassy_futures::select::select;
 
     use crate::split::PeripheralMatrixConfig;
-    use crate::state::{set_peripheral_connected, set_peripheral_matrix, wait_peripheral_released};
+    use crate::state::{set_peripheral_connected, set_peripheral_matrix};
 
     let mut keyboard = create_test_keyboard();
     let mut events = KeyboardEvent::subscriber();
-    let matrix = PeripheralMatrixConfig {
-        rows: 5,
-        cols: 7,
-        row_offset: 0,
-        col_offset: 7,
-    };
-    set_peripheral_matrix(0, matrix);
+    set_peripheral_matrix(
+        0,
+        PeripheralMatrixConfig {
+            rows: 5,
+            cols: 7,
+            row_offset: 0,
+            col_offset: 7,
+        },
+    );
     set_peripheral_connected(0, true);
 
+    let mut releases = std::vec::Vec::new();
     block_on(select(keyboard.run_keyboard(), async {
         // Q is on the central; I and O are on the peripheral, still queued when it disconnects.
         for col in [1, 8, 9] {
             publish_event(KeyboardEvent::key(1, col, true));
         }
         set_peripheral_connected(0, false);
-        // Reconnect waits until `Keyboard` finishes releasing the dropped session's keys.
-        wait_peripheral_released(0).await;
-        set_peripheral_connected(0, true);
-        // A press from the next session stays held and is not cleared by the prior disconnect.
-        publish_event(KeyboardEvent::key(1, 10, true)); // P
+        for _ in 0..3 {
+            events.next_message_pure().await;
+        }
+        for _ in 0..2 {
+            releases.push(events.next_message_pure().await);
+        }
+        // Let `Keyboard` process the published releases and clear `pending_release`.
         yield_now().await;
         yield_now().await;
     }));
 
-    let releases: std::vec::Vec<_> = core::iter::from_fn(|| events.try_next_message_pure())
-        .filter(|e| !e.pressed)
-        .collect();
     assert_eq!(
         releases,
         [KeyboardEvent::key(1, 8, false), KeyboardEvent::key(1, 9, false)]
     );
     let no = HidKeyCode::No;
-    assert_eq!(keyboard.held_keycodes(), [HidKeyCode::Q, HidKeyCode::P, no, no, no, no]);
+    assert_eq!(keyboard.held_keycodes(), [HidKeyCode::Q, no, no, no, no, no]);
 }
 
 #[cfg(feature = "split")]
 #[test]
-fn disconnect_before_run_keyboard_still_releases_and_unblocks_waiter() {
+fn disconnect_before_run_keyboard_still_releases_held_keys() {
     use embassy_futures::select::select;
 
     use crate::split::PeripheralMatrixConfig;
-    use crate::state::{set_peripheral_connected, set_peripheral_matrix, wait_peripheral_released};
+    use crate::state::{set_peripheral_connected, set_peripheral_matrix};
 
     let mut keyboard = create_test_keyboard();
     let mut events = KeyboardEvent::subscriber();
@@ -1436,11 +1438,14 @@ fn disconnect_before_run_keyboard_still_releases_and_unblocks_waiter() {
     publish_event(KeyboardEvent::key(1, 8, true)); // I
     set_peripheral_connected(0, false);
 
-    block_on(select(keyboard.run_keyboard(), wait_peripheral_released(0)));
+    let mut release = None;
+    block_on(select(keyboard.run_keyboard(), async {
+        events.next_message_pure().await;
+        release = Some(events.next_message_pure().await);
+        yield_now().await;
+        yield_now().await;
+    }));
 
-    let releases: std::vec::Vec<_> = core::iter::from_fn(|| events.try_next_message_pure())
-        .filter(|e| !e.pressed)
-        .collect();
-    assert_eq!(releases, [KeyboardEvent::key(1, 8, false)]);
+    assert_eq!(release, Some(KeyboardEvent::key(1, 8, false)));
     assert_eq!(keyboard.held_keycodes(), [HidKeyCode::No; 6]);
 }

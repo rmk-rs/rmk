@@ -19,7 +19,7 @@ use crate::event::{EventSubscriber, SleepStateEvent, StateEvent, SubscribableEve
 use crate::sleep::report_activity;
 use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
-use crate::state::{set_peripheral_connected, set_peripheral_matrix, wait_peripheral_released};
+use crate::state::{set_peripheral_connected, set_peripheral_matrix};
 use crate::storage::schema::{PeerAddress, StorageKey};
 use crate::storage::{read, store_unchecked};
 
@@ -242,11 +242,8 @@ pub(crate) async fn run_peripheral_sessions<
                 // Dropping the last handle files a disconnect request that the stack
                 // runner serves on its own; the pause lets that finish and lets the
                 // peripheral advertise again, so the reconnect finds a clean state.
-                // Also wait for `Keyboard` to finish releasing this session's held keys
-                // before reconnecting so old releases never race with new-session presses.
                 drop(conn);
                 Timer::after_millis(500).await;
-                wait_peripheral_released(id).await;
                 ended.send(id).await;
             }
         }

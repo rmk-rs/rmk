@@ -213,7 +213,6 @@ struct PeripheralSlot {
     pending_release: bool,
     battery: BatteryStatus,
     matrix: crate::split::PeripheralMatrixConfig,
-    release_waker: WakerRegistration,
 }
 
 #[cfg(feature = "split")]
@@ -236,7 +235,6 @@ static PERIPHERAL_SLOTS: Mutex<RawMutex, RefCell<PeripheralSlots>> = Mutex::new(
                 row_offset: 0,
                 col_offset: 0,
             },
-            release_waker: WakerRegistration::new(),
         }
     }; crate::NUM_SPLIT_PERIPHERALS],
     keyboard_waker: WakerRegistration::new(),
@@ -268,33 +266,14 @@ pub(crate) async fn wait_pending_peripheral_release() -> (usize, crate::split::P
     .await
 }
 
-/// Mark peripheral `id`'s disconnect release complete and wake any waiter.
+/// Mark peripheral `id`'s disconnect release complete.
 #[cfg(feature = "split")]
 pub(crate) fn clear_peripheral_pending_release(id: usize) {
     PERIPHERAL_SLOTS.lock(|state| {
         if let Some(slot) = state.borrow_mut().slots.get_mut(id) {
             slot.pending_release = false;
-            slot.release_waker.wake();
         }
     });
-}
-
-/// Wait until `Keyboard` finishes releasing held keys from peripheral `id`'s previous session.
-#[cfg(feature = "split")]
-pub(crate) async fn wait_peripheral_released(id: usize) {
-    poll_fn(|cx| {
-        PERIPHERAL_SLOTS.lock(|state| {
-            let mut state = state.borrow_mut();
-            match state.slots.get_mut(id) {
-                Some(slot) if slot.pending_release => {
-                    slot.release_waker.register(cx.waker());
-                    Poll::Pending
-                }
-                _ => Poll::Ready(()),
-            }
-        })
-    })
-    .await;
 }
 
 /// Latch peripheral `id`'s connected state and broadcast the change.
@@ -309,8 +288,8 @@ pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
             return false;
         }
         slot.connected = connected;
+        slot.pending_release = !connected;
         if !connected {
-            slot.pending_release = true;
             state.keyboard_waker.wake();
         }
         true

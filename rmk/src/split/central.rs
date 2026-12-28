@@ -39,8 +39,6 @@ pub async fn run_peripheral_manager<S: Read + Write>(
     info!("Running peripheral manager {}", id);
 
     // A wired peripheral is connected for as long as its manager runs.
-    // Wait for any previous session's disconnect release to finish before starting a new one.
-    crate::state::wait_peripheral_released(id).await;
     crate::state::set_peripheral_matrix(id, matrix_config);
     crate::state::set_peripheral_connected(id, true);
     peripheral_manager.run().await;
