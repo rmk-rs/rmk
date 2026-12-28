@@ -93,3 +93,18 @@ steps = [
   { rynk = { cmd = "GetKeyAction", payload = { layer = 1, row = 0, col = 0 }, reply = { Single = { Key = { Hid = "Z" } } } } },
 ]
 expect = [["Y"], []]
+
+# Releasing a remapped MO used to leave its layer held.
+[[test]]
+name = "remapped_mo_releases_its_original_layer"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Single = { LayerOn = 1 } } } } },
+  { press = [0, 0] },
+  { rynk = { cmd = "GetCurrentLayer", reply = 1 } },
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Single = { Key = { Hid = "A" } } } } } },
+  { release = [0, 0] },
+  { rynk = { cmd = "GetCurrentLayer", reply = 0 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 0], duration = 10 } },
+]
+expect = [["B"], [], ["A"], []]

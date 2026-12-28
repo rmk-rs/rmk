@@ -155,6 +155,13 @@ pub struct KeyMap<'a> {
     inner: RefCell<KeyMapInner<'a>>,
 }
 
+struct HeldLayer {
+    source: KeyboardEventSource,
+    layer: u8,
+    #[cfg(feature = "host")]
+    direct_mo: bool,
+}
+
 struct KeyMapInner<'a> {
     row: usize,
     col: usize,
@@ -170,7 +177,7 @@ struct KeyMapInner<'a> {
     /// Explicit layer state (toggles and direct activation).
     layer_state: &'a mut [bool],
     /// Momentary layer holders, identified by the same sources as keyboard keys.
-    held_layers: heapless::Vec<(KeyboardEventSource, u8), 8>,
+    held_layers: heapless::Vec<HeldLayer, 8>,
     /// Layer cache for keys: row * col
     layer_cache: &'a mut [u8],
     /// Layer cache for encoders: num_encoder * 2
@@ -324,6 +331,15 @@ impl KeyMapInner<'_> {
     fn get_action_with_layer_cache(&mut self, event: KeyboardEvent) -> KeyAction {
         if !event.pressed {
             let layer = self.replace_layer_cache(event.source, self.behavior.default_layer);
+            // A host edit may have replaced MO while it was held. LM and tap-holds have their own release logic.
+            #[cfg(feature = "host")]
+            if let Some(held) = self
+                .held_layers
+                .iter()
+                .find(|h| h.source == event.source && h.direct_mo)
+            {
+                return KeyAction::Single(Action::LayerOn(held.layer));
+            }
             return self.get_action_at(event.source, layer as usize);
         }
 
@@ -378,7 +394,7 @@ impl KeyMapInner<'_> {
     }
 
     fn is_layer_active(&self, layer: usize) -> bool {
-        self.layer_state[layer] || self.held_layers.iter().any(|(_, held)| *held as usize == layer)
+        self.layer_state[layer] || self.held_layers.iter().any(|h| h.layer as usize == layer)
     }
 
     fn hand(&self, source: KeyboardEventSource) -> Hand {
@@ -416,19 +432,6 @@ impl KeyMapInner<'_> {
         publish_event(ActiveLayerEvent::new(self.get_activated_layer()));
     }
 
-    fn hold_layer(&mut self, layer_num: u8, event: KeyboardEvent) {
-        if self.check_layer(layer_num).is_none() {
-            return;
-        }
-        self.held_layers.retain(|&(source, layer)| {
-            layer != layer_num || (source != event.source && (!event.pressed || source != KeyboardEventSource::Macro))
-        });
-        if event.pressed && self.held_layers.push((event.source, layer_num)).is_err() {
-            warn!("Layer holder table full, dropped layer {}", layer_num);
-        }
-        self.update_tri_layer();
-    }
-
     fn activate_layer(&mut self, layer_num: u8) {
         if let Some(idx) = self.check_layer(layer_num) {
             self.layer_state[idx] = true;
@@ -438,7 +441,7 @@ impl KeyMapInner<'_> {
 
     fn deactivate_layer(&mut self, layer_num: u8) {
         if let Some(idx) = self.check_layer(layer_num) {
-            self.held_layers.retain(|&(_, l)| l != layer_num);
+            self.held_layers.retain(|h| h.layer != layer_num);
             self.layer_state[idx] = false;
             self.update_tri_layer();
         }
@@ -447,7 +450,7 @@ impl KeyMapInner<'_> {
     fn toggle_layer(&mut self, layer_num: u8) {
         if let Some(idx) = self.check_layer(layer_num) {
             let enabled = !self.is_layer_active(idx);
-            self.held_layers.retain(|&(_, l)| l != layer_num);
+            self.held_layers.retain(|h| h.layer != layer_num);
             self.layer_state[idx] = enabled;
             self.update_tri_layer();
         }
@@ -663,7 +666,31 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn hold_layer(&self, layer: u8, event: KeyboardEvent) {
-        self.inner.borrow_mut().hold_layer(layer, event);
+        let source = event.source;
+        #[cfg(feature = "host")]
+        let direct_mo = event.pressed
+            && matches!(source, KeyboardEventSource::Key(_))
+            && self.get_action_at(source, self.pressed_layer(source) as usize)
+                == KeyAction::Single(Action::LayerOn(layer));
+        let mut inner = self.inner.borrow_mut();
+        if inner.check_layer(layer).is_none() {
+            return;
+        }
+        inner.held_layers.retain(|h| {
+            h.layer != layer || (h.source != source && (!event.pressed || h.source != KeyboardEventSource::Macro))
+        });
+        if event.pressed {
+            let held = HeldLayer {
+                source,
+                layer,
+                #[cfg(feature = "host")]
+                direct_mo,
+            };
+            if inner.held_layers.push(held).is_err() {
+                warn!("Layer holder table full, dropped layer {}", layer);
+            }
+        }
+        inner.update_tri_layer();
     }
 
     pub(crate) fn activate_layer(&self, layer_num: u8) {
