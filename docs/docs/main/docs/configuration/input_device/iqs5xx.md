@@ -51,6 +51,8 @@ rdy = "PIN_15"
 # proc_invert_x = true
 # proc_invert_y = true
 # proc_swap_xy = true
+# Let MouseAccel0/1/2 scale cursor motion while held.
+# follow_mouse_accel = true
 # Optional cursor acceleration in PointingProcessor: motion faster than `from`
 # sensor counts per second is scaled up in proportion to its speed, to at most
 # `max` percent. Slower motion passes unchanged. Counts depend on the sensor's

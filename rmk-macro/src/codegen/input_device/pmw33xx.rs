@@ -106,6 +106,7 @@ pub(crate) fn expand_pmw33xx_device(
         let proc_invert_x = sensor.proc_invert_x;
         let proc_invert_y = sensor.proc_invert_y;
         let proc_swap_xy = sensor.proc_swap_xy;
+        let follow_mouse_accel = sensor.follow_mouse_accel;
         let acceleration = expand_pointing_acceleration(&sensor.acceleration);
         let scroll_acceleration = expand_pointing_acceleration(&sensor.scroll_acceleration);
         let report_hz: u16 = sensor.report_hz;
@@ -241,6 +242,7 @@ pub(crate) fn expand_pmw33xx_device(
                 invert_x: #proc_invert_x,
                 invert_y: #proc_invert_y,
                 swap_xy: #proc_swap_xy,
+                follow_mouse_accel: #follow_mouse_accel,
                 acceleration: #acceleration,
                 scroll_acceleration: #scroll_acceleration,
                 ..Default::default()

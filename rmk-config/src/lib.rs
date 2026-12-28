@@ -1478,6 +1478,9 @@ pub struct Pmw3610Config {
     /// Swap X and Y axes
     #[serde(default)]
     pub proc_swap_xy: bool,
+    /// Scale cursor motion with held MouseAccel keys.
+    #[serde(default)]
+    pub follow_mouse_accel: bool,
     /// Cursor acceleration in the PointingProcessor. Off unless configured.
     pub acceleration: Option<PointingAccelerationConfig>,
     /// Scroll-mode acceleration in the PointingProcessor. Off unless configured.
@@ -1531,6 +1534,9 @@ pub struct Pmw33xxConfig {
     // Swap X and Y axes
     #[serde(default)]
     pub proc_swap_xy: bool,
+    /// Scale cursor motion with held MouseAccel keys.
+    #[serde(default)]
+    pub follow_mouse_accel: bool,
     /// Cursor acceleration in the PointingProcessor. Off unless configured.
     pub acceleration: Option<PointingAccelerationConfig>,
     /// Scroll-mode acceleration in the PointingProcessor. Off unless configured.
@@ -1564,6 +1570,9 @@ pub struct Iqs5xxConfig {
     /// Swap X and Y in the PointingProcessor.
     #[serde(default)]
     pub proc_swap_xy: bool,
+    /// Scale cursor motion with held MouseAccel keys.
+    #[serde(default)]
+    pub follow_mouse_accel: bool,
     /// Cursor acceleration in the PointingProcessor. Off unless configured.
     pub acceleration: Option<PointingAccelerationConfig>,
     /// Scroll-mode acceleration in the PointingProcessor. Off unless configured.

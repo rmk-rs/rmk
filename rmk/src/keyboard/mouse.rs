@@ -1,6 +1,7 @@
 //! Mouse keys sample the current speed at input events and repeat deadlines.
 
 use embassy_time::{Duration, Instant};
+use heapless::Vec;
 use rmk_types::keycode::HidKeyCode;
 
 use crate::config::MouseKeyConfig;
@@ -114,8 +115,8 @@ impl Motion {
 
 pub(crate) struct MouseState {
     pub buttons: u8,
-    /// One bit per MouseAccel key. The lowest held key number takes priority.
-    speed_keys: u8,
+    /// Sources holding each MouseAccel key, paired with that key's bit.
+    speed_sources: Vec<(KeyboardEventSource, u8), 8>,
     cursor: Motion,
     wheel: Motion,
 }
@@ -124,9 +125,24 @@ impl MouseState {
     pub fn new() -> Self {
         Self {
             buttons: 0,
-            speed_keys: 0,
+            speed_sources: Vec::new(),
             cursor: Motion::IDLE,
             wheel: Motion::IDLE,
+        }
+    }
+
+    /// One bit per held MouseAccel key. Mouse keys give priority to the lowest key number.
+    fn speed_keys(&self) -> u8 {
+        self.speed_sources.iter().fold(0, |keys, (_, bit)| keys | bit)
+    }
+
+    /// Pointing devices use the fastest held key, independently of the mouse-key ramp.
+    pub(super) fn pointing_speed_quarters(&self) -> u8 {
+        match self.speed_keys() {
+            0b000 => 4,
+            0b001 => 1,
+            0b010 | 0b011 => 2,
+            _ => 8,
         }
     }
 
@@ -137,7 +153,7 @@ impl MouseState {
         config: MouseKeyConfig,
     ) -> Option<MouseReport> {
         use HidKeyCode::*;
-        let old_speed_keys = self.speed_keys;
+        let old_speed_keys = self.speed_keys();
         let max_speed = u32::from(config.max_speed());
         let (cursor_rate, wheel_scale) = match old_speed_keys {
             0 => (Rate::Ramp(config), 4),
@@ -171,13 +187,17 @@ impl MouseState {
             MouseWheelDown => (true, 1, -1),
             MouseAccel0 | MouseAccel1 | MouseAccel2 => {
                 let bit = 1 << (key as u8 - MouseAccel0 as u8);
-                if pressed {
-                    self.speed_keys |= bit;
-                } else {
-                    self.speed_keys &= !bit;
+                // A macro's keys have no physical owner. Any event on the same key can release them.
+                self.speed_sources.retain(|&(source, held)| match source {
+                    KeyboardEventSource::Macro => held != bit,
+                    _ => source != event.source,
+                });
+                if pressed && self.speed_sources.push((event.source, bit)).is_err() {
+                    warn!("Too many MouseAccel keys held, dropped {:?}", key);
                 }
+                let speed_keys = self.speed_keys();
                 let higher_priority_mask = bit - 1;
-                if self.speed_keys == old_speed_keys || self.speed_keys & higher_priority_mask != 0 {
+                if speed_keys == old_speed_keys || speed_keys & higher_priority_mask != 0 {
                     return None;
                 }
                 [report.x, report.y] = self.cursor.advance(now, cursor_rate);
@@ -312,6 +332,21 @@ mod tests {
         mouse.key(MouseAccel2, false, 40, cfg);
         mouse.key(MouseAccel1, false, 40, cfg);
         assert_eq!(mouse.tick(60, cfg).unwrap().x, 2); // 20 ms after restarting the ramp
+    }
+
+    #[test]
+    fn a_speed_lasts_until_its_last_source_releases() {
+        let cfg = MouseKeyConfig::new(0, 1200, 200, 10);
+        let mut mouse = MouseState::new();
+        for (col, pressed, quarters) in [(0, true, 1), (1, true, 1), (1, true, 1), (0, false, 1), (1, false, 4)] {
+            let event = KeyboardEvent::key(0, col, pressed);
+            mouse.update(Some((MouseAccel0, event)), Instant::from_millis(0), cfg);
+            assert_eq!(
+                mouse.pointing_speed_quarters(),
+                quarters,
+                "col={col}, pressed={pressed}"
+            );
+        }
     }
 
     #[test]
