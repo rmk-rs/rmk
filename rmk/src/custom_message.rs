@@ -5,7 +5,9 @@ use postcard::experimental::max_size::MaxSize;
 use rmk_macro::event;
 use serde::{Deserialize, Serialize};
 
-use crate::event::{EventSubscriber, SubscribableEvent, publish_event};
+use crate::event::publish_event;
+#[cfg(feature = "_ble")]
+use crate::event::{EventSubscriber, SubscribableEvent};
 
 /// Target receiver of a custom message.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
@@ -56,6 +58,7 @@ pub fn send(message: CustomMessage) {
 }
 
 // Forward and write out the custom message.
+#[cfg(feature = "_ble")]
 pub(crate) async fn forward<E>(target: Option<CustomMessageTarget>, write: impl AsyncFn(&[u8]) -> Result<(), E>) {
     let mut sub = CustomMessageOut::subscriber();
     let mut buf = [0u8; CustomMessage::POSTCARD_MAX_SIZE];

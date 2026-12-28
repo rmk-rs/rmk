@@ -10,7 +10,7 @@ use futures::FutureExt;
 use trouble_host::prelude::*;
 
 use super::SplitMessage;
-use super::driver::{SplitReader, SplitWriter};
+use super::driver::{OutgoingCustomMessages, SplitReader, SplitWriter};
 #[cfg(feature = "_ble")]
 use crate::ble_stack::ExtAdvCmds;
 #[cfg(feature = "dfu_split")]
@@ -115,6 +115,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
         let mut key_sub = KeyboardEvent::subscriber();
         let mut pointing_sub = PointingEvent::subscriber();
         let mut battery_sub = BatteryStatusEvent::subscriber();
+        let mut custom_messages = OutgoingCustomMessages::subscribe();
 
         loop {
             let read_message_to_send = async {
@@ -122,6 +123,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                     e = key_sub.next_message_pure().fuse() => SplitMessage::Key(e),
                     e = pointing_sub.next_message_pure().fuse() => SplitMessage::Pointing(e),
                     e = battery_sub.next_event().fuse() => SplitMessage::BatteryStatus(e),
+                    message = custom_messages.next().fuse() => message,
                 }
             };
 
@@ -164,6 +166,12 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                             });
                         }
                         SplitMessage::SleepState(state) => follow_central(state),
+                        #[cfg(all(feature = "custom_message", not(feature = "_ble")))]
+                        SplitMessage::Custom(message)
+                            if message.target == crate::custom_message::CustomMessageTarget::Peripherals =>
+                        {
+                            publish_event(message)
+                        }
                         // --- dfu_split: firmware update handlers ---
                         #[cfg(feature = "dfu_split")]
                         SplitMessage::FirmwareHashQuery => {
