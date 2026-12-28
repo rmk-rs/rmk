@@ -476,7 +476,7 @@ impl<'a> KeyMap<'a> {
         const {
             core::assert!(
                 ROW * COL <= crate::MAX_MATRIX_KEYS,
-                "matrix exceeds `max_matrix_keys`, raise it in the `[rmk]` section of keyboard.toml"
+                "matrix exceeds `MAX_MATRIX_KEYS` (default 256); set `[layout]` `rows` and `cols` in keyboard.toml"
             )
         };
         #[cfg(all(feature = "vial", feature = "host_lock"))]
