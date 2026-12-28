@@ -88,23 +88,15 @@ fn log_decode_error(key: StorageKey) {
     error!("Failed to decode {:?}", key);
 }
 
-/// Pre-encoded write payload ready to hand to [`store_encoded`] without keeping `V` live across `.await`.
-pub(crate) struct StoreRequest(Option<FlashOperationMessage>);
-
 #[inline(never)]
-fn into_store_request(key: StorageKey, encoded: Option<StoredBytes>) -> StoreRequest {
-    StoreRequest(match encoded {
+fn into_store_message(key: StorageKey, encoded: Option<StoredBytes>) -> Option<FlashOperationMessage> {
+    match encoded {
         Some(bytes) => Some(FlashOperationMessage::Store(key, bytes)),
         None => {
             error!("Failed to encode {:?}", key);
             None
         }
-    })
-}
-
-/// Encode `value` under `key` into a monomorphic [`StoreRequest`].
-pub(crate) fn encode_store<V: serde::Serialize>(key: EntryKey<V>, value: &V) -> StoreRequest {
-    into_store_request(key.0, StoredBytes::encode(value))
+    }
 }
 
 /// Poll-send `message` onto `FLASH_CHANNEL` without duplicating it in an inner send future.
@@ -167,19 +159,14 @@ impl<F: Future<Output = Result<Option<StoredBytes>, ()>>> Future for IgnoreReply
     }
 }
 
-/// Send a pre-encoded [`StoreRequest`] and wait until it has landed on flash.
-pub(crate) fn store_encoded(req: StoreRequest) -> impl Future<Output = Result<(), ()>> {
-    IgnoreReply(request(req.0))
-}
-
 /// Write `value` under `key`, resolving once it has landed on flash.
 pub(crate) fn store<V: serde::Serialize>(key: EntryKey<V>, value: V) -> impl Future<Output = Result<(), ()>> {
-    store_encoded(encode_store(key, &value))
+    IgnoreReply(request(into_store_message(key.0, StoredBytes::encode(&value))))
 }
 
 /// Write `value` under `key` without waiting for the result.
 pub(crate) fn store_unchecked<V: serde::Serialize>(key: EntryKey<V>, value: V) -> impl Future<Output = ()> {
-    send_unchecked(encode_store(key, &value).0)
+    send_unchecked(into_store_message(key.0, StoredBytes::encode(&value)))
 }
 
 /// Read a stored value by its strongly typed [`EntryKey`].
@@ -235,11 +222,11 @@ pub struct Storage<F: AsyncNorFlash> {
 }
 
 impl<F: AsyncNorFlash> Storage<F> {
-    pub(crate) async fn fetch<V: serde::de::DeserializeOwned>(&mut self, key: EntryKey<V>) -> Result<Option<V>, ()> {
+    async fn fetch<V: serde::de::DeserializeOwned>(&mut self, key: EntryKey<V>) -> Result<Option<V>, ()> {
         self.flash
             .fetch_item::<&[u8]>(&mut self.buffer, &key.0)
             .await
-            .map_err(|e| print_storage_error::<F>(e))?
+            .map_err(print_storage_error)?
             .map(|bytes| key.decode(bytes).map_err(|_| log_decode_error(key.0)))
             .transpose()
     }
@@ -253,12 +240,12 @@ impl<F: AsyncNorFlash> Storage<F> {
             .flash
             .fetch_all_items(&mut self.buffer)
             .await
-            .map_err(|e| print_storage_error::<F>(e))?;
+            .map_err(print_storage_error)?;
 
         while let Some((key, bytes)) = key_iterator
             .next::<&[u8]>(&mut self.buffer)
             .await
-            .map_err(|e| print_storage_error::<F>(e))?
+            .map_err(print_storage_error)?
         {
             f(key, bytes).map_err(|_| log_decode_error(key))?;
         }
@@ -380,12 +367,12 @@ impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
                     .put_raw(key, bytes.as_slice())
                     .await
                     .map(|_| None)
-                    .map_err(print_storage_error::<F>),
+                    .map_err(print_storage_error),
                 FlashOperationMessage::Read(key) => self
                     .flash
                     .fetch_item::<&[u8]>(&mut self.buffer, &key)
                     .await
-                    .map_err(|e| print_storage_error::<F>(e))
+                    .map_err(print_storage_error)
                     .and_then(|raw| {
                         raw.map(|bytes| {
                             StoredBytes::from_slice(bytes).ok_or_else(|| error!("Stored item {:?} exceeds buffer", key))
@@ -406,7 +393,7 @@ impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
     }
 }
 
-pub(crate) fn print_storage_error<F: AsyncNorFlash>(e: SSError<F::Error>) {
+pub(crate) fn print_storage_error<E: NorFlashError>(e: SSError<E>) {
     match e {
         // The kind, not the driver's error: `Debug2Format` would link `core::fmt` for every flash driver.
         SSError::Storage { value: e } => match e.kind() {

@@ -13,7 +13,7 @@ use crate::channel::{BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::event::{LedIndicatorEvent, publish_event};
 use crate::state::{active_transport, current_profile, select_ble_profile, set_ble_bonded};
 use crate::storage::schema::{CCCD_TABLE_SIZE, ProfileInfo, StorageKey};
-use crate::storage::{encode_store, read, store_encoded};
+use crate::storage::{read, store};
 
 /// A fixed profile address that preserves the base address's random-address type bits.
 pub(crate) fn profile_address(base: [u8; 6], profile: u8) -> [u8; 6] {
@@ -167,10 +167,14 @@ impl<const PROFILES: usize> ProfileManager<PROFILES> {
             )
             .await
             {
-                Either::First((info, _)) => encode_store(StorageKey::bond_info(info.profile), &info),
-                Either::Second(()) => encode_store(StorageKey::active_ble_profile(), &current_profile()),
+                Either::First((info, _)) => {
+                    futures::future::Either::Left(store(StorageKey::bond_info(info.profile), info))
+                }
+                Either::Second(()) => {
+                    futures::future::Either::Right(store(StorageKey::active_ble_profile(), current_profile()))
+                }
             };
-            if store_encoded(write).await.is_err() {
+            if write.await.is_err() {
                 error!("Failed to save BLE profile");
             }
         }

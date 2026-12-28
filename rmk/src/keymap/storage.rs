@@ -103,7 +103,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
     ) {
         let log_err = |res| {
             if let Err(e) = res {
-                print_storage_error::<F>(e);
+                print_storage_error(e);
             }
         };
         log_err(storage.put(StorageKey::behavior_config(), &behavior.into()).await);
