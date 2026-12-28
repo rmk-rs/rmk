@@ -112,6 +112,8 @@ pub mod storage;
 // ============================================================================
 pub mod keyboard;
 pub mod keymap;
+#[cfg(any(feature = "host_lock", feature = "split"))]
+mod matrix_state;
 pub mod sleep;
 
 // ============================================================================

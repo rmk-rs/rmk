@@ -13,7 +13,7 @@ pub enum UpdatePolicy {
     Force,
 }
 
-impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
+impl<T: SplitReader + SplitWriter> PeripheralManager<'_, T> {
     /// Handle a proactive `FirmwareHashResponse` received in the main event
     /// loop (after the initial `check_firmware_update` may have timed out
     /// because the peripheral was not yet booted).

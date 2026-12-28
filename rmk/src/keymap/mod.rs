@@ -27,63 +27,8 @@ use self::macros::Macros;
 use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
 use crate::event::{ActiveLayerEvent, Direction, KeyboardEvent, KeyboardEventSource, publish_event};
-
-/// Recording the matrix pressed state for host unlock and matrix queries.
 #[cfg(feature = "host_lock")]
-pub struct MatrixState {
-    // 30 bytes is the limit by Vial and 240 keys is enough for most keyboards
-    state: [u8; 30],
-    row: usize,
-    col: usize,
-    row_len: usize,
-}
-
-#[cfg(feature = "host_lock")]
-impl MatrixState {
-    pub fn new(row: usize, col: usize) -> Self {
-        let row_len = col.div_ceil(8);
-        assert!(row * row_len <= 30, "Matrix too large for MatrixState");
-        Self {
-            state: [0; 30],
-            row,
-            col,
-            row_len,
-        }
-    }
-
-    pub fn update(&mut self, event: &KeyboardEvent) {
-        use rmk_types::key_position::KeyPos;
-        if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
-            if row as usize >= self.row || col as usize >= self.col {
-                warn!("Matrix read out of bounds");
-                return;
-            }
-            let pressed = event.pressed;
-            let index = row as usize * self.row_len * 8 + col as usize;
-            let byte_index = index / 8;
-            let bit_index = index % 8;
-            self.state[byte_index] = self.state[byte_index] & !(1 << bit_index) | ((pressed as u8) << bit_index);
-        }
-    }
-
-    /// Copy the bitmap out in natural row-major order (bit 0 = col 0,
-    /// low byte first within a row) — the Rynk `MatrixState` wire order.
-    pub fn read_all(&self, target: &mut [u8]) {
-        let n = (self.row * self.row_len).min(target.len());
-        target[..n].copy_from_slice(&self.state[..n]);
-    }
-
-    pub fn read(&self, row: u8, col: u8) -> bool {
-        if row as usize >= self.row || col as usize >= self.col {
-            warn!("Matrix read out of bounds");
-            return false;
-        }
-        let index = row as usize * self.row_len * 8 + col as usize;
-        let byte_index = index / 8;
-        let bit_index = index % 8;
-        self.state[byte_index] & (1 << bit_index) != 0
-    }
-}
+pub use crate::matrix_state::MatrixState;
 
 /// All allocated data needed to build a [`KeyMap`].
 pub struct KeymapData<
@@ -520,6 +465,28 @@ impl<'a> KeyMap<'a> {
         behavior: &'a mut BehaviorConfig,
         positional_config: &'a PositionalConfig<ROW, COL>,
     ) -> Self {
+        #[cfg(any(feature = "host_lock", feature = "split"))]
+        const {
+            core::assert!(
+                ROW * COL <= crate::MAX_MATRIX_KEYS,
+                "matrix exceeds `max_matrix_keys`, raise it in the `[rmk]` section of keyboard.toml"
+            )
+        };
+        #[cfg(all(feature = "vial", feature = "host_lock"))]
+        const {
+            core::assert!(
+                // 32-byte report minus its 2-byte header
+                ROW * COL.div_ceil(8) <= 30,
+                "matrix too large for the Vial matrix tester"
+            )
+        };
+        #[cfg(feature = "rynk")]
+        const {
+            core::assert!(
+                ROW * COL.div_ceil(8) <= rmk_types::protocol::rynk::MATRIX_BITMAP_SIZE,
+                "matrix too large for the Rynk matrix state"
+            )
+        };
         let layers = data.keymap.as_mut_slice().as_flattened_mut().as_flattened_mut();
         let encoders = data.encoder_map.as_mut_slice().as_flattened_mut();
         let layer_state = &mut data.layer_state;
