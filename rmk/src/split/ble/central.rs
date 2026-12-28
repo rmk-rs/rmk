@@ -628,22 +628,22 @@ async fn update_conn_params_on_sleep_change<
     stack: &'b Stack<'s, C, P>,
     conn: &Connection<'b, P>,
 ) -> ! {
-    #[cfg(not(feature = "subrating"))]
-    let params = split_conn_params;
-    #[cfg(feature = "subrating")]
-    let params = |state| subrating::split_subrating_params(conn.handle(), state);
-
     let mut sleep_events = SleepStateEvent::subscriber();
     let mut state = SleepStateEvent::current().0;
     // The link starts on the awake parameters.
-    let mut applied = params(SleepState::Active);
+    let mut applied = SleepState::Active;
     loop {
-        let wanted = params(state);
+        // `Idle` shares the parameters of `Active`.
+        let wanted = match state {
+            SleepState::Idle => SleepState::Active,
+            state => state,
+        };
         if wanted != applied {
             #[cfg(not(feature = "subrating"))]
-            let sent = update_conn_params(stack, conn, &wanted).await;
+            let sent = update_conn_params(stack, conn, &split_conn_params(wanted)).await;
             #[cfg(feature = "subrating")]
-            let sent = subrating::update_subrate_factor(stack, wanted).await;
+            let sent =
+                subrating::update_subrate_factor(stack, subrating::split_subrating_params(conn.handle(), wanted)).await;
             if sent {
                 applied = wanted;
             }
