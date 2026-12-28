@@ -84,12 +84,6 @@ static REPLY: Signal<crate::RawMutex, (u8, Result<Option<StoredBytes>, ()>)> = S
 
 #[cold]
 #[inline(never)]
-fn log_encode_error(key: StorageKey) {
-    error!("Failed to encode {:?}", key);
-}
-
-#[cold]
-#[inline(never)]
 fn log_decode_error(key: StorageKey) {
     error!("Failed to decode {:?}", key);
 }
@@ -102,7 +96,7 @@ fn into_store_request(key: StorageKey, encoded: Option<StoredBytes>) -> StoreReq
     StoreRequest(match encoded {
         Some(bytes) => Some(FlashOperationMessage::Store(key, bytes)),
         None => {
-            log_encode_error(key);
+            error!("Failed to encode {:?}", key);
             None
         }
     })
