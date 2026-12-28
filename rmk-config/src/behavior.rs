@@ -5,6 +5,17 @@ impl crate::KeyboardTomlConfig {
         let num_layers = self.num_layers();
         match self.behavior.clone() {
             Some(behavior) => {
+                if let Some(tri_layers) = &behavior.tri_layers {
+                    for (i, tri_layer) in tri_layers.iter().enumerate() {
+                        if tri_layer.upper >= num_layers {
+                            return Err(format!("keyboard.toml: Tri layer #{} upper is larger than [keymap].layers", i));
+                        } else if tri_layer.lower >= num_layers {
+                            return Err(format!("keyboard.toml: Tri layer #{} lower is larger than [keymap].layers", i));
+                        } else if tri_layer.adjust >= num_layers {
+                            return Err(format!("keyboard.toml: Tri layer #{} adjust is larger than [keymap].layers", i));
+                        }
+                    }
+                }
                 if let Some(tri_layer) = &behavior.tri_layer {
                     if tri_layer.upper >= num_layers {
                         return Err("keyboard.toml: Tri layer upper is larger than [keymap].layers".to_string());
