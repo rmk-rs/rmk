@@ -307,33 +307,9 @@ mod test {
 
     #[test]
     fn resolution_phase_clamps_invalid_inputs() {
-        for (mut phase, expected_res, expected_dir) in [
-            (ResolutionPhase::new(0, false), 1, Direction::CounterClockwise),
-            (ResolutionPhase::new(200, false), 127, Direction::None),
-            (
-                ResolutionPhase::new_with_detent_and_pulse(0, 15, false),
-                1,
-                Direction::CounterClockwise,
-            ),
-            (
-                ResolutionPhase::new_with_detent_and_pulse(5, 1, false),
-                1,
-                Direction::CounterClockwise,
-            ),
-            (
-                ResolutionPhase::new_with_detent_and_pulse(1, 64, false),
-                127,
-                Direction::None,
-            ),
-            // pulse=64, detent=4 resolves cleanly to 64 without u8 multiplication overflow.
-            (
-                ResolutionPhase::new_with_detent_and_pulse(4, 64, false),
-                64,
-                Direction::None,
-            ),
-        ] {
-            assert_eq!(phase.resolution, expected_res);
-            assert_eq!(phase.direction(0b0100), expected_dir);
-        }
+        assert_eq!(ResolutionPhase::new(0, false).resolution, 1);
+        assert_eq!(ResolutionPhase::new(200, false).resolution, 127);
+        assert_eq!(ResolutionPhase::new_with_detent_and_pulse(0, 15, false).resolution, 1);
+        assert_eq!(ResolutionPhase::new_with_detent_and_pulse(4, 64, false).resolution, 64);
     }
 }

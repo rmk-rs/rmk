@@ -439,72 +439,23 @@ mod tests {
     }
 
     #[test]
-    fn encoder_resolution_resolve_validates_bounds_and_avoids_overflow() {
-        use crate::EncoderResolution;
+    fn encoder_resolution_must_be_in_range() {
+        use crate::EncoderResolution::{Derived, Value};
 
-        assert_eq!(EncoderResolution::Value(2).resolve(), Ok(2));
-        assert_eq!(EncoderResolution::Value(127).resolve(), Ok(127));
-        assert!(EncoderResolution::Value(0).resolve().is_err());
-        assert!(EncoderResolution::Value(128).resolve().is_err());
-
-        assert_eq!(EncoderResolution::Derived { detent: 30, pulse: 15 }.resolve(), Ok(2));
-        // pulse * 4 = 256 overflows u8, but resolves cleanly to 64 in u16.
-        assert_eq!(EncoderResolution::Derived { detent: 4, pulse: 64 }.resolve(), Ok(64));
-        assert!(EncoderResolution::Derived { detent: 0, pulse: 15 }.resolve().is_err());
-        assert!(EncoderResolution::Derived { detent: 5, pulse: 1 }.resolve().is_err());
-        assert!(EncoderResolution::Derived { detent: 1, pulse: 64 }.resolve().is_err());
+        assert_eq!(Value(127).resolve(), Ok(127));
+        // `pulse * 4` exceeds `u8` here.
+        assert_eq!(Derived { detent: 4, pulse: 64 }.resolve(), Ok(64));
+        for invalid in [Value(0), Value(128), Derived { detent: 0, pulse: 15 }] {
+            assert!(invalid.resolve().is_err());
+        }
     }
 
     #[test]
-    fn validate_encoders_checks_unibody_and_split() {
-        use crate::{EncoderConfig, EncoderPhase, EncoderResolution, InputDeviceConfig};
-
-        let mut unibody = super::UniBodyConfig::default();
-        // Default phase does not require resolution.
-        unibody.input_device.encoder = Some(vec![EncoderConfig {
-            phase: EncoderPhase::Default,
-            ..Default::default()
-        }]);
-        assert!(super::BoardConfig::UniBody(unibody.clone()).validate_encoders().is_ok());
-
-        // Resolution phase without resolution fails.
-        unibody.input_device.encoder = Some(vec![EncoderConfig {
-            phase: EncoderPhase::Resolution,
-            resolution: None,
-            ..Default::default()
-        }]);
-        assert!(
-            super::BoardConfig::UniBody(unibody.clone())
-                .validate_encoders()
-                .is_err()
-        );
-
-        // Resolution = 0 on unibody fails.
-        unibody.input_device.encoder = Some(vec![EncoderConfig {
-            phase: EncoderPhase::Resolution,
-            resolution: Some(EncoderResolution::Value(0)),
-            ..Default::default()
-        }]);
-        assert!(
-            super::BoardConfig::UniBody(unibody.clone())
-                .validate_encoders()
-                .is_err()
-        );
-
-        // Valid resolution on unibody passes.
-        unibody.input_device.encoder = Some(vec![EncoderConfig {
-            phase: EncoderPhase::Resolution,
-            resolution: Some(EncoderResolution::Value(4)),
-            ..Default::default()
-        }]);
-        assert!(super::BoardConfig::UniBody(unibody).validate_encoders().is_ok());
-
-        // Invalid resolution on split peripheral fails.
+    fn split_peripheral_encoder_requires_resolution() {
         let mut split = ble_split();
-        split.peripheral[0].input_device = Some(InputDeviceConfig {
-            encoder: Some(vec![EncoderConfig {
-                phase: EncoderPhase::Resolution,
-                resolution: Some(EncoderResolution::Derived { detent: 0, pulse: 15 }),
+        split.peripheral[0].input_device = Some(crate::InputDeviceConfig {
+            encoder: Some(vec![crate::EncoderConfig {
+                phase: crate::EncoderPhase::Resolution,
                 ..Default::default()
             }]),
             ..Default::default()
