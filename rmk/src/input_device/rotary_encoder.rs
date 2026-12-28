@@ -66,7 +66,7 @@ impl Phase for E8H7Phase {
 
 /// Phase implementation based on configurable resolution
 pub struct ResolutionPhase {
-    resolution: u8,
+    resolution: i8,
     lut: [i8; 16],
     current_pulses: i8,
 }
@@ -79,23 +79,17 @@ impl ResolutionPhase {
             lut = lut.map(|x| -x);
         }
         Self {
-            resolution,
+            resolution: resolution.clamp(1, i8::MAX as u8) as i8,
             lut,
             current_pulses: 0,
         }
     }
 
     pub fn new_with_detent_and_pulse(detent: u8, pulse: u8, reverse: bool) -> Self {
-        // Each entry corresponds to a state transition and provides +1, -1, or 0 pulse
-        let mut lut = [0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0];
-        if reverse {
-            lut = lut.map(|x| -x);
-        }
-        Self {
-            resolution: pulse * 4 / detent,
-            lut,
-            current_pulses: 0,
-        }
+        let resolution = (u16::from(pulse) * 4)
+            .checked_div(u16::from(detent))
+            .map_or(1, |r| r.min(u16::from(u8::MAX)) as u8);
+        Self::new(resolution, reverse)
     }
 }
 
@@ -106,11 +100,11 @@ impl Phase for ResolutionPhase {
             // Add pulse value from the lookup table
             self.current_pulses += self.lut[s as usize & 0xF];
             // Check if we've reached the resolution threshold
-            if self.current_pulses >= self.resolution as i8 {
-                self.current_pulses %= self.resolution as i8;
+            if self.current_pulses >= self.resolution {
+                self.current_pulses = 0;
                 return Direction::CounterClockwise;
-            } else if self.current_pulses <= -(self.resolution as i8) {
-                self.current_pulses %= self.resolution as i8;
+            } else if self.current_pulses <= -self.resolution {
+                self.current_pulses = 0;
                 return Direction::Clockwise;
             }
         }
@@ -309,5 +303,13 @@ mod test {
             info!("Item: {:b}, {:?} {:?}", item, d, d2);
             assert_eq!(d, d2);
         }
+    }
+
+    #[test]
+    fn resolution_phase_clamps_invalid_inputs() {
+        assert_eq!(ResolutionPhase::new(0, false).resolution, 1);
+        assert_eq!(ResolutionPhase::new(200, false).resolution, 127);
+        assert_eq!(ResolutionPhase::new_with_detent_and_pulse(0, 15, false).resolution, 1);
+        assert_eq!(ResolutionPhase::new_with_detent_and_pulse(4, 64, false).resolution, 64);
     }
 }
