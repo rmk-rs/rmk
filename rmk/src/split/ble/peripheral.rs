@@ -15,7 +15,7 @@ use crate::ble_stack::adv::{Adv, advertise};
 #[cfg(feature = "custom_message")]
 use crate::custom_message::{CustomMessage, CustomMessageTarget, forward};
 use crate::event::{CentralConnectedEvent, SleepState, publish_event};
-use crate::sleep::wait_for_sleep_state;
+use crate::sleep::{unfollow_central, wait_for_sleep_state};
 use crate::split::driver::{SplitDriverError, SplitReader, SplitWriter};
 use crate::split::peripheral::SplitPeripheral;
 use crate::state::update_status;
@@ -226,6 +226,7 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
         let server = BleSplitPeripheralServer::new_default("rmk").unwrap();
         loop {
             update_status(|c| *c = ConnectionStatus::new());
+            unfollow_central();
             publish_event(CentralConnectedEvent { connected: false });
             match split_peripheral_advertise(id, central_addr, &mut peripheral, &server).await {
                 Ok(conn) => {

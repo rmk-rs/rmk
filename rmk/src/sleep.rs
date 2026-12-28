@@ -14,17 +14,17 @@
 use core::cell::Cell;
 
 use embassy_futures::select::select;
+#[cfg(all(feature = "split", feature = "_ble"))]
+use embassy_futures::select::{Either3, select3};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
-#[cfg(all(feature = "split", feature = "_ble"))]
-use futures::{FutureExt, select_biased};
 use rmk_types::connection::UsbState;
 #[cfg(feature = "_ble")]
 use rmk_types::{ble::BleState, connection::ConnectionType};
 
 #[cfg(all(feature = "split", feature = "_ble"))]
-use crate::event::{CentralConnectedEvent, KeyboardEvent};
+use crate::event::KeyboardEvent;
 #[cfg(feature = "_ble")]
 use crate::event::{EventSubscriber, SubscribableEvent};
 use crate::event::{SleepState, SleepStateEvent, publish_event};
@@ -49,9 +49,10 @@ static LAST_ACTIVITY: Mutex<RawMutex, Cell<Instant>> = Mutex::new(Cell::new(Inst
 /// Makes the manager derive the state again. Everything the manager reads has
 /// to signal this when it changes.
 static WAKE_MANAGER: Signal<RawMutex, ()> = Signal::new();
-/// The state the central last sent over the split link.
+/// The state the central last sent over the split link, `None` once the link
+/// ends. One signal for both, so an unread state can't outlive its link.
 #[cfg(all(feature = "split", feature = "_ble"))]
-static CENTRAL_STATE: Signal<RawMutex, SleepState> = Signal::new();
+static CENTRAL_STATE: Signal<RawMutex, Option<SleepState>> = Signal::new();
 
 /// Report keyboard activity: wake the keyboard up and restart the timeouts.
 ///
@@ -128,10 +129,9 @@ pub(crate) async fn run_sleep_manager() -> ! {
 #[cfg(all(feature = "split", feature = "_ble"))]
 pub(crate) async fn run_peripheral_sleep_manager() -> ! {
     let mut keys = KeyboardEvent::subscriber();
-    let mut link = CentralConnectedEvent::subscriber();
     // Local key activity on this half; used only while unlinked.
     let mut last_activity = Instant::now();
-    // The central's state while linked.
+    // The central's state, once it has sent one on this link.
     let mut linked: Option<SleepState> = None;
     loop {
         let (state, next_change) = match linked {
@@ -144,18 +144,18 @@ pub(crate) async fn run_peripheral_sleep_manager() -> ! {
             ),
         };
         publish_event(SleepStateEvent(state));
-        select_biased! {
-            // Ahead of `link`, so a state that comes with the connect wins over the default.
-            state = CENTRAL_STATE.wait().fuse() => linked = Some(state),
-            _ = keys.next_event().fuse() => last_activity = Instant::now(),
-            ev = link.next_event().fuse() => if ev.connected {
-                // Until the central sends its state, assume its user is active.
-                linked = linked.or(Some(SleepState::Active));
-            } else if linked.take().is_some() {
-                // The central's last activity is unknown, so count from the unlink.
-                last_activity = Instant::now();
-            },
-            _ = Timer::at(next_change.map_or(Instant::MAX, |t| last_activity + t)).fuse() => {}
+        let timer = Timer::at(next_change.map_or(Instant::MAX, |t| last_activity + t));
+        match select3(CENTRAL_STATE.wait(), keys.next_event(), timer).await {
+            Either3::First(state) => {
+                // The user may have been typing on the central, which this half
+                // can't see, so count from the unlink.
+                if state.is_none() && linked == Some(SleepState::Active) {
+                    last_activity = Instant::now();
+                }
+                linked = state;
+            }
+            Either3::Second(_) => last_activity = Instant::now(),
+            Either3::Third(()) => {}
         }
     }
 }
@@ -176,10 +176,16 @@ pub(crate) async fn wait_for_sleep_state(f: impl Fn(SleepState) -> bool) {
 #[cfg(feature = "split")]
 pub(crate) fn follow_central(state: SleepState) {
     #[cfg(feature = "_ble")]
-    CENTRAL_STATE.signal(state);
+    CENTRAL_STATE.signal(Some(state));
     // A serial peripheral is always linked and runs no manager.
     #[cfg(not(feature = "_ble"))]
     publish_event(SleepStateEvent(state));
+}
+
+/// Stop following the central, whose link ended.
+#[cfg(all(feature = "split", feature = "_ble"))]
+pub(crate) fn unfollow_central() {
+    CENTRAL_STATE.signal(None);
 }
 
 #[cfg(test)]
@@ -483,7 +489,7 @@ mod tests {
     #[cfg(all(feature = "split", feature = "_ble"))]
     #[test]
     fn peripheral_takes_the_central_state_while_linked() {
-        use crate::event::{Axis, AxisEvent, AxisValType, CentralConnectedEvent, KeyboardEvent, PointingEvent};
+        use crate::event::{Axis, AxisEvent, AxisValType, PointingEvent};
 
         block_on(async {
             select(run_peripheral_sleep_manager(), async {
@@ -515,7 +521,6 @@ mod tests {
                     "unlinked, local keys count"
                 );
 
-                publish_event(CentralConnectedEvent { connected: true });
                 follow_central(SleepState::Sleep);
                 Timer::after_millis(10).await;
                 assert_eq!(SleepStateEvent::current().0, SleepState::Sleep);
@@ -527,14 +532,39 @@ mod tests {
                     "linked, only the central decides"
                 );
 
-                publish_event(CentralConnectedEvent { connected: false });
+                unfollow_central();
+                Timer::after_millis(1).await;
+                assert_eq!(
+                    SleepStateEvent::current().0,
+                    SleepState::Dormant,
+                    "losing a sleeping central is no activity"
+                );
+
+                follow_central(SleepState::Active);
+                Timer::after_secs(10).await;
+                unfollow_central();
                 Timer::after_millis(4900).await;
                 assert_eq!(
                     SleepStateEvent::current().0,
                     SleepState::Active,
-                    "the unlink restarts the clock"
+                    "the user may have been typing on the central"
                 );
                 Timer::after_millis(200).await;
+                assert_eq!(SleepStateEvent::current().0, SleepState::Dormant);
+            })
+            .await;
+        });
+    }
+
+    #[cfg(all(feature = "split", feature = "_ble"))]
+    #[test]
+    fn a_state_the_peripheral_did_not_read_ends_with_its_link() {
+        block_on(async {
+            select(run_peripheral_sleep_manager(), async {
+                Timer::after_secs(6).await;
+                follow_central(SleepState::Active);
+                unfollow_central();
+                Timer::after_millis(1).await;
                 assert_eq!(SleepStateEvent::current().0, SleepState::Dormant);
             })
             .await;

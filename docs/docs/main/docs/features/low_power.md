@@ -62,7 +62,7 @@ split_central_sleep_timeout_seconds = 600
 
 When no host is listening, because the host is suspended or none is connected and BLE advertising has ended, the keyboard sleeps 5 seconds after the last key or pointing activity, or after the timeout if that is shorter. While it advertises, a host may connect any moment, so it counts as listening. A timeout of `0` only disables sleeping while a host is listening.
 
-On a split keyboard, a peripheral follows the central's state while they are connected. While disconnected it has no host, so it sleeps as described above, counting from its own last key press or from the disconnect, whichever is later. Pointing input on the peripheral doesn't count, since pointing processors run on the central.
+On a split keyboard, a peripheral follows the central's state while they are connected. While disconnected it has no host, so it sleeps as described above, counting from its own last key press, or from the disconnect if the central was `Active`. Connecting doesn't wake it: it takes over the central's state as soon as the central sends it. Pointing input on the peripheral doesn't count, since pointing processors run on the central.
 
 RMK publishes the keyboard's sleep state, an `rmk::event::SleepState`, as a `SleepStateEvent` whenever it changes, and `SleepStateEvent::current()` returns the current one (import `rmk::event::StateEvent`):
 

@@ -92,10 +92,9 @@ events = [
 [[subscriber]]
 features = ["split", "_ble"]
 events = [
-    # sleep.rs: a BLE split peripheral's sleep manager counts local
-    # key presses as activity, and stops following the central when the link drops
+    # sleep.rs: a BLE split peripheral's sleep manager counts local key presses
+    # as activity
     { name = "keyboard" },
-    { name = "central_connected" },
 ]
 
 # --- DFU Lock-gated internal subscribers ---
