@@ -10,6 +10,9 @@ use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
 
+/// Vial's `vial_combo_entry_t` has a fixed wire format of 4 trigger keys + 1 output key.
+const VIAL_COMBO_KEYS: usize = 4;
+
 /// Note: vial uses little endian, while via uses big endian
 pub(crate) async fn process_vial<'a>(
     report: &mut ViaReport,
@@ -280,7 +283,7 @@ pub(crate) async fn process_vial<'a>(
                     ctx.with_combos(|combos| {
                         if let Some(Some(Combo(combo))) = combos.get(combo_idx) {
                             // Combo components
-                            for i in 0..MAX_COMBO_KEYS {
+                            for i in 0..VIAL_COMBO_KEYS {
                                 let kc = combo.actions.get(i).copied().unwrap_or(KeyAction::No);
                                 LittleEndian::write_u16(
                                     &mut report.input_data[1 + i * 2..3 + i * 2],
@@ -289,11 +292,11 @@ pub(crate) async fn process_vial<'a>(
                             }
                             // Combo output
                             LittleEndian::write_u16(
-                                &mut report.input_data[1 + MAX_COMBO_KEYS * 2..3 + MAX_COMBO_KEYS * 2],
+                                &mut report.input_data[1 + VIAL_COMBO_KEYS * 2..3 + VIAL_COMBO_KEYS * 2],
                                 to_via_keycode(combo.output),
                             );
                         } else {
-                            report.input_data[1..3 + MAX_COMBO_KEYS * 2].fill(0);
+                            report.input_data[1..3 + VIAL_COMBO_KEYS * 2].fill(0);
                         }
                     });
                 }
@@ -306,20 +309,15 @@ pub(crate) async fn process_vial<'a>(
                     let combo_idx = report.output_data[3];
 
                     let mut actions = heapless::Vec::<KeyAction, MAX_COMBO_KEYS>::new();
-                    let mut overflow = false;
-                    for i in 0..MAX_COMBO_KEYS {
+                    for i in 0..VIAL_COMBO_KEYS {
                         let action =
                             from_via_keycode(LittleEndian::read_u16(&report.output_data[4 + i * 2..6 + i * 2]));
                         if !action.is_empty() && actions.push(action).is_err() {
-                            overflow = true;
-                            break;
+                            return;
                         }
                     }
-                    if overflow {
-                        return;
-                    }
                     let output = from_via_keycode(LittleEndian::read_u16(
-                        &report.output_data[4 + MAX_COMBO_KEYS * 2..6 + MAX_COMBO_KEYS * 2],
+                        &report.output_data[4 + VIAL_COMBO_KEYS * 2..6 + VIAL_COMBO_KEYS * 2],
                     ));
                     let config = ComboConfig {
                         actions,

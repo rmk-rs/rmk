@@ -52,7 +52,7 @@ impl SimKeyboard {
 
     fn set_combo<const N: usize>(&mut self, index: u8, actions: [KeyAction; N], output: KeyAction) {
         let mut request = dynamic(VialDynamic::DynamicVialComboSet, index);
-        const MAX: usize = rmk::test_support::MAX_COMBO_KEYS;
+        const MAX: usize = 4;
         assert!(N <= MAX);
         for (idx, action) in actions.into_iter().enumerate() {
             let start = 4 + idx * 2;
