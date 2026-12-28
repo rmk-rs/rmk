@@ -194,7 +194,6 @@ dependencies = [
  "embedded-io-async",
  "futures-intrusive",
  "heapless 0.9.4",
- "serde",
 ]
 
 [[package]]
@@ -215,7 +214,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f5f48f1e9b0aad0a4f05d17bdeae0fa20ff798e272a03a6940ca27ad9c5a6ae7"
 dependencies = [
  "defmt 0.3.101",
- "serde",
  "uuid",
 ]
 
@@ -2429,7 +2427,6 @@ dependencies = [
  "embedded-io 0.7.1",
  "futures",
  "heapless 0.9.4",
- "serde",
  "static_cell",
  "trouble-host-macros",
  "zerocopy",

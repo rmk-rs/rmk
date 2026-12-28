@@ -9,7 +9,7 @@ use rmk::types::keyboard_macros::MacroOp;
 use rmk::types::keycode::{HidKeyCode, KeyCode};
 use rmk::{k, macros, text};
 use rmk_types::protocol::vial::{
-    SettingKey, VIA_PROTOCOL_VERSION, VIAL_EP_SIZE as REPORT, ViaCommand, VialCommand, VialDynamic,
+    SettingKey, VIA_PROTOCOL_VERSION, VIAL_COMBO_KEYS, VIAL_EP_SIZE as REPORT, ViaCommand, VialCommand, VialDynamic,
 };
 
 use crate::simulator::SimKeyboard;
@@ -52,13 +52,13 @@ impl SimKeyboard {
 
     fn set_combo<const N: usize>(&mut self, index: u8, actions: [KeyAction; N], output: KeyAction) {
         let mut request = dynamic(VialDynamic::DynamicVialComboSet, index);
-        const MAX: usize = rmk::test_support::MAX_COMBO_KEYS;
-        assert!(N <= MAX);
+        assert!(N <= VIAL_COMBO_KEYS);
         for (idx, action) in actions.into_iter().enumerate() {
             let start = 4 + idx * 2;
             request[start..start + 2].copy_from_slice(&to_via_keycode(action).to_le_bytes());
         }
-        request[4 + MAX * 2..6 + MAX * 2].copy_from_slice(&to_via_keycode(output).to_le_bytes());
+        request[4 + VIAL_COMBO_KEYS * 2..6 + VIAL_COMBO_KEYS * 2]
+            .copy_from_slice(&to_via_keycode(output).to_le_bytes());
         self.echo_with_status(request)
     }
 }
@@ -185,6 +185,24 @@ fn combo_and_behavior_writes_change_the_chord() {
             .expect_keys([])
             .run()
             .await;
+    });
+}
+
+#[test]
+fn combo_get_reads_written_and_empty_slots_in_vial_wire_format() {
+    test_block_on(async {
+        let mut keyboard = SimKeyboard::builder([[[k!(A), k!(B)]]]).build().await;
+        keyboard.set_combo(0, [k!(A), k!(B)], k!(C));
+
+        let mut expected = [0u8; REPORT];
+        expected[1..3].copy_from_slice(&to_via_keycode(k!(A)).to_le_bytes());
+        expected[3..5].copy_from_slice(&to_via_keycode(k!(B)).to_le_bytes());
+        expected[1 + VIAL_COMBO_KEYS * 2..3 + VIAL_COMBO_KEYS * 2]
+            .copy_from_slice(&to_via_keycode(k!(C)).to_le_bytes());
+        keyboard.host_exchange(dynamic(VialDynamic::DynamicVialComboGet, 0), expected);
+
+        keyboard.host_exchange(dynamic(VialDynamic::DynamicVialComboGet, 1), [0u8; REPORT]);
+        keyboard.run().await;
     });
 }
 

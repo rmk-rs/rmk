@@ -46,6 +46,7 @@ pub struct BuildConstants {
     pub vial_channel_size: usize,
     pub flash_channel_size: usize,
     pub num_split_peripherals: usize,
+    /// Maximum number of keys in the whole matrix, derived from `[layout]`'s `rows * cols` (256 when unset).
     pub max_matrix_keys: usize,
     /// Side of the central when both halves expose standard left/right batteries.
     pub paired_battery_central_side: Option<SplitSide>,
@@ -198,7 +199,8 @@ impl crate::KeyboardTomlConfig {
         // hand in Rust are declared under `[event.sleep_state]` instead.
         event_config.sleep_state.subs += self.pointing_device_count();
 
-        // The central runs a processor for each joystick on the keyboard.
+        // The central runs a PointingEvent processor for each configured joystick
+        // or pointing sensor across the keyboard.
         let unibody = self.input_device.as_ref().filter(|_| self.split.is_none());
         let split_boards = self
             .split
@@ -207,9 +209,30 @@ impl crate::KeyboardTomlConfig {
         event_config.pointing.subs += unibody
             .into_iter()
             .chain(split_boards.filter_map(|board| board.input_device.as_ref()))
-            .filter_map(|input| input.joystick.as_ref())
-            .map(Vec::len)
+            .map(|input| {
+                input.joystick.as_ref().map_or(0, Vec::len)
+                    + input.pmw3610.as_ref().map_or(0, Vec::len)
+                    + input.pmw33xx.as_ref().map_or(0, Vec::len)
+                    + input.iqs5xx.as_ref().map_or(0, Vec::len)
+            })
             .sum::<usize>();
+
+        // Each split peripheral runs a PeripheralManager on the central (plus a
+        // BLE sleep-param task when `_ble` is enabled).
+        if active_features.contains(&"split") {
+            event_config.led_indicator.subs += num_split_peripherals;
+            event_config.active_layer.subs += num_split_peripherals;
+            event_config.connection_status_change.subs += num_split_peripherals;
+            event_config.sleep_state.subs += num_split_peripherals;
+            if active_features.contains(&"_ble") {
+                event_config.clear_peer.subs += num_split_peripherals;
+                event_config.sleep_state.subs += num_split_peripherals;
+            }
+            if active_features.contains(&"display") {
+                event_config.wpm.subs += num_split_peripherals;
+                event_config.modifier.subs += num_split_peripherals;
+            }
+        }
 
         // Every link subscribes to the outgoing queue, so a central needs one
         // slot per split peripheral on top of its link toward the dongle.
@@ -231,6 +254,16 @@ impl crate::KeyboardTomlConfig {
         if max_auto_mouse_layers > 0 {
             // AutoMouseLayerProcessor subscribes to ActionEvent unconditionally when active.
             event_config.action.subs += 1;
+        }
+        if self
+            .behavior
+            .as_ref()
+            .and_then(|b| b.auto_mouse_layer.as_ref())
+            .is_some_and(|entries| !entries.is_empty())
+        {
+            // rmk-macro spawns AutoMouseLayerProcessor when [[behavior.auto_mouse_layer]]
+            // is configured; reserve its PointingEvent subscriber slot explicitly.
+            event_config.pointing.subs += 1;
         }
 
         // Build event channels
@@ -296,6 +329,12 @@ impl crate::KeyboardTomlConfig {
         validate_u8_capability("max_macros", rmk.max_macros)?;
         validate_u16_capability("macro_space_size", rmk.macro_space_size)?;
         validate_u16_capability("rynk_buffer_size", rmk.rynk_buffer_size)?;
+        let max_matrix_keys = self
+            .layout
+            .as_ref()
+            .map(|l| usize::from(l.rows) * usize::from(l.cols))
+            .unwrap_or(256);
+
         Ok(BuildConstants {
             max_custom_message_size: rmk.max_custom_message_size,
             max_combos: rmk.max_combos,
@@ -312,7 +351,7 @@ impl crate::KeyboardTomlConfig {
             vial_channel_size: rmk.vial_channel_size,
             flash_channel_size: rmk.flash_channel_size,
             num_split_peripherals,
-            max_matrix_keys: rmk.max_matrix_keys,
+            max_matrix_keys,
             paired_battery_central_side: pair_side,
             central_battery_user_description: central_battery
                 .battery_user_description
@@ -423,7 +462,7 @@ mod tests {
 
     #[test]
     fn reserves_led_subscribers_for_display_split_and_dual_rynk_sessions() {
-        let config: KeyboardTomlConfig = toml::from_str("").unwrap();
+        let config: KeyboardTomlConfig = toml::from_str("[rmk]\nnum_split_peripherals = 2\n").unwrap();
         let constants = config.build_constants(&["display", "split", "rynk", "_ble"]).unwrap();
         // Three indicator processors, the display, two split peripherals, and USB/BLE Rynk sessions.
         assert_eq!(subscriber_count(&constants, "led_indicator"), 8);
@@ -728,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_mouse_layer_reserves_action_subscriber_slot() {
+    fn auto_mouse_layer_reserves_action_and_pointing_subscribers() {
         let disabled = parse("[rmk]\nmax_auto_mouse_layers = 0\n")
             .build_constants(&[])
             .unwrap();
@@ -738,11 +777,63 @@ mod tests {
             .build_constants(&[])
             .unwrap();
         assert_eq!(subscriber_count(&enabled, "action"), 1);
+        assert_eq!(
+            subscriber_count(&enabled, "pointing"),
+            subscriber_count(&disabled, "pointing") + 1
+        );
 
         let with_dongle = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
             .build_constants(&["dongle"])
             .unwrap();
         assert_eq!(subscriber_count(&with_dongle, "action"), 2);
+    }
+
+    #[test]
+    fn central_reserves_a_pointing_subscriber_for_each_input_device() {
+        use crate::{InputDeviceConfig, Iqs5xxConfig, JoystickConfig, Pmw33xxConfig, Pmw3610Config};
+        let subs = |config: &KeyboardTomlConfig| subscriber_count(&config.build_constants(&[]).unwrap(), "pointing");
+        let devices = Some(InputDeviceConfig {
+            pmw3610: Some(vec![Pmw3610Config::default(); 2]),
+            pmw33xx: Some(vec![Pmw33xxConfig::default()]),
+            iqs5xx: Some(vec![Iqs5xxConfig::default()]),
+            joystick: Some(vec![JoystickConfig::default()]),
+            ..Default::default()
+        });
+        let mut config = parse("");
+        let base = subs(&config);
+        config.input_device = devices.clone();
+        assert_eq!(subs(&config), base + 5);
+        // Unlike sleep_state, the central runs a processor for devices on every board.
+        let board = SplitBoardConfig {
+            input_device: devices,
+            ..Default::default()
+        };
+        assert_eq!(subs(&split_keyboard(board.clone(), vec![board])), base + 10);
+    }
+
+    #[test]
+    fn split_subscribers_scale_with_peripheral_count() {
+        let base_display_ble = parse("").build_constants(&["display", "_ble"]).unwrap();
+
+        for peripherals in [1, 3] {
+            let config = split_keyboard(Default::default(), vec![Default::default(); peripherals]);
+            let constants = config.build_constants(&["split", "display", "_ble"]).unwrap();
+            for (event, per_peripheral) in [
+                ("led_indicator", 1),
+                ("active_layer", 1),
+                ("connection_status_change", 1),
+                ("clear_peer", 1),
+                ("wpm", 1),
+                ("modifier", 1),
+                ("sleep_state", 2),
+            ] {
+                assert_eq!(
+                    subscriber_count(&constants, event),
+                    subscriber_count(&base_display_ble, event) + peripherals * per_peripheral,
+                    "{peripherals} peripheral(s): {event}"
+                );
+            }
+        }
     }
 
     #[test]
