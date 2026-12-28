@@ -1,11 +1,11 @@
-#[cfg(feature = "dongle")]
-use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use rmk_types::ble::BleState;
 use rmk_types::led_indicator::LedIndicator;
 use trouble_host::prelude::*;
 
 use super::GATT_WRITE_BUFFER_SIZE;
 use super::ble_server::{HidConnection, Server};
+#[cfg(feature = "dongle")]
+use super::dongle_event;
 #[cfg(feature = "host")]
 use super::host::{GattWriteResult, HostConnection};
 #[cfg(feature = "passkey_entry")]
@@ -13,6 +13,8 @@ use super::passkey::{PasskeyInputState, next_gatt_event};
 use crate::TOTAL_BLE_PROFILES;
 use crate::ble_stack::profile::ProfileManager;
 use crate::channel::LED_SIGNAL;
+#[cfg(feature = "dongle")]
+use crate::event::{DongleEvent, SleepStateEvent, StateEvent};
 use crate::state::{set_ble_host_suspended, set_ble_state};
 use crate::storage::schema::ProfileInfo;
 
@@ -26,7 +28,6 @@ pub(super) async fn gatt_events_task(
     profile_id: u8,
     profile_manager: &ProfileManager<TOTAL_BLE_PROFILES>,
     #[cfg(feature = "host")] host: Option<&HostConnection<'_>>,
-    #[cfg(feature = "dongle")] dongle_subscribed: Option<&Signal<NoopRawMutex, ()>>,
 ) {
     let conn = hid.conn;
     let output_keyboard = &hid.service.output_keyboard;
@@ -94,7 +95,7 @@ pub(super) async fn gatt_events_task(
             GattConnectionEvent::Gatt { event: gatt_event } => {
                 let mut cccd_updated = false;
                 #[cfg(feature = "dongle")]
-                let mut dongle_subscribes = false;
+                let mut dongle_cccd_written = false;
                 let result = match &gatt_event {
                     GattEvent::Read(event) => {
                         debug!("Read GATT Event: {:?}", event.handle());
@@ -128,9 +129,9 @@ pub(super) async fn gatt_events_task(
                         let data = &data_buf[..data_len.min(data_buf.len())];
                         let mut control_point_write = false;
                         #[cfg(feature = "dongle")]
-                        if Some(event.handle()) == server.dongle_event_service.event.cccd_handle {
-                            // Bit 0 of a CCCD turns notifications on.
-                            dongle_subscribes = encrypted && data.first().is_some_and(|bits| bits & 1 != 0);
+                        {
+                            dongle_cccd_written = profile_id == crate::channel::DONGLE_PROFILE
+                                && Some(event.handle()) == server.dongle_event_service.event.cccd_handle;
                         }
 
                         if event.handle() == output_keyboard.handle {
@@ -233,8 +234,10 @@ pub(super) async fn gatt_events_task(
                     Ok(reply) => {
                         reply.send().await;
                         #[cfg(feature = "dongle")]
-                        if dongle_subscribes && let Some(subscribed) = dongle_subscribed {
-                            subscribed.signal(());
+                        if dongle_cccd_written {
+                            // The dongle is only notified of changes, so tell it the current state once.
+                            let state = DongleEvent::Sleep(SleepStateEvent::current());
+                            dongle_event::notify(server, conn, &state).await;
                         }
                     }
                     Err(e) => warn!("[gatt] error sending response: {:?}", e),

@@ -10,8 +10,6 @@ use embassy_futures::join::{join, join5};
 use embassy_futures::select::{Either, Either3, select, select_slice, select3};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::channel::Channel;
-#[cfg(feature = "dongle")]
-use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 use heapless::LinearMap;
 use rmk_types::ble::BleState;
@@ -693,12 +691,10 @@ async fn serve_keyboard_connection<
             }
         }
     };
-    #[cfg(feature = "dongle")]
-    let dongle_subscribed = dongle_link.then(Signal::new);
     let dongle_events = async {
         #[cfg(feature = "dongle")]
-        if let Some(subscribed) = &dongle_subscribed {
-            crate::ble::dongle_event::run(server, conn, subscribed).await;
+        if dongle_link {
+            crate::ble::dongle_event::run(server, conn).await;
         }
     };
 
@@ -710,8 +706,6 @@ async fn serve_keyboard_connection<
             profile_manager,
             #[cfg(feature = "host")]
             protocol.as_ref().map(|(host, _)| host),
-            #[cfg(feature = "dongle")]
-            dongle_subscribed.as_ref(),
         ),
         join5(
             host_sessions,
