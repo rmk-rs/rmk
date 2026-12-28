@@ -1,9 +1,7 @@
 use core::fmt::Debug;
 
 use embassy_futures::yield_now;
-#[cfg(not(feature = "split"))]
-use embassy_time::with_deadline;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Timer, with_deadline};
 use heapless::Vec;
 use rmk_types::action::{Action, KeyAction, KeyboardAction};
 use rmk_types::keyboard_macros::MacroOp;
@@ -66,52 +64,35 @@ impl Keyboard<'_> {
         let mut release_disconnected = false;
         loop {
             // Wait for the next event, but wake up at the earliest pending deadline.
+            let deadline = self.next_deadline();
+            let next = self.keyboard_event_subscriber.next_message_pure();
+            // Key events are polled first, so a disconnect is handled after the keys queued before it.
             #[cfg(feature = "split")]
-            let event = if release_disconnected {
-                if let Some((row, col)) = (0..crate::NUM_SPLIT_PERIPHERALS)
-                    .filter_map(crate::state::disconnected_peripheral_matrix)
-                    .find_map(|m| self.keymap.next_pressed_in_peripheral(m))
-                {
-                    Some(KeyboardEvent::key(row, col, false))
-                } else {
-                    release_disconnected = false;
+            let next = embassy_futures::select::select(next, async {
+                if !release_disconnected {
+                    peripheral_connected.next_message_pure().await;
+                }
+            });
+            // `with_deadline` polls `next` first, so a queued event is handled first.
+            let event = match deadline {
+                Some(deadline) => with_deadline(deadline, next).await.ok(),
+                None => Some(next.await),
+            };
+            #[cfg(feature = "split")]
+            let event = match event {
+                Some(embassy_futures::select::Either::First(event)) => Some(event),
+                Some(embassy_futures::select::Either::Second(())) => {
+                    let held = (0..crate::NUM_SPLIT_PERIPHERALS)
+                        .filter_map(crate::state::disconnected_peripheral_matrix)
+                        .find_map(|m| self.keymap.next_pressed_in_peripheral(m));
+                    release_disconnected = held.is_some();
+                    // Publish the release so every subscriber sees it; the next pass processes it.
+                    if let Some((row, col)) = held {
+                        publish_event(KeyboardEvent::key(row, col, false));
+                    }
                     continue;
                 }
-            } else {
-                use embassy_futures::select::{Either3, select3};
-                use embassy_sync::pubsub::WaitResult;
-                let deadline = self.next_deadline();
-                let timeout = async {
-                    match deadline {
-                        Some(d) => Timer::at(d).await,
-                        None => core::future::pending().await,
-                    }
-                };
-                // Poll key events first so any press/release queued before a
-                // disconnect is applied before releasing the peripheral's held keys.
-                match select3(
-                    self.keyboard_event_subscriber.next_message_pure(),
-                    peripheral_connected.next_message(),
-                    timeout,
-                )
-                .await
-                {
-                    Either3::First(e) => Some(e),
-                    Either3::Second(WaitResult::Message(e)) if e.connected => continue,
-                    Either3::Second(_) => {
-                        release_disconnected = true;
-                        continue;
-                    }
-                    Either3::Third(()) => None,
-                }
-            };
-            // `with_deadline` polls the subscriber first, so a queued event is handled first.
-            #[cfg(not(feature = "split"))]
-            let event = match self.next_deadline() {
-                Some(deadline) => with_deadline(deadline, self.keyboard_event_subscriber.next_message_pure())
-                    .await
-                    .ok(),
-                None => Some(self.keyboard_event_subscriber.next_message_pure().await),
+                None => None,
             };
             if event.is_none() {
                 if self.expire_oneshot(Instant::now()) {
