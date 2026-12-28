@@ -16,10 +16,24 @@ pub mod bidirectional_matrix;
 pub mod direct_pin;
 pub mod hc595_matrix;
 
+/// Iterations of `cortex_m::asm::delay` that let a matrix output settle.
+///
+/// `asm::delay(n)` runs a two-instruction loop `n` times, which only guarantees that at least `n` CPU cycles pass.
+/// On the Cortex-M4 of an nRF52 an iteration takes 3 cycles, so at 64 MHz 107 iterations are 5 µs. That needs the
+/// flash instruction cache: without it an iteration takes 3 or 7 cycles, depending on where the linker put the loop.
+#[cfg(all(cortex_m, feature = "_nrf", not(any(feature = "nrf54l15", feature = "nrf54lm20"))))]
+const SETTLE_DELAY_ITERATIONS: u32 = 107;
+/// On other chips the CPU clock and the cycles of an iteration are not known here.
+#[cfg(all(
+    cortex_m,
+    not(all(feature = "_nrf", not(any(feature = "nrf54l15", feature = "nrf54lm20"))))
+))]
+const SETTLE_DELAY_ITERATIONS: u32 = 320;
+
 fn wait_output_settle() {
     #[cfg(cortex_m)]
     if const { embassy_time::TICK_HZ < 1_000_000 } {
-        cortex_m::asm::delay(320);
+        cortex_m::asm::delay(SETTLE_DELAY_ITERATIONS);
         return;
     }
     embassy_time::block_for(Duration::from_micros(5));
