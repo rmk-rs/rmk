@@ -969,7 +969,7 @@ impl<'a> Keyboard<'a> {
                     let action = Action::Key(KeyCode::Hid(key));
                     self.input_time = now;
                     if self.on_sticky_press(action, KeyboardEventSource::Macro, None) {
-                        self.release_stickies(false, None).await;
+                        self.release_stickies(false, Some(modifiers)).await;
                     }
                     for pressed in [true, false] {
                         if !pressed {

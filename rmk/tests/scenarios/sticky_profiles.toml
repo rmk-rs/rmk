@@ -160,6 +160,29 @@ steps = [
 ]
 expect = [["LAlt"], [], ["B"], []]
 
+# Regression: releasing a `before_next_press` sticky mid-text macro keeps physical modifiers masked.
+[[test]]
+name = "sticky_before_next_press_text_macro_keeps_physical_modifier_masked"
+behavior.sticky_key.profiles.beforepress.ignore = ["A"]
+behavior.macro = { macros = [{ operations = [{ operation = "text", text = "ab" }] }] }
+steps = [
+  { press = [0, 6] },                         # Hold physical LCtrl
+  { tap = { pos = [1, 8], duration = 10 } },  # OSM(LAlt, beforepress) with ignore = ["A"]
+  { tap = { pos = [1, 5], duration = 10 } },  # Text macro "ab": A ignored, B releases LAlt without leaking LCtrl
+  { delay = 100 },
+  { release = [0, 6] },                       # Release physical LCtrl
+]
+expect = [
+  ["LCtrl"],
+  ["LCtrl", "LAlt"],
+  ["A"],
+  [],
+  ["B"],
+  [],
+  ["LCtrl"],
+  [],
+]
+
 # 10. Switching to another layer (including via OSL) releases a waiting `layer_change` sticky.
 [[test]]
 name = "sticky_layer_change_on_enter_releases_waiting_sticky"
