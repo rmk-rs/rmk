@@ -28,6 +28,7 @@ use crate::led_indicator::LedIndicator;
 use crate::modifier::ModifierCombination;
 use crate::morse::{Morse, MorseMode, MorseProfile, TAP};
 use crate::mouse_button::MouseButtons;
+use crate::sleep::SleepState;
 
 /// Buffer size used by round-trip / max-size helpers.
 ///
@@ -548,6 +549,10 @@ fn wire_values_locked() {
         ("UsbState::Enabled", encode(&UsbState::Enabled)),
         ("UsbState::Configured", encode(&UsbState::Configured)),
         ("UsbState::Suspended", encode(&UsbState::Suspended)),
+        ("SleepState::Active", encode(&SleepState::Active)),
+        ("SleepState::Idle", encode(&SleepState::Idle)),
+        ("SleepState::Sleep", encode(&SleepState::Sleep)),
+        ("SleepState::Dormant", encode(&SleepState::Dormant)),
         ("StorageResetMode::Full", encode(&StorageResetMode::Full)),
         ("StorageResetMode::LayoutOnly", encode(&StorageResetMode::LayoutOnly)),
         ("LayoutChunk{300,[0x0a,0x0b,0x0c]}", encode(&ex.layout)),
@@ -961,8 +966,8 @@ fn wire_frames_locked() {
         ),
         ("GetSleepState request ()", encode_frame(Cmd::GetSleepState, SEQ, &())),
         (
-            "GetSleepState reply Ok(true)",
-            encode_frame(Cmd::GetSleepState, SEQ, &Ok::<bool, RynkError>(true)),
+            "GetSleepState reply Ok(Sleep)",
+            encode_frame(Cmd::GetSleepState, SEQ, &Ok::<SleepState, RynkError>(SleepState::Sleep)),
         ),
         (
             "GetLedIndicator request ()",
@@ -1027,7 +1032,10 @@ fn wire_frames_locked() {
             "ConnectionChange topic ConnectionStatus{Configured,[Conn,Adv],s=1,Ble}",
             encode_frame(Cmd::ConnectionChange, 0, &ex.connection)
         ),
-        ("SleepState topic true", encode_frame(Cmd::SleepState, 0, &true)),
+        (
+            "SleepState topic Sleep",
+            encode_frame(Cmd::SleepState, 0, &SleepState::Sleep)
+        ),
         (
             "LedIndicatorChange topic LedIndicator(Num|Scroll)",
             encode_frame(Cmd::LedIndicatorChange, 0, &led)

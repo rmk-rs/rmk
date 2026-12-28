@@ -7,6 +7,7 @@ use embassy_time::{Duration, Timer};
 #[cfg(feature = "custom_message")]
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::connection::ConnectionStatus;
+use rmk_types::sleep::SleepState;
 use trouble_host::prelude::*;
 
 use super::{GattSplitMessage, SplitMessage};
@@ -14,7 +15,7 @@ use crate::ble_stack::ExtAdvCmds;
 use crate::ble_stack::adv::{Adv, advertise};
 #[cfg(feature = "custom_message")]
 use crate::custom_message::{CustomMessage, CustomMessageTarget, forward};
-use crate::event::{CentralConnectedEvent, SleepState, publish_event};
+use crate::event::{CentralConnectedEvent, publish_event};
 use crate::sleep::{unfollow_central, wait_for_sleep_state};
 use crate::split::driver::{SplitDriverError, SplitReader, SplitWriter};
 use crate::split::peripheral::SplitPeripheral;

@@ -5,10 +5,11 @@ use embassy_futures::select::select3;
 use embassy_time::{Duration, MockDriver, Timer};
 use rmk_types::battery::{BatteryStatus, ChargeState};
 use rmk_types::ble::{BleState, BleStatus};
+use rmk_types::sleep::SleepState;
 use trouble_host::prelude::characteristic;
 
 use super::fake_hci::FakeController;
-use crate::event::{SleepState, publish_event};
+use crate::event::publish_event;
 use crate::sleep::{report_activity, run_sleep_manager, wait_for_sleep_state};
 use crate::state::current_ble_status;
 use crate::storage::schema::ProfileInfo;

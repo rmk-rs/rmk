@@ -1,10 +1,11 @@
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::connection::ConnectionStatus;
+use rmk_types::sleep::SleepState;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "dfu_split")]
 use serde::{Deserializer, Serializer};
 
-use crate::event::{BatteryStatusEvent, KeyboardEvent, PointingEvent, SleepState};
+use crate::event::{BatteryStatusEvent, KeyboardEvent, PointingEvent};
 
 #[cfg(feature = "_ble")]
 pub mod ble;

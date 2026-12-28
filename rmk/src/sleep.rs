@@ -20,6 +20,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 use rmk_types::connection::UsbState;
+use rmk_types::sleep::SleepState;
 #[cfg(feature = "_ble")]
 use rmk_types::{ble::BleState, connection::ConnectionType};
 
@@ -27,7 +28,7 @@ use rmk_types::{ble::BleState, connection::ConnectionType};
 use crate::event::KeyboardEvent;
 #[cfg(feature = "_ble")]
 use crate::event::{EventSubscriber, SubscribableEvent};
-use crate::event::{SleepState, SleepStateEvent, publish_event};
+use crate::event::{SleepStateEvent, publish_event};
 #[cfg(not(feature = "_ble"))]
 use crate::state::current_usb_state;
 #[cfg(feature = "_ble")]

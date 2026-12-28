@@ -64,7 +64,7 @@ When no host is listening, because the host is suspended or none is connected an
 
 On a split keyboard, a peripheral follows the central's state while they are connected. While disconnected it has no host, so it sleeps as described above, counting from its own last key press, or from the disconnect if the central was `Active`. Connecting doesn't wake it: it takes over the central's state as soon as the central sends it. Pointing input on the peripheral doesn't count, since pointing processors run on the central.
 
-RMK publishes the keyboard's sleep state, an `rmk::event::SleepState`, as a `SleepStateEvent` whenever it changes, and `SleepStateEvent::current()` returns the current one (import `rmk::event::StateEvent`):
+RMK publishes the keyboard's sleep state, an `rmk::types::sleep::SleepState`, as a `SleepStateEvent` whenever it changes, and `SleepStateEvent::current()` returns the current one (import `rmk::event::StateEvent`):
 
 - `Active`: the user is typing.
 - `Idle`: the user paused, and a host is listening.

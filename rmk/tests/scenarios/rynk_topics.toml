@@ -68,14 +68,14 @@ steps = [
   { rynk_topic = { topic = "WpmUpdate", payload = 42 } },
   { rynk_publish = { topic = "LedIndicatorChange", payload = { caps_lock = true } } },
   { rynk_topic = { topic = "LedIndicatorChange", payload = { num_lock = false, caps_lock = true, scroll_lock = false, compose = false, kana = false } } },
-  # Going from Active to Idle leaves the pushed value unchanged, so no frame comes.
   { delay = 6000 },
+  { rynk_topic = { topic = "SleepState", payload = "Idle" } },
   { rynk_publish = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Advertising", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
   { rynk_topic = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Advertising", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
   # A host may still connect while the keyboard advertises. Without that, no host listens.
   { rynk_publish = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Inactive", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
   { rynk_topic = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Inactive", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
-  { rynk_topic = { topic = "SleepState", payload = true } },
+  { rynk_topic = { topic = "SleepState", payload = "Dormant" } },
   { rynk_publish = { topic = "BatteryStatusChange", payload = { Available = { charge_state = "Discharging", level = 85 } } } },
   { rynk_topic = { topic = "BatteryStatusChange", payload = { Available = { charge_state = "Discharging", level = 85 } } } },
 ]

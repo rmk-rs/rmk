@@ -65,6 +65,7 @@ use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use rmk_types::connection::UsbState;
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::{RYNK_BLE_CHUNK_SIZE, RYNK_INPUT_CHAR_UUID, RYNK_OUTPUT_CHAR_UUID, RYNK_SERVICE_UUID};
+use rmk_types::sleep::SleepState;
 pub use router::DongleRouter;
 #[cfg(feature = "vial")]
 use router::VialReport;
@@ -82,7 +83,7 @@ use crate::ble_stack::{CentralCmds, DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE
 use crate::core_traits::Runnable;
 use crate::event::{
     ConnectionStatusChangeEvent, DongleEvent, DongleState, DongleStateEvent, EventSubscriber, LedIndicatorEvent,
-    SleepState, SleepStateEvent, StateEvent, SubscribableEvent, publish_event,
+    SleepStateEvent, StateEvent, SubscribableEvent, publish_event,
 };
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
 use crate::state::{current_usb_state, send_hid_report};

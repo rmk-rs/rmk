@@ -44,7 +44,7 @@ name = "idle_status_reads_are_served"
 steps = [
   { rynk = { cmd = "GetBatteryStatus", reply = "Unavailable" } },
   { rynk = { cmd = "GetWpm", reply = 0 } },
-  { rynk = { cmd = "GetSleepState", reply = false } },
+  { rynk = { cmd = "GetSleepState", reply = "Active" } },
   { rynk = { cmd = "GetLedIndicator", reply = { num_lock = false, caps_lock = false, scroll_lock = false, compose = false, kana = false } } },
 ]
 

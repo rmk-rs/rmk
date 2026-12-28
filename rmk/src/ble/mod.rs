@@ -14,6 +14,7 @@ use embassy_time::{Duration, Instant, Timer};
 use heapless::LinearMap;
 use rmk_types::ble::BleState;
 use rmk_types::connection::ConnectionType;
+use rmk_types::sleep::SleepState;
 use trouble_host::prelude::*;
 use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
@@ -34,7 +35,6 @@ use crate::channel::DONGLE_PROFILE;
 use crate::channel::{BLE_PROFILE_CHANNEL, BLE_REPORT_CHANNEL, LED_SIGNAL};
 use crate::config::{BleBatteryConfig, DeviceConfig, RmkConfig};
 use crate::core_traits::Runnable;
-use crate::event::SleepState;
 use crate::hid::Report;
 use crate::sleep::{report_activity, wait_for_sleep_state};
 #[cfg(feature = "split")]

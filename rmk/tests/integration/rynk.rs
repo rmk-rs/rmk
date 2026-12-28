@@ -18,6 +18,7 @@ use rmk_types::connection::ConnectionStatus;
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::protocol::rynk::command::Endpoint;
 use rmk_types::protocol::rynk::{Cmd, RynkError, RynkHeader, command, encode_frame};
+use rmk_types::sleep::SleepState;
 
 use crate::simulator::SimKeyboard;
 
@@ -49,7 +50,7 @@ impl SimKeyboard {
             Cmd::LayerChange => frame(cmd, 0, &payload::<u8>(json, "topic")),
             Cmd::WpmUpdate => frame(cmd, 0, &payload::<u16>(json, "topic")),
             Cmd::ConnectionChange => frame(cmd, 0, &payload::<ConnectionStatus>(json, "topic")),
-            Cmd::SleepState => frame(cmd, 0, &payload::<bool>(json, "topic")),
+            Cmd::SleepState => frame(cmd, 0, &payload::<SleepState>(json, "topic")),
             Cmd::LedIndicatorChange => frame(cmd, 0, &payload::<LedIndicator>(json, "topic")),
             Cmd::BatteryStatusChange => frame(cmd, 0, &payload::<rmk_types::battery::BatteryStatus>(json, "topic")),
             cmd => panic!("{cmd:?} is not a topic"),

@@ -11,13 +11,14 @@ use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer, with_timeout};
+use rmk_types::sleep::SleepState;
 use trouble_host::prelude::*;
 
 use super::GattSplitMessage;
 use crate::ble_stack::adv::Adv;
 use crate::ble_stack::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
 use crate::ble_stack::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
-use crate::event::{EventSubscriber, SleepState, SleepStateEvent, StateEvent, SubscribableEvent};
+use crate::event::{EventSubscriber, SleepStateEvent, StateEvent, SubscribableEvent};
 use crate::sleep::wait_for_sleep_state;
 use crate::split::driver::{PeripheralKeys, PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
@@ -324,9 +325,8 @@ pub(crate) mod subrating {
     use bt_hci::cmd::le::{LeSubrateRequest, LeSubrateRequestParams};
     use bt_hci::controller::ControllerCmdAsync;
     use bt_hci::param::{ConnHandle, Duration, Error as HciError};
+    use rmk_types::sleep::SleepState;
     use trouble_host::prelude::*;
-
-    use crate::event::SleepState;
 
     const SLEEP_HOST_CONN_SUBRATE: u16 = 30;
     const SLEEP_NO_HOST_SUBRATE: u16 = 100;
