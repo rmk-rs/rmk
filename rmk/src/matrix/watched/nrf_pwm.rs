@@ -481,8 +481,7 @@ impl Drop for Watch<'_> {
         self.rtc.disable();
         self.rtc.clear();
         for timer in KEY_COUNTERS.into_iter().chain([EDGE_COUNTER]) {
-            timer.tasks_stop().write_value(1);
-            // A timer that is only stopped keeps drawing current (nRF52840 anomaly 78).
+            // Not STOP: a timer that is only stopped keeps drawing current (nRF52840 anomaly 78).
             timer.tasks_shutdown().write_value(1);
         }
         // Let a running sequence finish, then give the output pins back to GPIO.
