@@ -25,7 +25,7 @@
   <body>
     <h1>Rynk web demo</h1>
     <p>The page (the <b>example shell</b>) owns the transport: it opens a link
-       (USB <b>Web Serial</b>, or BLE via <b>WebHID</b> over the OS HID link), runs
+       (BLE via <b>WebHID</b>, or manual <b>Web Serial</b> for older firmware), runs
        the permanent <code>get_version</code> probe, then dynamically loads the
        version-matched <code>rynk-wasm</code> package and drives the typed client
        over a JS byte-link bridge. The session is <b>full duplex</b>: topic pushes
@@ -34,7 +34,7 @@
        <b>Requests</b> pane. WebHID reaches the firmware's
        <code>RynkHidService</code> (vendor usage page <code>0xFF14</code>) and rides
        the existing OS bond, so there is no pairing prompt.</p>
-    <button id="serial">Connect via Serial (USB)</button>
+    <button id="serial">Connect via legacy Web Serial</button>
     <button id="ble">Connect via BLE (WebHID)</button>
     <button id="status" hidden>Read status</button>
     <button id="unlock" hidden>Unlock (hold keys)</button>
@@ -282,7 +282,7 @@
         const link = l, p = port;
         port = null; device = null; l = null; core = null; client = null; connected = false;
         busy = false;
-        serialBtn.textContent = "Connect via Serial (USB)";
+        serialBtn.textContent = "Connect via legacy Web Serial";
         bleBtn.textContent = "Connect via BLE (WebHID)";
         serialBtn.disabled = false; bleBtn.disabled = false;
         statusBtn.hidden = true; statusBtn.disabled = false;
@@ -351,7 +351,7 @@
       }
 
       serialBtn.addEventListener("click", () => connectVia(serialBtn, bleBtn, "USB", async () => {
-        // Pick the keyboard port; non-keyboard ports fail the version probe.
+        // Only older firmware exposes Rynk over a serial port.
         port = await navigator.serial.requestPort();
         await port.open({ baudRate: 115200 });
         return link(port);
@@ -425,27 +425,16 @@
           await show("matrix state",  () => c.get_matrix_state());
       }));
 
-      // Auto-reconnect only to previously granted devices. Prefer USB, then WebHID.
-      async function grantedSerialPort() {
-        try { return navigator.serial ? (await navigator.serial.getPorts())[0] || null : null; }
-        catch { return null; }
-      }
+      // A granted serial port may be a log console that never answers a Rynk probe.
       async function grantedHidDevice() {
         try {
           const devs = navigator.hid ? await navigator.hid.getDevices() : [];
-          return devs.find((d) => (d.collections || []).some((c) => c.usagePage === 0xFF14)) || devs[0] || null;
+          return devs.find((d) => (d.collections || []).some((c) => c.usagePage === 0xFF14 && c.usage === 0x61));
         } catch { return null; }
       }
 
       async function autoConnect() {
         if (connected) return;
-        const p = await grantedSerialPort();
-        if (p) {
-          await connectVia(serialBtn, bleBtn, "USB (auto)", async () => {
-            port = p; await port.open({ baudRate: 115200 }); return link(port);
-          });
-          if (connected) return;
-        }
         const d = await grantedHidDevice();
         if (d) {
           await connectVia(bleBtn, serialBtn, "BLE/WebHID (auto)", async () => {
@@ -455,7 +444,6 @@
       }
 
       // Reconnect when idle; disconnect on active transport removal.
-      navigator.serial?.addEventListener?.("connect", () => { if (!connected) autoConnect(); });
       navigator.hid?.addEventListener?.("connect", () => { if (!connected) autoConnect(); });
       const onDrop = (removed) => {
         if (removed === port || removed === device) {
