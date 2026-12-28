@@ -12,15 +12,6 @@
 # split peripheral are counted in build_constants.rs from `[ble] max_connections`
 # and `num_split_peripherals`.
 
-# --- Always-on internal subscribers ---
-
-[[subscriber]]
-features = []
-events = [
-    # sleep.rs: the sleep manager reads the connection status
-    { name = "connection_status_change" },
-]
-
 # --- Display-gated internal subscribers ---
 
 [[subscriber]]

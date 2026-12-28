@@ -13,21 +13,25 @@
 
 use core::cell::Cell;
 
-use embassy_futures::select::{select, select3};
+use embassy_futures::select::select;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 #[cfg(all(feature = "split", feature = "_ble"))]
 use futures::{FutureExt, select_biased};
-use rmk_types::ble::BleState;
-use rmk_types::connection::{ConnectionType, UsbState};
+use rmk_types::connection::UsbState;
+#[cfg(feature = "_ble")]
+use rmk_types::{ble::BleState, connection::ConnectionType};
 
 #[cfg(all(feature = "split", feature = "_ble"))]
 use crate::event::{CentralConnectedEvent, KeyboardEvent};
-use crate::event::{
-    ConnectionStatusChangeEvent, EventSubscriber, SleepState, SleepStateEvent, SubscribableEvent, publish_event,
-};
-use crate::state::{ble_host_suspended, ble_host_suspended_changed, current_connection_status};
+#[cfg(feature = "_ble")]
+use crate::event::{EventSubscriber, SubscribableEvent};
+use crate::event::{SleepState, SleepStateEvent, publish_event};
+#[cfg(not(feature = "_ble"))]
+use crate::state::current_usb_state;
+#[cfg(feature = "_ble")]
+use crate::state::{ble_host_suspended, current_connection_status};
 use crate::{RawMutex, SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS};
 
 /// Time without activity after which the user counts as paused.
@@ -42,7 +46,8 @@ const SLEEP_AFTER: Option<Duration> = match SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS 
 
 /// When the user last typed or moved a pointer on a unibody keyboard or split central.
 static LAST_ACTIVITY: Mutex<RawMutex, Cell<Instant>> = Mutex::new(Cell::new(Instant::from_ticks(0)));
-/// Makes the manager derive the state again.
+/// Makes the manager derive the state again. Everything the manager reads has
+/// to signal this when it changes.
 static WAKE_MANAGER: Signal<RawMutex, ()> = Signal::new();
 /// The state the central last sent over the split link.
 #[cfg(all(feature = "split", feature = "_ble"))]
@@ -54,6 +59,11 @@ static CENTRAL_STATE: Signal<RawMutex, SleepState> = Signal::new();
 /// not for raw samples: a resting analog joystick sends one on every scan.
 pub fn report_activity() {
     LAST_ACTIVITY.lock(|last| last.set(Instant::now()));
+    WAKE_MANAGER.signal(());
+}
+
+/// Report that a host may have started or stopped listening.
+pub(crate) fn host_changed() {
     WAKE_MANAGER.signal(());
 }
 
@@ -78,18 +88,25 @@ fn derive(paused: Duration, host_listening: bool, sleep_after: Option<Duration>)
 /// The sleep manager of a unibody keyboard or split central, started by
 /// `Keyboard::run`.
 pub(crate) async fn run_sleep_manager() -> ! {
-    // Subscribed before reading the connection status below so no change is lost.
-    let mut connection_events = ConnectionStatusChangeEvent::subscriber();
     // The start counts as activity.
     report_activity();
     loop {
-        let status = current_connection_status();
-        let host_listening = match status.decide_active() {
-            // The host being advertised to may connect any moment.
-            None => status.selected_profile().state == BleState::Advertising,
-            Some(ConnectionType::Usb) => status.usb != UsbState::Suspended,
-            Some(ConnectionType::Ble) => !ble_host_suspended(status.selected),
+        // Before the reads below, so a change during them wakes the manager again.
+        WAKE_MANAGER.reset();
+        #[cfg(feature = "_ble")]
+        let host_listening = {
+            let status = current_connection_status();
+            // A host being advertised to may connect any moment, even while a
+            // suspended USB host is the active one.
+            status.selected_profile().state == BleState::Advertising
+                || match status.decide_active() {
+                    None => false,
+                    Some(ConnectionType::Usb) => status.usb != UsbState::Suspended,
+                    Some(ConnectionType::Ble) => !ble_host_suspended(status.selected),
+                }
         };
+        #[cfg(not(feature = "_ble"))]
+        let host_listening = current_usb_state() == UsbState::Configured;
         let last_activity = LAST_ACTIVITY.lock(|last| last.get());
         let paused = Instant::now().saturating_duration_since(last_activity);
         let (state, next_change) = derive(paused, host_listening, SLEEP_AFTER);
@@ -100,8 +117,7 @@ pub(crate) async fn run_sleep_manager() -> ! {
             // which is read again once the timer fires.
             timer.await;
         } else {
-            let host_change = select(connection_events.next_event(), ble_host_suspended_changed());
-            select3(WAKE_MANAGER.wait(), host_change, timer).await;
+            select(WAKE_MANAGER.wait(), timer).await;
         }
     }
 }
@@ -168,6 +184,8 @@ pub(crate) fn follow_central(state: SleepState) {
 
 #[cfg(test)]
 mod tests {
+    use embassy_futures::select::select3;
+
     use super::*;
     use crate::event::StateEvent;
     use crate::test_support::test_block_on as block_on;
@@ -205,9 +223,7 @@ mod tests {
     /// The manager moves on by itself, on host changes, and on activity.
     #[test]
     fn manager_reacts_to_time_host_changes_and_activity() {
-        use rmk_types::ble::BleState;
-
-        use crate::state::{set_ble_host_suspended, set_ble_state, set_preferred_connection, set_usb_state};
+        use crate::state::set_usb_state;
 
         block_on(async {
             select(run_sleep_manager(), async {
@@ -223,36 +239,100 @@ mod tests {
                     "a host change is not activity"
                 );
 
-                set_usb_state(UsbState::Disabled);
-                set_ble_state(0, BleState::Advertising);
-                Timer::after_millis(10).await;
-                assert_eq!(
-                    SleepStateEvent::current().0,
-                    SleepState::Idle,
-                    "a host may connect while the keyboard advertises"
-                );
-                set_ble_state(0, BleState::Inactive);
-                Timer::after_millis(10).await;
-                assert_eq!(SleepStateEvent::current().0, SleepState::Dormant);
-
-                set_preferred_connection(ConnectionType::Ble);
-                set_ble_state(0, BleState::Connected);
-                Timer::after_millis(10).await;
-                assert_eq!(SleepStateEvent::current().0, SleepState::Idle);
-                set_ble_host_suspended(0, true);
-                Timer::after_millis(10).await;
-                assert_eq!(
-                    SleepStateEvent::current().0,
-                    SleepState::Dormant,
-                    "a suspended host does not listen"
-                );
-                set_ble_host_suspended(0, false);
-                Timer::after_millis(10).await;
-                assert_eq!(SleepStateEvent::current().0, SleepState::Idle);
-
                 report_activity();
                 Timer::after_millis(1).await;
                 assert_eq!(SleepStateEvent::current().0, SleepState::Active);
+            })
+            .await;
+        });
+    }
+
+    /// Every host input, and every change from one to another, while the user is paused.
+    #[cfg(feature = "_ble")]
+    #[test]
+    fn a_paused_keyboard_is_dormant_only_when_no_host_listens() {
+        use rmk_types::ble::BleState::{Advertising, Connected, Inactive};
+        use rmk_types::connection::ConnectionType::{Ble, Usb};
+        use rmk_types::connection::UsbState::{Configured, Disabled, Enabled, Suspended};
+
+        use crate::state::{set_ble_host_suspended, set_ble_state, set_preferred_connection, set_usb_state};
+
+        let mut inputs = std::vec::Vec::new();
+        for usb in [Disabled, Enabled, Configured, Suspended] {
+            for ble in [
+                (Inactive, false),
+                (Advertising, false),
+                (Connected, false),
+                (Connected, true),
+            ] {
+                for preferred in [Usb, Ble] {
+                    let listening = match (usb, ble, preferred) {
+                        (_, (Advertising, _), _) => true,
+                        (Configured, (Inactive, _), _) => true,
+                        (Configured, (Connected, _), Usb) => true,
+                        (Suspended, (Connected, _), Usb) => false,
+                        (_, (Connected, suspended), _) => !suspended,
+                        _ => false,
+                    };
+                    inputs.push((usb, ble, preferred, listening));
+                }
+            }
+        }
+
+        block_on(async {
+            select(run_sleep_manager(), async {
+                Timer::after_secs(6).await;
+                let mut now = (Disabled, (Inactive, false), Usb);
+                for from in &inputs {
+                    for to in &inputs {
+                        for &(usb, ble, preferred, listening) in [from, to] {
+                            // Like the stacks, only write what changes.
+                            if now.0 != usb {
+                                set_usb_state(usb);
+                            }
+                            if now.2 != preferred {
+                                set_preferred_connection(preferred);
+                            }
+                            if now.1.0 != ble.0 {
+                                set_ble_state(0, ble.0);
+                            }
+                            set_ble_host_suspended(0, ble.1);
+                            Timer::after_micros(100).await;
+                            let expected = if listening {
+                                SleepState::Idle
+                            } else {
+                                SleepState::Dormant
+                            };
+                            assert_eq!(
+                                SleepStateEvent::current().0,
+                                expected,
+                                "{now:?} -> {usb:?} {ble:?} {preferred:?}"
+                            );
+                            now = (usb, ble, preferred);
+                        }
+                    }
+                }
+            })
+            .await;
+        });
+    }
+
+    #[cfg(feature = "_ble")]
+    #[test]
+    fn a_link_that_encrypts_again_ends_the_hosts_suspend() {
+        use rmk_types::ble::BleState;
+
+        use crate::state::{set_ble_host_suspended, set_ble_state};
+
+        block_on(async {
+            select(run_sleep_manager(), async {
+                set_ble_state(0, BleState::Connected);
+                set_ble_host_suspended(0, true);
+                Timer::after_secs(6).await;
+                assert_eq!(SleepStateEvent::current().0, SleepState::Dormant);
+                set_ble_state(0, BleState::Connected);
+                Timer::after_millis(1).await;
+                assert_eq!(SleepStateEvent::current().0, SleepState::Idle);
             })
             .await;
         });

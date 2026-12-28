@@ -26,6 +26,7 @@ pub fn set_connection_status(status: rmk_types::connection::ConnectionStatus) {
 }
 
 pub fn reset_connection_status() {
+    #[cfg(feature = "_ble")]
     crate::state::reset_ble_host_suspended();
     crate::state::update_status(|c| *c = Default::default());
 }

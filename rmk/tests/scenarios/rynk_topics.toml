@@ -72,8 +72,9 @@ steps = [
   { delay = 6000 },
   { rynk_publish = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Advertising", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
   { rynk_topic = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Advertising", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
-  # No host listens now, so the keyboard goes Dormant once the user pauses.
-  { delay = 6000 },
+  # A host may still connect while the keyboard advertises. Without that, no host listens.
+  { rynk_publish = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Inactive", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
+  { rynk_topic = { topic = "ConnectionChange", payload = { usb = "Suspended", ble = [{ state = "Inactive", bonded = false }, { state = "Inactive", bonded = true }, { state = "Inactive", bonded = false }], selected = 1, preferred = "Ble" } } },
   { rynk_topic = { topic = "SleepState", payload = true } },
   { rynk_publish = { topic = "BatteryStatusChange", payload = { Available = { charge_state = "Discharging", level = 85 } } } },
   { rynk_topic = { topic = "BatteryStatusChange", payload = { Available = { charge_state = "Discharging", level = 85 } } } },

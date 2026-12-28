@@ -590,12 +590,10 @@ mod tests {
     fn each_host_link_reserves_both_of_its_connection_status_waits() {
         let mut config: KeyboardTomlConfig = toml::from_str("").unwrap();
         config.rmk.num_ble_profiles = 3;
-        // One more than the host links need: the sleep manager reads the
-        // connection status on every keyboard.
         for (features, max_connections, expected) in [
-            (&[][..], None, 2),
-            (&["_ble"], None, 4),
-            (&["_ble", "_ext_adv"], Some(3), 8),
+            (&[][..], None, 1),
+            (&["_ble"], None, 3),
+            (&["_ble", "_ext_adv"], Some(3), 7),
         ] {
             config.ble = Some(BleConfig {
                 max_connections,
