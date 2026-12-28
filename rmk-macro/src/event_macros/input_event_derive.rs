@@ -45,15 +45,9 @@ pub fn event_derive_impl(input: TokenStream) -> TokenStream {
     // Split generics for impl blocks.
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
 
-    // Collect variant info.
-    let mut async_publish_arms = Vec::new();
-    let mut publish_arms = Vec::new();
-    let mut from_impls = Vec::new();
-    let mut publish_is_noop_expr = quote!(true);
-
+    let mut variant_names = Vec::new();
+    let mut inner_types = Vec::new();
     for variant in &data_enum.variants {
-        let variant_name = &variant.ident;
-
         // Require a single-field tuple variant.
         let inner_type = match &variant.fields {
             syn::Fields::Unnamed(fields) if fields.unnamed.len() == 1 => {
@@ -69,28 +63,8 @@ pub fn event_derive_impl(input: TokenStream) -> TokenStream {
             }
         };
 
-        // Sync publish arm.
-        publish_arms.push(quote! {
-            #enum_name::#variant_name(e) => ::rmk::event::publish_event(e)
-        });
-
-        // Async publish arm.
-        async_publish_arms.push(quote! {
-            #enum_name::#variant_name(e) => ::rmk::event::publish_event_async(e).await
-        });
-
-        // From impls (with generics).
-        from_impls.push(quote! {
-            impl #impl_generics From<#inner_type> for #enum_name #ty_generics #where_clause {
-                fn from(e: #inner_type) -> Self {
-                    #enum_name::#variant_name(e)
-                }
-            }
-        });
-
-        publish_is_noop_expr = quote! {
-            #publish_is_noop_expr && (<#inner_type as ::rmk::event::PublishableEvent>::PUBLISH_IS_NOOP)
-        };
+        variant_names.push(&variant.ident);
+        inner_types.push(inner_type);
     }
 
     let has_generics = !input.generics.params.is_empty();
@@ -123,7 +97,7 @@ pub fn event_derive_impl(input: TokenStream) -> TokenStream {
 
             async fn publish_async(&self, event: #enum_name #ty_generics) {
                 match event {
-                    #(#async_publish_arms),*
+                    #(#enum_name::#variant_names(e) => ::rmk::event::publish_event_async(e).await),*
                 }
             }
         }
@@ -133,14 +107,15 @@ pub fn event_derive_impl(input: TokenStream) -> TokenStream {
 
             fn publish(&self, event: #enum_name #ty_generics) {
                 match event {
-                    #(#publish_arms),*
+                    #(#enum_name::#variant_names(e) => ::rmk::event::publish_event(e)),*
                 }
             }
         }
 
         impl #impl_generics ::rmk::event::PublishableEvent for #enum_name #ty_generics #where_clause {
             type Publisher = #publisher_name #ty_generics;
-            const PUBLISH_IS_NOOP: bool = #publish_is_noop_expr;
+            const PUBLISH_IS_NOOP: bool = true
+                #(&& (<#inner_types as ::rmk::event::PublishableEvent>::PUBLISH_IS_NOOP))*;
 
             fn publisher() -> Self::Publisher {
                 #publisher_ctor
@@ -155,7 +130,13 @@ pub fn event_derive_impl(input: TokenStream) -> TokenStream {
             }
         }
 
-        #(#from_impls)*
+        #(
+            impl #impl_generics From<#inner_types> for #enum_name #ty_generics #where_clause {
+                fn from(e: #inner_types) -> Self {
+                    #enum_name::#variant_names(e)
+                }
+            }
+        )*
     };
 
     expanded.into()
