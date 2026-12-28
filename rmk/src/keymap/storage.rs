@@ -2,8 +2,12 @@ use embassy_time::Duration;
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
+#[cfg(feature = "rynk")]
+use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 
 use super::key_groups::KeyGroupPool;
+#[cfg(feature = "rynk")]
+use super::sticky_ignore_slot;
 use crate::config::BehaviorConfig;
 use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::keymap::KeymapData;
@@ -45,7 +49,10 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     behavior.morse.prior_idle_time = Duration::from_millis(c.prior_idle_time as u64);
                     behavior.morse.default_profile = c.morse_default_profile;
                     behavior.combo.timeout = Duration::from_millis(c.combo_timeout as u64);
-                    behavior.sticky_key.default_profile.wait_timeout_ms = c.one_shot_timeout;
+                    #[cfg(feature = "vial")]
+                    {
+                        behavior.sticky_key.default_profile.wait_timeout_ms = c.one_shot_timeout;
+                    }
                     behavior.tap.tap_interval = c.tap_interval;
                     behavior.tap.tap_capslock_interval = c.tap_capslock_interval;
                 }
@@ -82,6 +89,17 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                             warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
                         }
                         self.auto_mouse_stored[i] = true;
+                    }
+                }
+                #[cfg(feature = "rynk")]
+                StorageKey::StickyProfile(idx) => {
+                    if let Some(slot) = behavior.sticky_key.profile_mut(idx) {
+                        let saved = StorageKey::sticky_profile(idx).decode(bytes)?;
+                        slot.update_from(&saved);
+                        let ignore = &mut self.sticky_ignores[sticky_ignore_slot(idx)];
+                        if !KeyGroupPool::new(&mut self.key_group_pool).set(ignore, &saved.ignore) {
+                            warn!("sticky_key: key group pool exhausted; stored ignore dropped");
+                        }
                     }
                 }
                 StorageKey::StorageConfig | StorageKey::ConnectionType | StorageKey::UserData(_) => {}
@@ -145,6 +163,12 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
         {
             let config = AutoMouseLayer::from_config(cfg, cfg.deactivate_except.clone());
             log_err(storage.put(StorageKey::auto_mouse_layer(idx as u8), &config).await);
+        }
+        #[cfg(feature = "rynk")]
+        for idx in (0..behavior.sticky_key.profiles.len() as u8).chain([STICKY_PROFILE_DEFAULT]) {
+            let cfg = behavior.sticky_key.profile(idx);
+            let profile = cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default());
+            log_err(storage.put(StorageKey::sticky_profile(idx), &profile).await);
         }
         // Write the whole buffer, so a macro written over the host protocol is reset to its
         // default or cleared.

@@ -150,6 +150,17 @@ impl<'a> KeyGroupPool<'a> {
         true
     }
 
+    /// [`Self::update`] for a group that stays `None` until its first write.
+    #[cfg(feature = "rynk")]
+    pub(crate) fn set(&mut self, current: &mut Option<KeyGroupHandle>, new_group: &KeyGroup) -> bool {
+        let mut handle = current.unwrap_or(KeyGroupHandle::EMPTY);
+        let stored = self.update(&mut handle, new_group);
+        if stored {
+            *current = Some(handle);
+        }
+        stored
+    }
+
     pub(crate) fn read(&self, handle: KeyGroupHandle) -> KeyGroup {
         let items = handle.slot.map_or(&[][..], |s| self.slot_slice(s));
         KeyGroup {

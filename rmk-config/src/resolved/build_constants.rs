@@ -320,6 +320,13 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
+        // Room for a host to replace the `ignore` group of every sticky profile over Rynk.
+        let rynk_sticky_groups = if active_features.contains(&"rynk") {
+            max_sticky_profiles + 1
+        } else {
+            0
+        };
+
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound
         // covers (max_morses and num_split_peripherals can also be auto-raised past 255).
         validate_u8_capability("max_morses", rmk.max_morses)?;
@@ -370,7 +377,7 @@ impl crate::KeyboardTomlConfig {
             max_key_group_items: rmk.max_key_group_items,
             key_group_pool_size: rmk
                 .key_group_pool_size
-                .unwrap_or(max_auto_mouse_layers * (rmk.max_key_group_items + 1)),
+                .unwrap_or((max_auto_mouse_layers + rynk_sticky_groups) * (rmk.max_key_group_items + 1)),
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
             events,

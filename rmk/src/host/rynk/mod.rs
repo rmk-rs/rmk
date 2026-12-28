@@ -57,6 +57,7 @@ impl<'a> RynkService<'a> {
                 | Cmd::SetMorse
                 | Cmd::SetFork
                 | Cmd::SetBehaviorConfig
+                | Cmd::SetStickyProfile
                 | Cmd::SetKeymapBulk
                 | Cmd::SetComboBulk
                 | Cmd::SetMorseBulk
@@ -120,6 +121,8 @@ impl<'a> RynkService<'a> {
 
             Cmd::GetBehaviorConfig => serve::<command::GetBehaviorConfig, _>(self, msg).await,
             Cmd::SetBehaviorConfig => serve::<command::SetBehaviorConfig, _>(self, msg).await,
+            Cmd::GetStickyProfile => serve::<command::GetStickyProfile, _>(self, msg).await,
+            Cmd::SetStickyProfile => serve::<command::SetStickyProfile, _>(self, msg).await,
 
             Cmd::GetConnectionType => serve::<command::GetConnectionType, _>(self, msg).await,
             Cmd::GetConnectionStatus => serve::<command::GetConnectionStatus, _>(self, msg).await,

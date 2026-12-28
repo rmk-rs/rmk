@@ -241,9 +241,7 @@ impl Keyboard<'_> {
             if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
-            let ignored = p
-                .ignore
-                .is_some_and(|ignore| ignore.matches(Some(action), source.as_key_pos(), self.keymap.hand(source)));
+            let ignored = self.keymap.matches_sticky_ignore(sticky.profile, action, source);
             // Modifiers combine with a waiting sticky modifier instead of using it up. In `AfterRelease`
             // mode another sticky modifier is chained instead, so both end together.
             let joins = waiting

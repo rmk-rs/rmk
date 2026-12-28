@@ -20,7 +20,7 @@ pub struct ProtocolVersion {
 impl ProtocolVersion {
     /// Current protocol version for this firmware release.
     /// Before 1.0, a minor version change may reshape messages.
-    pub const CURRENT: Self = Self { major: 0, minor: 4 };
+    pub const CURRENT: Self = Self { major: 0, minor: 5 };
 }
 
 /// Device capabilities discovered during the connection handshake.
@@ -50,6 +50,10 @@ pub struct DeviceCapabilities {
     pub max_morses: u8,
     pub max_patterns_per_key: u8,
     pub max_forks: u8,
+    /// Named sticky profile slots, not counting the default profile at index 255.
+    pub max_sticky_profiles: u8,
+    /// Maximum custom items in one [`KeyGroup`](crate::key_group::KeyGroup).
+    pub max_key_group_items: u8,
 
     // -- Feature flags --
     pub storage_enabled: bool,
@@ -134,7 +138,6 @@ pub enum StorageResetMode {
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub struct BehaviorConfig {
     pub combo_timeout_ms: u16,
-    pub oneshot_timeout_ms: u16,
     pub tap_interval_ms: u16,
     pub tap_capslock_interval_ms: u16,
     /// Default profile for morse/tap-hold keys; per-key profiles override it.

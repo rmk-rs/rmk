@@ -23,6 +23,7 @@ use rynk::rmk_types::protocol::rynk::{
     LockStatus, MatrixState, PeripheralStatus, ProtocolVersion, SetComboBulkRequest, SetKeymapBulkRequest,
     SetMorseBulkRequest, StorageResetMode,
 };
+use rynk::rmk_types::sticky::StickyProfile;
 use rynk::{Client, Driver, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
 use tsify::Ts;
 use wasm_bindgen::prelude::*;
@@ -176,6 +177,8 @@ endpoints! {
     // behavior
     get_behavior() -> Ts<BehaviorConfig>,
     set_behavior(config: Ts<BehaviorConfig>) -> (),
+    get_sticky_profile(index: u8) -> Ts<StickyProfile>,
+    set_sticky_profile(index: u8, config: Ts<StickyProfile>) -> (),
     // status
     get_current_layer() -> u8,
     get_matrix_state() -> Ts<MatrixState>,

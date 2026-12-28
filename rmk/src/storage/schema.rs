@@ -14,6 +14,8 @@ use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
 use rmk_types::morse::Morse;
 use rmk_types::morse::MorseProfile;
+#[cfg(feature = "rynk")]
+use rmk_types::sticky::StickyProfile;
 use sequential_storage::map::{Key as MapKey, SerializationError};
 #[cfg(feature = "_ble")]
 use trouble_host::prelude::{Address, Identity, SecurityLevel};
@@ -160,6 +162,7 @@ pub(crate) struct BehaviorConfig {
     pub(crate) prior_idle_time: u16,
     pub(crate) morse_default_profile: MorseProfile,
     pub(crate) combo_timeout: u16,
+    #[cfg(feature = "vial")]
     pub(crate) one_shot_timeout: u16,
     pub(crate) tap_interval: u16,
     // macOS treats capslock specially, so tapping it needs its own interval
@@ -173,6 +176,7 @@ impl From<&config::BehaviorConfig> for BehaviorConfig {
             prior_idle_time: behavior.morse.prior_idle_time.as_millis() as u16,
             morse_default_profile: behavior.morse.default_profile,
             combo_timeout: behavior.combo.timeout.as_millis() as u16,
+            #[cfg(feature = "vial")]
             one_shot_timeout: behavior.sticky_key.default_profile.wait_timeout_ms,
             tap_interval: behavior.tap.tap_interval,
             tap_capslock_interval: behavior.tap.tap_capslock_interval,
@@ -219,6 +223,8 @@ pub(crate) enum StorageKey {
     UserData(u8),
     #[cfg(feature = "host")]
     AutoMouseLayer(u8),
+    #[cfg(feature = "rynk")]
+    StickyProfile(u8),
 }
 
 const fn max_size(sizes: &[usize]) -> usize {
@@ -250,6 +256,8 @@ pub(crate) const MAX_VALUE_SIZE: usize = max_size(&[
     Morse::POSTCARD_MAX_SIZE,
     #[cfg(feature = "host")]
     AutoMouseLayer::POSTCARD_MAX_SIZE,
+    #[cfg(feature = "rynk")]
+    StickyProfile::POSTCARD_MAX_SIZE,
     #[cfg(feature = "_ble")]
     ProfileInfo::POSTCARD_MAX_SIZE,
 ]);
@@ -336,6 +344,10 @@ impl StorageKey {
     #[cfg(feature = "host")]
     pub(crate) const fn auto_mouse_layer(idx: u8) -> EntryKey<AutoMouseLayer> {
         EntryKey::new(Self::AutoMouseLayer(idx))
+    }
+    #[cfg(feature = "rynk")]
+    pub(crate) const fn sticky_profile(idx: u8) -> EntryKey<StickyProfile> {
+        EntryKey::new(Self::StickyProfile(idx))
     }
 }
 

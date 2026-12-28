@@ -200,6 +200,8 @@ pub struct StickyProfile {
     /// Release conditions after source release; the first match wins.
     pub release_on: StickyReleaseConditions,
     /// Key group excluded from consumption and hold detection; presses restart the wait timer.
+    ///
+    /// With the `rynk` feature, a group written by a host takes its place.
     pub ignore: Option<&'static KeyGroup>,
     /// Milliseconds to wait after source release; `0` disables expiry.
     pub wait_timeout_ms: u16,
@@ -218,13 +220,56 @@ impl Default for StickyProfile {
     }
 }
 
+#[cfg(feature = "rynk")]
+impl StickyProfile {
+    pub(crate) fn to_sticky_profile(self, ignore: KeyGroup) -> rmk_types::sticky::StickyProfile {
+        rmk_types::sticky::StickyProfile {
+            release_on: self.release_on,
+            ignore,
+            wait_timeout_ms: self.wait_timeout_ms,
+            hold_timeout_ms: self.hold_timeout_ms,
+        }
+    }
+
+    /// Updates scalar settings on `self`, preserving `self.ignore` as the compiled-in default.
+    pub(crate) fn update_from(&mut self, profile: &rmk_types::sticky::StickyProfile) {
+        self.release_on = profile.release_on;
+        self.wait_timeout_ms = profile.wait_timeout_ms;
+        self.hold_timeout_ms = profile.hold_timeout_ms;
+    }
+}
+
 /// Configuration for sticky keys (`SK`).
 #[derive(Clone, Debug, Default)]
 pub struct StickyKeyConfig {
     pub default_profile: StickyProfile,
     /// Named sticky profiles (`[behavior.sticky_key.profiles]`), indexed by
     /// `KeyAction::Sticky(_, idx)`. A missing index resolves to [`Self::default_profile`].
+    ///
+    /// With the `rynk` feature, free slots are filled with the default profile so a host can edit them.
     pub profiles: Vec<StickyProfile, MAX_STICKY_PROFILES>,
+}
+
+impl StickyKeyConfig {
+    pub(crate) fn profile(&self, idx: u8) -> &StickyProfile {
+        self.profiles.get(idx as usize).unwrap_or(&self.default_profile)
+    }
+
+    /// Give every free slot the default profile, so a host can edit it.
+    #[cfg(feature = "rynk")]
+    pub(crate) fn fill_profiles(&mut self) {
+        while self.profiles.push(self.default_profile).is_ok() {}
+    }
+
+    /// The profile a host edits at `idx`; only `STICKY_PROFILE_DEFAULT` names the default one.
+    #[cfg(feature = "rynk")]
+    pub(crate) fn profile_mut(&mut self, idx: u8) -> Option<&mut StickyProfile> {
+        if idx == rmk_types::sticky::STICKY_PROFILE_DEFAULT {
+            Some(&mut self.default_profile)
+        } else {
+            self.profiles.get_mut(idx as usize)
+        }
+    }
 }
 
 /// A combo slot in the board's behavior configuration.
