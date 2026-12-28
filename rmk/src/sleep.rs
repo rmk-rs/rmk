@@ -19,20 +19,14 @@ use embassy_futures::select::{Either3, select3};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
-use rmk_types::connection::UsbState;
 use rmk_types::sleep::SleepState;
-#[cfg(feature = "_ble")]
-use rmk_types::{ble::BleState, connection::ConnectionType};
 
 #[cfg(all(feature = "split", feature = "_ble"))]
 use crate::event::KeyboardEvent;
 #[cfg(feature = "_ble")]
 use crate::event::{EventSubscriber, SubscribableEvent};
 use crate::event::{SleepStateEvent, publish_event};
-#[cfg(not(feature = "_ble"))]
-use crate::state::current_usb_state;
-#[cfg(feature = "_ble")]
-use crate::state::{ble_host_suspended, current_connection_status};
+use crate::state::host_listening;
 use crate::{RawMutex, SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS};
 
 /// Time without activity after which the user counts as paused.
@@ -95,23 +89,9 @@ pub(crate) async fn run_sleep_manager() -> ! {
     loop {
         // Before the reads below, so a change during them wakes the manager again.
         WAKE_MANAGER.reset();
-        #[cfg(feature = "_ble")]
-        let host_listening = {
-            let status = current_connection_status();
-            // A host being advertised to may connect any moment, even while a
-            // suspended USB host is the active one.
-            status.selected_profile().state == BleState::Advertising
-                || match status.decide_active() {
-                    None => false,
-                    Some(ConnectionType::Usb) => status.usb != UsbState::Suspended,
-                    Some(ConnectionType::Ble) => !ble_host_suspended(status.selected),
-                }
-        };
-        #[cfg(not(feature = "_ble"))]
-        let host_listening = current_usb_state() == UsbState::Configured;
         let last_activity = LAST_ACTIVITY.lock(|last| last.get());
         let paused = Instant::now().saturating_duration_since(last_activity);
-        let (state, next_change) = derive(paused, host_listening, SLEEP_AFTER);
+        let (state, next_change) = derive(paused, host_listening(), SLEEP_AFTER);
         publish_event(SleepStateEvent(state));
         let timer = Timer::at(next_change.map_or(Instant::MAX, |t| last_activity + t));
         if state == SleepState::Active {
@@ -192,6 +172,7 @@ pub(crate) fn unfollow_central() {
 #[cfg(test)]
 mod tests {
     use embassy_futures::select::select3;
+    use rmk_types::connection::UsbState;
 
     use super::*;
     use crate::event::StateEvent;

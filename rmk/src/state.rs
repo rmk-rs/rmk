@@ -1,4 +1,4 @@
-#[cfg(any(feature = "split", feature = "_ble"))]
+#[cfg(feature = "split")]
 use core::cell::Cell;
 use core::cell::RefCell;
 use core::future::{Future, poll_fn};
@@ -31,16 +31,43 @@ pub(crate) static LAST_KEY_TIMESTAMP: Watch<RawMutex, u32, { crate::NUM_HOST_LIN
 /// Single source of truth for transport state and routing. All writes go
 /// through the mutator helpers below so the active-output cascade runs and
 /// change events fire on every transition.
-static CONNECTION_STATUS: Mutex<RawMutex, RefCell<ConnectionStatus>> =
-    Mutex::new(RefCell::new(ConnectionStatus::new()));
+static CONNECTION_STATUS: Mutex<RawMutex, RefCell<ConnectionState>> = Mutex::new(RefCell::new(ConnectionState {
+    status: ConnectionStatus::new(),
+    #[cfg(feature = "_ble")]
+    ble_suspended: [false; crate::TOTAL_BLE_PROFILES],
+}));
 
-/// Per profile, whether its host sent HID suspend.
-#[cfg(feature = "_ble")]
-static BLE_HOST_SUSPENDED: Mutex<RawMutex, Cell<[bool; crate::TOTAL_BLE_PROFILES]>> =
-    Mutex::new(Cell::new([false; crate::TOTAL_BLE_PROFILES]));
+struct ConnectionState {
+    /// The part that events and host protocols carry.
+    status: ConnectionStatus,
+    /// Per profile, whether its host sent HID suspend. Only set while the
+    /// profile is `Connected`.
+    #[cfg(feature = "_ble")]
+    ble_suspended: [bool; crate::TOTAL_BLE_PROFILES],
+}
 
 pub(crate) fn active_transport() -> Option<ConnectionType> {
-    CONNECTION_STATUS.lock(|c| c.borrow().decide_active())
+    CONNECTION_STATUS.lock(|c| c.borrow().status.decide_active())
+}
+
+/// Whether a host uses the keyboard's reports now or may connect any moment.
+/// An input for the sleep manager only: other code reads the resulting state
+/// from [`SleepStateEvent`](crate::event::SleepStateEvent).
+pub(crate) fn host_listening() -> bool {
+    CONNECTION_STATUS.lock(|c| {
+        let c = c.borrow();
+        #[cfg(feature = "_ble")]
+        {
+            // Advertising counts even while a suspended USB host is the active one.
+            if c.status.selected_profile().state == BleState::Advertising {
+                return true;
+            }
+            if c.status.decide_active() == Some(ConnectionType::Ble) {
+                return !c.ble_suspended[c.status.selected as usize];
+            }
+        }
+        c.status.usb == UsbState::Configured
+    })
 }
 
 /// Snapshot of the current connection status.
@@ -48,7 +75,7 @@ pub(crate) fn active_transport() -> Option<ConnectionType> {
 /// Nothing is retained on [`ConnectionStatusChangeEvent`]: subscribe before reading
 /// this, or a transition landing in between is lost.
 pub fn current_connection_status() -> ConnectionStatus {
-    CONNECTION_STATUS.lock(|c| c.borrow().clone())
+    CONNECTION_STATUS.lock(|c| c.borrow().status.clone())
 }
 
 pub(crate) fn current_usb_state() -> UsbState {
@@ -77,13 +104,18 @@ pub(crate) async fn wait_for_connection_status(f: impl Fn(&ConnectionStatus) -> 
     }
 }
 
-/// Read-modify-write the connection status atomically.
+/// Read-modify-write the connection status atomically. A profile that is no
+/// longer `Connected` has no suspended host.
 pub(crate) fn update_status(f: impl FnOnce(&mut ConnectionStatus)) {
     let Some((prev, new)) = CONNECTION_STATUS.lock(|c| {
-        let mut c = c.borrow_mut();
-        let prev = c.clone();
-        f(&mut c);
-        (prev != *c).then(|| (prev, c.clone()))
+        let c = &mut *c.borrow_mut();
+        let prev = c.status.clone();
+        f(&mut c.status);
+        #[cfg(feature = "_ble")]
+        for (suspended, profile) in c.ble_suspended.iter_mut().zip(&c.status.ble) {
+            *suspended &= profile.state == BleState::Connected;
+        }
+        (prev != c.status).then(|| (prev, c.status.clone()))
     }) else {
         return;
     };
@@ -108,9 +140,9 @@ pub fn set_usb_state(s: UsbState) {
     update_status(|c| c.usb = s);
 }
 
-/// Also ends the host's suspend: a link that ends or encrypts, even again, has
-/// no suspended host.
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
+    // A host that encrypts the link again is awake. The state stays `Connected`
+    // then, so `update_status` wouldn't clear the flag.
     #[cfg(feature = "_ble")]
     set_ble_host_suspended(profile, false);
     update_status(|c| c.ble[profile as usize].state = state);
@@ -120,29 +152,14 @@ pub(crate) fn set_ble_state(profile: u8, state: BleState) {
 /// A suspend is ignored unless the profile is `Connected`.
 #[cfg(feature = "_ble")]
 pub(crate) fn set_ble_host_suspended(profile: u8, suspended: bool) {
-    let next = suspended && CONNECTION_STATUS.lock(|c| c.borrow().ble[profile as usize].state == BleState::Connected);
-    let changed = BLE_HOST_SUSPENDED.lock(|s| {
-        let mut all = s.get();
-        if all[profile as usize] == next {
-            return false;
-        }
-        all[profile as usize] = next;
-        s.set(all);
-        true
+    let changed = CONNECTION_STATUS.lock(|c| {
+        let c = &mut *c.borrow_mut();
+        let next = suspended && c.status.ble[profile as usize].state == BleState::Connected;
+        core::mem::replace(&mut c.ble_suspended[profile as usize], next) != next
     });
     if changed {
         crate::sleep::host_changed();
     }
-}
-
-#[cfg(feature = "_ble")]
-pub(crate) fn ble_host_suspended(profile: u8) -> bool {
-    BLE_HOST_SUSPENDED.lock(|s| s.get()[profile as usize])
-}
-
-#[cfg(all(feature = "_ble", any(test, feature = "std")))]
-pub(crate) fn reset_ble_host_suspended() {
-    BLE_HOST_SUSPENDED.lock(|s| s.set([false; crate::TOTAL_BLE_PROFILES]));
 }
 
 pub(crate) fn set_ble_bonded(profile: u8, bonded: bool) {
@@ -177,7 +194,7 @@ pub(crate) fn toggle_preferred_connection() -> ConnectionType {
 /// The selected BLE profile.
 #[cfg(feature = "_ble")]
 pub(crate) fn current_profile() -> u8 {
-    CONNECTION_STATUS.lock(|c| c.borrow().selected)
+    CONNECTION_STATUS.lock(|c| c.borrow().status.selected)
 }
 
 fn active_report_channel() -> Option<(ConnectionType, &'static crate::channel::ReportChannel)> {
@@ -414,10 +431,12 @@ mod tests {
         let _guard = state_test_lock().lock().unwrap();
         reset_state();
         set_ble_state(0, BleState::Connected);
+        let connected = super::current_connection_status();
         super::set_ble_host_suspended(0, true);
-        set_ble_state(0, BleState::Inactive);
-        set_ble_state(0, BleState::Connected);
-        assert!(!super::ble_host_suspended(0));
+        assert!(!super::host_listening());
+        super::update_status(|c| *c = Default::default());
+        super::update_status(|c| *c = connected);
+        assert!(super::host_listening());
     }
 
     #[cfg(feature = "_ble")]
