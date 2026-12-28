@@ -2,16 +2,15 @@ use byteorder::{BigEndian, ByteOrder, LittleEndian};
 use rmk_types::action::KeyAction;
 use rmk_types::constants::{MAX_COMBO_KEYS, MAX_COMBOS, MAX_MORSES};
 use rmk_types::morse::{DOUBLE_TAP, HOLD, HOLD_AFTER_TAP, Morse, MorseMode, TAP};
-use rmk_types::protocol::vial::{SettingKey, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, VialCommand, VialDynamic};
+use rmk_types::protocol::vial::{
+    SettingKey, VIAL_COMBO_KEYS, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, VialCommand, VialDynamic,
+};
 
 use crate::config::VialConfig;
 use crate::config::behavior::Combo;
 use crate::config::via_keycode::{from_via_keycode, to_via_keycode};
 use crate::hid::ViaReport;
 use crate::host::context::KeyboardContext;
-
-/// Vial's `vial_combo_entry_t` has a fixed wire format of 4 trigger keys + 1 output key.
-const VIAL_COMBO_KEYS: usize = 4;
 
 /// Note: vial uses little endian, while via uses big endian
 pub(crate) async fn process_vial<'a>(
@@ -302,7 +301,6 @@ pub(crate) async fn process_vial<'a>(
                 }
                 VialDynamic::DynamicVialComboSet => {
                     debug!("DynamicEntryOp - DynamicVialComboSet");
-                    report.input_data[0] = 0; // Index 0 is the return code, 0 means success
 
                     use rmk_types::combo::Combo as ComboConfig;
 
@@ -313,6 +311,7 @@ pub(crate) async fn process_vial<'a>(
                         let action =
                             from_via_keycode(LittleEndian::read_u16(&report.output_data[4 + i * 2..6 + i * 2]));
                         if !action.is_empty() && actions.push(action).is_err() {
+                            report.input_data[0] = 0xFF;
                             return;
                         }
                     }
@@ -325,6 +324,7 @@ pub(crate) async fn process_vial<'a>(
                         layer: None,
                     };
                     let _ = ctx.set_combo(combo_idx, config).await;
+                    report.input_data[0] = 0; // Index 0 is the return code, 0 means success
                 }
                 VialDynamic::DynamicVialKeyOverrideGet => {
                     warn!("DynamicEntryOp - DynamicVialKeyOverrideGet -- to be implemented");
