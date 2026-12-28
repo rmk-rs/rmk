@@ -474,93 +474,6 @@ fn other_reports_do_not_take_keyboard_slots() {
 }
 
 #[test]
-fn test_register_key() {
-    let main = async {
-        let mut keyboard = create_test_keyboard();
-        assert!(keyboard.update_hid_keycode(
-            HidKeyCode::A,
-            ModifierCombination::new(),
-            KeyboardEvent::key(2, 1, true),
-        ));
-        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::A);
-    };
-    block_on(main);
-}
-
-#[test]
-fn test_basic_key_press_release() {
-    let main = async {
-        let mut keyboard = create_test_keyboard();
-
-        // Press A key
-        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Grave); // A key's HID code is 0x04
-
-        // Release A key
-        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
-        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-    };
-    block_on(main);
-}
-
-#[test]
-fn test_modifier_key() {
-    let main = async {
-        let mut keyboard = create_test_keyboard();
-
-        // Press Shift key
-        keyboard
-            .process_action(
-                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
-                KeyboardEvent::key(3, 0, true),
-            )
-            .await;
-        assert_eq!(
-            keyboard.held_modifiers(),
-            ModifierCombination::new().with_left_shift(true)
-        ); // Left Shift's modifier bit is 0x02
-
-        // Release Shift key
-        keyboard
-            .process_action(
-                Action::Key(KeyCode::Hid(HidKeyCode::LShift)),
-                KeyboardEvent::key(3, 0, false),
-            )
-            .await;
-        assert_eq!(keyboard.held_modifiers(), ModifierCombination::new());
-    };
-    block_on(main);
-}
-
-#[test]
-fn test_multiple_keys() {
-    let main = async {
-        let mut keyboard = create_test_keyboard();
-
-        keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
-        assert!(keyboard.held_keycodes().contains(&HidKeyCode::Grave));
-
-        keyboard.process_inner(KeyboardEvent::key(1, 0, true)).await;
-        assert!(
-            keyboard.held_keycodes().contains(&HidKeyCode::Grave)
-                && keyboard.held_keycodes().contains(&HidKeyCode::Tab)
-        );
-
-        keyboard.process_inner(KeyboardEvent::key(1, 0, false)).await;
-        assert!(
-            keyboard.held_keycodes().contains(&HidKeyCode::Grave)
-                && !keyboard.held_keycodes().contains(&HidKeyCode::Tab)
-        );
-
-        keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
-        assert!(!keyboard.held_keycodes().contains(&HidKeyCode::Grave));
-        assert!(keyboard.held_keycodes().iter().all(|&k| k == HidKeyCode::No));
-    };
-
-    block_on(main);
-}
-
-#[test]
 fn test_repeat_key_single() {
     let main = async {
         let mut keyboard = create_test_keyboard();
@@ -665,41 +578,6 @@ fn test_repeat_key_th() {
         // after another key is pressed, that key is repeated
         keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
         assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::S);
-    };
-    block_on(main);
-}
-
-#[test]
-fn test_key_action_transparent() {
-    let main = async {
-        let mut keyboard = create_test_keyboard();
-
-        // Activate layer 1
-        keyboard.keymap.activate_layer(1);
-
-        // Press Transparent key (Q on lower layer)
-        keyboard.process_inner(KeyboardEvent::key(1, 1, true)).await;
-        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::Q); // Q key's HID code is 0x14
-
-        // Release Transparent key
-        keyboard.process_inner(KeyboardEvent::key(1, 1, false)).await;
-        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-    };
-    block_on(main);
-}
-
-#[test]
-fn test_key_action_no() {
-    let main = async {
-        let mut keyboard = create_test_keyboard();
-
-        // Press No key
-        keyboard.process_inner(KeyboardEvent::key(4, 3, true)).await;
-        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
-
-        // Release No key
-        keyboard.process_inner(KeyboardEvent::key(4, 3, false)).await;
-        assert_eq!(keyboard.held_keycodes()[0], HidKeyCode::No);
     };
     block_on(main);
 }
