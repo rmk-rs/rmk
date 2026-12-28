@@ -1,7 +1,9 @@
 use core::fmt::Debug;
 
 use embassy_futures::yield_now;
-use embassy_time::{Duration, Instant, Timer, with_deadline};
+#[cfg(not(feature = "split"))]
+use embassy_time::with_deadline;
+use embassy_time::{Duration, Instant, Timer};
 use heapless::Vec;
 use rmk_types::action::{Action, KeyAction, KeyboardAction};
 use rmk_types::keyboard_macros::MacroOp;
@@ -58,9 +60,53 @@ impl Runnable for Keyboard<'_> {
 
 impl Keyboard<'_> {
     async fn run_keyboard(&mut self) -> ! {
+        #[cfg(feature = "split")]
+        let mut peripheral_connected = crate::event::PeripheralConnectedEvent::subscriber();
+        #[cfg(feature = "split")]
+        let mut release_disconnected = false;
         loop {
             // Wait for the next event, but wake up at the earliest pending deadline.
+            #[cfg(feature = "split")]
+            let event = if release_disconnected {
+                if let Some((row, col)) = (0..crate::NUM_SPLIT_PERIPHERALS)
+                    .filter_map(crate::state::disconnected_peripheral_matrix)
+                    .find_map(|m| self.keymap.next_pressed_in_peripheral(m))
+                {
+                    Some(KeyboardEvent::key(row, col, false))
+                } else {
+                    release_disconnected = false;
+                    continue;
+                }
+            } else {
+                use embassy_futures::select::{Either3, select3};
+                use embassy_sync::pubsub::WaitResult;
+                let deadline = self.next_deadline();
+                let timeout = async {
+                    match deadline {
+                        Some(d) => Timer::at(d).await,
+                        None => core::future::pending().await,
+                    }
+                };
+                // Poll key events first so any press/release queued before a
+                // disconnect is applied before releasing the peripheral's held keys.
+                match select3(
+                    self.keyboard_event_subscriber.next_message_pure(),
+                    peripheral_connected.next_message(),
+                    timeout,
+                )
+                .await
+                {
+                    Either3::First(e) => Some(e),
+                    Either3::Second(WaitResult::Message(e)) if e.connected => continue,
+                    Either3::Second(_) => {
+                        release_disconnected = true;
+                        continue;
+                    }
+                    Either3::Third(()) => None,
+                }
+            };
             // `with_deadline` polls the subscriber first, so a queued event is handled first.
+            #[cfg(not(feature = "split"))]
             let event = match self.next_deadline() {
                 Some(deadline) => with_deadline(deadline, self.keyboard_event_subscriber.next_message_pure())
                     .await
@@ -290,7 +336,7 @@ impl<'a> Keyboard<'a> {
             #[cfg(feature = "passkey_entry")]
             self.passkey_entry_state.check_mode_transition();
 
-            #[cfg(feature = "host_lock")]
+            #[cfg(any(feature = "host_lock", feature = "split"))]
             self.keymap.update_matrix_state(&event);
 
             // Report activity for sleep management

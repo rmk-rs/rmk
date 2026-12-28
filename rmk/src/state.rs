@@ -212,6 +212,7 @@ pub(crate) async fn run_led_reader<R: HidReaderTrait<ReportType = LedIndicator>>
 struct PeripheralSlot {
     connected: bool,
     battery: BatteryStatus,
+    matrix: crate::split::PeripheralMatrixConfig,
 }
 
 #[cfg(feature = "split")]
@@ -219,6 +220,12 @@ static PERIPHERAL_SLOTS: Mutex<RawMutex, Cell<[PeripheralSlot; crate::NUM_SPLIT_
     [PeripheralSlot {
         connected: false,
         battery: BatteryStatus::Unavailable,
+        matrix: crate::split::PeripheralMatrixConfig {
+            rows: 0,
+            cols: 0,
+            row_offset: 0,
+            col_offset: 0,
+        },
     }; crate::NUM_SPLIT_PERIPHERALS],
 ));
 
@@ -237,6 +244,29 @@ fn update_peripheral_slot(id: usize, f: impl FnOnce(&mut PeripheralSlot)) -> boo
         slots.set(all);
         true
     })
+}
+
+#[cfg(feature = "split")]
+fn peripheral_slot(id: usize) -> Option<PeripheralSlot> {
+    PERIPHERAL_SLOTS.lock(|slots| slots.get().get(id).copied())
+}
+
+/// Record peripheral `id`'s matrix placement in the central's keymap.
+#[cfg(feature = "split")]
+pub(crate) fn set_peripheral_matrix(id: usize, matrix: crate::split::PeripheralMatrixConfig) {
+    update_peripheral_slot(id, |s| s.matrix = matrix);
+}
+
+/// Matrix placement of peripheral `id`, or `None` if `id` is out of range.
+#[cfg(feature = "split")]
+pub(crate) fn peripheral_matrix(id: usize) -> Option<crate::split::PeripheralMatrixConfig> {
+    peripheral_slot(id).map(|s| s.matrix)
+}
+
+/// Matrix placement of peripheral `id` while it is disconnected, or `None` if connected or out of range.
+#[cfg(feature = "split")]
+pub(crate) fn disconnected_peripheral_matrix(id: usize) -> Option<crate::split::PeripheralMatrixConfig> {
+    peripheral_slot(id).and_then(|s| (!s.connected).then_some(s.matrix))
 }
 
 /// Latch peripheral `id`'s connected state and broadcast the change.
@@ -261,17 +291,15 @@ pub(crate) fn set_peripheral_battery(id: usize, battery: BatteryStatus) {
 /// Latest battery status reported by peripheral `id`.
 #[cfg(feature = "split")]
 pub(crate) fn current_peripheral_battery_status(id: usize) -> Option<BatteryStatus> {
-    PERIPHERAL_SLOTS.lock(|slots| slots.get().get(id).map(|slot| slot.battery))
+    peripheral_slot(id).map(|slot| slot.battery)
 }
 
 /// Latest snapshot for peripheral `id`, or `None` when `id` is out of range.
 #[cfg(all(feature = "split", feature = "rynk"))]
 pub(crate) fn current_peripheral_status(id: usize) -> Option<PeripheralStatus> {
-    PERIPHERAL_SLOTS.lock(|slots| {
-        slots.get().get(id).map(|s| PeripheralStatus {
-            connected: s.connected,
-            battery: s.battery,
-        })
+    peripheral_slot(id).map(|s| PeripheralStatus {
+        connected: s.connected,
+        battery: s.battery,
     })
 }
 

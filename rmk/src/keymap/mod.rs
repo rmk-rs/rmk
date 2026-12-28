@@ -7,12 +7,15 @@ mod storage;
 
 use core::cell::{Ref, RefCell};
 
+use bitfield_struct::bitfield;
 use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
 #[cfg(feature = "host")]
 use rmk_types::key_group::KeyGroupItem;
 use rmk_types::key_position::Hand;
+#[cfg(any(feature = "host_lock", feature = "split"))]
+use rmk_types::key_position::KeyPos;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
@@ -27,8 +30,14 @@ use self::macros::Macros;
 use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, PositionalConfig};
 use crate::event::{ActiveLayerEvent, Direction, KeyboardEvent, KeyboardEventSource, publish_event};
-#[cfg(feature = "host_lock")]
-pub use crate::matrix_state::MatrixState;
+
+/// Per-key runtime state in [`KeyMap`]: cached layer on press (bits 0..7) and pressed flag (bit 7).
+#[bitfield(u8, order = Lsb)]
+struct MatrixKeyState {
+    #[bits(7)]
+    layer: u8,
+    pressed: bool,
+}
 
 /// All allocated data needed to build a [`KeyMap`].
 pub struct KeymapData<
@@ -46,8 +55,8 @@ pub struct KeymapData<
     pub(crate) touch_map: [[TouchAction; NUM_TOUCHPAD]; NUM_LAYER],
     /// Per-layer activation flags
     layer_state: [bool; NUM_LAYER],
-    /// Layer cache for key positions
-    layer_cache: [[u8; COL]; ROW],
+    /// Per-key runtime state (cached layer on press and pressed flag)
+    key_state: [[MatrixKeyState; COL]; ROW],
     /// Layer cache for encoder directions
     encoder_layer_cache: [[u8; 2]; NUM_ENCODER],
     /// Layer cache for touchpad gestures
@@ -91,7 +100,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             encoder_map,
             touch_map: [const { [] }; NUM_LAYER],
             layer_state: [false; NUM_LAYER],
-            layer_cache: [[0; COL]; ROW],
+            key_state: [[MatrixKeyState::new(); COL]; ROW],
             encoder_layer_cache: [[0u8; 2]; NUM_ENCODER],
             touch_layer_cache: [],
             layout_option: 0,
@@ -122,7 +131,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             encoder_map: self.encoder_map,
             touch_map,
             layer_state: self.layer_state,
-            layer_cache: self.layer_cache,
+            key_state: self.key_state,
             encoder_layer_cache: self.encoder_layer_cache,
             touch_layer_cache: [[0u8; TouchGesture::COUNT]; NUM_TOUCHPAD],
             layout_option: self.layout_option,
@@ -171,8 +180,8 @@ struct KeyMapInner<'a> {
     layer_state: &'a mut [bool],
     /// Momentary layer holders, identified by the same sources as keyboard keys.
     held_layers: heapless::Vec<(KeyboardEventSource, u8), 8>,
-    /// Layer cache for keys: row * col
-    layer_cache: &'a mut [u8],
+    /// Per-key runtime state (cached layer and pressed flag): row * col
+    key_state: &'a mut [MatrixKeyState],
     /// Layer cache for encoders: num_encoder * 2
     encoder_layer_cache: &'a mut [u8],
     /// Layer cache for touchpad gestures: num_touchpad * TouchGesture::COUNT
@@ -192,9 +201,6 @@ struct KeyMapInner<'a> {
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
     auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
-    /// Matrix state for vial lock
-    #[cfg(feature = "host_lock")]
-    matrix_state: MatrixState,
 }
 
 impl KeyMapInner<'_> {
@@ -209,8 +215,9 @@ impl KeyMapInner<'_> {
     }
 
     #[inline]
-    fn cache_index(&self, row: usize, col: usize) -> usize {
-        row * self.col + col
+    fn key_index(&self, row: u8, col: u8) -> Option<usize> {
+        let (row, col) = (row as usize, col as usize);
+        (row < self.row && col < self.col).then(|| row * self.col + col)
     }
 
     #[inline]
@@ -354,27 +361,37 @@ impl KeyMapInner<'_> {
 
     fn replace_layer_cache(&mut self, source: KeyboardEventSource, layer: u8) -> u8 {
         let default_layer = self.behavior.default_layer;
-        let cache = match source {
+        match source {
             KeyboardEventSource::Key(key_pos) => {
-                let ci = self.cache_index(key_pos.row as usize, key_pos.col as usize);
-                self.layer_cache.get_mut(ci)
+                let Some(state) = self
+                    .key_index(key_pos.row, key_pos.col)
+                    .and_then(|idx| self.key_state.get_mut(idx))
+                else {
+                    return default_layer;
+                };
+                let prev = state.layer();
+                state.set_layer(layer & 0x7F);
+                prev
             }
             KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
                 let ci = self.encoder_cache_index(encoder_pos.id as usize, encoder_pos.direction as usize);
-                self.encoder_layer_cache.get_mut(ci)
+                self.encoder_layer_cache
+                    .get_mut(ci)
+                    .map_or(default_layer, |cache| core::mem::replace(cache, layer))
             }
             KeyboardEventSource::Touch(touch_pos) => {
                 let ci = self.touch_cache_index(touch_pos.id as usize, touch_pos.gesture);
-                self.touch_layer_cache.get_mut(ci)
+                self.touch_layer_cache
+                    .get_mut(ci)
+                    .map_or(default_layer, |cache| core::mem::replace(cache, layer))
             }
             KeyboardEventSource::RotaryEncoder(_)
             | KeyboardEventSource::Combo(_)
             | KeyboardEventSource::Macro
             | KeyboardEventSource::Virtual(_)
             | KeyboardEventSource::KeyCode(_)
-            | KeyboardEventSource::TempLayer(_) => None,
-        };
-        cache.map_or(default_layer, |cache| core::mem::replace(cache, layer))
+            | KeyboardEventSource::TempLayer(_) => default_layer,
+        }
     }
 
     fn is_layer_active(&self, layer: usize) -> bool {
@@ -382,10 +399,12 @@ impl KeyMapInner<'_> {
     }
 
     fn hand(&self, source: KeyboardEventSource) -> Hand {
-        source.as_key_pos().map_or(Hand::Unknown, |p| {
-            let i = self.cache_index(p.row as usize, p.col as usize);
-            self.hand.get(i).copied().unwrap_or(Hand::Unknown)
-        })
+        source
+            .as_key_pos()
+            .and_then(|p| self.key_index(p.row, p.col))
+            .and_then(|i| self.hand.get(i))
+            .copied()
+            .unwrap_or(Hand::Unknown)
     }
 
     fn check_layer(&self, layer_num: u8) -> Option<usize> {
@@ -472,12 +491,8 @@ impl<'a> KeyMap<'a> {
         behavior: &'a mut BehaviorConfig,
         positional_config: &'a PositionalConfig<ROW, COL>,
     ) -> Self {
-        #[cfg(any(feature = "host_lock", feature = "split"))]
         const {
-            core::assert!(
-                ROW * COL <= crate::MAX_MATRIX_KEYS,
-                "matrix exceeds `MAX_MATRIX_KEYS` (default 256); set `[layout]` `rows` and `cols` in keyboard.toml"
-            )
+            core::assert!(NUM_LAYER <= 128, "KeyMap supports at most 128 layers");
         };
         #[cfg(all(feature = "vial", feature = "host_lock"))]
         const {
@@ -497,7 +512,7 @@ impl<'a> KeyMap<'a> {
         let layers = data.keymap.as_mut_slice().as_flattened_mut().as_flattened_mut();
         let encoders = data.encoder_map.as_mut_slice().as_flattened_mut();
         let layer_state = &mut data.layer_state;
-        let layer_cache = data.layer_cache.as_mut_slice().as_flattened_mut();
+        let key_state = data.key_state.as_mut_slice().as_flattened_mut();
         let encoder_layer_cache = data.encoder_layer_cache.as_mut_slice().as_flattened_mut();
         let touchpads = data.touch_map.as_mut_slice().as_flattened_mut();
         let touch_layer_cache = data.touch_layer_cache.as_mut_slice().as_flattened_mut();
@@ -534,7 +549,7 @@ impl<'a> KeyMap<'a> {
                 touchpads,
                 layer_state,
                 held_layers: heapless::Vec::new(),
-                layer_cache,
+                key_state,
                 encoder_layer_cache,
                 touch_layer_cache,
                 behavior,
@@ -547,8 +562,6 @@ impl<'a> KeyMap<'a> {
                 key_groups,
                 #[cfg(feature = "host")]
                 auto_mouse_deactivate_except,
-                #[cfg(feature = "host_lock")]
-                matrix_state: MatrixState::new(ROW, COL),
             }),
         };
         publish_event(ActiveLayerEvent::new(keymap.active_layer()));
@@ -619,17 +632,17 @@ impl<'a> KeyMap<'a> {
     pub(crate) fn pressed_layer(&self, source: KeyboardEventSource) -> u8 {
         let inner = self.inner.borrow();
         let cache = match source {
-            KeyboardEventSource::Key(key_pos) => {
-                let ci = inner.cache_index(key_pos.row as usize, key_pos.col as usize);
-                inner.layer_cache.get(ci)
-            }
+            KeyboardEventSource::Key(key_pos) => inner
+                .key_index(key_pos.row, key_pos.col)
+                .and_then(|idx| inner.key_state.get(idx))
+                .map(MatrixKeyState::layer),
             KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
                 let ci = inner.encoder_cache_index(encoder_pos.id as usize, encoder_pos.direction as usize);
-                inner.encoder_layer_cache.get(ci)
+                inner.encoder_layer_cache.get(ci).copied()
             }
             KeyboardEventSource::Touch(touch_pos) => {
                 let ci = inner.touch_cache_index(touch_pos.id as usize, touch_pos.gesture);
-                inner.touch_layer_cache.get(ci)
+                inner.touch_layer_cache.get(ci).copied()
             }
             KeyboardEventSource::RotaryEncoder(_)
             | KeyboardEventSource::Combo(_)
@@ -638,7 +651,7 @@ impl<'a> KeyMap<'a> {
             | KeyboardEventSource::KeyCode(_)
             | KeyboardEventSource::TempLayer(_) => None,
         };
-        cache.copied().unwrap_or_else(|| inner.get_activated_layer())
+        cache.unwrap_or_else(|| inner.get_activated_layer())
     }
 
     /// Read the action currently bound to a `(layer, row, col)` position.
@@ -1002,19 +1015,76 @@ impl<'a> KeyMap<'a> {
         false
     }
 
-    #[cfg(feature = "host_lock")]
+    #[cfg(any(feature = "host_lock", feature = "split"))]
     pub(crate) fn update_matrix_state(&self, event: &KeyboardEvent) {
-        self.inner.borrow_mut().matrix_state.update(event);
+        if let KeyboardEventSource::Key(KeyPos { row, col }) = event.source {
+            let mut inner = self.inner.borrow_mut();
+            let Some(state) = inner.key_index(row, col).and_then(|idx| inner.key_state.get_mut(idx)) else {
+                warn!("Matrix update out of bounds");
+                return;
+            };
+            state.set_pressed(event.pressed);
+        }
     }
 
+    /// Copy the bitmap out in natural row-major order, each row padded to whole
+    /// bytes (bit 0 = col 0, low byte first within a row) — the Rynk
+    /// `MatrixState` wire order. Bytes past the end of `target` are dropped.
     #[cfg(feature = "host_lock")]
     pub(crate) fn read_matrix_state(&self, target: &mut [u8]) {
-        self.inner.borrow().matrix_state.read_all(target);
+        let inner = self.inner.borrow();
+        let row_len = inner.col.div_ceil(8);
+        let n = (inner.row * row_len).min(target.len());
+        target[..n].fill(0);
+        for row in 0..inner.row {
+            for col in 0..inner.col {
+                let byte = row * row_len + col / 8;
+                if byte < n
+                    && inner
+                        .key_state
+                        .get(row * inner.col + col)
+                        .is_some_and(MatrixKeyState::pressed)
+                {
+                    target[byte] |= 1 << (col % 8);
+                }
+            }
+        }
     }
 
     #[cfg(feature = "host_lock")]
     pub(crate) fn read_matrix_key(&self, row: u8, col: u8) -> bool {
-        self.inner.borrow().matrix_state.read(row, col)
+        let inner = self.inner.borrow();
+        let Some(state) = inner.key_index(row, col).and_then(|idx| inner.key_state.get(idx)) else {
+            warn!("Matrix read out of bounds");
+            return false;
+        };
+        state.pressed()
+    }
+
+    /// Next pressed key position belonging to `matrix`, in row-major order.
+    #[cfg(feature = "split")]
+    pub(crate) fn next_pressed_in_peripheral(&self, matrix: crate::split::PeripheralMatrixConfig) -> Option<(u8, u8)> {
+        let inner = self.inner.borrow();
+        let row_end = (matrix.row_offset as usize)
+            .saturating_add(matrix.rows as usize)
+            .min(inner.row)
+            .min(u8::MAX as usize + 1);
+        let col_end = (matrix.col_offset as usize)
+            .saturating_add(matrix.cols as usize)
+            .min(inner.col)
+            .min(u8::MAX as usize + 1);
+        for row in matrix.row_offset as usize..row_end {
+            for col in matrix.col_offset as usize..col_end {
+                if inner
+                    .key_state
+                    .get(row * inner.col + col)
+                    .is_some_and(MatrixKeyState::pressed)
+                {
+                    return Some((row as u8, col as u8));
+                }
+            }
+        }
+        None
     }
 }
 
