@@ -2478,7 +2478,6 @@ dependencies = [
 name = "rmk"
 version = "0.9.0"
 dependencies = [
- "bitfield-struct",
  "bt-hci 0.11.0",
  "byteorder",
  "cortex-m",

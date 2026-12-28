@@ -3,7 +3,7 @@
 use embassy_futures::select::{Either, select};
 use futures::FutureExt;
 
-use super::SplitMessage;
+use super::{PeripheralMatrixConfig, SplitMessage};
 #[cfg(feature = "dfu_split")]
 use crate::event::DfuCmdEvent;
 use crate::event::{KeyboardEvent, KeyboardEventSource, SubscribableEvent, publish_event, publish_event_async};
@@ -36,6 +36,8 @@ pub(crate) struct PeripheralManager<T: SplitReader + SplitWriter> {
     pub(crate) transceiver: T,
     /// Peripheral id
     pub(crate) id: usize,
+    /// Peripheral matrix size and offset within the central's keymap
+    matrix_config: PeripheralMatrixConfig,
     #[cfg(feature = "dfu_split")]
     pub(crate) passthrough_crc: crate::crc32::Crc32,
     /// Whether to skip hash comparison and always flash firmware.
@@ -50,11 +52,13 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
     pub(crate) fn new(
         transceiver: T,
         id: usize,
+        matrix_config: PeripheralMatrixConfig,
         #[cfg(feature = "dfu_split")] policy: crate::split::dfu::UpdatePolicy,
     ) -> Self {
         Self {
             transceiver,
             id,
+            matrix_config,
             #[cfg(feature = "dfu_split")]
             passthrough_crc: crate::crc32::Crc32::new(),
             #[cfg(feature = "dfu_split")]
@@ -177,17 +181,14 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         match split_message {
             SplitMessage::Key(e) => match e.source {
                 KeyboardEventSource::Key(key_pos) => {
-                    let Some(matrix) = crate::state::peripheral_matrix(self.id) else {
-                        return;
-                    };
                     // Verify the row/col
-                    if key_pos.row >= matrix.rows || key_pos.col >= matrix.cols {
+                    if key_pos.row >= self.matrix_config.rows || key_pos.col >= self.matrix_config.cols {
                         error!("Invalid peripheral row/col: {} {}", key_pos.row, key_pos.col);
                         return;
                     }
                     publish_event_async(KeyboardEvent::key(
-                        key_pos.row + matrix.row_offset,
-                        key_pos.col + matrix.col_offset,
+                        key_pos.row + self.matrix_config.row_offset,
+                        key_pos.col + self.matrix_config.col_offset,
                         e.pressed,
                     ))
                     .await;

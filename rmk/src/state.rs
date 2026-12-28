@@ -1,11 +1,11 @@
-#[cfg(feature = "split")]
-use core::cell::Cell;
 use core::cell::RefCell;
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
+#[cfg(feature = "split")]
+use embassy_sync::waitqueue::WakerRegistration;
 #[cfg(feature = "_ble")]
 use embassy_sync::watch::Watch;
 #[cfg(feature = "split")]
@@ -208,71 +208,114 @@ pub(crate) async fn run_led_reader<R: HidReaderTrait<ReportType = LedIndicator>>
 /// time, even if no host was connected when it changed. Peripherals that don't report
 /// battery stay `Unavailable`.
 #[cfg(feature = "split")]
-#[derive(Copy, Clone, PartialEq, Eq)]
 struct PeripheralSlot {
     connected: bool,
+    pending_release: bool,
     battery: BatteryStatus,
     matrix: crate::split::PeripheralMatrixConfig,
+    release_waker: WakerRegistration,
 }
 
 #[cfg(feature = "split")]
-static PERIPHERAL_SLOTS: Mutex<RawMutex, Cell<[PeripheralSlot; crate::NUM_SPLIT_PERIPHERALS]>> = Mutex::new(Cell::new(
-    [PeripheralSlot {
-        connected: false,
-        battery: BatteryStatus::Unavailable,
-        matrix: crate::split::PeripheralMatrixConfig {
-            rows: 0,
-            cols: 0,
-            row_offset: 0,
-            col_offset: 0,
-        },
-    }; crate::NUM_SPLIT_PERIPHERALS],
-));
+struct PeripheralSlots {
+    slots: [PeripheralSlot; crate::NUM_SPLIT_PERIPHERALS],
+    /// Wakes `Keyboard` when any slot's `pending_release` transitions to `true`.
+    keyboard_waker: WakerRegistration,
+}
 
 #[cfg(feature = "split")]
-fn update_peripheral_slot(id: usize, f: impl FnOnce(&mut PeripheralSlot)) -> bool {
-    PERIPHERAL_SLOTS.lock(|slots| {
-        let mut all = slots.get();
-        let Some(slot) = all.get_mut(id) else {
-            return false;
-        };
-        let prev = *slot;
-        f(slot);
-        if *slot == prev {
-            return false;
+static PERIPHERAL_SLOTS: Mutex<RawMutex, RefCell<PeripheralSlots>> = Mutex::new(RefCell::new(PeripheralSlots {
+    slots: [const {
+        PeripheralSlot {
+            connected: false,
+            pending_release: false,
+            battery: BatteryStatus::Unavailable,
+            matrix: crate::split::PeripheralMatrixConfig {
+                rows: 0,
+                cols: 0,
+                row_offset: 0,
+                col_offset: 0,
+            },
+            release_waker: WakerRegistration::new(),
         }
-        slots.set(all);
-        true
-    })
-}
-
-#[cfg(feature = "split")]
-fn peripheral_slot(id: usize) -> Option<PeripheralSlot> {
-    PERIPHERAL_SLOTS.lock(|slots| slots.get().get(id).copied())
-}
+    }; crate::NUM_SPLIT_PERIPHERALS],
+    keyboard_waker: WakerRegistration::new(),
+}));
 
 /// Record peripheral `id`'s matrix placement in the central's keymap.
 #[cfg(feature = "split")]
 pub(crate) fn set_peripheral_matrix(id: usize, matrix: crate::split::PeripheralMatrixConfig) {
-    update_peripheral_slot(id, |s| s.matrix = matrix);
+    PERIPHERAL_SLOTS.lock(|state| {
+        if let Some(slot) = state.borrow_mut().slots.get_mut(id) {
+            slot.matrix = matrix;
+        }
+    });
 }
 
-/// Matrix placement of peripheral `id`, or `None` if `id` is out of range.
+/// Wait until a disconnected peripheral has a pending key release and return its `(id, matrix)`.
 #[cfg(feature = "split")]
-pub(crate) fn peripheral_matrix(id: usize) -> Option<crate::split::PeripheralMatrixConfig> {
-    peripheral_slot(id).map(|s| s.matrix)
+pub(crate) async fn wait_pending_peripheral_release() -> (usize, crate::split::PeripheralMatrixConfig) {
+    poll_fn(|cx| {
+        PERIPHERAL_SLOTS.lock(|state| {
+            let mut state = state.borrow_mut();
+            if let Some((id, slot)) = state.slots.iter().enumerate().find(|(_, s)| s.pending_release) {
+                return Poll::Ready((id, slot.matrix));
+            }
+            state.keyboard_waker.register(cx.waker());
+            Poll::Pending
+        })
+    })
+    .await
 }
 
-/// Matrix placement of peripheral `id` while it is disconnected, or `None` if connected or out of range.
+/// Mark peripheral `id`'s disconnect release complete and wake any waiter.
 #[cfg(feature = "split")]
-pub(crate) fn disconnected_peripheral_matrix(id: usize) -> Option<crate::split::PeripheralMatrixConfig> {
-    peripheral_slot(id).and_then(|s| (!s.connected).then_some(s.matrix))
+pub(crate) fn clear_peripheral_pending_release(id: usize) {
+    PERIPHERAL_SLOTS.lock(|state| {
+        if let Some(slot) = state.borrow_mut().slots.get_mut(id) {
+            slot.pending_release = false;
+            slot.release_waker.wake();
+        }
+    });
+}
+
+/// Wait until `Keyboard` finishes releasing held keys from peripheral `id`'s previous session.
+#[cfg(feature = "split")]
+pub(crate) async fn wait_peripheral_released(id: usize) {
+    poll_fn(|cx| {
+        PERIPHERAL_SLOTS.lock(|state| {
+            let mut state = state.borrow_mut();
+            match state.slots.get_mut(id) {
+                Some(slot) if slot.pending_release => {
+                    slot.release_waker.register(cx.waker());
+                    Poll::Pending
+                }
+                _ => Poll::Ready(()),
+            }
+        })
+    })
+    .await;
 }
 
 /// Latch peripheral `id`'s connected state and broadcast the change.
 #[cfg(feature = "split")]
 pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
-    if update_peripheral_slot(id, |s| s.connected = connected) {
+    let changed = PERIPHERAL_SLOTS.lock(|state| {
+        let mut state = state.borrow_mut();
+        let Some(slot) = state.slots.get_mut(id) else {
+            return false;
+        };
+        if slot.connected == connected {
+            return false;
+        }
+        slot.connected = connected;
+        if !connected {
+            slot.pending_release = true;
+            state.keyboard_waker.wake();
+        }
+        true
+    });
+    if changed {
         publish_event(PeripheralConnectedEvent { id, connected });
     }
 }
@@ -280,7 +323,18 @@ pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
 /// Latch peripheral `id`'s battery status and broadcast the change.
 #[cfg(feature = "split")]
 pub(crate) fn set_peripheral_battery(id: usize, battery: BatteryStatus) {
-    if update_peripheral_slot(id, |s| s.battery = battery) {
+    let changed = PERIPHERAL_SLOTS.lock(|state| {
+        let mut state = state.borrow_mut();
+        let Some(slot) = state.slots.get_mut(id) else {
+            return false;
+        };
+        if slot.battery == battery {
+            return false;
+        }
+        slot.battery = battery;
+        true
+    });
+    if changed {
         publish_event(PeripheralBatteryEvent {
             id,
             state: BatteryStatusEvent(battery),
@@ -291,15 +345,17 @@ pub(crate) fn set_peripheral_battery(id: usize, battery: BatteryStatus) {
 /// Latest battery status reported by peripheral `id`.
 #[cfg(feature = "split")]
 pub(crate) fn current_peripheral_battery_status(id: usize) -> Option<BatteryStatus> {
-    peripheral_slot(id).map(|slot| slot.battery)
+    PERIPHERAL_SLOTS.lock(|state| state.borrow().slots.get(id).map(|slot| slot.battery))
 }
 
 /// Latest snapshot for peripheral `id`, or `None` when `id` is out of range.
 #[cfg(all(feature = "split", feature = "rynk"))]
 pub(crate) fn current_peripheral_status(id: usize) -> Option<PeripheralStatus> {
-    peripheral_slot(id).map(|s| PeripheralStatus {
-        connected: s.connected,
-        battery: s.battery,
+    PERIPHERAL_SLOTS.lock(|state| {
+        state.borrow().slots.get(id).map(|s| PeripheralStatus {
+            connected: s.connected,
+            battery: s.battery,
+        })
     })
 }
 

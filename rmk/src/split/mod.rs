@@ -24,7 +24,7 @@ pub const SPLIT_MESSAGE_MAX_SIZE: usize = SplitMessage::POSTCARD_MAX_SIZE + 4;
 
 /// The rectangular region of the central's keymap covered by one split
 /// peripheral: its matrix size, and where it sits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct PeripheralMatrixConfig {
     pub rows: u8,
     pub cols: u8,

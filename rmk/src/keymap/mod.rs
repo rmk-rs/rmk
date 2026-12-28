@@ -7,7 +7,6 @@ mod storage;
 
 use core::cell::{Ref, RefCell};
 
-use bitfield_struct::bitfield;
 use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
@@ -32,11 +31,43 @@ use crate::config::{BehaviorConfig, MouseKeyConfig, OneShotModifiersConfig, Posi
 use crate::event::{ActiveLayerEvent, Direction, KeyboardEvent, KeyboardEventSource, publish_event};
 
 /// Per-key runtime state in [`KeyMap`]: cached layer on press (bits 0..7) and pressed flag (bit 7).
-#[bitfield(u8, order = Lsb)]
-struct MatrixKeyState {
-    #[bits(7)]
-    layer: u8,
-    pressed: bool,
+#[derive(Clone, Copy, Default)]
+struct MatrixKeyState(u8);
+
+impl MatrixKeyState {
+    const LAYER_MASK: u8 = 0x7F;
+    const PRESSED_BIT: u8 = 0x80;
+
+    #[inline]
+    const fn new() -> Self {
+        Self(0)
+    }
+
+    #[inline]
+    const fn layer(self) -> u8 {
+        self.0 & Self::LAYER_MASK
+    }
+
+    #[inline]
+    fn set_layer(&mut self, layer: u8) {
+        self.0 = (self.0 & Self::PRESSED_BIT) | (layer & Self::LAYER_MASK);
+    }
+
+    #[cfg(any(feature = "host_lock", feature = "split"))]
+    #[inline]
+    const fn pressed(self) -> bool {
+        self.0 & Self::PRESSED_BIT != 0
+    }
+
+    #[cfg(any(feature = "host_lock", feature = "split"))]
+    #[inline]
+    fn set_pressed(&mut self, pressed: bool) {
+        if pressed {
+            self.0 |= Self::PRESSED_BIT;
+        } else {
+            self.0 &= !Self::PRESSED_BIT;
+        }
+    }
 }
 
 /// All allocated data needed to build a [`KeyMap`].
@@ -370,7 +401,7 @@ impl KeyMapInner<'_> {
                     return default_layer;
                 };
                 let prev = state.layer();
-                state.set_layer(layer & 0x7F);
+                state.set_layer(layer);
                 prev
             }
             KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
@@ -635,7 +666,7 @@ impl<'a> KeyMap<'a> {
             KeyboardEventSource::Key(key_pos) => inner
                 .key_index(key_pos.row, key_pos.col)
                 .and_then(|idx| inner.key_state.get(idx))
-                .map(MatrixKeyState::layer),
+                .map(|s| s.layer()),
             KeyboardEventSource::RotaryEncoder(encoder_pos) if encoder_pos.direction != Direction::None => {
                 let ci = inner.encoder_cache_index(encoder_pos.id as usize, encoder_pos.direction as usize);
                 inner.encoder_layer_cache.get(ci).copied()
@@ -1039,12 +1070,7 @@ impl<'a> KeyMap<'a> {
         for row in 0..inner.row {
             for col in 0..inner.col {
                 let byte = row * row_len + col / 8;
-                if byte < n
-                    && inner
-                        .key_state
-                        .get(row * inner.col + col)
-                        .is_some_and(MatrixKeyState::pressed)
-                {
+                if byte < n && inner.key_state.get(row * inner.col + col).is_some_and(|s| s.pressed()) {
                     target[byte] |= 1 << (col % 8);
                 }
             }
@@ -1075,11 +1101,7 @@ impl<'a> KeyMap<'a> {
             .min(u8::MAX as usize + 1);
         for row in matrix.row_offset as usize..row_end {
             for col in matrix.col_offset as usize..col_end {
-                if inner
-                    .key_state
-                    .get(row * inner.col + col)
-                    .is_some_and(MatrixKeyState::pressed)
-                {
+                if inner.key_state.get(row * inner.col + col).is_some_and(|s| s.pressed()) {
                     return Some((row as u8, col as u8));
                 }
             }
@@ -1253,5 +1275,84 @@ mod test {
             keymap.get_action_with_layer_cache(KeyboardEvent::key(0, 0, false)),
             k!(A)
         );
+    }
+
+    #[cfg(any(feature = "host_lock", feature = "split"))]
+    #[test]
+    fn matrix_key_state_preserves_layer_cache_and_pressed_flag() {
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::event::{KeyboardEvent, KeyboardEventSource};
+        use crate::keymap::{KeyMap, KeymapData};
+
+        // 2x3 matrix, 2 layers.
+        let mut data = KeymapData::<2, 3, 2>::new([
+            [[k!(A), k!(B), k!(C)], [k!(D), k!(E), k!(F)]],
+            [[k!(Kc1), k!(Kc2), k!(Kc3)], [k!(Kc4), k!(Kc5), k!(Kc6)]],
+        ]);
+        let mut behavior = BehaviorConfig::default();
+        let positional = PositionalConfig::<2, 3>::default();
+        let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
+
+        // Press (0, 0) on layer 0.
+        let press_00 = KeyboardEvent::key(0, 0, true);
+        keymap.update_matrix_state(&press_00);
+        assert_eq!(keymap.get_action_with_layer_cache(press_00), k!(A));
+        assert_eq!(keymap.pressed_layer(press_00.source), 0);
+
+        // Activate layer 1, press (1, 2) on layer 1, then deactivate layer 1.
+        keymap.activate_layer(1);
+        let press_12 = KeyboardEvent::key(1, 2, true);
+        keymap.update_matrix_state(&press_12);
+        assert_eq!(keymap.get_action_with_layer_cache(press_12), k!(Kc6));
+        keymap.deactivate_layer(1);
+
+        // Both layer cache and pressed flag remain intact and independent.
+        assert_eq!(keymap.pressed_layer(KeyboardEventSource::key_pos(0, 0)), 0);
+        assert_eq!(keymap.pressed_layer(KeyboardEventSource::key_pos(2, 1)), 1);
+
+        #[cfg(feature = "host_lock")]
+        {
+            assert!(keymap.read_matrix_key(0, 0));
+            assert!(!keymap.read_matrix_key(0, 1));
+            assert!(keymap.read_matrix_key(1, 2));
+            let mut bitmap = [0u8; 2];
+            keymap.read_matrix_state(&mut bitmap);
+            assert_eq!(bitmap, [0b001, 0b100]);
+        }
+
+        #[cfg(feature = "split")]
+        {
+            let right_half = crate::split::PeripheralMatrixConfig {
+                rows: 2,
+                cols: 2,
+                row_offset: 0,
+                col_offset: 1,
+            };
+            assert_eq!(keymap.next_pressed_in_peripheral(right_half), Some((1, 2)));
+        }
+
+        // Release (1, 2): clears its pressed flag while still resolving layer 1's action,
+        // and leaves (0, 0) pressed on layer 0.
+        let release_12 = KeyboardEvent::key(1, 2, false);
+        keymap.update_matrix_state(&release_12);
+        assert_eq!(keymap.get_action_with_layer_cache(release_12), k!(Kc6));
+        assert_eq!(keymap.pressed_layer(KeyboardEventSource::key_pos(0, 0)), 0);
+
+        #[cfg(feature = "host_lock")]
+        {
+            assert!(keymap.read_matrix_key(0, 0));
+            assert!(!keymap.read_matrix_key(1, 2));
+        }
+
+        #[cfg(feature = "split")]
+        {
+            let right_half = crate::split::PeripheralMatrixConfig {
+                rows: 2,
+                cols: 2,
+                row_offset: 0,
+                col_offset: 1,
+            };
+            assert_eq!(keymap.next_pressed_in_peripheral(right_half), None);
+        }
     }
 }

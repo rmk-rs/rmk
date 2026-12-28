@@ -81,8 +81,6 @@ events = [
 [[subscriber]]
 features = ["split"]
 events = [
-    # keyboard.rs: Keyboard subscribes to release a disconnected peripheral's held keys
-    { name = "peripheral_connected" },
     # split/peripheral.rs: BatteryStatusEvent::subscriber(), on every transport.
     { name = "battery_status" },
     # split/peripheral.rs: KeyboardEvent::subscriber()

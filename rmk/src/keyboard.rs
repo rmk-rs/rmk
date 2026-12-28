@@ -58,21 +58,13 @@ impl Runnable for Keyboard<'_> {
 
 impl Keyboard<'_> {
     async fn run_keyboard(&mut self) -> ! {
-        #[cfg(feature = "split")]
-        let mut peripheral_connected = crate::event::PeripheralConnectedEvent::subscriber();
-        #[cfg(feature = "split")]
-        let mut release_disconnected = false;
         loop {
             // Wait for the next event, but wake up at the earliest pending deadline.
             let deadline = self.next_deadline();
             let next = self.keyboard_event_subscriber.next_message_pure();
             // Key events are polled first, so a disconnect is handled after the keys queued before it.
             #[cfg(feature = "split")]
-            let next = embassy_futures::select::select(next, async {
-                if !release_disconnected {
-                    peripheral_connected.next_message_pure().await;
-                }
-            });
+            let next = embassy_futures::select::select(next, crate::state::wait_pending_peripheral_release());
             // `with_deadline` polls `next` first, so a queued event is handled first.
             let event = match deadline {
                 Some(deadline) => with_deadline(deadline, next).await.ok(),
@@ -81,14 +73,12 @@ impl Keyboard<'_> {
             #[cfg(feature = "split")]
             let event = match event {
                 Some(embassy_futures::select::Either::First(event)) => Some(event),
-                Some(embassy_futures::select::Either::Second(())) => {
-                    let held = (0..crate::NUM_SPLIT_PERIPHERALS)
-                        .filter_map(crate::state::disconnected_peripheral_matrix)
-                        .find_map(|m| self.keymap.next_pressed_in_peripheral(m));
-                    release_disconnected = held.is_some();
+                Some(embassy_futures::select::Either::Second((id, matrix))) => {
                     // Publish the release so every subscriber sees it; the next pass processes it.
-                    if let Some((row, col)) = held {
+                    if let Some((row, col)) = self.keymap.next_pressed_in_peripheral(matrix) {
                         publish_event(KeyboardEvent::key(row, col, false));
+                    } else {
+                        crate::state::clear_peripheral_pending_release(id);
                     }
                     continue;
                 }
