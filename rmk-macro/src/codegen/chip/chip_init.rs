@@ -141,11 +141,13 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
                 },
                 _ => quote! {},
             };
+            let icache_init = nrf52_icache_init(chip);
             quote! {
                 use embassy_nrf::interrupt::InterruptExt;
                 let mut config = ::embassy_nrf::config::Config::default();
                 #dcdc_config
                 let p = ::embassy_nrf::init(config);
+                #icache_init
                 #ble_init
             }
         }
@@ -255,9 +257,13 @@ fn override_chip_config(chip: &ChipModel, item_fn: &ItemFn) -> TokenStream2 {
         ChipSeries::Stm32 => initialization_tokens.extend(quote! {
             let mut p = ::embassy_stm32::init(config);
         }),
-        ChipSeries::Nrf52 => initialization_tokens.extend(quote! {
-            let mut p = ::embassy_nrf::init(config);
-        }),
+        ChipSeries::Nrf52 => {
+            let icache_init = nrf52_icache_init(chip);
+            initialization_tokens.extend(quote! {
+                let mut p = ::embassy_nrf::init(config);
+                #icache_init
+            });
+        }
         ChipSeries::Rp2040 => initialization_tokens.extend(quote! {
             let mut p = ::embassy_rp::init(config);
         }),
@@ -267,6 +273,21 @@ fn override_chip_config(chip: &ChipModel, item_fn: &ItemFn) -> TokenStream2 {
     }
 
     initialization_tokens
+}
+
+/// Enable the flash instruction cache on the nRF52 chips that have one.
+///
+/// The cache is off after reset. Without it, code running from flash waits on flash reads and
+/// execution time depends on code placement (e.g. a 2-instruction delay loop takes 3 or 7 cycles
+/// per iteration on nRF52840). Zephyr enables it by default (`CONFIG_NRF_ENABLE_ICACHE`).
+fn nrf52_icache_init(chip: &ChipModel) -> TokenStream2 {
+    if matches!(chip.chip.as_str(), "nrf52840" | "nrf52833" | "nrf52832") {
+        quote! {
+            ::embassy_nrf::pac::NVMC.icachecnf().write(|w| w.set_cacheen(true));
+        }
+    } else {
+        quote! {}
+    }
 }
 
 fn get_ble_addr(hardware: &Hardware, peripheral_id: Option<usize>) -> TokenStream2 {
