@@ -575,20 +575,25 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// Execute `action` pressed or released by `origin`, with its outputs held by `event.source`.
+    /// Execute `action` pressed or released by `input_source`, with its outputs held by `event.source`.
     /// Returns the action as resolved.
-    async fn process_action(&mut self, action: Action, event: KeyboardEvent, origin: KeyboardEventSource) -> Action {
+    async fn process_action(
+        &mut self,
+        action: Action,
+        event: KeyboardEvent,
+        input_source: KeyboardEventSource,
+    ) -> Action {
         let mut resolved = self.resolve_action(action, event);
-        while event.pressed && self.on_sticky_press(resolved, origin, None) {
+        while event.pressed && self.on_sticky_press(resolved, input_source, None) {
             self.release_stickies(false, None).await;
             resolved = self.resolve_action(action, event);
         }
-        let sent_keyboard_report = self.execute_action(resolved, event, origin).await;
+        let sent_keyboard_report = self.execute_action(resolved, event, input_source).await;
         if sent_keyboard_report {
             self.send_keyboard_report_with_resolved_modifiers(event.pressed).await;
         }
         if event.pressed {
-            self.on_sticky_press(resolved, origin, Some(event.source));
+            self.on_sticky_press(resolved, input_source, Some(event.source));
         } else {
             self.stickies.release_consumers(event.source);
         }
@@ -601,12 +606,12 @@ impl<'a> Keyboard<'a> {
         &mut self,
         action: Action,
         event: KeyboardEvent,
-        origin: KeyboardEventSource,
+        input_source: KeyboardEventSource,
     ) -> bool {
         publish_event_async(ActionEvent {
             action,
             keyboard_event: KeyboardEvent {
-                source: origin,
+                source: input_source,
                 pressed: event.pressed,
             },
         })
@@ -734,7 +739,7 @@ impl<'a> Keyboard<'a> {
             }
         };
         async move {
-            let origin = event.source;
+            let input_source = event.source;
             // A sticky press holds its outputs under a free `Sticky(slot)` until the entry releases them.
             let sticky = if let Some(profile) = sticky_profile {
                 let Some(slot) = self.stickies.free_slot() else {
@@ -749,17 +754,17 @@ impl<'a> Keyboard<'a> {
             if is_tap {
                 debug!("TAP action: {:?}, {:?}", action, event);
             }
-            let resolved = self.process_action(action, event, origin).await;
+            let resolved = self.process_action(action, event, input_source).await;
             if let Some((slot, profile)) = sticky
                 && resolved != Action::No
             {
-                self.arm_sticky(slot, action, resolved, origin, profile);
+                self.arm_sticky(slot, action, resolved, input_source, profile);
             }
             if is_tap {
                 Timer::after_millis(10).await;
                 self.input_time = released_at;
                 event.pressed = false;
-                self.process_action(resolved, event, origin).await;
+                self.process_action(resolved, event, input_source).await;
             }
         }
     }

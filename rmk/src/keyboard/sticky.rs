@@ -39,7 +39,7 @@ struct StickyEntry {
     time: Instant,
     trigger: Action,
     target: Action,
-    origin: KeyboardEventSource,
+    source: KeyboardEventSource,
     phase: Phase,
     profile: u8,
     /// Active layer when this sticky key was armed, for `layer_change` release.
@@ -90,10 +90,10 @@ impl StickyState {
         self.slots.iter().position(Option::is_none).map(|i| i as u8)
     }
 
-    /// Whether pressing `Sticky(action, profile)` from `origin` matches an already-held or cancellable sticky.
-    pub(super) fn matches_sticky_press(&self, origin: KeyboardEventSource, action: Action, profile: u8) -> bool {
+    /// Whether pressing `Sticky(action, profile)` from `source` matches an already-held or cancellable sticky.
+    pub(super) fn matches_sticky_press(&self, source: KeyboardEventSource, action: Action, profile: u8) -> bool {
         self.slots.iter().flatten().any(|s| {
-            (s.origin == origin && s.phase.is_held())
+            (s.source == source && s.phase.is_held())
                 || (s.trigger == action && s.profile == profile && s.phase.is_cancellable())
         })
     }
@@ -126,14 +126,14 @@ impl Keyboard<'_> {
         slot: u8,
         trigger: Action,
         target: Action,
-        origin: KeyboardEventSource,
+        source: KeyboardEventSource,
         profile: u8,
     ) {
         self.stickies.slots[slot as usize] = Some(StickyEntry {
             time: self.input_time,
             trigger,
             target,
-            origin,
+            source,
             phase: Phase::Held,
             profile,
             layer: self.keymap.active_layer(),
@@ -157,7 +157,7 @@ impl Keyboard<'_> {
     /// ended or cancelled entries as `Phase::Releasing`.
     pub(super) fn sticky_edge(&mut self, action: Action, profile: u8, event: KeyboardEvent, at: Instant) -> bool {
         for sticky in self.stickies.slots.iter_mut().flatten() {
-            if sticky.origin == event.source && sticky.phase.is_held() {
+            if sticky.source == event.source && sticky.phase.is_held() {
                 if event.pressed {
                     return false;
                 }
@@ -221,7 +221,7 @@ impl Keyboard<'_> {
     pub(super) fn on_sticky_press(
         &mut self,
         action: Action,
-        origin: KeyboardEventSource,
+        source: KeyboardEventSource,
         holder: Option<KeyboardEventSource>,
     ) -> bool {
         if self.stickies.is_empty() || !is_consumable_action(action) {
@@ -240,7 +240,7 @@ impl Keyboard<'_> {
             }
             let ignored = p
                 .ignore
-                .is_some_and(|ignore| ignore.matches(Some(action), origin.as_key_pos(), self.keymap.hand(origin)));
+                .is_some_and(|ignore| ignore.matches(Some(action), source.as_key_pos(), self.keymap.hand(source)));
             match (holder, waiting, ignored, mode) {
                 (None, true, false, StickyOnKeyReleaseMode::BeforePress)
                 | (Some(_), true, false, StickyOnKeyReleaseMode::AfterPress) => {
@@ -288,12 +288,14 @@ impl Keyboard<'_> {
                 })
             })
         } {
-            let StickyEntry { target, origin, .. } = self.stickies.slots[slot].take().unwrap();
-            let source = KeyboardEventSource::Sticky(slot as u8);
-            // Mark consumers before awaiting so neither `StickyEntry` nor `source` stays live across `.await`.
-            self.stickies.release_consumers(source);
-            let release = KeyboardEvent { source, pressed: false };
-            keyboard_report |= self.execute_action(target, release, origin).await;
+            let StickyEntry { target, source, .. } = self.stickies.slots[slot].take().unwrap();
+            let release = KeyboardEvent {
+                source: KeyboardEventSource::Sticky(slot as u8),
+                pressed: false,
+            };
+            // Mark consumers before awaiting so `StickyEntry` doesn't stay live across `.await`.
+            self.stickies.release_consumers(release.source);
+            keyboard_report |= self.execute_action(target, release, source).await;
         }
         if keyboard_report {
             let mods = fixed_modifiers.unwrap_or_else(|| self.resolve_modifiers(pressed));
