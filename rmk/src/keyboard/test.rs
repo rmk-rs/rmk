@@ -1207,8 +1207,8 @@ fn full_buffer_waiting_combo_during_macro_holds_queue_rereads_layer() {
         }
         kb.held_buffer
             .push(HeldKey::input(KeyboardEvent::key(0, 1, true), mo!(1), now));
-        kb.process_action(Action::TriggerMacro(0), KeyboardEvent::key(0, 0, true))
-            .await;
+        let event = KeyboardEvent::key(0, 0, true);
+        kb.process_action(Action::TriggerMacro(0), event, event.source).await;
         assert!(kb.macro_holds_queue);
         assert_eq!(kb.held_buffer.keys.len(), 15);
 
@@ -1413,7 +1413,7 @@ fn process_action_publishes_resolved_action_events() {
 
         for (input, col, pressed, expected) in cases {
             let event = KeyboardEvent::key(0, col, pressed);
-            keyboard.process_action(input, event).await;
+            keyboard.process_action(input, event, event.source).await;
             assert_eq!(
                 sub.try_next_message_pure(),
                 Some(ActionEvent {
