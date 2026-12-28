@@ -2,7 +2,7 @@
 //! samples them and the CPU sleeps. More keys are polled.
 //!
 //! Every cycle of `matrix_scan_interval_us` (at least 122 µs), RTC2 starts a PWM sequence that pulses the pressed
-//! keys' output pins one after another, one PWM period of 16 µs each. A PPI group per output pin routes the input
+//! keys' output pins one after another, one PWM period of 8 µs each. A PPI group per output pin routes the input
 //! edges of its period:
 //!
 //! - Each pressed key has a counter. The edge of its own pulse clears it and the end of the sequence counts it, so
@@ -54,17 +54,19 @@ const EDGE_COUNTER: TimerRegs = pac::TIMER4;
 /// A key counter is cleared by the key's edge and counted once a cycle.
 const MISSED_EDGE: u32 = 2;
 
-/// The PWM counts at 16 MHz: a period of 16 µs per output pin.
-const PWM_TOP: u16 = 256;
-/// The output pin is LOW for the first 8 µs of its period, letting the input pins discharge, and HIGH for the rest.
-const PWM_PULSE: u16 = PWM_TOP / 2;
+/// The PWM counts at 1 MHz.
+const PWM_PRESCALER: Prescaler = Prescaler::Div16;
+/// A period of 8 µs per output pin.
+const PWM_TOP: u16 = 8;
+/// The output pin is LOW for the first 6 µs of its period, letting the input pins discharge, and HIGH for the last 2 µs.
+const PWM_PULSE: u16 = 6;
 /// A compare the counter never reaches: LOW for the whole period.
 const PWM_IDLE: u16 = PWM_TOP;
 /// A period per pulsed output pin, then one in which every pin idles: a stopped PWM holds the levels of its last
 /// period.
 const SEQUENCE_LEN: usize = 4 * (MAX_KEYS + 1);
-/// A PWM period with a margin for the sequence's start: 18 µs at 64 MHz.
-const PWM_PERIOD_CYCLES: u32 = 18 * 64;
+/// A PWM period with a margin for the sequence's start: 10 µs at 64 MHz.
+const PWM_PERIOD_CYCLES: u32 = 10 * 64;
 
 /// A PPI channel the driver routes by number.
 pub struct PpiChannel(u8);
@@ -135,7 +137,7 @@ impl<const ROW: usize, const COL: usize> PwmMatrixDriver<ROW, COL> {
             );
         }
         let pwm = pac::PWM0;
-        pwm.prescaler().write(|w| w.set_prescaler(Prescaler::Div1));
+        pwm.prescaler().write(|w| w.set_prescaler(PWM_PRESCALER));
         pwm.countertop().write(|w| w.set_countertop(PWM_TOP));
         pwm.decoder().write(|w| w.set_load(Load::Individual));
         // REFRESH resets to 1, which plays every period twice.
