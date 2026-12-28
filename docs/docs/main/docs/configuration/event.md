@@ -16,7 +16,16 @@ Retained state events (`#[event(state)]`) keep only their latest value, so they 
 
 Each event has default values for typical use cases. You can view all defaults in [`rmk-config/src/default_config/event_default.toml`](https://github.com/rmk-rs/rmk/blob/main/rmk-config/src/default_config/event_default.toml).
 
-The `subs` values are base counts. When a Cargo feature or built-in device is enabled, RMK adds the subscribers its own tasks need on top of `subs`, whether the value comes from the defaults or from your `[event.<name>]` entry. For example, the internal `_ble` feature (enabled by every BLE chip feature) adds 1 to `keyboard` and `pointing`, `split` adds `num_split_peripherals` (1 per peripheral) to `led_indicator`, and `display` adds 1 to `wpm`, `modifier`, `sleep_state`, `active_layer`, `battery_status` and `led_indicator`. Fixed per-feature bumps live in [`rmk-config/src/default_config/subscriber_default.toml`](https://github.com/rmk-rs/rmk/blob/main/rmk-config/src/default_config/subscriber_default.toml), while config-scaled bumps (per split peripheral, BLE host link, configured pointing sensors, and `[[behavior.auto_mouse_layer]]`) are computed in [`rmk-config/src/resolved/build_constants.rs`](https://github.com/rmk-rs/rmk/blob/main/rmk-config/src/resolved/build_constants.rs). If you add your own subscribers, raise `subs` from its default by that number; you don't need to count built-in subscribers.
+The `subs` defaults cover the subscribers that every keyboard needs. RMK adds the subscribers that optional features and devices need on top of `subs`, whether `subs` comes from the defaults or from your `[event.<name>]` entry. For example:
+
+- The internal `_ble` feature, which every BLE chip feature enables, adds 1 to `keyboard` and `pointing`.
+- The `split` feature adds 1 to `led_indicator` for each split peripheral.
+- The `display` feature adds 1 to `wpm`, `modifier`, `sleep_state`, `active_layer`, `battery_status`, and `led_indicator`.
+- Each configured joystick or pointing sensor adds 1 to `pointing`.
+
+For the complete list, see [`subscriber_default.toml`](https://github.com/rmk-rs/rmk/blob/main/rmk-config/src/default_config/subscriber_default.toml) for fixed per-feature counts, and [`build_constants.rs`](https://github.com/rmk-rs/rmk/blob/main/rmk-config/src/resolved/build_constants.rs) for counts that depend on your `keyboard.toml`.
+
+If you add your own subscribers, increase `subs` from its default by the number you add. Don't count the built-in subscribers.
 
 ## Configuration Syntax
 

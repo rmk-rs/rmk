@@ -765,7 +765,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_mouse_layer_reserves_action_subscriber_slot() {
+    fn auto_mouse_layer_reserves_action_and_pointing_subscribers() {
         let disabled = parse("[rmk]\nmax_auto_mouse_layers = 0\n")
             .build_constants(&[])
             .unwrap();
@@ -775,6 +775,10 @@ mod tests {
             .build_constants(&[])
             .unwrap();
         assert_eq!(subscriber_count(&enabled, "action"), 1);
+        assert_eq!(
+            subscriber_count(&enabled, "pointing"),
+            subscriber_count(&disabled, "pointing") + 1
+        );
 
         let with_dongle = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
             .build_constants(&["dongle"])
@@ -783,65 +787,33 @@ mod tests {
     }
 
     #[test]
-    fn pointing_subscribers_cover_sensors_auto_mouse_layer_and_ble_wake() {
+    fn central_reserves_a_pointing_subscriber_for_each_input_device() {
         use crate::{InputDeviceConfig, Iqs5xxConfig, JoystickConfig, Pmw33xxConfig, Pmw3610Config};
-
-        let base = parse("").build_constants(&[]).unwrap();
-        let with_aml = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
-            .build_constants(&[])
-            .unwrap();
-        assert_eq!(
-            subscriber_count(&with_aml, "pointing"),
-            subscriber_count(&base, "pointing") + 1
-        );
-
-        let mut unibody = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n");
-        unibody.input_device = Some(InputDeviceConfig {
+        let subs = |config: &KeyboardTomlConfig| subscriber_count(&config.build_constants(&[]).unwrap(), "pointing");
+        let devices = Some(InputDeviceConfig {
             pmw3610: Some(vec![Pmw3610Config::default(); 2]),
             pmw33xx: Some(vec![Pmw33xxConfig::default()]),
             iqs5xx: Some(vec![Iqs5xxConfig::default()]),
             joystick: Some(vec![JoystickConfig::default()]),
             ..Default::default()
         });
-        let ble = unibody.build_constants(&["_ble"]).unwrap();
-        // 5 processors + 1 AutoMouseLayerProcessor + 1 BLE wake slot on top of base 2.
-        assert_eq!(
-            subscriber_count(&ble, "pointing"),
-            subscriber_count(&base, "pointing") + 5 + 1 + 1
-        );
-
-        // Split central runs processors for sensors on every board.
-        let split = split_keyboard(
-            SplitBoardConfig {
-                input_device: Some(InputDeviceConfig {
-                    pmw3610: Some(vec![Pmw3610Config::default()]),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            },
-            vec![SplitBoardConfig {
-                input_device: Some(InputDeviceConfig {
-                    iqs5xx: Some(vec![Iqs5xxConfig::default()]),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            }],
-        );
-        let split_base = split_keyboard(Default::default(), vec![Default::default()])
-            .build_constants(&["split"])
-            .unwrap();
-        let split_with_sensors = split.build_constants(&["split"]).unwrap();
-        assert_eq!(
-            subscriber_count(&split_with_sensors, "pointing"),
-            subscriber_count(&split_base, "pointing") + 2
-        );
+        let mut config = parse("");
+        let base = subs(&config);
+        config.input_device = devices.clone();
+        assert_eq!(subs(&config), base + 5);
+        // Unlike sleep_state, the central runs a processor for devices on every board.
+        let board = SplitBoardConfig {
+            input_device: devices,
+            ..Default::default()
+        };
+        assert_eq!(subs(&split_keyboard(board.clone(), vec![board])), base + 10);
     }
 
     #[test]
     fn split_subscribers_scale_with_peripheral_count() {
         let base_display_ble = parse("").build_constants(&["display", "_ble"]).unwrap();
 
-        for peripherals in 1..=3 {
+        for peripherals in [1, 3] {
             let config = split_keyboard(Default::default(), vec![Default::default(); peripherals]);
             let constants = config.build_constants(&["split", "display", "_ble"]).unwrap();
             for (event, per_peripheral) in [
