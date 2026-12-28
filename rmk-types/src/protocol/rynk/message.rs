@@ -122,12 +122,7 @@ where
     I::Item: Serialize,
 {
     fn serialize<S: serde::Serializer>(&self, ser: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-        let mut seq = ser.serialize_seq(Some(self.0.len()))?;
-        for item in self.0.clone() {
-            seq.serialize_element(&item)?;
-        }
-        seq.end()
+        ser.collect_seq(self.0.clone())
     }
 }
 
@@ -191,8 +186,7 @@ impl<'a> RynkMessage<'a> {
         I: ExactSizeIterator + Clone,
         I::Item: Serialize,
     {
-        self.len = encode_frame(self.buf, self.header, &Ok::<_, RynkError>(BulkItems(items)))?;
-        Ok(())
+        self.encode_response(&BulkItems(items))
     }
 }
 
