@@ -85,11 +85,7 @@ impl MorseProfile {
 
     /// Whether tapping a same-hand key while this morse key is held resolves it as a tap.
     pub fn unilateral_tap(self) -> Option<bool> {
-        match (self.0 & UNI_TAP_MASK) >> 15 {
-            3 => Some(true),
-            2 => Some(false),
-            _ => None,
-        }
+        (self.0 & UNI_TAP_HIGH_BIT != 0).then_some(self.0 & UNI_TAP_LOW_BIT != 0)
     }
 
     pub const fn with_unilateral_tap(self, b: Option<bool>) -> Self {
@@ -106,11 +102,7 @@ impl MorseProfile {
     /// Per-profile override for flow tap. `None` falls back to the default
     /// profile's bit, then the config-level `enable_flow_tap` switch.
     pub fn enable_flow_tap(self) -> Option<bool> {
-        match (self.0 & FLOW_TAP_MASK) >> 13 {
-            3 => Some(true),
-            2 => Some(false),
-            _ => None,
-        }
+        (self.0 & FLOW_TAP_HIGH_BIT != 0).then_some(self.0 & FLOW_TAP_LOW_BIT != 0)
     }
 
     pub const fn with_enable_flow_tap(self, b: Option<bool>) -> Self {
