@@ -143,7 +143,7 @@ impl<const ROW: usize, const COL: usize> PwmMatrixDriver<ROW, COL> {
         pwm.dma().seq(0).enddelay().write_value(pac::pwm::regs::Enddelay(0));
         pwm.shorts().write(|w| w.set_seqend0_stop(true));
         for timer in KEY_COUNTERS.into_iter().chain([EDGE_COUNTER]) {
-            timer.mode().write(|w| w.set_mode(TimerMode::Counter));
+            timer.mode().write(|w| w.set_mode(TimerMode::LowPowerCounter));
             timer.cc(0).write_value(MISSED_EDGE);
             timer.intenset().write(|w| w.set_compare(0, true));
         }
@@ -482,6 +482,8 @@ impl Drop for Watch<'_> {
         self.rtc.clear();
         for timer in KEY_COUNTERS.into_iter().chain([EDGE_COUNTER]) {
             timer.tasks_stop().write_value(1);
+            // A timer that is only stopped keeps drawing current (nRF52840 anomaly 78).
+            timer.tasks_shutdown().write_value(1);
         }
         // Let a running sequence finish, then give the output pins back to GPIO.
         cortex_m::asm::delay(self.periods * PWM_PERIOD_CYCLES);
