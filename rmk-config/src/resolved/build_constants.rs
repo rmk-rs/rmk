@@ -199,7 +199,8 @@ impl crate::KeyboardTomlConfig {
         // hand in Rust are declared under `[event.sleep_state]` instead.
         event_config.sleep_state.subs += self.pointing_device_count();
 
-        // The central runs a processor for each joystick on the keyboard.
+        // The central runs a PointingEvent processor for each configured joystick
+        // or pointing sensor across the keyboard.
         let unibody = self.input_device.as_ref().filter(|_| self.split.is_none());
         let split_boards = self
             .split
@@ -208,9 +209,33 @@ impl crate::KeyboardTomlConfig {
         event_config.pointing.subs += unibody
             .into_iter()
             .chain(split_boards.filter_map(|board| board.input_device.as_ref()))
-            .filter_map(|input| input.joystick.as_ref())
-            .map(Vec::len)
+            .map(|input| {
+                input.joystick.as_ref().map_or(0, Vec::len)
+                    + input.pmw3610.as_ref().map_or(0, Vec::len)
+                    + input.pmw33xx.as_ref().map_or(0, Vec::len)
+                    + input.iqs5xx.as_ref().map_or(0, Vec::len)
+            })
             .sum::<usize>();
+
+        // Each split peripheral runs a PeripheralManager on the central (plus a
+        // BLE sleep-param task when `_ble` is enabled). Floor at 2 so `use_rust`
+        // builds without `keyboard.toml` cover two peripherals, while scaling
+        // automatically for 3+ configured peripherals.
+        if active_features.contains(&"split") {
+            let per_peripheral = num_split_peripherals.max(2);
+            event_config.led_indicator.subs += per_peripheral;
+            event_config.active_layer.subs += per_peripheral;
+            event_config.connection_status_change.subs += per_peripheral;
+            event_config.sleep_state.subs += per_peripheral;
+            if active_features.contains(&"_ble") {
+                event_config.clear_peer.subs += per_peripheral;
+                event_config.sleep_state.subs += per_peripheral;
+            }
+            if active_features.contains(&"display") {
+                event_config.wpm.subs += per_peripheral;
+                event_config.modifier.subs += per_peripheral;
+            }
+        }
 
         // Every link subscribes to the outgoing queue, so a central needs one
         // slot per split peripheral on top of its link toward the dongle.
@@ -232,6 +257,16 @@ impl crate::KeyboardTomlConfig {
         if max_auto_mouse_layers > 0 {
             // AutoMouseLayerProcessor subscribes to ActionEvent unconditionally when active.
             event_config.action.subs += 1;
+        }
+        if self
+            .behavior
+            .as_ref()
+            .and_then(|b| b.auto_mouse_layer.as_ref())
+            .is_some_and(|entries| !entries.is_empty())
+        {
+            // rmk-macro spawns AutoMouseLayerProcessor when [[behavior.auto_mouse_layer]]
+            // is configured; reserve its PointingEvent subscriber slot explicitly.
+            event_config.pointing.subs += 1;
         }
 
         // Build event channels
@@ -748,6 +783,93 @@ mod tests {
             .build_constants(&["dongle"])
             .unwrap();
         assert_eq!(subscriber_count(&with_dongle, "action"), 2);
+    }
+
+    #[test]
+    fn pointing_subscribers_cover_sensors_auto_mouse_layer_and_ble_wake() {
+        use crate::{InputDeviceConfig, Iqs5xxConfig, JoystickConfig, Pmw33xxConfig, Pmw3610Config};
+
+        let base = parse("").build_constants(&[]).unwrap();
+        let with_aml = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n")
+            .build_constants(&[])
+            .unwrap();
+        assert_eq!(
+            subscriber_count(&with_aml, "pointing"),
+            subscriber_count(&base, "pointing") + 1
+        );
+
+        let mut unibody = parse("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n");
+        unibody.input_device = Some(InputDeviceConfig {
+            pmw3610: Some(vec![Pmw3610Config::default(); 2]),
+            pmw33xx: Some(vec![Pmw33xxConfig::default()]),
+            iqs5xx: Some(vec![Iqs5xxConfig::default()]),
+            joystick: Some(vec![JoystickConfig::default()]),
+            ..Default::default()
+        });
+        let ble = unibody.build_constants(&["_ble"]).unwrap();
+        // 5 processors + 1 AutoMouseLayerProcessor + 1 BLE wake slot on top of base 2.
+        assert_eq!(
+            subscriber_count(&ble, "pointing"),
+            subscriber_count(&base, "pointing") + 5 + 1 + 1
+        );
+
+        // Split central runs processors for sensors on every board.
+        let split = split_keyboard(
+            SplitBoardConfig {
+                input_device: Some(InputDeviceConfig {
+                    pmw3610: Some(vec![Pmw3610Config::default()]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            vec![SplitBoardConfig {
+                input_device: Some(InputDeviceConfig {
+                    iqs5xx: Some(vec![Iqs5xxConfig::default()]),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+        );
+        let split_base = split_keyboard(Default::default(), vec![Default::default()])
+            .build_constants(&["split"])
+            .unwrap();
+        let split_with_sensors = split.build_constants(&["split"]).unwrap();
+        assert_eq!(
+            subscriber_count(&split_with_sensors, "pointing"),
+            subscriber_count(&split_base, "pointing") + 2
+        );
+    }
+
+    #[test]
+    fn split_subscribers_cover_two_peripherals_by_default_and_scale_above_two() {
+        let two = split_keyboard(Default::default(), vec![Default::default(); 2]);
+        let three = split_keyboard(Default::default(), vec![Default::default(); 3]);
+        let no_split = parse("");
+
+        let base_display_ble = no_split.build_constants(&["display", "_ble"]).unwrap();
+        let two_display_ble = two.build_constants(&["split", "display", "_ble"]).unwrap();
+        let three_display_ble = three.build_constants(&["split", "display", "_ble"]).unwrap();
+
+        for (event, per_peripheral) in [
+            ("led_indicator", 1),
+            ("active_layer", 1),
+            ("connection_status_change", 1),
+            ("clear_peer", 1),
+            ("wpm", 1),
+            ("modifier", 1),
+            ("sleep_state", 2),
+        ] {
+            assert_eq!(
+                subscriber_count(&two_display_ble, event),
+                subscriber_count(&base_display_ble, event) + 2 * per_peripheral,
+                "2 peripherals: {event}"
+            );
+            assert_eq!(
+                subscriber_count(&three_display_ble, event),
+                subscriber_count(&base_display_ble, event) + 3 * per_peripheral,
+                "3 peripherals: {event}"
+            );
+        }
     }
 
     #[test]
