@@ -56,25 +56,6 @@ impl BoardConfig {
         Ok(())
     }
 
-    pub(crate) fn validate_encoders(&self) -> Result<(), String> {
-        let devices: Vec<_> = match self {
-            Self::UniBody(board) => vec![&board.input_device],
-            Self::Split(split) => std::iter::once(&split.central)
-                .chain(&split.peripheral)
-                .filter_map(|board| board.input_device.as_ref())
-                .collect(),
-        };
-        for encoder in devices.into_iter().filter_map(|d| d.encoder.as_ref()).flatten() {
-            if encoder.phase == crate::EncoderPhase::Resolution {
-                let resolution = encoder.resolution.as_ref().ok_or_else(|| {
-                    "keyboard.toml: `resolution` is required when encoder `phase = \"resolution\"`".to_string()
-                })?;
-                resolution.resolve()?;
-            }
-        }
-        Ok(())
-    }
-
     /// Get number of peripherals
     pub fn get_num_peripheral(&self) -> usize {
         match self {
@@ -448,18 +429,5 @@ mod tests {
         for invalid in [Value(0), Value(128), Derived { detent: 0, pulse: 15 }] {
             assert!(invalid.resolve().is_err());
         }
-    }
-
-    #[test]
-    fn split_peripheral_encoder_requires_resolution() {
-        let mut split = ble_split();
-        split.peripheral[0].input_device = Some(crate::InputDeviceConfig {
-            encoder: Some(vec![crate::EncoderConfig {
-                phase: crate::EncoderPhase::Resolution,
-                ..Default::default()
-            }]),
-            ..Default::default()
-        });
-        assert!(super::BoardConfig::Split(split).validate_encoders().is_err());
     }
 }

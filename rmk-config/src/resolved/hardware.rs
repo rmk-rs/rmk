@@ -121,7 +121,6 @@ impl crate::KeyboardTomlConfig {
         let communication = self.get_communication_config()?;
         let board = self.get_board_config()?;
         board.validate_pointing_ids()?;
-        board.validate_encoders()?;
         let storage = self.storage.filter(|s| s.enabled).map(|storage_toml| Storage {
             start_addr: storage_toml.start_addr.unwrap_or(0),
             num_sectors: if self.dfu.is_some() {

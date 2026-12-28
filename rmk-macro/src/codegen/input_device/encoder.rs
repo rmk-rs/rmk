@@ -54,7 +54,7 @@ pub(crate) fn expand_encoder_device(
                         "`resolution` field needs to be set when the encoder's mode is 'resolution'",
                     )
                     .resolve()
-                    .expect("invalid encoder resolution");
+                    .unwrap_or_else(|e| panic!("{e}"));
                 let reverse = encoder.reverse;
 
                 quote! {
