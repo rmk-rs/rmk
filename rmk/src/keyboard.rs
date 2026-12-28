@@ -446,6 +446,7 @@ impl<'a> Keyboard<'a> {
                 key_action = self.keymap.get_action_with_layer_cache(event);
             }
             if !self.stickies.is_empty()
+                && !self.held_buffer.keys.is_full()
                 && !self
                     .held_buffer
                     .keys
