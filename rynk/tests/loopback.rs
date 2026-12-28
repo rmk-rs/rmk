@@ -11,7 +11,8 @@
 //! reads no clock, so no embassy-time pump is needed.
 
 use embassy_futures::select::{Either, select};
-use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex};
+use embassy_sync::mutex::Mutex;
 use embassy_sync::pipe::Pipe;
 use rmk::config::{BehaviorConfig, PositionalConfig, RmkConfig};
 use rmk::core_traits::Runnable;
@@ -30,6 +31,10 @@ use rynk::{Client, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
 /// One direction of the in-memory link. Sized to a full Rynk buffer so any
 /// single legal frame fits without the writer blocking on an un-polled reader.
 type Link = Pipe<NoopRawMutex, RYNK_BUFFER_SIZE>;
+
+/// Held by every test that runs the firmware side: its event and flash channels
+/// are process-wide, and `cargo test` runs tests in parallel.
+static FIRMWARE: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 
 /// The host side of the two pipes as a device — reads device→host, writes
 /// host→device — so the test connects through [`RynkDevice::connect`]. `&Pipe`
@@ -64,6 +69,8 @@ async fn with_session(device: DuplexDevice<'_>, script: impl AsyncFnOnce(&Client
 
 #[tokio::test(flavor = "current_thread")]
 async fn client_against_run_session() {
+    let _firmware = FIRMWARE.lock().await;
+
     // Firmware side.
     let mut behavior = BehaviorConfig::default();
     let positional: PositionalConfig<2, 2> = PositionalConfig::default();
@@ -230,6 +237,8 @@ async fn client_against_run_session() {
 /// `host::lock` / `host::rynk` tests.
 #[tokio::test(flavor = "current_thread")]
 async fn lock_gate_rejects_and_reports() {
+    let _firmware = FIRMWARE.lock().await;
+
     let mut behavior = BehaviorConfig::default();
     let positional: PositionalConfig<2, 2> = PositionalConfig::default();
     let mut data: KeymapData<2, 2, 1, 0> = KeymapData::new([[[KeyAction::No; 2]; 2]; 1]);
