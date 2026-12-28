@@ -8,8 +8,8 @@ use rmk_macro::{input_device, processor};
 use rmk_types::keycode::HidKeyCode;
 
 use crate::event::{
-    Axis, AxisEvent, AxisValType, KeyboardEvent, PointingEvent, PointingProcessorEvent, PointingSetCpiEvent,
-    SleepStateEvent, publish_event_async,
+    Axis, KeyboardEvent, PointingEvent, PointingProcessorEvent, PointingSetCpiEvent, SleepStateEvent,
+    publish_event_async,
 };
 use crate::hid::{MouseReport, Report};
 use crate::keymap::KeyMap;
@@ -155,26 +155,7 @@ impl<S: PointingDriver> PointingDevice<S> {
         self.accumulated_x = 0;
         self.accumulated_y = 0;
 
-        Some(PointingEvent {
-            device_id: self.id,
-            axes: [
-                AxisEvent {
-                    typ: AxisValType::Rel,
-                    axis: Axis::X,
-                    value: dx,
-                },
-                AxisEvent {
-                    typ: AxisValType::Rel,
-                    axis: Axis::Y,
-                    value: dy,
-                },
-                AxisEvent {
-                    typ: AxisValType::Rel,
-                    axis: Axis::Z,
-                    value: 0,
-                },
-            ],
-        })
+        Some(PointingEvent::relative_xy(self.id, dx, dy))
     }
 }
 
@@ -752,6 +733,7 @@ mod tests {
     use embedded_hal_async::digital::Wait;
 
     use super::*;
+    use crate::event::{AxisEvent, AxisValType};
     use crate::input_device::InputDevice;
     use crate::test_support::test_block_on as block_on;
 
