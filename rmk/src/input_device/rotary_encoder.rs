@@ -78,41 +78,17 @@ impl ResolutionPhase {
         if reverse {
             lut = lut.map(|x| -x);
         }
-        let clamped = resolution.clamp(1, i8::MAX as u8);
-        if clamped != resolution {
-            warn!(
-                "Rotary encoder resolution {} out of range 1..={}, clamping to {}",
-                resolution,
-                i8::MAX,
-                clamped
-            );
-        }
         Self {
-            resolution: clamped as i8,
+            resolution: resolution.clamp(1, i8::MAX as u8) as i8,
             lut,
             current_pulses: 0,
         }
     }
 
     pub fn new_with_detent_and_pulse(detent: u8, pulse: u8, reverse: bool) -> Self {
-        let resolution = if detent == 0 {
-            warn!("Rotary encoder detent must be non-zero; defaulting resolution to 1");
-            1
-        } else {
-            let derived = u16::from(pulse) * 4 / u16::from(detent);
-            let clamped = derived.clamp(1, u16::from(i8::MAX as u8)) as u8;
-            if u16::from(clamped) != derived {
-                warn!(
-                    "Rotary encoder derived resolution {} (pulse={}, detent={}) out of range 1..={}, clamping to {}",
-                    derived,
-                    pulse,
-                    detent,
-                    i8::MAX,
-                    clamped
-                );
-            }
-            clamped
-        };
+        let resolution = (u16::from(pulse) * 4)
+            .checked_div(u16::from(detent))
+            .map_or(1, |r| r.min(u16::from(u8::MAX)) as u8);
         Self::new(resolution, reverse)
     }
 }
@@ -122,13 +98,13 @@ impl Phase for ResolutionPhase {
         // Only proceed if there was a state change
         if (s & 0xC) != (s & 0x3) {
             // Add pulse value from the lookup table
-            self.current_pulses = self.current_pulses.saturating_add(self.lut[s as usize & 0xF]);
+            self.current_pulses += self.lut[s as usize & 0xF];
             // Check if we've reached the resolution threshold
             if self.current_pulses >= self.resolution {
-                self.current_pulses %= self.resolution;
+                self.current_pulses = 0;
                 return Direction::CounterClockwise;
             } else if self.current_pulses <= -self.resolution {
-                self.current_pulses %= self.resolution;
+                self.current_pulses = 0;
                 return Direction::Clockwise;
             }
         }
@@ -330,22 +306,34 @@ mod test {
     }
 
     #[test]
-    fn resolution_phase_clamps_invalid_inputs_without_panicking() {
-        for mut phase in [
-            ResolutionPhase::new(0, false),
-            ResolutionPhase::new(200, false),
-            ResolutionPhase::new_with_detent_and_pulse(0, 15, false),
-            ResolutionPhase::new_with_detent_and_pulse(5, 1, false),
-            ResolutionPhase::new_with_detent_and_pulse(1, 64, false),
+    fn resolution_phase_clamps_invalid_inputs() {
+        for (mut phase, expected_res, expected_dir) in [
+            (ResolutionPhase::new(0, false), 1, Direction::CounterClockwise),
+            (ResolutionPhase::new(200, false), 127, Direction::None),
+            (
+                ResolutionPhase::new_with_detent_and_pulse(0, 15, false),
+                1,
+                Direction::CounterClockwise,
+            ),
+            (
+                ResolutionPhase::new_with_detent_and_pulse(5, 1, false),
+                1,
+                Direction::CounterClockwise,
+            ),
+            (
+                ResolutionPhase::new_with_detent_and_pulse(1, 64, false),
+                127,
+                Direction::None,
+            ),
+            // pulse=64, detent=4 resolves cleanly to 64 without u8 multiplication overflow.
+            (
+                ResolutionPhase::new_with_detent_and_pulse(4, 64, false),
+                64,
+                Direction::None,
+            ),
         ] {
-            for item in [0b0100, 0b1101, 0b1011, 0b0010, 0b1000, 0b1110, 0b0111, 0b0001] {
-                let _ = phase.direction(item);
-            }
+            assert_eq!(phase.resolution, expected_res);
+            assert_eq!(phase.direction(0b0100), expected_dir);
         }
-
-        // pulse=64, detent=4 resolves cleanly to 64 without u8 multiplication overflow.
-        let mut high_pulse = ResolutionPhase::new_with_detent_and_pulse(4, 64, false);
-        assert_eq!(high_pulse.resolution, 64);
-        assert_eq!(high_pulse.direction(0b0001), Direction::None);
     }
 }
