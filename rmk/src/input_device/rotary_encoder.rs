@@ -153,28 +153,16 @@ impl<A: MatrixInputPin, B: MatrixInputPin, P: Phase> RotaryEncoder<A, B, P> {
     /// Sample both pins and return the rotation direction.
     /// The first successful sample and pin read errors return [`Direction::None`].
     pub fn update(&mut self) -> Direction {
-        // use mask to get previous state value
-        let mut s = self.state.unwrap_or(0) & 0b11;
+        let (Ok(a_low), Ok(b_low)) = (self.pin_a.is_low(), self.pin_b.is_low()) else {
+            return Direction::None;
+        };
+        let current = u8::from(a_low) | (u8::from(b_low) << 1);
+        let Some(previous) = self.state.replace(current) else {
+            return Direction::None;
+        };
 
-        let (a_is_low, b_is_low) = (self.pin_a.is_low(), self.pin_b.is_low());
-
-        // move in the new state
-        match a_is_low {
-            Ok(true) => s |= 0b0100,
-            Ok(false) => {}
-            Err(_) => return Direction::None,
-        }
-        match b_is_low {
-            Ok(true) => s |= 0b1000,
-            Ok(false) => {}
-            Err(_) => return Direction::None,
-        }
-
-        // move new state in
-        let previous = self.state.replace(s >> 2);
-
-        // Use the phase implementation
-        previous.map_or(Direction::None, |_| self.phase.direction(s))
+        // Phase expects the previous sample in the low two bits and the current sample in the high two.
+        self.phase.direction(previous | (current << 2))
     }
 
     /// Returns a reference to the first pin. Can be used to clear interrupt.
