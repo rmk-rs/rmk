@@ -1,5 +1,6 @@
 //! The keyboard's dongle event service.
 
+use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::signal::Signal;
 use trouble_host::prelude::{DefaultPacketPool, GattConnection};
 
@@ -11,13 +12,15 @@ use crate::event::{
     WpmEvent,
 };
 
-/// The dongle subscribed to the event characteristic. Notifications sent
-/// earlier are dropped.
-pub(super) static DONGLE_SUBSCRIBED: Signal<crate::RawMutex, ()> = Signal::new();
-
 /// Stream keyboard events to the dongle until the connection drops.
-pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, DefaultPacketPool>) {
-    use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+///
+/// `subscribed` tells when the dongle subscribed to the events: what is sent
+/// earlier is lost, so it gets the current sleep state then.
+pub(crate) async fn run(
+    server: &Server<'_>,
+    conn: &GattConnection<'_, '_, DefaultPacketPool>,
+    subscribed: &Signal<NoopRawMutex, ()>,
+) {
     use embassy_sync::channel::Channel;
     use futures::FutureExt;
 
@@ -38,7 +41,7 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
     let queue_events = async {
         loop {
             let event = crate::select_biased_with_feature! {
-                _ = DONGLE_SUBSCRIBED.wait().fuse() => DongleEvent::Sleep(SleepStateEvent::current()),
+                _ = subscribed.wait().fuse() => DongleEvent::Sleep(SleepStateEvent::current()),
                 e = action.next_event().fuse() => DongleEvent::Action(e),
                 e = modifier.next_event().fuse() => DongleEvent::Modifier(e),
                 e = layer.next_event().fuse() => DongleEvent::Layer(e),

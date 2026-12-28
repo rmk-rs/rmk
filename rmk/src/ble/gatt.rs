@@ -1,3 +1,5 @@
+#[cfg(feature = "dongle")]
+use embassy_sync::{blocking_mutex::raw::NoopRawMutex, signal::Signal};
 use rmk_types::ble::BleState;
 use rmk_types::led_indicator::LedIndicator;
 use trouble_host::prelude::*;
@@ -24,6 +26,7 @@ pub(super) async fn gatt_events_task(
     profile_id: u8,
     profile_manager: &ProfileManager<TOTAL_BLE_PROFILES>,
     #[cfg(feature = "host")] host: Option<&HostConnection<'_>>,
+    #[cfg(feature = "dongle")] dongle_subscribed: Option<&Signal<NoopRawMutex, ()>>,
 ) {
     let conn = hid.conn;
     let output_keyboard = &hid.service.output_keyboard;
@@ -91,10 +94,7 @@ pub(super) async fn gatt_events_task(
             GattConnectionEvent::Gatt { event: gatt_event } => {
                 let mut cccd_updated = false;
                 #[cfg(feature = "dongle")]
-                let written_handle = match &gatt_event {
-                    GattEvent::Write(event) => Some(event.handle()),
-                    _ => None,
-                };
+                let mut dongle_subscribes = false;
                 let result = match &gatt_event {
                     GattEvent::Read(event) => {
                         debug!("Read GATT Event: {:?}", event.handle());
@@ -127,6 +127,11 @@ pub(super) async fn gatt_events_task(
                         });
                         let data = &data_buf[..data_len.min(data_buf.len())];
                         let mut control_point_write = false;
+                        #[cfg(feature = "dongle")]
+                        if Some(event.handle()) == server.dongle_event_service.event.cccd_handle {
+                            // Bit 0 of a CCCD turns notifications on.
+                            dongle_subscribes = encrypted && data.first().is_some_and(|bits| bits & 1 != 0);
+                        }
 
                         if event.handle() == output_keyboard.handle {
                             if data_len == 1 {
@@ -225,12 +230,14 @@ pub(super) async fn gatt_events_task(
                     }
                 }
                 match result {
-                    Ok(reply) => reply.send().await,
+                    Ok(reply) => {
+                        reply.send().await;
+                        #[cfg(feature = "dongle")]
+                        if dongle_subscribes && let Some(subscribed) = dongle_subscribed {
+                            subscribed.signal(());
+                        }
+                    }
                     Err(e) => warn!("[gatt] error sending response: {:?}", e),
-                }
-                #[cfg(feature = "dongle")]
-                if written_handle.is_some() && written_handle == server.dongle_event_service.event.cccd_handle {
-                    super::dongle_event::DONGLE_SUBSCRIBED.signal(());
                 }
             }
             GattConnectionEvent::PhyUpdated { tx_phy, rx_phy } => {
