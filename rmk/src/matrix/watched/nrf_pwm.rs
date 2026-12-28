@@ -65,8 +65,9 @@ const PWM_IDLE: u16 = PWM_TOP;
 /// A period per pulsed output pin, then one in which every pin idles: a stopped PWM holds the levels of its last
 /// period.
 const SEQUENCE_LEN: usize = 4 * (MAX_KEYS + 1);
-/// A PWM period with a margin for the sequence's start: 10 µs at 64 MHz.
-const PWM_PERIOD_CYCLES: u32 = 10 * 64;
+/// A PWM period with a margin for the sequence's start, in iterations of `asm::delay`: these take at least 3 CPU
+/// cycles each, so at least 10 µs at 64 MHz.
+const PWM_PERIOD_DELAY: u32 = 10 * 64 / 3 + 1;
 
 /// A PPI channel the driver routes by number.
 pub struct PpiChannel(u8);
@@ -487,7 +488,7 @@ impl Drop for Watch<'_> {
             timer.tasks_shutdown().write_value(1);
         }
         // Let a running sequence finish, then give the output pins back to GPIO.
-        cortex_m::asm::delay(self.periods * PWM_PERIOD_CYCLES);
+        cortex_m::asm::delay(self.periods * PWM_PERIOD_DELAY);
         pwm.enable().write(|w| w.set_enable(false));
         for out in 0..4 {
             pwm.psel()
