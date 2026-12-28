@@ -2,7 +2,9 @@ use byteorder::{BigEndian, ByteOrder, LittleEndian};
 use rmk_types::action::KeyAction;
 use rmk_types::constants::{MAX_COMBO_KEYS, MAX_COMBOS, MAX_MORSES};
 use rmk_types::morse::{DOUBLE_TAP, HOLD, HOLD_AFTER_TAP, Morse, MorseMode, TAP};
-use rmk_types::protocol::vial::{SettingKey, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, VialCommand, VialDynamic};
+use rmk_types::protocol::vial::{
+    SettingKey, VIAL_COMBO_KEYS, VIAL_EP_SIZE, VIAL_PROTOCOL_VERSION, VialCommand, VialDynamic,
+};
 
 use crate::config::VialConfig;
 use crate::config::behavior::Combo;
@@ -280,7 +282,7 @@ pub(crate) async fn process_vial<'a>(
                     ctx.with_combos(|combos| {
                         if let Some(Some(Combo(combo))) = combos.get(combo_idx) {
                             // Combo components
-                            for i in 0..MAX_COMBO_KEYS {
+                            for i in 0..VIAL_COMBO_KEYS {
                                 let kc = combo.actions.get(i).copied().unwrap_or(KeyAction::No);
                                 LittleEndian::write_u16(
                                     &mut report.input_data[1 + i * 2..3 + i * 2],
@@ -289,37 +291,32 @@ pub(crate) async fn process_vial<'a>(
                             }
                             // Combo output
                             LittleEndian::write_u16(
-                                &mut report.input_data[1 + MAX_COMBO_KEYS * 2..3 + MAX_COMBO_KEYS * 2],
+                                &mut report.input_data[1 + VIAL_COMBO_KEYS * 2..3 + VIAL_COMBO_KEYS * 2],
                                 to_via_keycode(combo.output),
                             );
                         } else {
-                            report.input_data[1..3 + MAX_COMBO_KEYS * 2].fill(0);
+                            report.input_data[1..3 + VIAL_COMBO_KEYS * 2].fill(0);
                         }
                     });
                 }
                 VialDynamic::DynamicVialComboSet => {
                     debug!("DynamicEntryOp - DynamicVialComboSet");
-                    report.input_data[0] = 0; // Index 0 is the return code, 0 means success
 
                     use rmk_types::combo::Combo as ComboConfig;
 
                     let combo_idx = report.output_data[3];
 
                     let mut actions = heapless::Vec::<KeyAction, MAX_COMBO_KEYS>::new();
-                    let mut overflow = false;
-                    for i in 0..MAX_COMBO_KEYS {
+                    for i in 0..VIAL_COMBO_KEYS {
                         let action =
                             from_via_keycode(LittleEndian::read_u16(&report.output_data[4 + i * 2..6 + i * 2]));
                         if !action.is_empty() && actions.push(action).is_err() {
-                            overflow = true;
-                            break;
+                            report.input_data[0] = 0xFF;
+                            return;
                         }
                     }
-                    if overflow {
-                        return;
-                    }
                     let output = from_via_keycode(LittleEndian::read_u16(
-                        &report.output_data[4 + MAX_COMBO_KEYS * 2..6 + MAX_COMBO_KEYS * 2],
+                        &report.output_data[4 + VIAL_COMBO_KEYS * 2..6 + VIAL_COMBO_KEYS * 2],
                     ));
                     let config = ComboConfig {
                         actions,
@@ -327,6 +324,7 @@ pub(crate) async fn process_vial<'a>(
                         layer: None,
                     };
                     let _ = ctx.set_combo(combo_idx, config).await;
+                    report.input_data[0] = 0; // Index 0 is the return code, 0 means success
                 }
                 VialDynamic::DynamicVialKeyOverrideGet => {
                     warn!("DynamicEntryOp - DynamicVialKeyOverrideGet -- to be implemented");

@@ -10,8 +10,6 @@ use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
 
 use embassy_time::{Duration, MockDriver};
 
-pub const MAX_COMBO_KEYS: usize = crate::MAX_COMBO_KEYS;
-
 #[cfg(feature = "vial")]
 pub fn to_via_keycode(action: rmk_types::action::KeyAction) -> u16 {
     crate::config::via_keycode::to_via_keycode(action)
