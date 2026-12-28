@@ -21,7 +21,7 @@ use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
 use crate::keyboard::mouse::MouseState;
 use crate::keyboard::oneshot::OneShotState;
 use crate::keymap::KeyMap;
-use crate::sleep::report_activity;
+use crate::sleep::report_key;
 use crate::{MAX_FORKS, boot};
 
 mod caps_word;
@@ -290,11 +290,10 @@ impl<'a> Keyboard<'a> {
             #[cfg(feature = "passkey_entry")]
             self.passkey_entry_state.check_mode_transition();
 
-            #[cfg(feature = "host_lock")]
             self.keymap.update_matrix_state(&event);
 
             // Report activity for sleep management
-            report_activity();
+            report_key(self.keymap.any_key_pressed());
 
             match event.source {
                 KeyboardEventSource::KeyCode(keycode) => {

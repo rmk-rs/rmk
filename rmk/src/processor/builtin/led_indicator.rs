@@ -5,10 +5,14 @@ use rmk_types::led_indicator::LedIndicatorType;
 
 use crate::driver::gpio::OutputController;
 use crate::event::LedIndicatorEvent;
+use crate::state::NotReadyForSystemOff;
 
 #[processor(subscribe = [LedIndicatorEvent])]
 pub struct KeyboardIndicatorProcessor<P: StatefulOutputPin> {
     pin: OutputController<P>,
+    /// Held for good: an output keeps its level through `system_off`, so a lit
+    /// LED would stay on.
+    _not_ready: NotReadyForSystemOff,
     indicator: LedIndicatorType,
 }
 
@@ -16,6 +20,7 @@ impl<P: StatefulOutputPin> KeyboardIndicatorProcessor<P> {
     pub fn new(pin: P, low_active: bool, lock_name: LedIndicatorType) -> Self {
         Self {
             pin: OutputController::new(pin, low_active),
+            _not_ready: NotReadyForSystemOff::forever("KeyboardIndicatorProcessor"),
             indicator: lock_name,
         }
     }

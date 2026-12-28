@@ -400,7 +400,7 @@ macro_space_size = 256
 # Default debounce time in ms
 debounce_time = 20
 matrix_scan_interval_us = 100
-# Maximum number of keys in the whole matrix (used for `split` or `host_lock` only)
+# Maximum number of keys in the whole matrix (used for `split`, `host_lock` or `off_timeout_seconds` only)
 max_matrix_keys = 256
 # Report channel size
 report_channel_size = 16
@@ -414,6 +414,10 @@ num_split_peripherals = 0
 num_ble_profiles = 3
 # BLE Split Central sleep timeout in seconds (0 = disabled)
 split_central_sleep_timeout_seconds = 0
+# Radio-off timeout in seconds while USB is unplugged (0 = disabled)
+off_timeout_seconds = 0
+# Power the nRF52 chip off once Off (requires off_timeout_seconds > 0 and async_matrix)
+system_off = false
 # Rynk RX/TX buffer size in bytes. 488 bytes = 2*BLE maximum packet size
 rynk_buffer_size = 488
 # Length of one dongle pairing window in seconds. Dongle builds only; repeated
