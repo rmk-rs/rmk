@@ -8,6 +8,7 @@ use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use embedded_storage::nor_flash::{NorFlash, NorFlashError, NorFlashErrorKind};
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
+use postcard::experimental::max_size::MaxSize;
 pub use schema::USER_DATA_MAX_SIZE;
 use schema::{EntryKey, MAX_VALUE_SIZE, SCHEMA_HASH, StorageKey};
 use sequential_storage::Error as SSError;
@@ -20,41 +21,38 @@ use sequential_storage::map::{MapConfig, MapStorage, SerializationError};
 use crate::boot::reboot_keyboard;
 use crate::config::StorageConfig;
 
-/// Capped at `BUFFER_SIZE - 1`: `Storage::buffer` holds key + value, and `StoredBytes::len` is `u8`.
-const MAX_STORED_LEN: usize = if MAX_VALUE_SIZE < BUFFER_SIZE - 1 {
-    MAX_VALUE_SIZE
-} else {
-    BUFFER_SIZE - 1
-};
-const _: () = core::assert!(MAX_STORED_LEN <= u8::MAX as usize);
+/// Holds any one item with its key and framing; a multiple of 32 because
+/// `sequential-storage` wants that alignment on some flashes.
+const BUFFER_SIZE: usize = (StorageKey::POSTCARD_MAX_SIZE + MAX_VALUE_SIZE).next_multiple_of(32);
+const _: () = core::assert!(StorageKey::POSTCARD_MAX_SIZE + MAX_VALUE_SIZE <= u16::MAX as usize);
 
-/// Compact, 1-byte-aligned byte buffer for encoded storage values.
+/// Compact byte buffer for encoded storage values.
 #[derive(Debug)]
 struct StoredBytes {
-    len: u8,
-    buf: [u8; MAX_STORED_LEN],
+    len: u16,
+    buf: [u8; MAX_VALUE_SIZE],
 }
 
 impl StoredBytes {
     fn encode<V: serde::Serialize>(value: &V) -> Option<Self> {
         let mut out = Self {
             len: 0,
-            buf: [0; MAX_STORED_LEN],
+            buf: [0; MAX_VALUE_SIZE],
         };
-        out.len = postcard::to_slice(value, &mut out.buf).ok()?.len() as u8;
+        out.len = postcard::to_slice(value, &mut out.buf).ok()?.len() as u16;
         Some(out)
     }
 
     #[inline]
     fn as_slice(&self) -> &[u8] {
-        &self.buf[..usize::from(self.len).min(MAX_STORED_LEN)]
+        &self.buf[..usize::from(self.len).min(MAX_VALUE_SIZE)]
     }
 
     fn from_slice(src: &[u8]) -> Option<Self> {
-        let mut buf = [0; MAX_STORED_LEN];
+        let mut buf = [0; MAX_VALUE_SIZE];
         buf.get_mut(..src.len())?.copy_from_slice(src);
         Some(Self {
-            len: src.len() as u8,
+            len: src.len() as u16,
             buf,
         })
     }
@@ -411,10 +409,6 @@ pub(crate) fn print_storage_error<E: NorFlashError>(e: SSError<E>) {
     }
 }
 
-/// Holds any one item with its key and framing; a multiple of 32 because
-/// `sequential-storage` wants that alignment on some flashes.
-const BUFFER_SIZE: usize = 256;
-
 /// Test-only: forget queued requests and any pending reply, so a test starts clean.
 #[cfg(any(test, feature = "std"))]
 pub(crate) fn clear_flash_channel() {
@@ -564,7 +558,7 @@ mod tests {
             MapConfig::new(STORAGE_RANGE),
             Cache::new_uncached(),
         );
-        let mut buffer = [0u8; 256];
+        let mut buffer = [0u8; BUFFER_SIZE];
         for (key, data) in items {
             map.store_item(&mut buffer, key, &data.as_slice()).await.unwrap();
         }
@@ -645,7 +639,7 @@ mod tests {
             let (flash, _) = storage.flash.destroy();
             let mut fresh =
                 MapStorage::<StorageKey, _, _>::new(flash, MapConfig::new(STORAGE_RANGE), Cache::new_uncached());
-            let mut buffer = [0u8; 256];
+            let mut buffer = [0u8; BUFFER_SIZE];
             let raw = fresh
                 .fetch_item::<&[u8]>(&mut buffer, &StorageKey::ConnectionType)
                 .await

@@ -181,7 +181,7 @@ impl From<&config::BehaviorConfig> for BehaviorConfig {
 }
 
 // Postcard tags are declaration positions; append new variants at the end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub(crate) enum StorageKey {
     StorageConfig,
