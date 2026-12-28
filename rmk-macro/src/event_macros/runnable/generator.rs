@@ -6,7 +6,6 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use crate::event_macros::config::InputDeviceConfig;
 use crate::event_macros::utils::deduplicate_type_generics;
 use crate::processor::ProcessorConfig;
 
@@ -25,12 +24,11 @@ pub fn generate_runnable(
     struct_name: &syn::Ident,
     generics: &syn::Generics,
     where_clause: Option<&syn::WhereClause>,
-    input_device_config: Option<&InputDeviceConfig>,
+    publish_type: Option<&syn::Path>,
     processor_config: Option<&ProcessorConfig>,
 ) -> TokenStream {
     // Check for self-deadlock: published event type must not be in subscribe list of the same struct
-    if let (Some(input_cfg), Some(proc_cfg)) = (input_device_config, processor_config) {
-        let publish_type = &input_cfg.event_type;
+    if let (Some(publish_type), Some(proc_cfg)) = (publish_type, processor_config) {
         let publish_ident = publish_type.segments.last().map(|s| &s.ident);
         if proc_cfg
             .event_types
@@ -48,7 +46,7 @@ pub fn generate_runnable(
 
     let has_polling = processor_config.is_some_and(|c| c.poll_interval_ms.is_some());
     let has_deadline = processor_config.is_some_and(|c| c.deadline);
-    if has_deadline && input_device_config.is_some() {
+    if has_deadline && publish_type.is_some() {
         return syn::Error::new_spanned(
             struct_name,
             "a `deadline` processor cannot also be an #[input_device]",
@@ -71,7 +69,7 @@ pub fn generate_runnable(
     };
 
     // Standalone processor
-    if input_device_config.is_none() && processor_config.is_some() {
+    if publish_type.is_none() && processor_config.is_some() {
         return wrap_runnable(if has_deadline && has_polling {
             quote! {
                 ::rmk::core_traits::DeadlineProcessor::polling_deadline_loop(self).await
@@ -94,7 +92,7 @@ pub fn generate_runnable(
     }
 
     // Standalone input_device
-    if input_device_config.is_some() && processor_config.is_none() {
+    if publish_type.is_some() && processor_config.is_none() {
         return wrap_runnable(quote! {
             use ::rmk::event::publish_event_async;
             use ::rmk::input_device::InputDevice;
@@ -106,12 +104,10 @@ pub fn generate_runnable(
         });
     }
 
-    let (Some(device_config), Some(processor_config)) = (input_device_config, processor_config)
-    else {
+    let (Some(input_type), Some(processor_config)) = (publish_type, processor_config) else {
         unreachable!("Runnable generation requires an input device or processor");
     };
     let enum_name = format_ident!("__RmkSelectEvent{}", struct_name);
-    let input_type = &device_config.event_type;
     let proc_type = match processor_config.event_types.as_slice() {
         [] => quote! { ::core::convert::Infallible },
         [event_type] => quote! { #event_type },

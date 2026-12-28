@@ -2,7 +2,7 @@ use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::{DeriveInput, parse_macro_input};
 
-use super::parser::parse_input_device_config;
+use super::parser::parse_publish_type;
 use super::runnable::generate_runnable;
 use super::utils::{attr_matches_name, deduplicate_type_generics, has_runnable_marker};
 use crate::processor::{ProcessorConfig, merge_processor_attrs};
@@ -25,11 +25,10 @@ pub fn input_device_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
     let mut input = parse_macro_input!(item as DeriveInput);
 
     // Parse attributes to extract event type using shared parser
-    let device_config = match parse_input_device_config(proc_macro2::TokenStream::from(attr)) {
-        Ok(config) => config,
+    let event_type = match parse_publish_type(proc_macro2::TokenStream::from(attr)) {
+        Ok(path) => path,
         Err(err) => return err.into(),
     };
-    let event_type = &device_config.event_type;
 
     // Validate input is a struct
     if !matches!(input.data, syn::Data::Struct(_)) {
@@ -88,7 +87,7 @@ pub fn input_device_impl(attr: TokenStream, item: TokenStream) -> TokenStream {
             struct_name,
             generics,
             where_clause,
-            Some(&device_config),
+            Some(&event_type),
             processor_config.as_ref(),
         )
     };
