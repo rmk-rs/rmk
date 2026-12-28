@@ -2,6 +2,7 @@ use quote::{format_ident, quote};
 use rmk_config::resolved::hardware::{ChipModel, ChipSeries, Pmw33xxConfig, Pmw33xxType};
 
 use super::{Initializer, expand_pointing_acceleration};
+use crate::codegen::chip::gpio::get_input_pin_type;
 
 /// Expand PMW33xx device configuration.
 /// Returns (device initializers, processor initializers)
@@ -110,33 +111,18 @@ pub(crate) fn expand_pmw33xx_device(
         let scroll_acceleration = expand_pointing_acceleration(&sensor.scroll_acceleration);
         let report_hz: u16 = sensor.report_hz;
 
-        // Generate motion pin initialization (optional)
-        let motion_pin_init = if let Some(motion_pin) = &sensor.motion {
-            let motion_ident = format_ident!("{}", motion_pin);
-            match chip.series {
-                ChipSeries::Nrf52 => quote! {
-                    Some(::embassy_nrf::gpio::Input::new_async(p.#motion_ident, Irqs, ::embassy_nrf::gpio::Pull::Up))
-                },
-                ChipSeries::Rp2040 => quote! {
-                    Some(::embassy_rp::gpio::Input::new_async(p.#motion_ident, Irqs, ::embassy_rp::gpio::Pull::Up))
-                },
-                ChipSeries::Stm32 => quote! {
-                    None::<::embassy_stm32::exti::ExtiInput<'static, ::embassy_stm32::mode::Async>>
-                },
-                _ => unreachable!(),
-            }
-        } else {
-            match chip.series {
-                ChipSeries::Nrf52 => quote! {
-                    None::<::embassy_nrf::gpio::Input<'static, ::embassy_nrf::mode::Async>>
-                },
-                ChipSeries::Rp2040 => quote! {
-                    None::<::embassy_rp::gpio::Input<'static, ::embassy_rp::mode::Async>>
-                },
-                ChipSeries::Stm32 => quote! {
-                    None::<::embassy_stm32::exti::ExtiInput<'static, ::embassy_stm32::mode::Async>>
-                },
-                _ => unreachable!(),
+        // STM32 uses polling even when a motion pin is configured.
+        let motion_pin = sensor.motion.as_ref().map(|pin| format_ident!("{}", pin));
+        let motion_pin_init = match (&chip.series, motion_pin) {
+            (ChipSeries::Nrf52, Some(pin)) => quote! {
+                Some(::embassy_nrf::gpio::Input::new_async(p.#pin, Irqs, ::embassy_nrf::gpio::Pull::Up))
+            },
+            (ChipSeries::Rp2040, Some(pin)) => quote! {
+                Some(::embassy_rp::gpio::Input::new_async(p.#pin, Irqs, ::embassy_rp::gpio::Pull::Up))
+            },
+            _ => {
+                let pin_type = get_input_pin_type(chip, true);
+                quote! { None::<#pin_type> }
             }
         };
 
