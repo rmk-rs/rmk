@@ -49,6 +49,9 @@ static WAKE_MANAGER: Signal<RawMutex, ()> = Signal::new();
 static CENTRAL_STATE: Signal<RawMutex, SleepState> = Signal::new();
 
 /// Report keyboard activity: wake the keyboard up and restart the timeouts.
+///
+/// Call it for key events and for pointer motion that is left after filtering,
+/// not for raw samples: a resting analog joystick sends one on every scan.
 pub fn report_activity() {
     LAST_ACTIVITY.lock(|last| last.set(Instant::now()));
     WAKE_MANAGER.signal(());

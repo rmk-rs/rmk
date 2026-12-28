@@ -18,7 +18,7 @@ use crate::ble_stack::adv::Adv;
 use crate::ble_stack::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
 use crate::ble_stack::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
 use crate::event::{EventSubscriber, SleepState, SleepStateEvent, StateEvent, SubscribableEvent};
-use crate::sleep::{report_activity, wait_for_sleep_state};
+use crate::sleep::wait_for_sleep_state;
 use crate::split::driver::{PeripheralKeys, PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
 use crate::state::set_peripheral_connected;
@@ -590,11 +590,6 @@ impl<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> Sp
         let data = self.listener.next().await;
         let message = postcard::from_bytes(data.as_ref()).map_err(|_| SplitDriverError::DeserializeError)?;
         debug!("Received split message: {:?}", message);
-
-        // Key events from the peripheral count as activity for sleep management
-        if matches!(message, SplitMessage::Key(_) | SplitMessage::Pointing(_)) {
-            report_activity();
-        }
 
         Ok(message)
     }

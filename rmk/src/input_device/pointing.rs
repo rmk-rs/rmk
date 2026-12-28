@@ -503,8 +503,7 @@ impl<'a> PointingProcessor<'a> {
             return;
         }
 
-        // Report activity for sleep management, as the keyboard does for key
-        // events: on a pointing device, moving the ball is the activity.
+        // Pointing sensors only send events when they move, so every event is activity.
         report_activity();
 
         let mut x = 0i16;
