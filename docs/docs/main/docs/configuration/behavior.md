@@ -629,7 +629,7 @@ Some keys cannot be classified; they never trigger immediate deactivation (only 
 
 ::: note Event Configuration
 
-- **Subscriber Slots**: Increment `[event.pointing].subs` by `1` in your `keyboard.toml` to reserve a slot for this task. `[event.action].subs` is reserved automatically whenever `[rmk].max_auto_mouse_layers` is non-zero. See [Event Configuration](./event.md).
+- **Subscriber Slots**: `[event.pointing].subs` is reserved automatically when `[[behavior.auto_mouse_layer]]` is configured, and `[event.action].subs` is reserved automatically whenever `[rmk].max_auto_mouse_layers` is non-zero. See [Event Configuration](./event.md).
 - **Buffer Size**: If pointing events are dropped under high-frequency input, increase `[event.pointing].channel_size` (default `8`).
   :::
 

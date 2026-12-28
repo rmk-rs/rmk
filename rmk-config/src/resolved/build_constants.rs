@@ -218,22 +218,19 @@ impl crate::KeyboardTomlConfig {
             .sum::<usize>();
 
         // Each split peripheral runs a PeripheralManager on the central (plus a
-        // BLE sleep-param task when `_ble` is enabled). Floor at 2 so `use_rust`
-        // builds without `keyboard.toml` cover two peripherals, while scaling
-        // automatically for 3+ configured peripherals.
+        // BLE sleep-param task when `_ble` is enabled).
         if active_features.contains(&"split") {
-            let per_peripheral = num_split_peripherals.max(2);
-            event_config.led_indicator.subs += per_peripheral;
-            event_config.active_layer.subs += per_peripheral;
-            event_config.connection_status_change.subs += per_peripheral;
-            event_config.sleep_state.subs += per_peripheral;
+            event_config.led_indicator.subs += num_split_peripherals;
+            event_config.active_layer.subs += num_split_peripherals;
+            event_config.connection_status_change.subs += num_split_peripherals;
+            event_config.sleep_state.subs += num_split_peripherals;
             if active_features.contains(&"_ble") {
-                event_config.clear_peer.subs += per_peripheral;
-                event_config.sleep_state.subs += per_peripheral;
+                event_config.clear_peer.subs += num_split_peripherals;
+                event_config.sleep_state.subs += num_split_peripherals;
             }
             if active_features.contains(&"display") {
-                event_config.wpm.subs += per_peripheral;
-                event_config.modifier.subs += per_peripheral;
+                event_config.wpm.subs += num_split_peripherals;
+                event_config.modifier.subs += num_split_peripherals;
             }
         }
 
@@ -465,7 +462,7 @@ mod tests {
 
     #[test]
     fn reserves_led_subscribers_for_display_split_and_dual_rynk_sessions() {
-        let config: KeyboardTomlConfig = toml::from_str("").unwrap();
+        let config: KeyboardTomlConfig = toml::from_str("[rmk]\nnum_split_peripherals = 2\n").unwrap();
         let constants = config.build_constants(&["display", "split", "rynk", "_ble"]).unwrap();
         // Three indicator processors, the display, two split peripherals, and USB/BLE Rynk sessions.
         assert_eq!(subscriber_count(&constants, "led_indicator"), 8);
@@ -841,34 +838,27 @@ mod tests {
     }
 
     #[test]
-    fn split_subscribers_cover_two_peripherals_by_default_and_scale_above_two() {
-        let two = split_keyboard(Default::default(), vec![Default::default(); 2]);
-        let three = split_keyboard(Default::default(), vec![Default::default(); 3]);
-        let no_split = parse("");
+    fn split_subscribers_scale_with_peripheral_count() {
+        let base_display_ble = parse("").build_constants(&["display", "_ble"]).unwrap();
 
-        let base_display_ble = no_split.build_constants(&["display", "_ble"]).unwrap();
-        let two_display_ble = two.build_constants(&["split", "display", "_ble"]).unwrap();
-        let three_display_ble = three.build_constants(&["split", "display", "_ble"]).unwrap();
-
-        for (event, per_peripheral) in [
-            ("led_indicator", 1),
-            ("active_layer", 1),
-            ("connection_status_change", 1),
-            ("clear_peer", 1),
-            ("wpm", 1),
-            ("modifier", 1),
-            ("sleep_state", 2),
-        ] {
-            assert_eq!(
-                subscriber_count(&two_display_ble, event),
-                subscriber_count(&base_display_ble, event) + 2 * per_peripheral,
-                "2 peripherals: {event}"
-            );
-            assert_eq!(
-                subscriber_count(&three_display_ble, event),
-                subscriber_count(&base_display_ble, event) + 3 * per_peripheral,
-                "3 peripherals: {event}"
-            );
+        for peripherals in 1..=3 {
+            let config = split_keyboard(Default::default(), vec![Default::default(); peripherals]);
+            let constants = config.build_constants(&["split", "display", "_ble"]).unwrap();
+            for (event, per_peripheral) in [
+                ("led_indicator", 1),
+                ("active_layer", 1),
+                ("connection_status_change", 1),
+                ("clear_peer", 1),
+                ("wpm", 1),
+                ("modifier", 1),
+                ("sleep_state", 2),
+            ] {
+                assert_eq!(
+                    subscriber_count(&constants, event),
+                    subscriber_count(&base_display_ble, event) + peripherals * per_peripheral,
+                    "{peripherals} peripheral(s): {event}"
+                );
+            }
         }
     }
 
