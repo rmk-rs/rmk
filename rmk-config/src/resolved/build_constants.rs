@@ -897,4 +897,27 @@ mod tests {
         assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 0\n").is_err());
         assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 256\n").is_err());
     }
+
+    #[test]
+    fn key_group_pool_reserves_sticky_groups_only_for_rynk() {
+        let pool = |toml: &str, features: &[&str]| {
+            let mut config = parse(toml);
+            config.auto_calculate_parameters();
+            config.build_constants(features).unwrap().key_group_pool_size
+        };
+        // One group is 16 items and a terminator; Rynk always includes the default sticky profile.
+        assert_eq!(pool("", &["rynk"]), 17);
+        assert_eq!(pool("", &["vial"]), 0);
+        assert_eq!(pool("[behavior.sticky_key]\nignore = [\"Tab\"]\n", &["rynk"]), 17);
+        assert_eq!(pool("[behavior.sticky_key]\nignore = [\"Tab\"]\n", &["vial"]), 0);
+        assert_eq!(pool("[rmk]\nmax_sticky_profiles = 3\n", &["rynk"]), 4 * 17);
+        let combined = "[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n[behavior.sticky_key.profiles.a]\n";
+        assert_eq!(pool(combined, &["rynk"]), 3 * 17);
+        assert_eq!(pool(combined, &["vial"]), 17);
+        assert_eq!(
+            pool("[rmk]\nkey_group_pool_size = 10\nmax_sticky_profiles = 3\n", &["rynk"]),
+            10
+        );
+        assert_eq!(pool("[rmk]\nkey_group_pool_size = 0\n", &["rynk"]), 0);
+    }
 }

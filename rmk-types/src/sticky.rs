@@ -66,26 +66,7 @@ mod tests {
     #[test]
     fn default_releases_after_next_release_only() {
         let cond = StickyReleaseConditions::default();
-        assert_eq!(cond.key(), StickyOnKeyReleaseMode::AfterRelease);
-        assert!(!cond.layer_change());
-    }
-
-    #[test]
-    fn key_and_layer_bits_round_trip_independently() {
-        for layer_change in [false, true] {
-            for key in [
-                StickyOnKeyReleaseMode::None,
-                StickyOnKeyReleaseMode::BeforePress,
-                StickyOnKeyReleaseMode::AfterPress,
-                StickyOnKeyReleaseMode::AfterRelease,
-            ] {
-                let cond = StickyReleaseConditions::new()
-                    .with_key(key)
-                    .with_layer_change(layer_change);
-                let round = StickyReleaseConditions::from_bits(cond.into_bits());
-                assert_eq!(round.key(), key);
-                assert_eq!(round.layer_change(), layer_change);
-            }
-        }
+        assert_eq!(cond.key, StickyOnKeyReleaseMode::AfterRelease);
+        assert!(!cond.layer_change);
     }
 }

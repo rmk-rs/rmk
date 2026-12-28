@@ -167,6 +167,8 @@ mod tests {
             max_morses: 8,
             max_patterns_per_key: 8,
             max_forks: 4,
+            max_sticky_profiles: 4,
+            max_key_group_items: 16,
             storage_enabled: true,
             lighting_enabled: false,
             is_split: false,
@@ -193,6 +195,8 @@ mod tests {
             max_morses: 0,
             max_patterns_per_key: 0,
             max_forks: 0,
+            max_sticky_profiles: 0,
+            max_key_group_items: 0,
             storage_enabled: false,
             lighting_enabled: false,
             is_split: false,
@@ -267,7 +271,6 @@ mod tests {
     fn round_trip_behavior_config() {
         round_trip(&BehaviorConfig {
             combo_timeout_ms: 50,
-            oneshot_timeout_ms: 500,
             tap_interval_ms: 200,
             tap_capslock_interval_ms: 20,
             morse_default_profile: MorseProfile::new(
@@ -285,7 +288,6 @@ mod tests {
         // the reserved high bits reach the 10-byte varint `MaxSize` counts.
         let cfg = BehaviorConfig {
             combo_timeout_ms: u16::MAX,
-            oneshot_timeout_ms: u16::MAX,
             tap_interval_ms: u16::MAX,
             tap_capslock_interval_ms: u16::MAX,
             morse_default_profile: MorseProfile::from(u64::MAX),

@@ -1098,6 +1098,47 @@ mod test {
         assert!(keymap.is_layer_active(1));
     }
 
+    #[cfg(feature = "rynk")]
+    #[test]
+    fn full_key_group_pool_keeps_the_compiled_sticky_profile() {
+        use rmk_types::action::Action;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::keycode::{HidKeyCode, KeyCode};
+        use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyProfile};
+
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::event::KeyboardEventSource;
+        use crate::keymap::{KeyMap, KeymapData};
+
+        const TAB: Action = Action::Key(KeyCode::Hid(HidKeyCode::Tab));
+        static IGNORE_TAB: KeyGroup = KeyGroup::from_array(BuiltinKeyGroup::EMPTY, [KeyGroupItem::Action(TAB)]);
+
+        let mut data = KeymapData::<1, 1, 1>::new([[[k!(A)]]]);
+        // One group takes the whole pool; the last entry is its terminator.
+        let (_, items) = data.key_group_pool.split_last_mut().unwrap();
+        items.fill(Some(KeyGroupItem::Action(Action::No)));
+        let mut behavior = BehaviorConfig::default();
+        behavior.sticky_key.default_profile.ignore = Some(&IGNORE_TAB);
+        let positional = PositionalConfig::<1, 1>::default();
+        let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
+
+        let compiled = StickyProfile {
+            ignore: IGNORE_TAB.clone(),
+            ..Default::default()
+        };
+        let edited = StickyProfile {
+            ignore: KeyGroup::from_array(
+                BuiltinKeyGroup::EMPTY,
+                [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Escape)))],
+            ),
+            wait_timeout_ms: 1,
+            ..Default::default()
+        };
+        assert!(!keymap.set_sticky_profile(STICKY_PROFILE_DEFAULT, &edited));
+        assert_eq!(keymap.get_sticky_profile(STICKY_PROFILE_DEFAULT), Some(compiled));
+        assert!(keymap.matches_sticky_ignore(STICKY_PROFILE_DEFAULT, TAB, KeyboardEventSource::key_pos(0, 0)));
+    }
+
     #[test]
     fn build_seeds_layer_state_for_nonzero_default_layer() {
         use crate::config::{BehaviorConfig, PositionalConfig};

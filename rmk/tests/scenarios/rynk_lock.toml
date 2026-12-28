@@ -71,12 +71,14 @@ steps = [
   { rynk = { cmd = "GetMatrixState", error = "Locked" } },
 ]
 
-# The refused write must leave the keymap alone, so (0,0) still reports A; the
-# same write after the ceremony changes it.
+# The refused writes must change nothing, so (0,0) still reports A and the sticky
+# profile keeps its timeout; the same writes after the ceremony change both.
 [[test]]
 name = "writes_need_an_unlock_when_the_write_tier_is_gated"
 steps = [
   { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Single = { Key = { Hid = "B" } } } }, error = "Locked" } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 500, hold_timeout_ms = 250 } }, error = "Locked" } },
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } },
   { tap = { pos = [0, 0], duration = 10 } },
   { press = [0, 1] },
   { press = [0, 2] },
@@ -84,6 +86,8 @@ steps = [
   { release = [0, 1] },
   { release = [0, 2] },
   { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Single = { Key = { Hid = "B" } } } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 500, hold_timeout_ms = 250 } } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 500, hold_timeout_ms = 250 } } },
   { tap = { pos = [0, 0], duration = 10 } },
 ]
 expect = [["A"], [], ["B"], []]
