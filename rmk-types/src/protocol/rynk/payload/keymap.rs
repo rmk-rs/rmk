@@ -107,18 +107,6 @@ mod tests {
         }
 
         #[test]
-        fn round_trip_set_keymap_bulk_request() {
-            let mut actions: Vec<KeyAction, MAX_BULK_KEYS> = Vec::new();
-            actions.push(KeyAction::No).unwrap();
-            round_trip(&SetKeymapBulkRequest {
-                layer: 0,
-                start_row: 0,
-                start_col: 0,
-                actions,
-            });
-        }
-
-        #[test]
         fn round_trip_set_keymap_bulk_request_max_capacity() {
             let mut actions: Vec<KeyAction, MAX_BULK_KEYS> = Vec::new();
             for _ in 0..MAX_BULK_KEYS {
