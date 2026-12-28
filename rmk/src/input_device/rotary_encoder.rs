@@ -66,7 +66,7 @@ impl Phase for E8H7Phase {
 
 /// Phase implementation based on configurable resolution
 pub struct ResolutionPhase {
-    resolution: u8,
+    resolution: i8,
     lut: [i8; 16],
     current_pulses: i8,
 }
@@ -78,24 +78,42 @@ impl ResolutionPhase {
         if reverse {
             lut = lut.map(|x| -x);
         }
+        let clamped = resolution.clamp(1, i8::MAX as u8);
+        if clamped != resolution {
+            warn!(
+                "Rotary encoder resolution {} out of range 1..={}, clamping to {}",
+                resolution,
+                i8::MAX,
+                clamped
+            );
+        }
         Self {
-            resolution,
+            resolution: clamped as i8,
             lut,
             current_pulses: 0,
         }
     }
 
     pub fn new_with_detent_and_pulse(detent: u8, pulse: u8, reverse: bool) -> Self {
-        // Each entry corresponds to a state transition and provides +1, -1, or 0 pulse
-        let mut lut = [0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0];
-        if reverse {
-            lut = lut.map(|x| -x);
-        }
-        Self {
-            resolution: pulse * 4 / detent,
-            lut,
-            current_pulses: 0,
-        }
+        let resolution = if detent == 0 {
+            warn!("Rotary encoder detent must be non-zero; defaulting resolution to 1");
+            1
+        } else {
+            let derived = u16::from(pulse) * 4 / u16::from(detent);
+            let clamped = derived.clamp(1, u16::from(i8::MAX as u8)) as u8;
+            if u16::from(clamped) != derived {
+                warn!(
+                    "Rotary encoder derived resolution {} (pulse={}, detent={}) out of range 1..={}, clamping to {}",
+                    derived,
+                    pulse,
+                    detent,
+                    i8::MAX,
+                    clamped
+                );
+            }
+            clamped
+        };
+        Self::new(resolution, reverse)
     }
 }
 
@@ -104,13 +122,13 @@ impl Phase for ResolutionPhase {
         // Only proceed if there was a state change
         if (s & 0xC) != (s & 0x3) {
             // Add pulse value from the lookup table
-            self.current_pulses += self.lut[s as usize & 0xF];
+            self.current_pulses = self.current_pulses.saturating_add(self.lut[s as usize & 0xF]);
             // Check if we've reached the resolution threshold
-            if self.current_pulses >= self.resolution as i8 {
-                self.current_pulses %= self.resolution as i8;
+            if self.current_pulses >= self.resolution {
+                self.current_pulses %= self.resolution;
                 return Direction::CounterClockwise;
-            } else if self.current_pulses <= -(self.resolution as i8) {
-                self.current_pulses %= self.resolution as i8;
+            } else if self.current_pulses <= -self.resolution {
+                self.current_pulses %= self.resolution;
                 return Direction::Clockwise;
             }
         }
@@ -309,5 +327,25 @@ mod test {
             info!("Item: {:b}, {:?} {:?}", item, d, d2);
             assert_eq!(d, d2);
         }
+    }
+
+    #[test]
+    fn resolution_phase_clamps_invalid_inputs_without_panicking() {
+        for mut phase in [
+            ResolutionPhase::new(0, false),
+            ResolutionPhase::new(200, false),
+            ResolutionPhase::new_with_detent_and_pulse(0, 15, false),
+            ResolutionPhase::new_with_detent_and_pulse(5, 1, false),
+            ResolutionPhase::new_with_detent_and_pulse(1, 64, false),
+        ] {
+            for item in [0b0100, 0b1101, 0b1011, 0b0010, 0b1000, 0b1110, 0b0111, 0b0001] {
+                let _ = phase.direction(item);
+            }
+        }
+
+        // pulse=64, detent=4 resolves cleanly to 64 without u8 multiplication overflow.
+        let mut high_pulse = ResolutionPhase::new_with_detent_and_pulse(4, 64, false);
+        assert_eq!(high_pulse.resolution, 64);
+        assert_eq!(high_pulse.direction(0b0001), Direction::None);
     }
 }
