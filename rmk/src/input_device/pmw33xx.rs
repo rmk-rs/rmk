@@ -366,14 +366,8 @@ where
         firmware: &'a [u8],
     ) -> Self {
         Self {
-            id,
-            spi,
-            cs,
-            motion_gpio,
-            config,
-            in_burst: false,
             srom_firmware: Some(firmware),
-            _spec: core::marker::PhantomData,
+            ..Self::new(id, spi, cs, motion_gpio, config)
         }
     }
 
