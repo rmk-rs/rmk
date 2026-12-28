@@ -179,7 +179,7 @@ impl crate::KeyboardTomlConfig {
             // Both the HID writer and the PHY task wait for connection status.
             event_config.connection_status_change.subs += 2 * num_host_links;
         }
-        // host/rynk/topics.rs: each host link opens its own Rynk session.
+        // Reserve one Rynk session for USB and one per BLE host link (host/rynk/topics.rs).
         if active_features.contains(&"rynk") {
             for subs in [
                 &mut event_config.battery_status.subs,
@@ -189,7 +189,7 @@ impl crate::KeyboardTomlConfig {
                 &mut event_config.sleep_state.subs,
                 &mut event_config.led_indicator.subs,
             ] {
-                *subs += num_host_links;
+                *subs += 1 + num_host_links;
             }
         }
 

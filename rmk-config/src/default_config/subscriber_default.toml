@@ -59,18 +59,6 @@ events = [
     { name = "pointing" },
 ]
 
-# host/rynk/topics.rs: the USB Rynk connection subscribes to these topics.
-[[subscriber]]
-features = ["rynk"]
-events = [
-    { name = "battery_status" },
-    { name = "active_layer" },
-    { name = "wpm" },
-    { name = "connection_status_change" },
-    { name = "sleep_state" },
-    { name = "led_indicator" },
-]
-
 # --- Dongle-gated internal subscribers (both binaries enable `dongle`) ---
 
 [[subscriber]]
