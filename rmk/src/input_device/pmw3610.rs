@@ -539,6 +539,7 @@ where
             last_report: Instant::MIN,
             accumulated_x: 0,
             accumulated_y: 0,
+            low_power: false,
         }
     }
 }

@@ -682,7 +682,7 @@ joystick = [
 
         let events = config.build_constants(&["split", "_ble"]).unwrap().events;
         let pointing = events.iter().find(|event| event.name == "pointing");
-        assert_eq!(pointing.unwrap().subs, 7); // Three joysticks, two base slots, split forwarding and BLE wake.
+        assert_eq!(pointing.unwrap().subs, 6); // Three joysticks, two base slots and split forwarding.
     }
 
     #[test]

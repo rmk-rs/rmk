@@ -30,6 +30,14 @@ use crate::event::{ActiveLayerEvent, Direction, KeyboardEvent, KeyboardEventSour
 #[cfg(feature = "host_lock")]
 pub use crate::matrix_state::MatrixState;
 
+/// 1 if something reads which matrix keys are held down, else 0, so that a build
+/// without a reader spends no RAM on it.
+const MATRIX_STATES: usize = if cfg!(feature = "host_lock") || crate::OFF_TIMEOUT_SECONDS != 0 {
+    1
+} else {
+    0
+};
+
 /// All allocated data needed to build a [`KeyMap`].
 pub struct KeymapData<
     const ROW: usize,
@@ -192,9 +200,8 @@ struct KeyMapInner<'a> {
     key_groups: KeyGroupPool<'a>,
     #[cfg(feature = "host")]
     auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
-    /// Matrix state for vial lock
-    #[cfg(feature = "host_lock")]
-    matrix_state: MatrixState,
+    /// The keys held down, for the host lock, matrix queries and the Off state
+    matrix_state: [crate::matrix_state::MatrixState; MATRIX_STATES],
 }
 
 impl KeyMapInner<'_> {
@@ -472,10 +479,9 @@ impl<'a> KeyMap<'a> {
         behavior: &'a mut BehaviorConfig,
         positional_config: &'a PositionalConfig<ROW, COL>,
     ) -> Self {
-        #[cfg(any(feature = "host_lock", feature = "split"))]
         const {
             core::assert!(
-                ROW * COL <= crate::MAX_MATRIX_KEYS,
+                (MATRIX_STATES == 0 && !cfg!(feature = "split")) || ROW * COL <= crate::MAX_MATRIX_KEYS,
                 "matrix exceeds `max_matrix_keys`, raise it in the `[rmk]` section of keyboard.toml"
             )
         };
@@ -547,8 +553,7 @@ impl<'a> KeyMap<'a> {
                 key_groups,
                 #[cfg(feature = "host")]
                 auto_mouse_deactivate_except,
-                #[cfg(feature = "host_lock")]
-                matrix_state: MatrixState::new(ROW, COL),
+                matrix_state: core::array::from_fn(|_| crate::matrix_state::MatrixState::new(ROW, COL)),
             }),
         };
         publish_event(ActiveLayerEvent::new(keymap.active_layer()));
@@ -984,19 +989,25 @@ impl<'a> KeyMap<'a> {
         false
     }
 
-    #[cfg(feature = "host_lock")]
     pub(crate) fn update_matrix_state(&self, event: &KeyboardEvent) {
-        self.inner.borrow_mut().matrix_state.update(event);
+        for state in &mut self.inner.borrow_mut().matrix_state {
+            state.update(event);
+        }
+    }
+
+    /// Whether any matrix key is held down. Always `false` if `MATRIX_STATES` is 0.
+    pub(crate) fn any_key_pressed(&self) -> bool {
+        self.inner.borrow().matrix_state.iter().any(|state| state.any_pressed())
     }
 
     #[cfg(feature = "host_lock")]
     pub(crate) fn read_matrix_state(&self, target: &mut [u8]) {
-        self.inner.borrow().matrix_state.read_all(target);
+        self.inner.borrow().matrix_state[0].read_all(target);
     }
 
     #[cfg(feature = "host_lock")]
     pub(crate) fn read_matrix_key(&self, row: u8, col: u8) -> bool {
-        self.inner.borrow().matrix_state.read(row, col)
+        self.inner.borrow().matrix_state[0].read(row, col)
     }
 }
 

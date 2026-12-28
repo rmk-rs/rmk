@@ -88,6 +88,9 @@ pub struct PointingDevice<S: PointingDriver> {
     pub last_report: Instant,
     pub accumulated_x: i32,
     pub accumulated_y: i32,
+    /// Whether the sensor was last switched to low power, so a sleep state
+    /// change that keeps it skips the driver call.
+    pub low_power: bool,
 }
 
 impl<S: PointingDriver> PointingDevice<S> {
@@ -189,13 +192,15 @@ impl<S: PointingDriver> PointingDevice<S> {
     }
 
     async fn on_sleep_state_event(&mut self, e: SleepStateEvent) {
+        let low_power = e.is_sleeping();
         // Before init the sensor has no registers to update; init applies the
         // awake state itself.
-        if self.init_state != InitState::Ready {
+        if self.init_state != InitState::Ready || low_power == self.low_power {
             return;
         }
-        if let Err(err) = self.sensor.set_low_power(e.0).await {
-            debug!("PointingDevice {}: low power switch failed: {:?}", self.id, err);
+        match self.sensor.set_low_power(low_power).await {
+            Ok(()) => self.low_power = low_power,
+            Err(err) => debug!("PointingDevice {}: low power switch failed: {:?}", self.id, err),
         }
     }
 
@@ -870,6 +875,7 @@ mod tests {
             last_report: Instant::MIN,
             accumulated_x: 0,
             accumulated_y: 0,
+            low_power: false,
         };
 
         let mut result = false;
@@ -912,6 +918,7 @@ mod tests {
             last_report: Instant::MIN,
             accumulated_x: 0,
             accumulated_y: 0,
+            low_power: false,
         };
 
         // Run the async try_init
@@ -945,6 +952,7 @@ mod tests {
             last_report: Instant::MIN,
             accumulated_x: 0,
             accumulated_y: 0,
+            low_power: false,
         };
 
         let inited = block_on(device.try_init());
@@ -979,6 +987,7 @@ mod tests {
             accumulated_x: 0,
             accumulated_y: 0,
             id: 1,
+            low_power: false,
         };
 
         let event = block_on(device.read_event());
@@ -1014,6 +1023,7 @@ mod tests {
             last_report: Instant::MIN,
             accumulated_x: 0,
             accumulated_y: 0,
+            low_power: false,
         };
 
         let start = Instant::now();

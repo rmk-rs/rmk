@@ -1,11 +1,10 @@
-#[cfg(feature = "split")]
-use core::cell::Cell;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::signal::Signal;
 #[cfg(feature = "_ble")]
 use embassy_sync::watch::Watch;
 #[cfg(feature = "split")]
@@ -33,6 +32,11 @@ pub(crate) static LAST_KEY_TIMESTAMP: Watch<RawMutex, u32, { crate::NUM_HOST_LIN
 /// change events fire on every transition.
 static CONNECTION_STATUS: Mutex<RawMutex, RefCell<ConnectionStatus>> =
     Mutex::new(RefCell::new(ConnectionStatus::new()));
+
+/// Per profile, whether its host sent HID suspend.
+static BLE_HOST_SUSPENDED: Mutex<RawMutex, Cell<[bool; crate::TOTAL_BLE_PROFILES]>> =
+    Mutex::new(Cell::new([false; crate::TOTAL_BLE_PROFILES]));
+static BLE_HOST_SUSPENDED_CHANGED: Signal<RawMutex, ()> = Signal::new();
 
 pub(crate) fn active_transport() -> Option<ConnectionType> {
     CONNECTION_STATUS.lock(|c| c.borrow().decide_active())
@@ -102,8 +106,49 @@ pub fn set_usb_state(s: UsbState) {
     update_status(|c| c.usb = s);
 }
 
+/// A host's suspend belongs to one connection, and every state change starts
+/// or ends one.
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
+    // Cleared ahead of the status event, so its subscribers read it cleared.
+    BLE_HOST_SUSPENDED.lock(|s| {
+        let mut suspended = s.get();
+        suspended[profile as usize] = false;
+        s.set(suspended);
+    });
     update_status(|c| c.ble[profile as usize].state = state);
+}
+
+/// Record HID suspend (`true`) or resume (`false`) from the host on `profile`.
+/// Ignored unless the profile is `Connected`.
+pub(crate) fn set_ble_host_suspended(profile: u8, suspended: bool) {
+    let connected = CONNECTION_STATUS.lock(|c| c.borrow().ble[profile as usize].state == BleState::Connected);
+    let next = suspended && connected;
+    let changed = BLE_HOST_SUSPENDED.lock(|s| {
+        let mut all = s.get();
+        if all[profile as usize] == next {
+            return false;
+        }
+        all[profile as usize] = next;
+        s.set(all);
+        true
+    });
+    if changed {
+        BLE_HOST_SUSPENDED_CHANGED.signal(());
+    }
+}
+
+pub(crate) fn ble_host_suspended(profile: u8) -> bool {
+    BLE_HOST_SUSPENDED.lock(|s| s.get()[profile as usize])
+}
+
+pub(crate) async fn ble_host_suspended_changed() {
+    BLE_HOST_SUSPENDED_CHANGED.wait().await;
+}
+
+#[cfg(any(test, feature = "std"))]
+pub(crate) fn reset_ble_host_suspended() {
+    BLE_HOST_SUSPENDED.lock(|s| s.set([false; crate::TOTAL_BLE_PROFILES]));
+    BLE_HOST_SUSPENDED_CHANGED.reset();
 }
 
 pub(crate) fn set_ble_bonded(profile: u8, bonded: bool) {
@@ -367,6 +412,18 @@ mod tests {
             Either::First(_) => {}
             Either::Second(event) => panic!("unexpected status change event: {:?}", event),
         }
+    }
+
+    #[cfg(feature = "_ble")]
+    #[test]
+    fn a_reconnect_starts_with_the_host_awake() {
+        let _guard = state_test_lock().lock().unwrap();
+        reset_state();
+        set_ble_state(0, BleState::Connected);
+        super::set_ble_host_suspended(0, true);
+        set_ble_state(0, BleState::Inactive);
+        set_ble_state(0, BleState::Connected);
+        assert!(!super::ble_host_suspended(0));
     }
 
     #[cfg(feature = "_ble")]

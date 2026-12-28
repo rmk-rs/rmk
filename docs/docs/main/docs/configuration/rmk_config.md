@@ -25,7 +25,7 @@ macro_space_size = 256
 # Default debounce time in ms
 debounce_time = 20
 matrix_scan_interval_us = 100
-# Maximum number of keys in the whole matrix (used for `split` or `host_lock` only)
+# Maximum number of keys in the whole matrix (used for `split`, `host_lock` or `off_timeout_seconds` only)
 max_matrix_keys = 256
 # Report channel size
 report_channel_size = 16
@@ -39,6 +39,8 @@ num_split_peripherals = 0
 num_ble_profiles = 3
 # BLE Split Central sleep timeout in seconds (0 = disabled)
 split_central_sleep_timeout_seconds = 0
+# Radio-off timeout in seconds while USB is unplugged (0 = disabled)
+off_timeout_seconds = 0
 # Maximum number of auto mouse layer entries (auto-derived from [[behavior.auto_mouse_layer]] if unset)
 max_auto_mouse_layers = 2
 # Rynk RX/TX buffer size in bytes. 488 bytes = 2*BLE maximum packet size
@@ -70,7 +72,7 @@ Increasing the number of combos, forks, morses (tap dances), and macros will inc
 
 - `debounce_time`: Default key debounce time in milliseconds, default value is 20.
 - `matrix_scan_interval_us`: Gap after complete normal-matrix active or polling scans, in microseconds. Defaults to 100 (0.1 ms); `0` removes the timed gap but still yields. Async GPIO idle wake and other matrix types are unchanged. This is not a fixed scan period or transport polling rate; nonzero waits are limited by the time driver's resolution.
-- `max_matrix_keys`: Maximum number of keys (`rows * cols`) in the whole keyboard's matrix, default value is 256. Used only with the `split` or `host_lock` feature, which track held keys. A larger matrix fails to compile until you raise it. Each tracked matrix takes one bit of RAM per key. Vial with `host_lock` and Rynk have their own, lower limits, which this doesn't raise.
+- `max_matrix_keys`: Maximum number of keys (`rows * cols`) in the whole keyboard's matrix, default value is 256. Used only with the `split` or `host_lock` feature or a non-zero `off_timeout_seconds`, which track held keys. A larger matrix fails to compile until you raise it. Each tracked matrix takes one bit of RAM per key. Vial with `host_lock` and Rynk have their own, lower limits, which this doesn't raise.
 
 ### Channel Configuration
 
@@ -95,7 +97,8 @@ These tune the [Rynk](../features/rynk) protocol and rarely need changing.
 ### Wireless Configuration
 
 - `num_ble_profiles`: The number of available Bluetooth profiles, default value is 3. This parameter defines how many Bluetooth paired devices the keyboard can store. This value must be between 0 and 255.
-- `split_central_sleep_timeout_seconds`: Idle sleep timeout for unibody and split central keyboards in seconds, independent of transport. A non-zero value enables sleep after this many seconds without key or pointing activity. The default `0` disables both automatic sleep and explicit sleep requests. Split peripherals follow the central's sleep state.
+- `split_central_sleep_timeout_seconds`: Idle sleep timeout for unibody and split central keyboards in seconds, independent of transport. A non-zero value enables sleep after this many seconds without key or pointing activity while a host is listening. The default `0` disables that timeout; when no host is listening and none is being advertised to, the keyboard still sleeps 5 seconds after activity stops. Split peripherals follow the central's sleep state.
+- `off_timeout_seconds`: Radio-off timeout in seconds. A non-zero value turns the radio and all links off after this many seconds without key or pointing activity while USB is unplugged. The default `0` disables it. With it enabled, a matrix of more than 256 keys (`rows * cols`) needs a higher [`max_matrix_keys`](#matrix-configuration). See [Radio off](../features/low_power#radio-off).
 - `dongle_pairing_window_secs`: Length of one dongle pairing window in seconds, default value is 30. Used only by builds with the `dongle` feature. A dongle without a bonded keyboard repeats the window until one pairs. A bonded dongle opens it exactly once, at power-on, and afterwards reconnects only its bonded keyboard.
 
 ### Auto Mouse Layer Configuration
