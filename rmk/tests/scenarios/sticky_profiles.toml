@@ -160,6 +160,18 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "C"], ["LShift"], [], ["A"], []]
 
+# Regression: a `layer_change` sticky that consumes an `after_next_press` OSL must not count the
+# OSL release as a layer change; otherwise LShift ends on its own release and A is not shifted.
+[[test]]
+name = "sticky_layer_change_survives_consuming_osl"
+behavior.sticky_key.release_on = ["after_next_press"]
+steps = [
+  { tap = { pos = [1, 7], duration = 10 } }, # OSL(1)
+  { tap = { pos = [0, 5], duration = 10 } }, # Layer 1 falls through to SK(LShift, layerchange), consuming OSL(1)
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 0 A, shifted
+]
+expect = [["LShift"], ["LShift", "A"], ["A"], []]
+
 # 12. Alt-Tab workflow: ignored Tab taps keep LAlt active and refill `wait_timeout`.
 [[test]]
 name = "sticky_ignore_alt_tab_refills_timeout"
