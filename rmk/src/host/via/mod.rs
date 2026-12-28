@@ -185,28 +185,18 @@ impl<'a> VialService<'a> {
                     report.input_data[0] = 0xFF;
                 }
             }
-            ViaCommand::DynamicKeymapMacroSetBuffer => {
-                let offset = BigEndian::read_u16(&report.output_data[1..3]) as usize;
-                let size = report.output_data[3] as usize;
-                if size <= 28 {
-                    let changed = self
-                        .ctx
-                        .keymap
-                        .macros(|m| m.write(offset, &report.output_data[4..4 + size]));
-                    #[cfg(feature = "storage")]
-                    if crate::keymap::macros::persist(self.ctx.keymap, changed).await.is_err() {
-                        error!("Failed to save the macros");
-                    }
-                    #[cfg(not(feature = "storage"))]
-                    if !changed.is_empty() {
-                        warn!("Macros changed but not saved: there is no storage");
-                    }
+            cmd @ (ViaCommand::DynamicKeymapMacroSetBuffer | ViaCommand::DynamicKeymapMacroReset) => {
+                let changed = if cmd == ViaCommand::DynamicKeymapMacroReset {
+                    self.ctx.keymap.macros(|m| m.clear())
                 } else {
-                    report.input_data[0] = 0xFF;
-                }
-            }
-            ViaCommand::DynamicKeymapMacroReset => {
-                let changed = self.ctx.keymap.macros(|m| m.clear());
+                    let offset = BigEndian::read_u16(&report.output_data[1..3]) as usize;
+                    let size = report.output_data[3] as usize;
+                    let Some(data) = report.output_data.get(4..4 + size) else {
+                        report.input_data[0] = 0xFF;
+                        return;
+                    };
+                    self.ctx.keymap.macros(|m| m.write(offset, data))
+                };
                 #[cfg(feature = "storage")]
                 if crate::keymap::macros::persist(self.ctx.keymap, changed).await.is_err() {
                     error!("Failed to save the macros");
