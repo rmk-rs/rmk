@@ -130,9 +130,6 @@ pub struct KeyboardTomlConfig {
     /// build.rs also loads event defaults via new_from_toml_path_with_event_defaults()
     #[serde(default)]
     pub(crate) event: EventConfig,
-    /// Whether the user explicitly set a [storage] section in keyboard.toml.
-    #[serde(skip)]
-    pub(crate) storage_user_set: bool,
     /// Whether the user explicitly set `[storage]` `start_addr`/`num_sectors`
     /// in keyboard.toml (chip defaults don't count).
     #[serde(skip)]
@@ -211,9 +208,12 @@ impl KeyboardTomlConfig {
     /// Record which `[storage]` keys the user explicitly set, so DFU-related
     /// checks can distinguish them from chip default values.
     fn set_storage_user_flags(&mut self, user_storage: Option<&StorageConfig>) {
-        self.storage_user_set = user_storage.is_some_and(|s| s.start_addr.is_some() || s.num_sectors.is_some());
         self.storage_start_addr_user_set = user_storage.is_some_and(|s| s.start_addr.is_some());
         self.storage_num_sectors_user_set = user_storage.is_some_and(|s| s.num_sectors.is_some());
+    }
+
+    fn has_storage_override(&self) -> bool {
+        self.storage_start_addr_user_set || self.storage_num_sectors_user_set
     }
 
     /// Detect a `[storage]`/`[dfu]` conflict in the user's keyboard.toml.
@@ -224,14 +224,10 @@ impl KeyboardTomlConfig {
     /// `num_sectors` must match the partition size. Explicit `[storage]`
     /// values have no effect there, so return which keys the user set.
     pub fn dfu_storage_conflict(&self) -> Option<DfuStorageConflict> {
-        if !self.dfu_user_set || !self.storage_user_set {
-            return None;
-        }
-        let conflict = DfuStorageConflict {
+        (self.dfu_user_set && self.has_storage_override()).then_some(DfuStorageConflict {
             start_addr_set: self.storage_start_addr_user_set,
             num_sectors_set: self.storage_num_sectors_user_set,
-        };
-        (conflict.start_addr_set || conflict.num_sectors_set).then_some(conflict)
+        })
     }
 
     /// Auto calculate some parameters in toml:
