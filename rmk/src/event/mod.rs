@@ -61,10 +61,12 @@ mod state;
 pub use action::ActionEvent;
 pub use battery::{BatteryAdcEvent, BatteryStatusEvent, ChargingStateEvent};
 pub use connection::{ConnectionStatus, ConnectionStatusChangeEvent, ConnectionType};
+#[cfg(all(feature = "_dfu", any(feature = "dfu_split", not(feature = "_no_usb"))))]
+pub(crate) use dfu::MAX_DFU_ALTS;
 #[cfg(feature = "_dfu")]
 pub use dfu::{BLOCK_SIZE_DFU, DfuCmdEvent, DfuStatusEvent};
 #[cfg(feature = "_dfu")]
-pub(crate) use dfu::{DfuCmd, DfuTarget, MAX_DFU_ALTS};
+pub(crate) use dfu::{DfuCmd, DfuTarget};
 #[cfg(feature = "dongle")]
 pub(crate) use dongle::{DONGLE_EVENT_MAX, DongleEvent};
 #[cfg(feature = "dongle")]

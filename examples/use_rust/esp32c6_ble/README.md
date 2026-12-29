@@ -63,3 +63,12 @@ cargo install --git https://github.com/bjoernQ/espsegs
 # Check all segments
 espsegs target/riscv32imac-unknown-none-elf/release/rmk-esp32c6 --chip esp32c6
 ```
+
+## Rynk BLE OTA
+
+Prepare the board with the [shared ESP-IDF OTA layout](../esp_ota.md) before installing the initial application.
+
+```sh
+cargo build --release --no-default-features --features ota
+espflash save-image --chip esp32c6 target/riscv32imac-unknown-none-elf/release/rmk-esp32c6 app.bin
+```

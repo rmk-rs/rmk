@@ -119,7 +119,7 @@ fn expand_bind_interrupt_for_split_peripheral(
 
     let dfu_enabled = cfg!(feature = "_dfu");
     let usb_log_enabled = is_feature_enabled(rmk_features, "usb_log");
-    let usb_enabled = dfu_enabled || usb_log_enabled;
+    let usb_enabled = (dfu_enabled || usb_log_enabled) && communication.get_usb_info().is_some();
     let BoardConfig::Split(split_config) = &hardware.board else {
         unreachable!("Expected split configuration");
     };
@@ -337,7 +337,8 @@ fn expand_split_peripheral(
 
     // True exactly when the flash init defines `state_partition`/`dfu_partition`.
     let dfu_enabled = cfg!(feature = "_dfu");
-    let usb_enabled = dfu_enabled || is_feature_enabled(rmk_features, "usb_log");
+    let usb_enabled = (dfu_enabled || is_feature_enabled(rmk_features, "usb_log"))
+        && hardware.communication.get_usb_info().is_some();
 
     let imports = expand_custom_imports(&item_mod);
     let mut chip_init = expand_chip_init(hardware, Some(id), &item_mod);
@@ -356,26 +357,14 @@ fn expand_split_peripheral(
         chip_init.extend(quote! { #flash_init });
     }
 
-    // Run usb device if dfu or usb_log is enabled.
-    let (usb_task_future, dfu_task) = if usb_enabled {
-        let usb_init = expand_usb_init(hardware, &item_mod);
-        chip_init.extend(usb_init);
-        let dfu_task = if dfu_enabled {
-            let dfu_interface = expand_dfu_interface(dfu);
-            chip_init.extend(quote! { #dfu_interface });
-            Some(quote! { dfu_iface.run() })
-        } else {
-            None
-        };
-        (
-            Some(quote! {
-                ::rmk::usb::run_peripheral_usb(driver, keyboard_device_config)
-            }),
-            dfu_task,
-        )
-    } else {
-        (None, None)
-    };
+    let dfu_task = dfu_enabled.then(|| {
+        chip_init.extend(expand_dfu_interface(dfu));
+        quote! { dfu_iface.run() }
+    });
+    let usb_task_future = usb_enabled.then(|| {
+        chip_init.extend(expand_usb_init(hardware, &item_mod));
+        quote! { ::rmk::usb::run_peripheral_usb(driver, keyboard_device_config) }
+    });
 
     // Debouncer config
     let col = peripheral_config.cols;

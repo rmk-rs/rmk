@@ -161,7 +161,7 @@ zsa_voyager_bl = []
 
 ## **Experimental.** Enable DFU firmware update support (USB DFU interface).
 ## The flash layout, config, and API can change in any release.
-## Requires a chip backend (`dfu_rp` or `dfu_nrf`).
+## Select a boot backend (`dfu_rp`, `dfu_nrf` or `dfu_custom`).
 _dfu = [
     "dep:embedded-storage",
     "dep:embedded-storage-async",
@@ -170,6 +170,8 @@ _dfu = [
     "rmk-types/_dfu",
     "rmk-macro/_dfu",
 ]
+## Supply a board bootloader through the Rust DfuBoot API.
+dfu_custom = ["_dfu"]
 ## **Experimental.** Enable RP2040-specific DFU with embassy-boot-rp (implies `dfu` and `rp2040`)
 dfu_rp = [
     "_dfu",
@@ -181,7 +183,7 @@ dfu_rp = [
 ## **Experimental.** Enable nRF DFU firmware update support (add a chip feature like `nrf52840` too)
 dfu_nrf = ["_dfu", "dep:embassy-boot", "_nrf", "rmk-macro/dfu_nrf"]
 ## **Experimental.** Enable split firmware update support — forward firmware to peripherals over
-## split link. Requires `dfu_rp` or `dfu_nrf`. Wired split only.
+## split link. Requires a DFU backend. Supports wired and BLE split links.
 dfu_split = ["rmk-macro/dfu_split", "rmk-types/dfu_split"]
 
 ## Enable DFU writing to external SPI flash instead of internal DFU partition.

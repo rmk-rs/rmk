@@ -13,6 +13,11 @@ BootloaderJump request ()                                                       
 ClearBleProfile reply Ok(())                                                    04 05 07 01 01 00
 ClearBleProfile request 1                                                       05 05 07 01 01 00
 ConnectionChange topic ConnectionStatus{Configured,[Conn,Adv],s=1,Ble}          03 03 80 05 02 02 01 01 01 02 01 03 01 01 00
+Dfu reply Ok(224)                                                               04 02 0a 01 03 e0 01 00
+Dfu request Abort                                                               05 02 0a 01 03 00
+Dfu request Finish                                                              05 02 0a 01 02 00
+Dfu request Start                                                               04 02 0a 01 05 01 80 08 2a 00
+Dfu request Write                                                               09 02 0a 01 01 e0 01 04 01 03 03 04 00
 DisconnectBleProfile reply Ok(())                                               04 06 07 01 01 00
 DisconnectBleProfile request 1                                                  05 06 07 01 01 00
 GetBatteryStatus reply Ok(Available{Discharging,85})                            04 03 08 01 05 01 01 01 55 00
@@ -35,6 +40,8 @@ GetDeviceInfo reply Ok(DeviceInfo{1.2.3,4,5,RMK,..})                            
 GetDeviceInfo request ()                                                        02 0a 02 01 00
 GetEncoderAction reply Ok(EncoderAction{Morse(3),No})                           04 05 01 01 03 05 03 01 00
 GetEncoderAction request GetEncoderRequest{1,2}                                 06 05 01 01 01 02 00
+GetFirmwareHash reply Ok(42)                                                    04 01 0a 01 02 2a 00
+GetFirmwareHash request 1                                                       05 01 0a 01 01 00
 GetFork reply Ok(Fork{Single(A),No,Morse(2)})                                   04 01 05 01 03 02 01 02 04 06 05 02 01 02 01 01 01 08 02 01 ff ff ff ff 0f 00
 GetFork request 2                                                               05 01 05 01 02 00
 GetKeyAction reply Ok(Morse(7))                                                 04 01 01 01 03 05 07 00
@@ -55,7 +62,7 @@ GetPeripheralStatus reply Ok(PeripheralStatus{true,Available{Discharging,85}})  
 GetPeripheralStatus request 1                                                   05 04 08 01 01 00
 GetSleepState reply Ok(Sleep)                                                   04 06 08 01 02 02 00
 GetSleepState request ()                                                        04 06 08 01 00
-GetVersion reply Ok(CURRENT)                                                    02 01 02 01 01 02 04 00
+GetVersion reply Ok(CURRENT)                                                    02 01 02 01 01 02 05 00
 GetVersion request ()                                                           02 01 02 01 00
 GetWpm reply Ok(42)                                                             04 05 08 01 02 2a 00
 GetWpm request ()                                                               04 05 08 01 00

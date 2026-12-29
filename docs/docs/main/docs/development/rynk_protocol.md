@@ -5,7 +5,7 @@
 
 # Rynk Protocol Reference
 
-Current protocol version: **0.4**.
+Current protocol version: **0.5**.
 
 Every transport (USB vendor bulk, BLE GATT, BLE HID) carries the same frame — a 3-byte header plus a [postcard](https://docs.rs/postcard)-encoded payload:
 
@@ -82,7 +82,7 @@ A request's response is postcard `Result<T, RynkError>`; the `Err` side is one o
 
 ## Lock
 
-Commands that can flash firmware, wipe storage, or read the matrix sit behind a physical-presence unlock. `BootloaderJump`, `StorageReset`, `GetMatrixState`, and (with `_ble`) `ClearBleProfile` and `DisconnectBleProfile` always need an unlocked connection; every `Set*` command joins them when the firmware was built with `[host] write_requires_unlock = true`. A gated command on a locked connection answers `Locked` and does nothing. `GetLockStatus`, `UnlockPoll`, and `Lock` are never gated.
+Commands that can flash firmware, wipe storage, or read the matrix sit behind a physical-presence unlock. `BootloaderJump`, `StorageReset`, `Dfu`, `GetMatrixState`, and (with `_ble`) `ClearBleProfile` and `DisconnectBleProfile` always need an unlocked connection; every `Set*` command joins them when the firmware was built with `[host] write_requires_unlock = true`. A gated command on a locked connection answers `Locked` and does nothing. `GetLockStatus`, `UnlockPoll`, and `Lock` are never gated.
 
 The lock belongs to the connection and starts locked; `Lock` or disconnection relocks it. To unlock, a host polls `UnlockPoll` while the user holds the challenge keys that `LockStatus.key_positions` reports (`[host].unlock_keys`); the connection is unlocked once `locked` clears. With no `unlock_keys` configured the challenge is empty and the gated commands can never be unlocked; a firmware built with `[host] insecure = true` starts unlocked and ignores `Lock`. See [Rynk](../features/rynk#locking-dangerous-operations) for the user-facing side.
 
@@ -134,6 +134,8 @@ The lock belongs to the connection and starts locked; `Lock` or disconnection re
 | `0x0805` | `GetWpm`               | `()`                   | `u16`                   |         | Latest WPM, sourced from the `WpmUpdate` topic snapshot.                     |
 | `0x0806` | `GetSleepState`        | `()`                   | `SleepState`            |         | Latest sleep state, sourced from the `SleepState` topic snapshot.            |
 | `0x0807` | `GetLedIndicator`      | `()`                   | `LedIndicator`          |         | Latest HID LED bitmap, sourced from the `LedIndicatorChange` topic snapshot. |
+| `0x0A01` | `GetFirmwareHash`      | `u8`                   | `u32`                   | `_dfu`  | Active CRC32. Target 0 is local and 1..N select peripherals.                 |
+| `0x0A02` | `Dfu`                  | `DfuRequest`           | `u32`                   | `_dfu`  | Requires unlock. Write accepts bytes. Finish verifies and commits the image. |
 
 ## Topics
 

@@ -20,7 +20,24 @@ pub struct ProtocolVersion {
 impl ProtocolVersion {
     /// Current protocol version for this firmware release.
     /// Before 1.0, a minor version change may reshape messages.
-    pub const CURRENT: Self = Self { major: 0, minor: 4 };
+    pub const CURRENT: Self = Self { major: 0, minor: 5 };
+}
+
+/// Leaves room for the offset, length, header and COBS in a 244-byte GATT write.
+pub const DFU_CHUNK_SIZE: usize = 224;
+
+/// A firmware download on a single unlocked host connection.
+/// Target 0 is the keyboard and target n + 1 is peripheral n, as in USB DFU.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Firmware decodes the write inline without a heap"
+)]
+pub enum DfuRequest {
+    Start { target: u8, len: u32, crc32: u32 },
+    Write { offset: u32, data: Vec<u8, DFU_CHUNK_SIZE> },
+    Finish,
+    Abort,
 }
 
 /// Device capabilities discovered during the connection handshake.

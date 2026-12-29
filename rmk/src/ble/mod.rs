@@ -227,6 +227,7 @@ impl<
 where
     C: Controller
         + ExtAdvCmds
+        + crate::ble_stack::DfuLinkCmds
         + ControllerCmdAsync<LeSetPhy>
         + ControllerCmdSync<LeReadPhy>
         + ControllerCmdSync<LeReadLocalSupportedFeatures>

@@ -1,70 +1,63 @@
-use core::sync::atomic::Ordering;
+use core::cell::RefCell;
 
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_usb::Handler;
 use embassy_usb::class::dfu::device::consts::{DfuAttributes, Status};
 use embassy_usb::class::dfu::device::dfu_mode::{self, DfuState};
 use embassy_usb::control::{InResponse, OutResponse, Recipient, Request, RequestType};
-use embassy_usb::driver::Direction;
 use embassy_usb::types::{InterfaceNumber, StringIndex};
-use rmk_types::dfu::DfuStatus;
 use static_cell::StaticCell;
 
-use crate::dfu::DFU_WRITE_FAILED;
-use crate::event::{BLOCK_SIZE_DFU, DfuCmd, DfuCmdEvent, DfuStatusEvent, DfuTarget, MAX_DFU_ALTS, publish_event};
+use crate::dfu::session::Session;
+use crate::event::{BLOCK_SIZE_DFU, DfuCmd, DfuTarget, MAX_DFU_ALTS};
 
-/// Synchronous DFU handler for every alternate setting (alt 0 = central,
-/// alt 1..N = split peripherals).
-///
-/// Runs in the USB device task. It never touches flash: every download
-/// `start`/`write`/`finish`/`system_reset` is forwarded to the async
-/// [`FlashDfuHandler`](crate::dfu::FlashDfuHandler) updater task through
-/// the event system ([`DfuCmdEvent`](crate::event::DfuCmdEvent)). The DFU
-/// lock gate (if enabled) is checked here so every DFU start path shares
-/// one place.
+// Embassy owns the proxy inside DfuState. GETSTATUS needs the same session
+// to wait for the actual flash or peripheral acknowledgement.
+static USB_SESSION: Mutex<crate::RawMutex, RefCell<Option<Session>>> = Mutex::new(RefCell::new(None));
+
 struct ProxyUsbDfuHandler {
     target: DfuTarget,
-    /// Running byte offset — each `Write` advances by the block size.
     written: u32,
 }
 
 impl dfu_mode::Handler for ProxyUsbDfuHandler {
     fn start(&mut self) -> Result<(), Status> {
-        crate::dfu::dfu_lock_check()?;
         self.written = 0;
-        info!("dfu: DFU download started ({:?})", self.target);
-        publish_event(DfuCmdEvent(DfuCmd::Start(self.target)));
-        publish_event(DfuStatusEvent::new(DfuStatus::Started));
-        Ok(())
+        USB_SESSION.lock(|slot| {
+            slot.take();
+            let session = Session::claim().map_err(|_| Status::ErrNotDone)?;
+            crate::dfu::dfu_lock_check().map_err(|_| Status::ErrVendor)?;
+            session.start(self.target);
+            slot.replace(Some(session));
+            Ok(())
+        })
     }
 
     fn write(&mut self, data: &[u8]) -> Result<(), Status> {
-        if DFU_WRITE_FAILED.load(Ordering::Acquire) {
-            DFU_WRITE_FAILED.store(false, Ordering::Release);
-            return Err(Status::ErrWrite);
-        }
-        let mut buf: heapless::Vec<u8, { BLOCK_SIZE_DFU }> = heapless::Vec::new();
-        buf.extend_from_slice(data).map_err(|_| Status::ErrUnknown)?;
+        let buf = heapless::Vec::from_slice(data).map_err(|_| Status::ErrAddress)?;
         let offset = self.written;
-        self.written = self.written.checked_add(data.len() as u32).ok_or(Status::ErrAddress)?;
-        publish_event(DfuCmdEvent(DfuCmd::Write(self.target, offset, buf)));
-        publish_event(DfuStatusEvent::new(DfuStatus::Downloading));
-        Ok(())
+        self.written = offset.checked_add(data.len() as u32).ok_or(Status::ErrAddress)?;
+        USB_SESSION.lock(|slot| {
+            slot.borrow()
+                .as_ref()
+                .ok_or(Status::ErrNotDone)?
+                .submit(DfuCmd::Write(self.target, offset, buf))
+                .map_err(|_| Status::ErrWrite)
+        })
     }
 
     fn finish(&mut self) -> Result<(), Status> {
-        if DFU_WRITE_FAILED.load(Ordering::Acquire) {
-            DFU_WRITE_FAILED.store(false, Ordering::Release);
-            return Err(Status::ErrWrite);
-        }
-        publish_event(DfuCmdEvent(DfuCmd::Finish(self.target)));
-        publish_event(DfuStatusEvent::new(DfuStatus::Finished));
-        info!("dfu: DFU download complete");
-        Ok(())
+        USB_SESSION.lock(|slot| {
+            slot.borrow()
+                .as_ref()
+                .ok_or(Status::ErrNotDone)?
+                .submit(DfuCmd::Finish(self.target, None))
+                .map_err(|_| Status::ErrWrite)
+        })
     }
 
-    fn system_reset(&mut self) {
-        publish_event(DfuCmdEvent(DfuCmd::SystemReset(self.target)));
-    }
+    // Only the target resets, after mark_updated succeeds.
+    fn system_reset(&mut self) {}
 }
 
 /// Owner of every DFU alternate setting registered on a single USB interface.
@@ -78,6 +71,8 @@ impl dfu_mode::Handler for ProxyUsbDfuHandler {
 struct UsbDfuIface {
     handlers: [Option<DfuState<ProxyUsbDfuHandler>>; MAX_DFU_ALTS],
     current_alt: u8,
+    /// A submitted block, with true marking the final zero-length download.
+    pending: Option<bool>,
 }
 
 impl Handler for UsbDfuIface {
@@ -90,57 +85,70 @@ impl Handler for UsbDfuIface {
     fn control_out(&mut self, req: Request, data: &[u8]) -> Option<OutResponse> {
         const DFU_DNLOAD: u8 = 1;
         const DFU_CLRSTATUS: u8 = 4;
-
-        let alt = self.current_alt as usize;
-        // When block 0 arrives with data, it starts a new
-        // download session. If the DfuState machine is stale from a previous
-        // session (next_block_num > 0), the block-num check will reject it.
-        // Inject a DFU_CLRSTATUS first to reset next_block_num
-        // and state to DfuIdle.  ClrStatus on an already-idle machine is a
-        // harmless no-op.
-        if req.request == DFU_DNLOAD && req.value == 0 && !data.is_empty() {
-            if let Some(handler) = self.handlers[alt].as_mut() {
-                handler.control_out(
-                    Request {
-                        direction: Direction::Out,
-                        request_type: RequestType::Class,
-                        recipient: Recipient::Interface,
-                        request: DFU_CLRSTATUS,
-                        value: 0,
-                        index: self.current_alt as u16,
-                        length: 0,
-                    },
-                    &[],
-                );
-            }
+        const DFU_ABORT: u8 = 6;
+        if req.request_type != RequestType::Class || req.recipient != Recipient::Interface {
+            return None;
         }
-        self.handlers[alt].as_mut()?.control_out(req, data)
+        if matches!(req.request, DFU_CLRSTATUS | DFU_ABORT) {
+            self.reset();
+        }
+        let handler = self.handlers[self.current_alt as usize].as_mut()?;
+        if req.request != DFU_DNLOAD {
+            return handler.control_out(req, data);
+        }
+        if self.pending.is_some() {
+            return Some(OutResponse::Rejected);
+        }
+        // Block zero restarts a download interrupted before the previous ABORT.
+        if req.value == 0 && !data.is_empty() {
+            handler.control_out(
+                Request {
+                    request: DFU_CLRSTATUS,
+                    length: 0,
+                    ..req
+                },
+                &[],
+            );
+        }
+        let reply = handler.control_out(req, data);
+        if matches!(reply, Some(OutResponse::Accepted)) && USB_SESSION.lock(|s| s.borrow().is_some()) {
+            self.pending = Some(data.is_empty());
+        }
+        reply
+    }
+
+    fn reset(&mut self) {
+        self.pending = None;
+        USB_SESSION.lock(|slot| slot.take());
     }
 
     fn control_in<'a>(&'a mut self, req: Request, buf: &'a mut [u8]) -> Option<InResponse<'a>> {
         const DFU_GETSTATUS: u8 = 3;
-
-        if !crate::event::DfuCmdEvent::empty()
+        let handler = self.handlers[self.current_alt as usize].as_mut()?;
+        if let Some(finishing) = self.pending
             && req.request == DFU_GETSTATUS
             && req.request_type == RequestType::Class
             && req.recipient == Recipient::Interface
         {
-            // Short-circuit: return dfuDNBUSY directly without
-            // advancing the DfuState machine. The state stays in
-            // DlSync so the next real GETSTATUS (after the queue
-            // drains) correctly transitions to Download.
-            //
-            // GETSTATUS response (DFU 1.1, Table A.3):
-            let resp: [u8; 6] = [
-                0x00, // bmAttributes
-                0x0A, 0x00, 0x00, // bwPollTimeout = 10 ms (3 bytes LE)
-                4,    // bState = DlBusy
-                0x00, // iString (none)
-            ];
-            buf[..6].copy_from_slice(&resp);
-            return Some(InResponse::Accepted(&buf[..6]));
+            match USB_SESSION.lock(|slot| slot.borrow().as_ref().and_then(Session::poll)) {
+                None => {
+                    // After the zero-length block hosts poll dfuMANIFEST, not dfuDNBUSY.
+                    let state = if finishing { 7 } else { 4 };
+                    buf[..6].copy_from_slice(&[0, 10, 0, 0, state, 0]);
+                    return Some(InResponse::Accepted(&buf[..6]));
+                }
+                Some(result) => {
+                    self.pending = None;
+                    if result.is_err() {
+                        handler.set_to_firmware_error();
+                    }
+                    if finishing || result.is_err() {
+                        USB_SESSION.lock(|slot| slot.take());
+                    }
+                }
+            }
         }
-        self.handlers[self.current_alt as usize].as_mut()?.control_in(req, buf)
+        handler.control_in(req, buf)
     }
 }
 
@@ -162,7 +170,7 @@ impl Handler for DfuStringProvider {
 /// Register a DFU interface on the USB builder.
 ///
 /// Alt 0 is the device's own DFU download partition; `num_peripherals` more
-/// alts (up to [`MAX_DFU_ALTS`](crate::dfu::MAX_DFU_ALTS)) become split
+/// alts (up to `MAX_DFU_ALTS` total) become split
 /// peripheral slots (requires `dfu_split`). The parked proxy ([`UsbDfuIface`])
 /// does all routing and never touches flash — downloads flow through the
 /// command channel to the [`FlashDfuHandler`](crate::dfu::FlashDfuHandler)
@@ -172,71 +180,35 @@ pub(crate) fn register_dfu_iface<D: embassy_usb::driver::Driver<'static>>(
     product_name: &'static str,
     #[cfg(feature = "dfu_split")] num_peripherals: usize,
 ) {
-    let central_attrs = DfuAttributes::CAN_DOWNLOAD | DfuAttributes::WILL_DETACH;
+    // Both targets can answer GETSTATUS after committing. Returning to
+    // dfuIDLE avoids a second bus reset when dfu-util is invoked with -R.
     let string_idx = builder.string();
-
-    let mut func = builder.function(0x00, 0x00, 0x00); // class/subclass/protocol deferred to interface
-    let mut iface = func.interface();
-    let mut alt = iface.alt_setting(0xFE, 0x01, 0x02, Some(string_idx)); // class=AppSpecific, sub=DFU, proto=DFU mode
-    alt.descriptor(
-        0x21, // DFU FUNCTIONAL descriptor type
-        &[
-            central_attrs.bits(), // bmAttributes
-            0xc4,
-            0x09,                                 // wDetachTimeout = 2500 ms (LE)
-            (BLOCK_SIZE_DFU & 0xff) as u8,        // wTransferSize LSB
-            ((BLOCK_SIZE_DFU >> 8) & 0xff) as u8, // wTransferSize MSB
-            0x10,
-            0x01, // bcdDFUVersion = 1.1 (LE)
-        ],
-    );
-
-    #[cfg(feature = "dfu_split")]
-    let num_split = num_peripherals.min(MAX_DFU_ALTS - 1);
-    #[cfg(feature = "dfu_split")]
-    for _ in 0..num_split {
-        let mut alt = iface.alt_setting(0xFE, 0x01, 0x02, Some(string_idx)); // class=AppSpecific, sub=DFU, proto=DFU mode
-        alt.descriptor(
-            0x21, // DFU FUNCTIONAL descriptor type
-            &[
-                DfuAttributes::CAN_DOWNLOAD.bits(), // bmAttributes
-                0xc4,
-                0x09,                                 // wDetachTimeout = 2500 ms (LE)
-                (BLOCK_SIZE_DFU & 0xff) as u8,        // wTransferSize LSB
-                ((BLOCK_SIZE_DFU >> 8) & 0xff) as u8, // wTransferSize MSB
-                0x10,
-                0x01, // bcdDFUVersion = 1.1 (LE)
-            ],
-        );
+    #[cfg(not(feature = "dfu_split"))]
+    let num_peripherals: usize = 0;
+    let mut handlers: [Option<DfuState<ProxyUsbDfuHandler>>; MAX_DFU_ALTS] = Default::default();
+    {
+        let mut func = builder.function(0, 0, 0);
+        let mut iface = func.interface();
+        let [lo, hi] = (BLOCK_SIZE_DFU as u16).to_le_bytes();
+        for (alt, handler) in handlers.iter_mut().enumerate().take(num_peripherals.saturating_add(1)) {
+            let target = match alt {
+                0 => DfuTarget::Central,
+                n => DfuTarget::ForwardPeripheral((n - 1) as u8),
+            };
+            let attrs = DfuAttributes::CAN_DOWNLOAD | DfuAttributes::MANIFESTATION_TOLERANT;
+            // DFU mode, 2500 ms detach timeout, DFU 1.1.
+            iface
+                .alt_setting(0xfe, 1, 2, Some(string_idx))
+                .descriptor(0x21, &[attrs.bits(), 0xc4, 0x09, lo, hi, 0x10, 0x01]);
+            *handler = Some(DfuState::new(ProxyUsbDfuHandler { target, written: 0 }, attrs));
+        }
     }
-    drop(func);
 
     static DFU_IFACE: StaticCell<UsbDfuIface> = StaticCell::new();
     let dfu_iface = DFU_IFACE.init(UsbDfuIface {
-        handlers: {
-            let mut slots: [Option<DfuState<ProxyUsbDfuHandler>>; MAX_DFU_ALTS] = Default::default();
-            // Alt 0: central
-            slots[0] = Some(DfuState::new(
-                ProxyUsbDfuHandler {
-                    target: DfuTarget::Central,
-                    written: 0,
-                },
-                central_attrs,
-            ));
-            // Alt 1..N: split peripherals
-            #[cfg(feature = "dfu_split")]
-            for id in 0..num_split {
-                slots[id + 1] = Some(DfuState::new(
-                    ProxyUsbDfuHandler {
-                        target: DfuTarget::ForwardPeripheral(id as u8),
-                        written: 0,
-                    },
-                    DfuAttributes::CAN_DOWNLOAD,
-                ));
-            }
-            slots
-        },
+        handlers,
         current_alt: 0,
+        pending: None,
     });
     builder.handler(dfu_iface);
 
@@ -246,4 +218,73 @@ pub(crate) fn register_dfu_iface<D: embassy_usb::driver::Driver<'static>>(
         string_val: product_name,
     });
     builder.handler(string_provider);
+}
+
+#[cfg(all(test, feature = "storage", not(feature = "dfu_lock")))]
+mod tests {
+    use embassy_futures::select::select;
+    use embassy_usb::driver::Direction;
+
+    use super::*;
+    use crate::core_traits::Runnable;
+    use crate::dfu::{FlashDfuHandler, FlashMutex, Partition};
+    use crate::test_support::{InMemoryFlash, test_block_on};
+
+    #[test]
+    fn usb_dfu_reports_busy_until_flash_completes_and_rejects_failed_writes() {
+        test_block_on(async {
+            let flash = InMemoryFlash::<8192, 4096, 4>::new();
+            let mutex = FlashMutex::new(crate::storage::async_flash_wrapper(flash.clone()));
+            let mut handler = FlashDfuHandler::new(Partition::new(&mutex, 0, 4096), Partition::new(&mutex, 4096, 4096));
+            let mut usb = UsbDfuIface {
+                handlers: Default::default(),
+                current_alt: 0,
+                pending: None,
+            };
+            usb.handlers[0] = Some(DfuState::new(
+                ProxyUsbDfuHandler {
+                    target: DfuTarget::Central,
+                    written: 0,
+                },
+                DfuAttributes::CAN_DOWNLOAD,
+            ));
+            let write = Request {
+                direction: Direction::Out,
+                request_type: RequestType::Class,
+                recipient: Recipient::Interface,
+                request: 1,
+                value: 0,
+                index: 0,
+                length: 8,
+            };
+            let status = Request {
+                direction: Direction::In,
+                request: 3,
+                length: 6,
+                ..write
+            };
+            let mut buf = [0; 6];
+            select(handler.run(), async {
+                assert_eq!(usb.control_out(write, &[1; 8]), Some(OutResponse::Accepted));
+                assert!(Session::claim().is_err());
+                assert_eq!(
+                    usb.control_in(status, &mut buf),
+                    Some(InResponse::Accepted(&[0, 10, 0, 0, 4, 0]))
+                );
+                embassy_time::Timer::after_millis(1).await;
+                usb.control_in(status, &mut buf);
+                assert_eq!((buf[0], buf[4]), (0, 5));
+                flash.fail_writes(true);
+                assert_eq!(
+                    usb.control_out(Request { value: 1, ..write }, &[2; 8]),
+                    Some(OutResponse::Accepted)
+                );
+                embassy_time::Timer::after_millis(1).await;
+                usb.control_in(status, &mut buf);
+                assert_ne!(buf[0], 0);
+                assert!(Session::claim().is_ok());
+            })
+            .await;
+        });
+    }
 }

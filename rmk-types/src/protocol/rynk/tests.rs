@@ -746,6 +746,43 @@ fn wire_frames_locked() {
                 &Ok::<DeviceInfo, RynkError>(ex.device_info.clone())
             ),
         ),
+        (
+            "GetFirmwareHash request 1",
+            encode_frame(Cmd::GetFirmwareHash, SEQ, &1u8)
+        ),
+        (
+            "GetFirmwareHash reply Ok(42)",
+            encode_frame(Cmd::GetFirmwareHash, SEQ, &Ok::<_, RynkError>(42u32))
+        ),
+        (
+            "Dfu request Start",
+            encode_frame(
+                Cmd::Dfu,
+                SEQ,
+                &DfuRequest::Start {
+                    target: 1,
+                    len: 1024,
+                    crc32: 42
+                }
+            )
+        ),
+        (
+            "Dfu request Write",
+            encode_frame(
+                Cmd::Dfu,
+                SEQ,
+                &DfuRequest::Write {
+                    offset: 224,
+                    data: heapless::Vec::from_slice(&[1, 0, 3, 4]).unwrap()
+                }
+            )
+        ),
+        ("Dfu request Finish", encode_frame(Cmd::Dfu, SEQ, &DfuRequest::Finish)),
+        ("Dfu request Abort", encode_frame(Cmd::Dfu, SEQ, &DfuRequest::Abort)),
+        (
+            "Dfu reply Ok(224)",
+            encode_frame(Cmd::Dfu, SEQ, &Ok::<_, RynkError>(224u32))
+        ),
         // Keymap / encoder (0x01xx).
         (
             "GetKeyAction request KeyPosition{0,5,13}",
@@ -1277,7 +1314,7 @@ mod protocol_reference {
              A request's response is postcard `Result<T, RynkError>`; the `Err` side is one of these variants.\n\n\
              {errors}\n\
              ## Lock\n\n\
-             Commands that can flash firmware, wipe storage, or read the matrix sit behind a physical-presence unlock. `BootloaderJump`, `StorageReset`, `GetMatrixState`, and (with `_ble`) `ClearBleProfile` and `DisconnectBleProfile` always need an unlocked connection; every `Set*` command joins them when the firmware was built with `[host] write_requires_unlock = true`. A gated command on a locked connection answers `Locked` and does nothing. `GetLockStatus`, `UnlockPoll`, and `Lock` are never gated.\n\n\
+             Commands that can flash firmware, wipe storage, or read the matrix sit behind a physical-presence unlock. `BootloaderJump`, `StorageReset`, `Dfu`, `GetMatrixState`, and (with `_ble`) `ClearBleProfile` and `DisconnectBleProfile` always need an unlocked connection; every `Set*` command joins them when the firmware was built with `[host] write_requires_unlock = true`. A gated command on a locked connection answers `Locked` and does nothing. `GetLockStatus`, `UnlockPoll`, and `Lock` are never gated.\n\n\
              The lock belongs to the connection and starts locked; `Lock` or disconnection relocks it. To unlock, a host polls `UnlockPoll` while the user holds the challenge keys that `LockStatus.key_positions` reports (`[host].unlock_keys`); the connection is unlocked once `locked` clears. With no `unlock_keys` configured the challenge is empty and the gated commands can never be unlocked; a firmware built with `[host] insecure = true` starts unlocked and ignores `Lock`. See [Rynk](../features/rynk#locking-dangerous-operations) for the user-facing side.\n\n\
              ## Endpoints\n\n\
              {endpoints}\n\

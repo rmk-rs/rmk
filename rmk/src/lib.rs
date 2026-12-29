@@ -37,26 +37,20 @@ compile_error!(
      Use `defmt` logging on these chips."
 );
 
-#[cfg(all(feature = "dfu_split", feature = "_ble"))]
-compile_error!(
-    "`dfu_split` is not supported on BLE keyboards yet: the DFU passthrough only \
-     runs over the wired split transport. Disable `dfu_split` on BLE builds."
-);
-
-// Firmware DFU builds require a chip backend. Host tests use the generic
+// Firmware DFU builds require a boot backend. Host tests use the generic
 // updater through the test-only `std` feature.
 #[cfg(all(
     feature = "_dfu",
     not(feature = "std"),
-    not(any(feature = "dfu_rp", feature = "dfu_nrf"))
+    not(any(feature = "dfu_rp", feature = "dfu_nrf", feature = "dfu_custom"))
 ))]
-compile_error!("feature `_dfu` requires `dfu_rp` or `dfu_nrf`");
+compile_error!("feature `_dfu` requires `dfu_rp`, `dfu_nrf` or `dfu_custom`");
 #[cfg(all(feature = "dfu_split", not(feature = "_dfu")))]
-compile_error!("feature `dfu_split` requires the `_dfu` feature — enable `dfu_rp` or `dfu_nrf`");
+compile_error!("feature `dfu_split` requires the `_dfu` feature — enable `dfu_rp`, `dfu_nrf` or `dfu_custom`");
 #[cfg(all(feature = "dfu_ext", not(feature = "_dfu")))]
-compile_error!("feature `dfu_ext` requires the `_dfu` feature — enable `dfu_rp` or `dfu_nrf`");
+compile_error!("feature `dfu_ext` requires the `_dfu` feature — enable `dfu_rp`, `dfu_nrf` or `dfu_custom`");
 #[cfg(all(feature = "dfu_lock", not(feature = "_dfu")))]
-compile_error!("feature `dfu_lock` requires the `_dfu` feature — enable `dfu_rp` or `dfu_nrf`");
+compile_error!("feature `dfu_lock` requires the `_dfu` feature — enable `dfu_rp`, `dfu_nrf` or `dfu_custom`");
 
 // Re-export self as ::rmk for macro-generated code to work both inside and outside the crate
 extern crate self as rmk;
@@ -136,7 +130,7 @@ pub(crate) mod ble_stack;
 #[cfg(not(feature = "_no_usb"))]
 pub mod usb;
 
-#[cfg(any(test, feature = "dfu_split"))]
+#[cfg(any(test, feature = "std", feature = "_dfu"))]
 pub mod crc32;
 #[cfg(feature = "custom_message")]
 pub mod custom_message;

@@ -63,6 +63,17 @@ pub trait ExtAdvCmds {}
 #[cfg(not(feature = "ext_adv"))]
 impl<T> ExtAdvCmds for T {}
 
+// Only split DFU negotiates a larger link-layer payload.
+#[cfg(feature = "dfu_split")]
+pub(crate) trait DfuLinkCmds: ControllerCmdSync<bt_hci::cmd::le::LeSetDataLength> {}
+#[cfg(feature = "dfu_split")]
+impl<T: ControllerCmdSync<bt_hci::cmd::le::LeSetDataLength>> DfuLinkCmds for T {}
+
+#[cfg(not(feature = "dfu_split"))]
+pub(crate) trait DfuLinkCmds {}
+#[cfg(not(feature = "dfu_split"))]
+impl<T> DfuLinkCmds for T {}
+
 /// Additional HCI commands required for central scanning and connecting.
 #[doc(hidden)]
 #[cfg(feature = "ext_adv")]

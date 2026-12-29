@@ -3,6 +3,8 @@
 //! `RynkService` dispatches requests against the keyboard state. Each connection
 //! owns its framing, authorization and topic subscriptions until disconnection.
 
+#[cfg(feature = "_dfu")]
+mod dfu;
 mod handlers;
 mod topics;
 
@@ -66,6 +68,8 @@ impl<'a> RynkService<'a> {
     /// Whether `cmd` needs an unlocked device.
     fn requires_unlock(&self, cmd: Cmd) -> bool {
         match cmd {
+            #[cfg(feature = "_dfu")]
+            Cmd::Dfu => true,
             Cmd::BootloaderJump | Cmd::StorageReset | Cmd::GetMatrixState => true,
             // Deleting or hiding a bond opens a re-pair hijack window; BLE-only commands.
             #[cfg(feature = "_ble")]
@@ -78,12 +82,17 @@ impl<'a> RynkService<'a> {
     async fn serve_request<W: Write>(
         &self,
         locker: &HostLock<'_>,
+        #[cfg(feature = "_dfu")] download: &mut Option<dfu::Download>,
         msg: &mut RynkMessage<'_>,
         tx: &mut W,
     ) -> Result<bool, W::Error> {
         let cmd = msg.header().cmd;
         let result = match cmd {
             _ if self.requires_unlock(cmd) && !locker.is_unlocked() => Err(RynkError::Locked),
+            #[cfg(feature = "_dfu")]
+            Cmd::Dfu => dfu::handle(download, msg).await,
+            #[cfg(feature = "_dfu")]
+            Cmd::GetFirmwareHash => dfu::hash(msg).await,
             Cmd::GetVersion => serve::<command::GetVersion, _>(self, msg).await,
             Cmd::GetCapabilities => serve::<command::GetCapabilities, _>(self, msg).await,
             Cmd::Reboot => serve::<command::Reboot, _>(self, msg).await,
@@ -91,7 +100,11 @@ impl<'a> RynkService<'a> {
             Cmd::StorageReset => serve::<command::StorageReset, _>(self, msg).await,
             Cmd::GetLockStatus => serve::<command::GetLockStatus, _>(locker, msg).await,
             Cmd::UnlockPoll => serve::<command::UnlockPoll, _>(locker, msg).await,
-            Cmd::Lock => serve::<command::Lock, _>(locker, msg).await,
+            Cmd::Lock => {
+                #[cfg(feature = "_dfu")]
+                download.take();
+                serve::<command::Lock, _>(locker, msg).await
+            }
             Cmd::GetDeviceInfo => serve::<command::GetDeviceInfo, _>(self, msg).await,
 
             Cmd::GetKeyAction => serve::<command::GetKeyAction, _>(self, msg).await,
@@ -168,6 +181,8 @@ impl<'a> RynkService<'a> {
     pub async fn run<R: Read, T: Write>(&self, rx: &mut R, tx: &mut T) {
         let mut buf = [0u8; RYNK_BUFFER_SIZE];
         let mut handshaked = false;
+        #[cfg(feature = "_dfu")]
+        let mut download = None;
         let locker = HostLock::new(
             self.lock_config.unlock_keys,
             self.ctx.keymap,
@@ -191,7 +206,16 @@ impl<'a> RynkService<'a> {
                     // Hosts never send topic-range cmds; drop without a reply.
                     warn!("Rynk: dropping topic-range request {:?}", cmd);
                 } else {
-                    let Ok(served) = self.serve_request(&locker, &mut msg, tx).await else {
+                    let Ok(served) = self
+                        .serve_request(
+                            &locker,
+                            #[cfg(feature = "_dfu")]
+                            &mut download,
+                            &mut msg,
+                            tx,
+                        )
+                        .await
+                    else {
                         return;
                     };
                     handshaked |= served && cmd == Cmd::GetCapabilities;
@@ -334,6 +358,89 @@ mod tests {
             ));
         }
         out
+    }
+
+    #[cfg(all(feature = "_dfu", feature = "storage", not(feature = "dfu_lock")))]
+    #[test]
+    fn dfu_commits_only_a_complete_verified_download_on_the_unlocked_session() {
+        use rmk_types::protocol::rynk::DfuRequest;
+
+        use crate::core_traits::Runnable;
+        use crate::dfu::{FlashDfuHandler, FlashMutex, Partition};
+        use crate::test_support::InMemoryFlash;
+
+        block_on(async {
+            let mut behavior = BehaviorConfig::default();
+            let positional = PositionalConfig::<1, 1>::default();
+            let mut data = KeymapData::<1, 1, 1, 0>::new([[[KeyAction::No]]]);
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let mut config = RmkConfig::default();
+            let image = [0, 0, 4, 32, 1, 113, 0, 0];
+            let crc = crate::crc32::crc32(&image);
+            let start = |crc32| DfuRequest::Start {
+                target: 0,
+                len: 8,
+                crc32,
+            };
+            let write = |offset| DfuRequest::Write {
+                offset,
+                data: heapless::Vec::from_slice(&image).unwrap(),
+            };
+            let run = async |config: &RmkConfig<'static>, requests: &[DfuRequest]| {
+                let service = RynkService::new(&keymap, config);
+                let mut rx = ChunkRead {
+                    chunks: requests
+                        .iter()
+                        .enumerate()
+                        .map(|(seq, request)| req_with(Cmd::Dfu.raw(), seq as u8, request))
+                        .collect(),
+                };
+                let mut tx = VecWrite { captured: vec![] };
+                service.run(&mut rx, &mut tx).await;
+                decode_frames(&tx.captured)
+                    .iter()
+                    .map(|(_, _, p)| postcard::from_bytes::<Result<u32, RynkError>>(p).unwrap())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(run(&config, &[start(crc)]).await, [Err(RynkError::Locked)]);
+            config.lock_config.insecure = true;
+            // The eight-byte test image ends halfway through a 16-byte RRAM line.
+            let flash = InMemoryFlash::<8192, 4096, 16>::new();
+            let mutex = FlashMutex::new(crate::storage::async_flash_wrapper(flash.clone()));
+            let state = Partition::new(&mutex, 4096, 4096);
+            let mut handler = FlashDfuHandler::new(Partition::new(&mutex, 0, 4096), state.clone());
+            select(handler.run(), async {
+                assert_eq!(
+                    run(&config, &[start(crc), write(4), DfuRequest::Finish]).await,
+                    [Ok(0), Err(RynkError::Invalid), Err(RynkError::Invalid)]
+                );
+                assert_eq!(run(&config, &[start(crc), write(0)]).await, [Ok(0), Ok(8)]);
+                assert_eq!(run(&config, &[DfuRequest::Finish]).await, [Err(RynkError::NotReady)]);
+                assert_eq!(
+                    run(&config, &[start(crc), DfuRequest::Abort, write(0)]).await,
+                    [Ok(0), Ok(0), Err(RynkError::NotReady)]
+                );
+                flash.fail_writes(true);
+                assert_eq!(
+                    run(&config, &[start(crc), write(0)]).await,
+                    [Ok(0), Err(RynkError::StorageFault)]
+                );
+                flash.fail_writes(false);
+                assert_eq!(
+                    run(&config, &[start(crc ^ 1), write(0), DfuRequest::Finish]).await,
+                    [Ok(0), Ok(8), Err(RynkError::StorageFault)]
+                );
+                let mut buf = [0; 16];
+                let mut flags = embassy_boot::FirmwareState::new(state, &mut buf);
+                assert_eq!(flags.get_state().await.unwrap(), embassy_boot::State::Boot);
+                assert_eq!(
+                    run(&config, &[start(crc), write(0), DfuRequest::Finish]).await,
+                    [Ok(0), Ok(8), Ok(8)]
+                );
+                assert_eq!(flags.get_state().await.unwrap(), embassy_boot::State::Swap);
+            })
+            .await;
+        });
     }
 
     #[test]

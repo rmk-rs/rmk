@@ -288,6 +288,67 @@ Additionally the rmk-boot bootloader has blinking codes using PIN_25 (RP2040) / 
 
 ---
 
+## Rynk firmware updates over BLE or USB
+
+Enable `rynk`, `storage` and the chip's DFU feature. Disable the default `vial` feature.
+For an nRF52840 BLE split keyboard, use the matching swap bootloader and linker script on **each** half.
+Build both halves with the same split features. An older firmware without the Rynk DFU commands
+needs an initial USB DFU or probe update.
+
+```toml title="Cargo.toml"
+rmk = { default-features = false, features = [
+    "defmt", "storage", "rynk", "nrf52840_ble", "split", "dfu_nrf", "dfu_split",
+] }
+```
+
+```toml title="keyboard.toml"
+[host]
+vial_enabled = false
+rynk_enabled = true
+unlock_keys = [[0, 0], [0, 1]] # Choose positions on your keyboard.
+```
+
+Connect one keyboard. For BLE, pair and connect it in the operating system first.
+Use a word-aligned application BIN built for the selected half and its ACTIVE address.
+Check the target carefully. The CRC detects corruption but does not authenticate the image
+or establish that it belongs to that board.
+
+Run these commands from `rynk/`. Target 0 selects the central, and 1 selects the first
+peripheral. The central forwards peripheral updates over the existing split link.
+
+```sh
+cargo run -p rynk --example dfu -- ble 0               # Read the active CRC32
+cargo run -p rynk --example dfu -- ble 0 central.bin
+cargo run -p rynk --example dfu -- ble 1 peripheral.bin
+cargo run -p rynk --example dfu -- usb 0 central.bin
+cargo run -p rynk --example dfu -- usb 1 peripheral.bin
+```
+
+Hold the host unlock keys when prompted. If you also use `dfu_lock`, unlock the download
+with the configured DFU keys. On a BLE split link hold the peripheral's local matrix key
+`(0, 0)` for the first block, including when forwarding from USB. The split link itself
+does not authenticate its peer. Use this experimental feature on a controlled test bench.
+
+For faster split updates, update the Rynk tool and the central first. The tool keeps
+up to four writes in flight and checks every acknowledged offset before committing.
+The central requests zero peripheral latency on the split link while forwarding
+firmware. After two seconds without a firmware block it requests the normal awake
+or sleep parameters again. A peripheral already running the matching split DFU protocol can keep its firmware.
+
+The target buffers incoming data while writing the previous batch. A write response
+gives the next accepted offset. `Finish` waits for the remaining writes, reads back
+the image, checks the CRC32 and selects the new image for boot. The tool reports
+payload bytes per second from the first write through the successful `Finish`.
+This excludes authorization, the bootloader swap and reconnection. After reset,
+the tool reconnects and checks the running CRC32.
+If the link drops during transfer, start over. If the final reply is missing, read the
+running CRC32 after the target restarts before deciding whether to retry.
+A storage schema change can clear bonds, requiring pairing again.
+
+A split keyboard with `dfu_split` waits up to 90 seconds for a saved partner
+during reconnection. This gives the bootloader time to swap images. Replacing
+a missing half can therefore take longer. First-time discovery is unchanged.
+
 ## Split peripheral updates (`dfu_split`)
 
 When using a split keyboard with separate microcontrollers for each half,
@@ -298,7 +359,7 @@ In order for this to work, both, central and peripheral need to be flashed with 
 
 ::: note
 
-This feature currently only works for split keyboards that use UART (serial) as the interface between them. Split BLE and updates over the air wont work.
+The central can forward updates over UART or BLE. On BLE, hold the peripheral’s local matrix key `(0, 0)` for the first block. Use a wired link for unattended embedded updates.
 
 :::
 
@@ -334,7 +395,7 @@ Two complementary paths are provided:
 | **Embedded** | The central includes the peripheral binary at compile time via `include_bytes!()` and flashes it automatically when the peripheral connects. | CI/CD, production, "flash-and-forget" |
 | **Passthrough** | `dfu-util -a 1 -D peripheral.bin` sends the firmware through the central's USB DFU interface, which forwards it to the peripheral in real time. | Development, ad-hoc updates without connecting the peripheral to the host to flash |
 
-Both paths split the firmware into 256-byte chunks and send them over the
+Both paths send up to 256 bytes per chunk on UART or 224 on BLE over the
 split link as `FirmwareChunk` messages. The peripheral writes them to its
 own DFU flash partition, verifies the CRC, and resets into the new image.
 

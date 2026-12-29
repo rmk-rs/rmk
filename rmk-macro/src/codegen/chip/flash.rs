@@ -62,7 +62,7 @@ pub(crate) fn expand_flash_init(hardware: &Hardware, dfu: Option<&DfuConfig>) ->
                     expand_external_flash_init(&ChipSeries::Nrf52, Some(dfu))
                 };
                 let partitions = expand_dfu_partitions(
-                    &ChipSeries::Nrf52,
+                    hardware,
                     external_dfu.as_ref(),
                     hardware.storage.is_some(),
                 );
@@ -104,7 +104,7 @@ pub(crate) fn expand_flash_init(hardware: &Hardware, dfu: Option<&DfuConfig>) ->
                     expand_external_flash_init(&ChipSeries::Rp2040, Some(dfu))
                 };
                 let partitions = expand_dfu_partitions(
-                    &ChipSeries::Rp2040,
+                    hardware,
                     external_dfu.as_ref(),
                     hardware.storage.is_some(),
                 );
@@ -172,15 +172,19 @@ pub(crate) fn expand_flash_init(hardware: &Hardware, dfu: Option<&DfuConfig>) ->
 /// lives in the same main task, so no `'static` is required.
 #[cfg(feature = "_dfu")]
 fn expand_dfu_partitions(
-    chip_series: &ChipSeries,
+    hardware: &Hardware,
     external_dfu: Option<&TokenStream2>,
     emit_storage_flash: bool,
 ) -> TokenStream2 {
-    // nRF uses NVMC directly; RP2040's memory.x layout uses a blocking 16 MB flash driver.
-    let driver = match chip_series {
-        ChipSeries::Nrf52 => quote! { ::embassy_nrf::nvmc::Nvmc::new(p.NVMC) },
+    let driver = match hardware.chip.series {
+        ChipSeries::Nrf52 if hardware.communication.ble_enabled() => quote! {
+            ::nrf_mpsl::Flash::take(mpsl, p.NVMC)
+        },
+        ChipSeries::Nrf52 => {
+            quote! { ::rmk::storage::async_flash_wrapper(::embassy_nrf::nvmc::Nvmc::new(p.NVMC)) }
+        }
         ChipSeries::Rp2040 => quote! {
-            ::embassy_rp::flash::Flash::<::embassy_rp::mode::Blocking, {::rmk::dfu::FLASH_SIZE}>::new_blocking(p.FLASH)
+            ::rmk::storage::async_flash_wrapper(::embassy_rp::flash::Flash::<::embassy_rp::mode::Blocking, {::rmk::dfu::FLASH_SIZE}>::new_blocking(p.FLASH))
         },
         _ => panic!("Internal flash DFU is only supported on nRF52 and RP2040"),
     };
@@ -195,9 +199,7 @@ fn expand_dfu_partitions(
         quote! { dfu_partition }
     };
     quote! {
-        let flash_mutex = ::rmk::dfu::FlashMutex::new(
-            ::rmk::storage::async_flash_wrapper(#driver)
-        );
+        let flash_mutex = ::rmk::dfu::FlashMutex::new(#driver);
         let (#storage_binding, mut state_partition, #dfu_binding) =
             ::rmk::dfu::partitions_from_linkerscript(&flash_mutex);
     }
