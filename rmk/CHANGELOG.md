@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Rynk 0.5 adds `GetFirmwareHash` and `Dfu` for firmware updates. Use matching host and firmware versions.
 - **BREAKING**: `dongle` no longer enables `rmk-types/rynk` or implies Rynk by default. Enable `rynk` or `vial` explicitly on both the keyboard and dongle crates to relay that host protocol.
 - **BREAKING**: Mouse keys are configured by speed in `[behavior.mouse_key]`. `[rmk].mouse_key_interval` and `mouse_wheel_interval` are removed, `MouseKeyConfig` is built with `MouseKeyConfig::new`, and the slowest held `MouseAccel` key now wins. See [mouse key migration](https://rmk.rs/docs/migration/v09_v10#mouse-key-speeds).
 - **BREAKING**: Rust-API split keyboards with more than 256 keys (`rows * cols` of the whole matrix) must set `[layout]` `rows` and `cols` in `keyboard.toml` (via `KEYBOARD_TOML_PATH`), or they fail to compile; `keyboard.toml` builds derive the limit automatically.

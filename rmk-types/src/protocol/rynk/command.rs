@@ -12,6 +12,8 @@ use postcard::experimental::max_size::MaxSize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+#[cfg(any(feature = "_dfu", feature = "host"))]
+use super::DfuRequest;
 use super::message::{RynkHeader, encode_frame};
 use super::{
     BehaviorConfig, DeviceCapabilities, DeviceInfo, GetComboBulkRequest, GetComboBulkResponse, GetEncoderRequest,
@@ -339,7 +341,14 @@ endpoints! {
     /// Latest HID LED bitmap, sourced from the `LedIndicatorChange` topic snapshot.
     GetLedIndicator = 0x0807: () => LedIndicator;
 
-    // 0x09xx is reserved for a relay to answer for itself; nothing needs it yet.
+    // 0x09xx is reserved for a relay to answer for itself.
+
+    /// Active CRC32. Target 0 is local and 1..N select peripherals.
+    #[cfg(any(feature = "_dfu", feature = "host"))]
+    GetFirmwareHash = 0x0A01: u8 => u32;
+    /// Requires unlock. Write accepts bytes. Finish verifies and commits the image.
+    #[cfg(any(feature = "_dfu", feature = "host"))]
+    Dfu = 0x0A02: DfuRequest => u32;
 }
 
 // Define topics: `Name = value: Payload;`
