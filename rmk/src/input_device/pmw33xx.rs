@@ -5,12 +5,12 @@
 // Which is ported from the Zephyr driver implementation:
 // https://github.com/zephyrproject-rtos/zephyr/blob/d31c6e95033fd6b3763389edba6a655245ae1328/drivers/input/input_pmw3610.c
 
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Timer};
 use embedded_hal::digital::{InputPin, OutputPin};
 use embedded_hal_async::digital::Wait;
 use embedded_hal_async::spi::SpiBus;
 
-use crate::input_device::pointing::{InitState, MotionData, PointingDevice, PointingDriver, PointingDriverError};
+use crate::input_device::pointing::{MotionData, PointingDevice, PointingDriver, PointingDriverError};
 
 // Burst report offsets
 const BURST_MOTION_FLAGS: usize = 0;
@@ -730,22 +730,12 @@ where
         poll_interval_us: u64,
         report_hz: u16,
     ) -> Self {
-        let report_interval = Duration::from_hz(report_hz as u64);
-
-        // Polling should be more frequent than reporting
-        let poll_interval = Duration::from_micros(poll_interval_us).min(report_interval);
-
-        Self {
+        Self::from_sensor(
             id,
-            sensor: Pmw33xx::new(id, spi, cs, motion_gpio, sensor_config),
-            init_state: InitState::Pending,
-            poll_interval,
-            report_interval,
-            last_poll: Instant::MIN,
-            last_report: Instant::MIN,
-            accumulated_x: 0,
-            accumulated_y: 0,
-        }
+            Pmw33xx::new(id, spi, cs, motion_gpio, sensor_config),
+            poll_interval_us,
+            report_hz,
+        )
     }
 
     /// Create a new PMW33xx device with SROM firmware and custom poll intervall and report rate
@@ -762,22 +752,12 @@ where
         report_hz: u16,
         firmware: &'a [u8],
     ) -> Self {
-        let report_interval = Duration::from_hz(report_hz as u64);
-
-        // Polling should be more frequent than reporting
-        let poll_interval = Duration::from_micros(poll_interval_us).min(report_interval);
-
-        Self {
+        Self::from_sensor(
             id,
-            sensor: Pmw33xx::new_with_firmware(id, spi, cs, motion_gpio, sensor_config, firmware),
-            init_state: InitState::Pending,
-            poll_interval,
-            report_interval,
-            last_poll: Instant::MIN,
-            last_report: Instant::MIN,
-            accumulated_x: 0,
-            accumulated_y: 0,
-        }
+            Pmw33xx::new_with_firmware(id, spi, cs, motion_gpio, sensor_config, firmware),
+            poll_interval_us,
+            report_hz,
+        )
     }
 }
 

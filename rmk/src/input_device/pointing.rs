@@ -93,6 +93,25 @@ pub struct PointingDevice<S: PointingDriver> {
 impl<S: PointingDriver> PointingDevice<S> {
     const MAX_INIT_RETRIES: u8 = 3;
 
+    pub(crate) fn from_sensor(id: u8, sensor: S, poll_interval_us: u64, report_hz: u16) -> Self {
+        let report_interval = Duration::from_hz(report_hz as u64);
+
+        // Polling should be more frequent than reporting
+        let poll_interval = Duration::from_micros(poll_interval_us).min(report_interval);
+
+        Self {
+            id,
+            sensor,
+            init_state: InitState::Pending,
+            poll_interval,
+            report_interval,
+            last_poll: Instant::MIN,
+            last_report: Instant::MIN,
+            accumulated_x: 0,
+            accumulated_y: 0,
+        }
+    }
+
     async fn try_init(&mut self) -> bool {
         let retry_count = match self.init_state {
             InitState::Ready => return true,
