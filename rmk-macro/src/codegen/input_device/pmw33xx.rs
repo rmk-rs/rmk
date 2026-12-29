@@ -2,7 +2,7 @@ use quote::{format_ident, quote};
 use rmk_config::resolved::hardware::{ChipModel, ChipSeries, Pmw33xxConfig, Pmw33xxType};
 
 use super::{Initializer, expand_pointing_acceleration};
-use crate::codegen::chip::gpio::get_input_pin_type;
+use crate::codegen::chip::gpio::{convert_gpio_str_to_input_pin, get_input_pin_type};
 
 /// Expand PMW33xx device configuration.
 /// Returns (device initializers, processor initializers)
@@ -29,7 +29,7 @@ pub(crate) fn expand_pmw33xx_device(
     let spi_result = rp2040.then(|| quote! { .expect("invalid RP2040 PMW33xx SPI frequency") });
     let dma_irqs = rp2040.then(|| quote! { Irqs, });
 
-    for (idx, sensor) in pmw33xx_config.iter().enumerate() {
+    for (idx, sensor) in pmw33xx_config.into_iter().enumerate() {
         let sensor_type = match sensor.sensor_type {
             Pmw33xxType::PMW3360 => "pmw3360",
             Pmw33xxType::PMW3389 => "pmw3389",
@@ -38,7 +38,7 @@ pub(crate) fn expand_pmw33xx_device(
         let sensor_name = if sensor.name.is_empty() {
             format!("{}_{}_id{}", sensor_type, idx, sensor_id)
         } else {
-            format!("{}_id{}", sensor.name.clone(), sensor_id)
+            format!("{}_id{}", sensor.name, sensor_id)
         };
 
         let device_ident = format_ident!("{}_device", sensor_name);
@@ -112,14 +112,11 @@ pub(crate) fn expand_pmw33xx_device(
         let report_hz: u16 = sensor.report_hz;
 
         // STM32 uses polling even when a motion pin is configured.
-        let motion_pin = sensor.motion.as_ref().map(|pin| format_ident!("{}", pin));
-        let motion_pin_init = match (&chip.series, motion_pin) {
-            (ChipSeries::Nrf52, Some(pin)) => quote! {
-                Some(::embassy_nrf::gpio::Input::new_async(p.#pin, Irqs, ::embassy_nrf::gpio::Pull::Up))
-            },
-            (ChipSeries::Rp2040, Some(pin)) => quote! {
-                Some(::embassy_rp::gpio::Input::new_async(p.#pin, Irqs, ::embassy_rp::gpio::Pull::Up))
-            },
+        let motion_pin_init = match (&chip.series, sensor.motion) {
+            (ChipSeries::Nrf52 | ChipSeries::Rp2040, Some(motion_pin)) => {
+                let pin = convert_gpio_str_to_input_pin(chip, motion_pin, true, Some(true));
+                quote! { Some(#pin) }
+            }
             _ => {
                 let pin_type = get_input_pin_type(chip, true);
                 quote! { None::<#pin_type> }
