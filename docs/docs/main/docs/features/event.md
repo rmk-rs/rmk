@@ -50,7 +50,7 @@ RMK provides built-in event types organized by category. All of them are exporte
 
 **Connection Events**:
 
-- `ConnectionStatusChangeEvent` - Full `ConnectionStatus` snapshot (USB lifecycle, BLE profile/state/bond, preferred transport); fires on every transition.
+- `ConnectionStatusChangeEvent` - Full `ConnectionStatus` snapshot (USB lifecycle, BLE profile/state/bond/suspend, preferred transport); fires on every transition.
 
 **Split Keyboard Events** (when split is enabled):
 

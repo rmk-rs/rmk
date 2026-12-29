@@ -458,7 +458,8 @@ fn disconnecting_the_selected_link_waits_for_a_new_host() {
             current_ble_status(),
             BleStatus {
                 state: BleState::Advertising,
-                bonded: false
+                bonded: false,
+                suspended: false,
             }
         );
     });

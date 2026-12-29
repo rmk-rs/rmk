@@ -12,7 +12,7 @@ BootloaderJump reply Ok(())                                                     
 BootloaderJump request ()                                                       02 04 02 01 00
 ClearBleProfile reply Ok(())                                                    04 05 07 01 01 00
 ClearBleProfile request 1                                                       05 05 07 01 01 00
-ConnectionChange topic ConnectionStatus{Configured,[Conn,Adv],s=1,Ble}          03 03 80 05 02 02 01 01 04 01 01 01 00
+ConnectionChange topic ConnectionStatus{Configured,[Conn,Adv],s=1,Ble}          03 03 80 05 02 02 01 01 01 02 01 03 01 01 00
 DisconnectBleProfile reply Ok(())                                               04 06 07 01 01 00
 DisconnectBleProfile request 1                                                  05 06 07 01 01 00
 GetBatteryStatus reply Ok(Available{Discharging,85})                            04 03 08 01 05 01 01 01 55 00
@@ -23,7 +23,7 @@ GetCapabilities reply Ok(DeviceCapabilities{1..17})                             
 GetCapabilities request ()                                                      02 02 02 01 00
 GetCombo reply Ok(Combo{[Single(A)],Morse(1),L2})                               04 01 03 01 04 01 02 01 06 04 05 01 01 02 00
 GetCombo request 3                                                              05 01 03 01 03 00
-GetConnectionStatus reply Ok(ConnectionStatus{Configured,[Conn,Adv],s=1,Ble})   04 02 07 01 05 02 02 01 01 04 01 01 01 00
+GetConnectionStatus reply Ok(ConnectionStatus{Configured,[Conn,Adv],s=1,Ble})   04 02 07 01 05 02 02 01 01 01 02 01 03 01 01 00
 GetConnectionStatus request ()                                                  04 02 07 01 00
 GetConnectionType reply Ok(Ble)                                                 04 01 07 01 02 01 00
 GetConnectionType request ()                                                    04 01 07 01 00
