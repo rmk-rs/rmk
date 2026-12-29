@@ -4,11 +4,14 @@ use core::pin::Pin;
 use bt_hci::cmd::le::LeSubrateRequest;
 use bt_hci::cmd::le::{LeReadLocalSupportedFeatures, LeReadPhy, LeSetPhy};
 use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
-use embassy_futures::select::{Either, Either3, select, select_slice, select3};
+#[cfg(feature = "custom_message")]
+use embassy_futures::select::select4;
+use embassy_futures::select::{Either, select, select_slice};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Timer, with_timeout};
+use rmk_types::sleep::SleepState;
 use trouble_host::prelude::*;
 
 use super::GattSplitMessage;
@@ -16,7 +19,7 @@ use crate::ble_stack::adv::Adv;
 use crate::ble_stack::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, start_scan};
 use crate::ble_stack::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
 use crate::event::{EventSubscriber, SleepStateEvent, StateEvent, SubscribableEvent};
-use crate::sleep::report_activity;
+use crate::sleep::wait_for_sleep_state;
 use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
 use crate::state::{set_peripheral_connected, set_peripheral_matrix};
@@ -112,7 +115,7 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
                 }
                 Err(_) => {
                     // None answered.
-                    if SleepStateEvent::current().0 {
+                    if SleepStateEvent::current().is_sleeping() {
                         warn!("Connect timeout while asleep, keeping {} address(es)", pending.len());
                     } else {
                         warn!("Connect timeout, clearing {} address(es)", pending.len());
@@ -131,7 +134,7 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
         } else if peripheral_slots.iter().all(|s| matches!(s, SlotState::Connected(_))) {
             // All peripherals are connected: wait until a session ends.
             ended.ready_to_receive().await;
-        } else if SleepStateEvent::current().0 {
+        } else if SleepStateEvent::current().is_sleeping() {
             // There's empty peripheral slot, and the central is sleeping,
             // don't scanning, just wait.
             wait_until_wakeup(ended).await;
@@ -166,15 +169,13 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
     }
 }
 
+/// Wait until the central wakes up or a peripheral session ends.
 async fn wait_until_wakeup(ended: &Channel<NoopRawMutex, usize, { crate::NUM_SPLIT_PERIPHERALS }>) {
-    while SleepStateEvent::current().0 {
-        if with_timeout(Duration::from_secs(1), ended.ready_to_receive())
-            .await
-            .is_ok()
-        {
-            return;
-        }
-    }
+    select(
+        wait_for_sleep_state(|state| !state.is_sleeping()),
+        ended.ready_to_receive(),
+    )
+    .await;
 }
 
 // When no peripheral address is saved, the central should first scan for peripheral.
@@ -266,24 +267,25 @@ fn default_split_conn_params() -> RequestedConnParams {
     }
 }
 
-/// Connection parameters for the central <-> peripheral connection while the central sleeps.
-fn sleep_split_conn_params() -> RequestedConnParams {
-    if crate::state::active_transport().is_some() {
-        RequestedConnParams {
+/// Connection parameters for the central <-> peripheral connection in each sleep state.
+#[cfg(not(feature = "subrating"))]
+fn split_conn_params(state: SleepState) -> RequestedConnParams {
+    match state {
+        SleepState::Active | SleepState::Idle => default_split_conn_params(),
+        SleepState::Sleep => RequestedConnParams {
             min_connection_interval: Duration::from_millis(20),
             max_connection_interval: Duration::from_millis(20),
             max_latency: 200, // 4s
             supervision_timeout: Duration::from_secs(15),
             ..Default::default()
-        }
-    } else {
-        RequestedConnParams {
+        },
+        SleepState::Dormant => RequestedConnParams {
             min_connection_interval: Duration::from_millis(200),
             max_connection_interval: Duration::from_millis(200),
             max_latency: 20, // ~4s
             supervision_timeout: Duration::from_secs(15),
             ..Default::default()
-        }
+        },
     }
 }
 
@@ -327,6 +329,7 @@ pub(crate) mod subrating {
     use bt_hci::cmd::le::{LeSubrateRequest, LeSubrateRequestParams};
     use bt_hci::controller::ControllerCmdAsync;
     use bt_hci::param::{ConnHandle, Duration, Error as HciError};
+    use rmk_types::sleep::SleepState;
     use trouble_host::prelude::*;
 
     const SLEEP_HOST_CONN_SUBRATE: u16 = 30;
@@ -341,23 +344,21 @@ pub(crate) mod subrating {
         (250 / subrate_max) - 1
     }
 
-    /// Default subrating params when the central is awake.
-    pub(super) fn default_split_subrating_params(handle: ConnHandle) -> LeSubrateRequestParams {
-        LeSubrateRequestParams {
-            handle,
-            subrate_min: 1,
-            subrate_max: 1,
-            max_latency: 30,
-            continuation_number: 0,
-            supervision_timeout: Duration::from_secs(6),
-        }
-    }
-
-    pub(super) fn sleep_split_subrating_params(handle: ConnHandle) -> LeSubrateRequestParams {
-        let subrate = if crate::state::active_transport().is_some() {
-            SLEEP_HOST_CONN_SUBRATE
-        } else {
-            SLEEP_NO_HOST_SUBRATE
+    /// Subrating params in each sleep state.
+    pub(super) fn split_subrating_params(handle: ConnHandle, state: SleepState) -> LeSubrateRequestParams {
+        let subrate = match state {
+            SleepState::Active | SleepState::Idle => {
+                return LeSubrateRequestParams {
+                    handle,
+                    subrate_min: 1,
+                    subrate_max: 1,
+                    max_latency: 30,
+                    continuation_number: 0,
+                    supervision_timeout: Duration::from_secs(6),
+                };
+            }
+            SleepState::Sleep => SLEEP_HOST_CONN_SUBRATE,
+            SleepState::Dormant => SLEEP_NO_HOST_SUBRATE,
         };
 
         LeSubrateRequestParams {
@@ -435,10 +436,9 @@ async fn run_central_manager_task<
     info!("Updating connection parameters for peripheral");
     update_conn_params(stack, conn, &default_split_conn_params()).await;
 
-    let (Either3::First(e) | Either3::Second(e) | Either3::Third(e)) = select3(
+    let (Either::First(e) | Either::Second(e)) = select(
         ble_central_task(&client, conn),
-        discover_and_run_manager(id, &client, matrix_config),
-        update_conn_params_on_sleep_change(stack, conn),
+        discover_and_run_manager(id, stack, conn, &client, matrix_config),
     )
     .await;
     e
@@ -466,9 +466,18 @@ async fn ble_central_task<'a, C: Controller + ControllerCmdAsync<LeSetPhy>, P: P
 }
 
 /// Discover the split service on the connected peripheral, then run its
-/// [`PeripheralManager`] over the GATT link.
-async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool>(
+/// [`PeripheralManager`] over the GATT link, and keep the link's parameters in
+/// sync with the sleep state.
+async fn discover_and_run_manager<
+    'b,
+    's: 'b,
+    #[cfg(not(feature = "subrating"))] C: Controller + ControllerCmdAsync<LeSetPhy> + ControllerCmdSync<LeReadLocalSupportedFeatures>,
+    #[cfg(feature = "subrating")] C: Controller + ControllerCmdAsync<LeSetPhy> + ControllerCmdAsync<LeSubrateRequest>,
+    P: PacketPool,
+>(
     id: usize,
+    stack: &'b Stack<'s, C, P>,
+    conn: &Connection<'b, P>,
     client: &GattClient<'_, C, P, 10>,
     matrix_config: PeripheralMatrixConfig,
 ) -> Result<(), BleHostError<C::Error>> {
@@ -493,8 +502,10 @@ async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, 
         message_to_peripheral,
         client,
     };
+    // Started only now, so discovery runs on the fast initial link.
+    let conn_params = update_conn_params_on_sleep_change(stack, conn);
     #[cfg(not(feature = "custom_message"))]
-    PeripheralManager::new(split_ble_driver, id, matrix_config).run().await;
+    select(PeripheralManager::new(split_ble_driver, id, matrix_config).run(), conn_params).await;
     // A peripheral built without `custom_message` has no such characteristics;
     #[cfg(feature = "custom_message")]
     {
@@ -553,10 +564,11 @@ async fn discover_and_run_manager<C: Controller + ControllerCmdAsync<LeSetPhy>, 
             .await
         };
 
-        select3(
+        select4(
             PeripheralManager::new(split_ble_driver, id, matrix_config).run(),
             from_peripheral,
             to_this_peripheral,
+            conn_params,
         )
         .await;
     }
@@ -579,11 +591,6 @@ impl<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> Sp
         let data = self.listener.next().await;
         let message = postcard::from_bytes(data.as_ref()).map_err(|_| SplitDriverError::DeserializeError)?;
         debug!("Received split message: {:?}", message);
-
-        // Key events from the peripheral count as activity for sleep management
-        if matches!(message, SplitMessage::Key(_) | SplitMessage::Pointing(_)) {
-            report_activity();
-        }
 
         Ok(message)
     }
@@ -621,46 +628,28 @@ async fn update_conn_params_on_sleep_change<
 >(
     stack: &'b Stack<'s, C, P>,
     conn: &Connection<'b, P>,
-) -> Result<(), BleHostError<C::Error>> {
+) -> ! {
     let mut sleep_events = SleepStateEvent::subscriber();
-
-    let mut sleeping = SleepStateEvent::current().0;
-    if !sleeping {
-        // Restart the idle timeout so service discovery isn't cut short. Asleep
-        // this isn't user activity, so discovery runs on the sleep parameters.
-        report_activity();
-    }
-
-    let mut sleeping_conn_param_applied = false;
-
+    let mut state = SleepStateEvent::current().0;
+    // The link starts on the awake parameters.
+    let mut applied = SleepState::Active;
     loop {
-        if sleeping != sleeping_conn_param_applied {
+        // `Idle` shares the parameters of `Active`.
+        let wanted = match state {
+            SleepState::Idle => SleepState::Active,
+            state => state,
+        };
+        if wanted != applied {
             #[cfg(not(feature = "subrating"))]
-            let sent = {
-                let params = if sleeping {
-                    sleep_split_conn_params()
-                } else {
-                    default_split_conn_params()
-                };
-                update_conn_params(stack, conn, &params).await
-            };
-
+            let sent = update_conn_params(stack, conn, &split_conn_params(wanted)).await;
             #[cfg(feature = "subrating")]
-            let sent = {
-                let params = if sleeping {
-                    subrating::sleep_split_subrating_params(conn.handle())
-                } else {
-                    subrating::default_split_subrating_params(conn.handle())
-                };
-                subrating::update_subrate_factor(stack, params).await
-            };
-
+            let sent =
+                subrating::update_subrate_factor(stack, subrating::split_subrating_params(conn.handle(), wanted)).await;
             if sent {
-                sleeping_conn_param_applied = sleeping;
+                applied = wanted;
             }
         }
-
-        sleeping = sleep_events.next_event().await.0;
+        state = *sleep_events.next_event().await;
     }
 }
 

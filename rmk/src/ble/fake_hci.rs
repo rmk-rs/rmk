@@ -112,6 +112,22 @@ impl FakeController {
         self.att_exchange(link, &request, 0x09).await
     }
 
+    /// The value handle of the characteristic `uuid`, found through its declaration.
+    #[cfg(feature = "dongle")]
+    pub(crate) async fn value_handle(&self, link: u16, uuid: Uuid) -> u16 {
+        let mut start = 1;
+        loop {
+            let reply = self.read_by_type(link, start, Uuid::new_short(0x2803)).await;
+            for declaration in reply[1..].chunks(reply[0].into()) {
+                let value_handle = u16::from_le_bytes([declaration[3], declaration[4]]);
+                if declaration[5..] == *uuid.as_raw() {
+                    return value_handle;
+                }
+                start = value_handle;
+            }
+        }
+    }
+
     pub(crate) async fn read_u8_by_type(&self, link: u16, start: u16, uuid: Uuid) -> Vec<(u16, u8)> {
         let reply = self.read_by_type(link, start, uuid).await;
         let [3, entries @ ..] = reply.as_slice() else {

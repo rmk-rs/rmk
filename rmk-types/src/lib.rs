@@ -24,6 +24,7 @@
 //! - [`battery`] — `BatteryStatus`, `ChargeState`
 //! - [`ble`] — `BleStatus`, `BleState`
 //! - [`connection`] — `ConnectionType` (USB/BLE), `UsbState`, `ConnectionStatus`
+//! - [`sleep`] — `SleepState`: how much power the keyboard may save
 //!
 //! ### Protocol
 //! - [`protocol::vial`] — Vial/Via protocol types
@@ -58,6 +59,7 @@ pub mod modifier;
 pub mod morse;
 pub mod mouse_button;
 pub mod protocol;
+pub mod sleep;
 #[cfg(feature = "steno")]
 pub mod steno;
 pub mod sticky;

@@ -129,14 +129,14 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
 
     // Concurrent requests must both complete: replies route by SEQ, not send
     // order. Bounded so a routing regression fails instead of hanging.
-    let (wpm, sleeping) = tokio::time::timeout(REQUEST_TIMEOUT, async {
-        let (wpm, sleeping) = tokio::join!(client.get_wpm(), client.get_sleep_state());
-        Ok::<_, RynkHostError>((wpm?, sleeping?))
+    let (wpm, sleep) = tokio::time::timeout(REQUEST_TIMEOUT, async {
+        let (wpm, sleep) = tokio::join!(client.get_wpm(), client.get_sleep_state());
+        Ok::<_, RynkHostError>((wpm?, sleep?))
     })
     .await
     .map_err(|_| "concurrent get_wpm + get_sleep_state timed out over QEMU UART")??;
     assert_eq!(wpm, 0);
-    assert!(!sleeping);
+    assert!(!sleep.is_sleeping());
 
     assert_eq!(client.get_default_layer().await?, 0);
     client.set_default_layer(1).await?;
@@ -274,7 +274,7 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(client.get_wpm().await?, 0);
     // Battery queries work without BLE; this fixture has no battery input.
     assert_eq!(client.get_battery_status().await?, BatteryStatus::Unavailable);
-    assert!(!client.get_sleep_state().await?);
+    assert!(!client.get_sleep_state().await?.is_sleeping());
     assert_eq!(client.get_led_indicator().await?, LedIndicator::default());
     assert_eq!(client.get_connection_type().await?, ConnectionType::Usb);
     let connection = client.get_connection_status().await?;

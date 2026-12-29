@@ -378,8 +378,11 @@ where
     }
 
     async fn on_sleep_state_event(&mut self, event: SleepStateEvent) {
-        self.ctx.sleeping = event.0;
-        self.render().await;
+        let sleeping = event.is_sleeping();
+        if sleeping != self.ctx.sleeping {
+            self.ctx.sleeping = sleeping;
+            self.render().await;
+        }
     }
 
     #[cfg(feature = "_ble")]
@@ -434,7 +437,7 @@ where
         self.ctx.caps_lock = led.caps_lock();
         self.ctx.num_lock = led.num_lock();
         self.ctx.battery = BatteryStatusEvent::current();
-        self.ctx.sleeping = SleepStateEvent::current().0;
+        self.ctx.sleeping = SleepStateEvent::current().is_sleeping();
         #[cfg(feature = "_ble")]
         {
             self.ctx.connection = crate::state::current_connection_status();
@@ -453,50 +456,114 @@ where
         let mut ticker = self.render_interval.map(Ticker::every);
 
         loop {
-            if !self.ctx.sleeping {
-                match (ticker.as_mut(), self.next_render_wait()) {
-                    // Polling enabled and a redraw is pending: wait for whichever
-                    // happens first — the next animation tick, the deferred redraw,
-                    // or a new event.
-                    (Some(ticker), Some(wait)) => {
-                        match select3(ticker.next(), Timer::after(wait), sub.next_event()).await {
-                            Either3::First(_) => self.poll().await,
-                            Either3::Second(_) => self.render().await,
-                            Either3::Third(event) => self.process(event).await,
-                        }
-                    }
-                    // Polling enabled and nothing pending: only animation ticks or
-                    // new events can wake the loop.
-                    (Some(ticker), None) => match select(ticker.next(), sub.next_event()).await {
-                        Either::First(_) => self.poll().await,
-                        Either::Second(event) => self.process(event).await,
-                    },
-                    // Event-driven mode with a deferred redraw: wait until the
-                    // rate-limit window closes, unless a new event arrives first.
-                    (None, Some(wait)) => match select(Timer::after(wait), sub.next_event()).await {
-                        Either::First(_) => self.render().await,
-                        Either::Second(event) => self.process(event).await,
-                    },
-                    // Event-driven mode with nothing pending: just block on events.
-                    (None, None) => {
-                        let event = sub.next_event().await;
-                        self.process(event).await;
+            let was_sleeping = self.ctx.sleeping;
+            // Asleep, only the animation stops. A deferred redraw still has to
+            // run: it may be the one that blanks the display.
+            match (ticker.as_mut().filter(|_| !was_sleeping), self.next_render_wait()) {
+                // Polling enabled and a redraw is pending: wait for whichever
+                // happens first — the next animation tick, the deferred redraw,
+                // or a new event.
+                (Some(ticker), Some(wait)) => {
+                    match select3(ticker.next(), Timer::after(wait), sub.next_event()).await {
+                        Either3::First(_) => self.poll().await,
+                        Either3::Second(_) => self.render().await,
+                        Either3::Third(event) => self.process(event).await,
                     }
                 }
-            } else {
-                // While sleeping, ignore timers and wait only for state changes.
-                let was_sleeping = self.ctx.sleeping;
-                let event = sub.next_event().await;
-                self.process(event).await;
-
-                if was_sleeping
-                    && !self.ctx.sleeping
-                    && let Some(ticker) = ticker.as_mut()
-                {
-                    // Restart the animation cadence after waking up.
-                    ticker.reset();
+                // Polling enabled and nothing pending: only animation ticks or
+                // new events can wake the loop.
+                (Some(ticker), None) => match select(ticker.next(), sub.next_event()).await {
+                    Either::First(_) => self.poll().await,
+                    Either::Second(event) => self.process(event).await,
+                },
+                // Event-driven mode with a deferred redraw: wait until the
+                // rate-limit window closes, unless a new event arrives first.
+                (None, Some(wait)) => match select(Timer::after(wait), sub.next_event()).await {
+                    Either::First(_) => self.render().await,
+                    Either::Second(event) => self.process(event).await,
+                },
+                // Event-driven mode with nothing pending: just block on events.
+                (None, None) => {
+                    let event = sub.next_event().await;
+                    self.process(event).await;
                 }
             }
+
+            if was_sleeping
+                && !self.ctx.sleeping
+                && let Some(ticker) = ticker.as_mut()
+            {
+                // Restart the animation cadence after waking up.
+                ticker.reset();
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::cell::RefCell;
+    use core::convert::Infallible;
+    use std::vec::Vec;
+
+    use embedded_graphics::pixelcolor::BinaryColor;
+    use rmk_types::sleep::SleepState;
+
+    use super::*;
+    use crate::event::publish_event;
+    use crate::test_support::test_block_on as block_on;
+
+    struct NoDisplay;
+
+    impl OriginDimensions for NoDisplay {
+        fn size(&self) -> Size {
+            Size::new(1, 1)
+        }
+    }
+
+    impl DrawTarget for NoDisplay {
+        type Color = BinaryColor;
+        type Error = Infallible;
+
+        fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(&mut self, _pixels: I) -> Result<(), Infallible> {
+            Ok(())
+        }
+    }
+
+    impl DisplayDriver for NoDisplay {
+        async fn init(&mut self) {}
+        async fn flush(&mut self) {}
+    }
+
+    /// Records whether each frame was drawn asleep.
+    struct SleepingFrames<'a>(&'a RefCell<Vec<bool>>);
+
+    impl DisplayRenderer<BinaryColor> for SleepingFrames<'_> {
+        async fn render<D: DrawTarget<Color = BinaryColor>>(&mut self, ctx: &RenderContext, _display: &mut D) {
+            self.0.borrow_mut().push(ctx.sleeping);
+        }
+    }
+
+    #[test]
+    fn falling_asleep_right_after_a_frame_still_draws_the_sleep_frame() {
+        block_on(async {
+            let frames = RefCell::new(Vec::new());
+            let mut processor = DisplayProcessor::with_renderer(NoDisplay, SleepingFrames(&frames))
+                .with_render_interval(Duration::from_millis(100));
+            select(processor.run(), async {
+                Timer::after_millis(110).await;
+                assert_eq!(frames.borrow().last(), Some(&false));
+                publish_event(SleepStateEvent::new(SleepState::Sleep));
+                Timer::after_millis(50).await;
+                assert_eq!(frames.borrow().last(), Some(&true));
+                let drawn = frames.borrow().len();
+                Timer::after_secs(1).await;
+                assert_eq!(frames.borrow().len(), drawn, "no animation while asleep");
+                publish_event(SleepStateEvent::new(SleepState::Active));
+                Timer::after_millis(50).await;
+                assert_eq!(frames.borrow().last(), Some(&false));
+            })
+            .await;
+        });
     }
 }

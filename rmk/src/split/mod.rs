@@ -1,5 +1,6 @@
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::connection::ConnectionStatus;
+use rmk_types::sleep::SleepState;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "dfu_split")]
 use serde::{Deserializer, Serializer};
@@ -60,8 +61,8 @@ pub(crate) enum SplitMessage {
     /// Modifier state from central to peripheral
     #[cfg(feature = "display")]
     Modifier(u8),
-    /// Sleep state from central to peripheral.
-    SleepState(bool),
+    /// Sleep state from central to peripheral, sent on every change.
+    SleepState(SleepState),
     /// Battery status, from peripheral to central
     BatteryStatus(BatteryStatusEvent),
 

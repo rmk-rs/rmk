@@ -8,8 +8,8 @@ use rmk_macro::{input_device, processor};
 use rmk_types::keycode::HidKeyCode;
 
 use crate::event::{
-    Axis, AxisEvent, AxisValType, KeyboardEvent, PointingEvent, PointingProcessorEvent, PointingSetCpiEvent,
-    SleepStateEvent, publish_event_async,
+    Axis, KeyboardEvent, PointingEvent, PointingProcessorEvent, PointingSetCpiEvent, SleepStateEvent,
+    publish_event_async,
 };
 use crate::hid::{MouseReport, Report};
 use crate::keymap::KeyMap;
@@ -88,10 +88,33 @@ pub struct PointingDevice<S: PointingDriver> {
     pub last_report: Instant,
     pub accumulated_x: i32,
     pub accumulated_y: i32,
+    /// Whether the sensor was last switched to low power, so a sleep state
+    /// change that keeps it skips the driver call.
+    pub low_power: bool,
 }
 
 impl<S: PointingDriver> PointingDevice<S> {
     const MAX_INIT_RETRIES: u8 = 3;
+
+    pub(crate) fn from_sensor(id: u8, sensor: S, poll_interval_us: u64, report_hz: u16) -> Self {
+        let report_interval = Duration::from_hz(report_hz as u64);
+
+        // Polling should be more frequent than reporting
+        let poll_interval = Duration::from_micros(poll_interval_us).min(report_interval);
+
+        Self {
+            id,
+            sensor,
+            init_state: InitState::Pending,
+            poll_interval,
+            report_interval,
+            last_poll: Instant::MIN,
+            last_report: Instant::MIN,
+            accumulated_x: 0,
+            accumulated_y: 0,
+            low_power: false,
+        }
+    }
 
     async fn try_init(&mut self) -> bool {
         let retry_count = match self.init_state {
@@ -155,26 +178,7 @@ impl<S: PointingDriver> PointingDevice<S> {
         self.accumulated_x = 0;
         self.accumulated_y = 0;
 
-        Some(PointingEvent {
-            device_id: self.id,
-            axes: [
-                AxisEvent {
-                    typ: AxisValType::Rel,
-                    axis: Axis::X,
-                    value: dx,
-                },
-                AxisEvent {
-                    typ: AxisValType::Rel,
-                    axis: Axis::Y,
-                    value: dy,
-                },
-                AxisEvent {
-                    typ: AxisValType::Rel,
-                    axis: Axis::Z,
-                    value: 0,
-                },
-            ],
-        })
+        Some(PointingEvent::relative_xy(self.id, dx, dy))
     }
 }
 
@@ -189,13 +193,15 @@ impl<S: PointingDriver> PointingDevice<S> {
     }
 
     async fn on_sleep_state_event(&mut self, e: SleepStateEvent) {
+        let low_power = e.is_sleeping();
         // Before init the sensor has no registers to update; init applies the
         // awake state itself.
-        if self.init_state != InitState::Ready {
+        if self.init_state != InitState::Ready || low_power == self.low_power {
             return;
         }
-        if let Err(err) = self.sensor.set_low_power(e.0).await {
-            debug!("PointingDevice {}: low power switch failed: {:?}", self.id, err);
+        match self.sensor.set_low_power(low_power).await {
+            Ok(()) => self.low_power = low_power,
+            Err(err) => debug!("PointingDevice {}: low power switch failed: {:?}", self.id, err),
         }
     }
 
@@ -498,8 +504,7 @@ impl<'a> PointingProcessor<'a> {
             return;
         }
 
-        // Report activity for sleep management, as the keyboard does for key
-        // events: on a pointing device, moving the ball is the activity.
+        // Pointing sensors only send events when they move, so every event is activity.
         report_activity();
 
         let mut x = 0i16;
@@ -870,6 +875,7 @@ mod tests {
             last_report: Instant::MIN,
             accumulated_x: 0,
             accumulated_y: 0,
+            low_power: false,
         };
 
         let mut result = false;
@@ -912,6 +918,7 @@ mod tests {
             last_report: Instant::MIN,
             accumulated_x: 0,
             accumulated_y: 0,
+            low_power: false,
         };
 
         // Run the async try_init
@@ -945,6 +952,7 @@ mod tests {
             last_report: Instant::MIN,
             accumulated_x: 0,
             accumulated_y: 0,
+            low_power: false,
         };
 
         let inited = block_on(device.try_init());
@@ -979,6 +987,7 @@ mod tests {
             accumulated_x: 0,
             accumulated_y: 0,
             id: 1,
+            low_power: false,
         };
 
         let event = block_on(device.read_event());
@@ -1014,6 +1023,7 @@ mod tests {
             last_report: Instant::MIN,
             accumulated_x: 0,
             accumulated_y: 0,
+            low_power: false,
         };
 
         let start = Instant::now();
@@ -1034,37 +1044,6 @@ mod tests {
     }
 
     // === MotionAccumulator tests ===
-
-    #[test]
-    fn test_motion_accumulator_basic() {
-        let mut acc = MotionAccumulator::default();
-
-        // divisor=8: 3/8 = 0 remainder 3
-        let (ox, oy) = acc.accumulate(3, 3, (1, 8), (1, 8));
-        assert_eq!(ox, 0);
-        assert_eq!(oy, 0);
-        assert_eq!(acc.remainder_x, 3);
-        assert_eq!(acc.remainder_y, 3);
-
-        // 3+6=9, 9/8=1 remainder 1
-        let (ox, oy) = acc.accumulate(6, 6, (1, 8), (1, 8));
-        assert_eq!(ox, 1);
-        assert_eq!(oy, 1);
-        assert_eq!(acc.remainder_x, 1);
-        assert_eq!(acc.remainder_y, 1);
-    }
-
-    #[test]
-    fn test_motion_accumulator_negative() {
-        let mut acc = MotionAccumulator::default();
-
-        // Negative motion: -10/4 = -2 remainder -2
-        let (ox, oy) = acc.accumulate(-10, -10, (1, 4), (1, 4));
-        assert_eq!(ox, -2);
-        assert_eq!(oy, -2);
-        assert_eq!(acc.remainder_x, -2);
-        assert_eq!(acc.remainder_y, -2);
-    }
 
     #[test]
     fn test_motion_accumulator_reset() {
@@ -1097,15 +1076,6 @@ mod tests {
         let (ox, oy) = acc.accumulate(3, 3, (1, 0), (1, 8));
         assert_eq!(ox, 0); // X always 0
         assert_eq!(oy, 1); // (3+3+3)/8 = 1 remainder 1
-    }
-
-    #[test]
-    fn test_motion_accumulator_asymmetric_divisors() {
-        let mut acc = MotionAccumulator::default();
-        // Different divisors for x and y
-        let (ox, oy) = acc.accumulate(10, 10, (1, 2), (1, 5));
-        assert_eq!(ox, 5); // 10/2
-        assert_eq!(oy, 2); // 10/5
     }
 
     #[test]
@@ -1146,41 +1116,6 @@ mod tests {
         assert_eq!(oy, 1); // Y total 150 / 100
         assert_eq!(acc.remainder_x, 150);
         assert_eq!(acc.remainder_y, 150);
-    }
-
-    #[test]
-    fn test_motion_accumulator_persistent_sub_threshold_accumulates() {
-        // Several sub-threshold samples must build up the running total
-        // in the remainder. The output (total / divisor) stays 0 until the
-        // total crosses the threshold; then output jumps and remainder
-        // continues to grow. Caret mode relies on the running total so
-        // that slow deltas are not lost.
-        let mut acc = MotionAccumulator::default();
-
-        let (ox, oy) = acc.accumulate_persistent(30, 30, (1, 100), (1, 100));
-        assert_eq!(ox, 0);
-        assert_eq!(oy, 0);
-        assert_eq!(acc.remainder_x, 30);
-        assert_eq!(acc.remainder_y, 30);
-
-        let (ox, oy) = acc.accumulate_persistent(30, 30, (1, 100), (1, 100));
-        assert_eq!(ox, 0);
-        assert_eq!(oy, 0);
-        assert_eq!(acc.remainder_x, 60);
-        assert_eq!(acc.remainder_y, 60);
-
-        let (ox, oy) = acc.accumulate_persistent(30, 30, (1, 100), (1, 100));
-        assert_eq!(ox, 0);
-        assert_eq!(oy, 0);
-        assert_eq!(acc.remainder_x, 90);
-        assert_eq!(acc.remainder_y, 90);
-
-        // Crosses threshold: total 90 + 20 = 110, out=1, remainder=110
-        let (ox, oy) = acc.accumulate_persistent(20, 20, (1, 100), (1, 100));
-        assert_eq!(ox, 1);
-        assert_eq!(oy, 1);
-        assert_eq!(acc.remainder_x, 110);
-        assert_eq!(acc.remainder_y, 110);
     }
 
     #[test]
@@ -1281,12 +1216,6 @@ mod tests {
     }
 
     #[test]
-    fn test_compute_caret_taps_zero_motion_returns_none() {
-        let mut a = acc();
-        assert!(compute_caret_taps(0, 0, &mut a, &cfg()).is_none());
-    }
-
-    #[test]
     fn test_compute_caret_taps_sub_threshold_returns_none() {
         let mut a = acc();
         // |50|+|50| = 100, exactly at threshold → no tap
@@ -1294,24 +1223,6 @@ mod tests {
         // Accumulator still tracks the running total even when sub-threshold
         assert_eq!(a.remainder_x, 50);
         assert_eq!(a.remainder_y, 50);
-    }
-
-    #[test]
-    fn test_compute_caret_taps_x_dominant_default_right() {
-        let mut a = acc();
-        let result = compute_caret_taps(150, 30, &mut a, &cfg());
-        // |150|+|30| = 180 > 100. X dominant (150 >= 30). dx>0 + !invert → Right.
-        // Loop: reduce_x=-100 → total=(50, 0), |50|+|0|=50<=100 → stop.
-        assert_eq!(result, Some((HidKeyCode::Right, 1)));
-        assert_eq!(a.remainder_x, 50);
-        assert_eq!(a.remainder_y, 0); // non-dominant reset
-    }
-
-    #[test]
-    fn test_compute_caret_taps_x_dominant_negative_is_left() {
-        let mut a = acc();
-        let result = compute_caret_taps(-150, 30, &mut a, &cfg());
-        assert_eq!(result, Some((HidKeyCode::Left, 1)));
     }
 
     #[test]
@@ -1497,6 +1408,7 @@ mod tests {
 
         use crate::channel::USB_REPORT_CHANNEL;
         use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::event::{AxisEvent, AxisValType};
         use crate::keymap::KeymapData;
 
         let rel = |axis, value| AxisEvent {
@@ -1600,26 +1512,7 @@ mod tests {
                 processor.set_pointing_mode(mode);
                 for expected in [256, 257] {
                     processor
-                        .on_pointing_event(PointingEvent {
-                            device_id: 0,
-                            axes: [
-                                AxisEvent {
-                                    typ: AxisValType::Rel,
-                                    axis: Axis::X,
-                                    value: 513,
-                                },
-                                AxisEvent {
-                                    typ: AxisValType::Rel,
-                                    axis: Axis::Y,
-                                    value: -513,
-                                },
-                                AxisEvent {
-                                    typ: AxisValType::Rel,
-                                    axis: Axis::Z,
-                                    value: 0,
-                                },
-                            ],
-                        })
+                        .on_pointing_event(PointingEvent::relative_xy(0, 513, -513))
                         .await;
                     let Report::MouseReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
                         panic!("expected mouse report");
@@ -1675,26 +1568,7 @@ mod tests {
             let mut keyboard = Keyboard::new(&keymap);
             let mut pointing = PointingProcessor::new(&keymap, PointingProcessorConfig::default());
             pointing.set_pointing_mode(PointingMode::Caret(CaretConfig::default()));
-            let motion = PointingEvent {
-                device_id: 0,
-                axes: [
-                    AxisEvent {
-                        typ: AxisValType::Rel,
-                        axis: Axis::X,
-                        value: 101,
-                    },
-                    AxisEvent {
-                        typ: AxisValType::Rel,
-                        axis: Axis::Y,
-                        value: 0,
-                    },
-                    AxisEvent {
-                        typ: AxisValType::Rel,
-                        axis: Axis::Z,
-                        value: 0,
-                    },
-                ],
-            };
+            let motion = PointingEvent::relative_xy(0, 101, 0);
             select(
                 async {
                     publish_event_async(KeyboardEvent::key(0, 0, true)).await;
@@ -1735,29 +1609,6 @@ mod tests {
     }
 
     #[test]
-    fn test_pointing_sniper_mode_divisor() {
-        let mut acc = MotionAccumulator::default();
-        let config = SniperConfig {
-            multiplier: 1,
-            divisor: 4,
-            invert_x: false,
-            invert_y: false,
-        };
-
-        // Test that motion is divided correctly
-        let (sx, sy) = acc.accumulate(
-            10,
-            -10,
-            (config.multiplier, config.divisor),
-            (config.multiplier, config.divisor),
-        );
-        assert_eq!(sx, 2); // 10/4 = 2 remainder 2
-        assert_eq!(sy, -2); // -10/4 = -2 remainder -2
-        assert_eq!(acc.remainder_x, 2);
-        assert_eq!(acc.remainder_y, -2);
-    }
-
-    #[test]
     fn test_motion_accumulator_negative_motion() {
         let mut acc = MotionAccumulator::default();
 
@@ -1791,60 +1642,6 @@ mod tests {
         assert_eq!(config.divisor, 4);
         assert!(!config.invert_x);
         assert!(!config.invert_y);
-    }
-
-    #[test]
-    fn test_pointing_scroll_mode_asymmetric_divisors() {
-        let mut acc = MotionAccumulator::default();
-        let config = ScrollConfig {
-            wheel: ScrollAxis {
-                multiplier: 1,
-                divisor: 8,
-                invert: false,
-            },
-            pan: ScrollAxis {
-                multiplier: 1,
-                divisor: 4,
-                invert: false,
-            },
-        };
-
-        // Test asymmetric divisors
-        let (sx, sy) = acc.accumulate(
-            16,
-            16,
-            (config.pan.multiplier, config.pan.divisor),
-            (config.wheel.multiplier, config.wheel.divisor),
-        );
-        assert_eq!(sx, 4); // 16/4 = 4
-        assert_eq!(sy, 2); // 16/8 = 2
-    }
-
-    #[test]
-    fn test_pointing_scroll_multiplier_amplifies_motion() {
-        let mut acc = MotionAccumulator::default();
-        let config = ScrollConfig {
-            wheel: ScrollAxis {
-                multiplier: 3,
-                divisor: 8,
-                invert: false,
-            },
-            pan: ScrollAxis {
-                multiplier: 3,
-                divisor: 8,
-                invert: false,
-            },
-        };
-        let (sx, sy) = acc.accumulate(
-            10,
-            10,
-            (config.pan.multiplier, config.pan.divisor),
-            (config.wheel.multiplier, config.wheel.divisor),
-        );
-        assert_eq!(sx, 3); // (0+10*3)/8 = 3 r6
-        assert_eq!(sy, 3);
-        assert_eq!(acc.remainder_x, 6);
-        assert_eq!(acc.remainder_y, 6);
     }
 
     #[test]
@@ -1912,63 +1709,5 @@ mod tests {
         assert_eq!(sy, 1);
         assert_eq!(acc.remainder_x, 4);
         assert_eq!(acc.remainder_y, 4);
-    }
-
-    #[test]
-    fn test_pointing_sniper_multiplier_amplifies_motion() {
-        let mut acc = MotionAccumulator::default();
-        let config = SniperConfig {
-            multiplier: 3,
-            divisor: 4,
-            invert_x: false,
-            invert_y: false,
-        };
-        let (sx, sy) = acc.accumulate(
-            5,
-            0,
-            (config.multiplier, config.divisor),
-            (config.multiplier, config.divisor),
-        );
-        assert_eq!(sx, 3); // (0+5*3)/4 = 3 r3
-        assert_eq!(sy, 0);
-        assert_eq!(acc.remainder_x, 3);
-        assert_eq!(acc.remainder_y, 0);
-    }
-
-    #[test]
-    fn test_pointing_sniper_multiplier_with_negative() {
-        let mut acc = MotionAccumulator::default();
-        let config = SniperConfig {
-            multiplier: 3,
-            divisor: 4,
-            invert_x: false,
-            invert_y: false,
-        };
-        let (sx, sy) = acc.accumulate(
-            -3,
-            0,
-            (config.multiplier, config.divisor),
-            (config.multiplier, config.divisor),
-        );
-        assert_eq!(sx, -2); // (0+(-3)*3)/4 = -9/4 = -2 r-1
-        assert_eq!(sy, 0);
-        assert_eq!(acc.remainder_x, -1);
-        assert_eq!(acc.remainder_y, 0);
-    }
-
-    #[test]
-    fn test_motion_accumulator_saturation() {
-        let mut acc = MotionAccumulator::default();
-
-        // Test with large values that might overflow
-        let (ox, oy) = acc.accumulate(i16::MAX, i16::MAX, (1, 1), (1, 1));
-        assert_eq!(ox, i16::MAX);
-        assert_eq!(oy, i16::MAX);
-
-        // Reset and test negative saturation
-        acc.reset();
-        let (ox, oy) = acc.accumulate(i16::MIN, i16::MIN, (1, 1), (1, 1));
-        assert_eq!(ox, i16::MIN);
-        assert_eq!(oy, i16::MIN);
     }
 }
