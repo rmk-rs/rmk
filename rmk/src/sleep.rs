@@ -200,30 +200,9 @@ mod tests {
 
         use crate::config::{BehaviorConfig, PositionalConfig};
         use crate::core_traits::Runnable;
-        use crate::event::{Axis, AxisEvent, AxisValType, PointingEvent, publish_event};
+        use crate::event::{PointingEvent, publish_event};
         use crate::input_device::pointing::{PointingProcessor, PointingProcessorConfig};
         use crate::keymap::{KeyMap, KeymapData};
-
-        let roll = || PointingEvent {
-            device_id: 0,
-            axes: [
-                AxisEvent {
-                    typ: AxisValType::Rel,
-                    axis: Axis::X,
-                    value: 4,
-                },
-                AxisEvent {
-                    typ: AxisValType::Rel,
-                    axis: Axis::Y,
-                    value: -3,
-                },
-                AxisEvent {
-                    typ: AxisValType::Rel,
-                    axis: Axis::Z,
-                    value: 0,
-                },
-            ],
-        };
 
         block_on(async {
             let mut behavior = BehaviorConfig::default();
@@ -238,7 +217,7 @@ mod tests {
                 for _ in 0..3 {
                     Timer::after_millis(600).await;
                     assert!(!sleeping(), "ball motion must restart the idle timeout");
-                    publish_event(roll());
+                    publish_event(PointingEvent::relative_xy(0, 4, -3));
                     // Let the processor pick the event up before the next check.
                     Timer::after_millis(1).await;
                 }

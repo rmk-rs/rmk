@@ -733,7 +733,6 @@ mod tests {
     use embedded_hal_async::digital::Wait;
 
     use super::*;
-    use crate::event::{AxisEvent, AxisValType};
     use crate::input_device::InputDevice;
     use crate::test_support::test_block_on as block_on;
 
@@ -1479,6 +1478,7 @@ mod tests {
 
         use crate::channel::USB_REPORT_CHANNEL;
         use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::event::{AxisEvent, AxisValType};
         use crate::keymap::KeymapData;
 
         let rel = |axis, value| AxisEvent {
@@ -1582,26 +1582,7 @@ mod tests {
                 processor.set_pointing_mode(mode);
                 for expected in [256, 257] {
                     processor
-                        .on_pointing_event(PointingEvent {
-                            device_id: 0,
-                            axes: [
-                                AxisEvent {
-                                    typ: AxisValType::Rel,
-                                    axis: Axis::X,
-                                    value: 513,
-                                },
-                                AxisEvent {
-                                    typ: AxisValType::Rel,
-                                    axis: Axis::Y,
-                                    value: -513,
-                                },
-                                AxisEvent {
-                                    typ: AxisValType::Rel,
-                                    axis: Axis::Z,
-                                    value: 0,
-                                },
-                            ],
-                        })
+                        .on_pointing_event(PointingEvent::relative_xy(0, 513, -513))
                         .await;
                     let Report::MouseReport(report) = USB_REPORT_CHANNEL.try_receive().unwrap() else {
                         panic!("expected mouse report");
@@ -1657,26 +1638,7 @@ mod tests {
             let mut keyboard = Keyboard::new(&keymap);
             let mut pointing = PointingProcessor::new(&keymap, PointingProcessorConfig::default());
             pointing.set_pointing_mode(PointingMode::Caret(CaretConfig::default()));
-            let motion = PointingEvent {
-                device_id: 0,
-                axes: [
-                    AxisEvent {
-                        typ: AxisValType::Rel,
-                        axis: Axis::X,
-                        value: 101,
-                    },
-                    AxisEvent {
-                        typ: AxisValType::Rel,
-                        axis: Axis::Y,
-                        value: 0,
-                    },
-                    AxisEvent {
-                        typ: AxisValType::Rel,
-                        axis: Axis::Z,
-                        value: 0,
-                    },
-                ],
-            };
+            let motion = PointingEvent::relative_xy(0, 101, 0);
             select(
                 async {
                     publish_event_async(KeyboardEvent::key(0, 0, true)).await;
