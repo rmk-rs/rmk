@@ -505,7 +505,11 @@ async fn discover_and_run_manager<
     // Started only now, so discovery runs on the fast initial link.
     let conn_params = update_conn_params_on_sleep_change(stack, conn);
     #[cfg(not(feature = "custom_message"))]
-    select(PeripheralManager::new(split_ble_driver, id, matrix_config).run(), conn_params).await;
+    select(
+        PeripheralManager::new(split_ble_driver, id, matrix_config).run(),
+        conn_params,
+    )
+    .await;
     // A peripheral built without `custom_message` has no such characteristics;
     #[cfg(feature = "custom_message")]
     {
