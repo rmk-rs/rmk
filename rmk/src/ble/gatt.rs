@@ -94,6 +94,8 @@ pub(super) async fn gatt_events_task(
             }
             GattConnectionEvent::Gatt { event: gatt_event } => {
                 let mut cccd_updated = false;
+                #[cfg(feature = "dongle")]
+                let mut dongle_cccd_written = false;
                 let result = match &gatt_event {
                     GattEvent::Read(event) => {
                         debug!("Read GATT Event: {:?}", event.handle());
@@ -126,6 +128,12 @@ pub(super) async fn gatt_events_task(
                         });
                         let data = &data_buf[..data_len.min(data_buf.len())];
                         let mut control_point_write = false;
+                        #[cfg(feature = "dongle")]
+                        if profile_id == crate::channel::DONGLE_PROFILE
+                            && Some(event.handle()) == server.dongle_event_service.event.cccd_handle
+                        {
+                            dongle_cccd_written = true;
+                        }
 
                         if event.handle() == output_keyboard.handle {
                             if data_len == 1 {
@@ -203,11 +211,6 @@ pub(super) async fn gatt_events_task(
                     GattEvent::NotAllowed(_) => None,
                 };
 
-                #[cfg(feature = "dongle")]
-                let dongle_cccd_written = profile_id == crate::channel::DONGLE_PROFILE
-                    && matches!(&gatt_event, GattEvent::Write(event)
-                        if Some(event.handle()) == server.dongle_event_service.event.cccd_handle);
-
                 // This step is also performed at drop(), but writing it explicitly is necessary
                 // in order to ensure reply is sent.
                 let result = if let Some(code) = result {
@@ -228,17 +231,15 @@ pub(super) async fn gatt_events_task(
                         profile_manager.update_profile_cccd_table(profile_id, &conn.raw().peer_identity(), bytes);
                     }
                 }
+                #[cfg(feature = "dongle")]
+                if dongle_cccd_written {
+                    // The dongle is only notified of changes, so tell it the current state once.
+                    // `accept` subscribed it; before that, the notification would be dropped.
+                    let state = DongleEvent::Sleep(SleepStateEvent::current());
+                    dongle_event::notify(server, conn, &state).await;
+                }
                 match result {
-                    Ok(reply) => {
-                        reply.send().await;
-                        #[cfg(feature = "dongle")]
-                        if dongle_cccd_written {
-                            // The dongle is only notified of changes, so tell it the current state once.
-                            // Before `accept` it isn't subscribed yet and the notification would be dropped.
-                            let state = DongleEvent::Sleep(SleepStateEvent::current());
-                            dongle_event::notify(server, conn, &state).await;
-                        }
-                    }
+                    Ok(reply) => reply.send().await,
                     Err(e) => warn!("[gatt] error sending response: {:?}", e),
                 }
             }
