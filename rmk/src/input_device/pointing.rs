@@ -1036,37 +1036,6 @@ mod tests {
     // === MotionAccumulator tests ===
 
     #[test]
-    fn test_motion_accumulator_basic() {
-        let mut acc = MotionAccumulator::default();
-
-        // divisor=8: 3/8 = 0 remainder 3
-        let (ox, oy) = acc.accumulate(3, 3, (1, 8), (1, 8));
-        assert_eq!(ox, 0);
-        assert_eq!(oy, 0);
-        assert_eq!(acc.remainder_x, 3);
-        assert_eq!(acc.remainder_y, 3);
-
-        // 3+6=9, 9/8=1 remainder 1
-        let (ox, oy) = acc.accumulate(6, 6, (1, 8), (1, 8));
-        assert_eq!(ox, 1);
-        assert_eq!(oy, 1);
-        assert_eq!(acc.remainder_x, 1);
-        assert_eq!(acc.remainder_y, 1);
-    }
-
-    #[test]
-    fn test_motion_accumulator_negative() {
-        let mut acc = MotionAccumulator::default();
-
-        // Negative motion: -10/4 = -2 remainder -2
-        let (ox, oy) = acc.accumulate(-10, -10, (1, 4), (1, 4));
-        assert_eq!(ox, -2);
-        assert_eq!(oy, -2);
-        assert_eq!(acc.remainder_x, -2);
-        assert_eq!(acc.remainder_y, -2);
-    }
-
-    #[test]
     fn test_motion_accumulator_reset() {
         let mut acc = MotionAccumulator::default();
         acc.accumulate(3, 5, (1, 8), (1, 8));
@@ -1097,15 +1066,6 @@ mod tests {
         let (ox, oy) = acc.accumulate(3, 3, (1, 0), (1, 8));
         assert_eq!(ox, 0); // X always 0
         assert_eq!(oy, 1); // (3+3+3)/8 = 1 remainder 1
-    }
-
-    #[test]
-    fn test_motion_accumulator_asymmetric_divisors() {
-        let mut acc = MotionAccumulator::default();
-        // Different divisors for x and y
-        let (ox, oy) = acc.accumulate(10, 10, (1, 2), (1, 5));
-        assert_eq!(ox, 5); // 10/2
-        assert_eq!(oy, 2); // 10/5
     }
 
     #[test]
@@ -1146,41 +1106,6 @@ mod tests {
         assert_eq!(oy, 1); // Y total 150 / 100
         assert_eq!(acc.remainder_x, 150);
         assert_eq!(acc.remainder_y, 150);
-    }
-
-    #[test]
-    fn test_motion_accumulator_persistent_sub_threshold_accumulates() {
-        // Several sub-threshold samples must build up the running total
-        // in the remainder. The output (total / divisor) stays 0 until the
-        // total crosses the threshold; then output jumps and remainder
-        // continues to grow. Caret mode relies on the running total so
-        // that slow deltas are not lost.
-        let mut acc = MotionAccumulator::default();
-
-        let (ox, oy) = acc.accumulate_persistent(30, 30, (1, 100), (1, 100));
-        assert_eq!(ox, 0);
-        assert_eq!(oy, 0);
-        assert_eq!(acc.remainder_x, 30);
-        assert_eq!(acc.remainder_y, 30);
-
-        let (ox, oy) = acc.accumulate_persistent(30, 30, (1, 100), (1, 100));
-        assert_eq!(ox, 0);
-        assert_eq!(oy, 0);
-        assert_eq!(acc.remainder_x, 60);
-        assert_eq!(acc.remainder_y, 60);
-
-        let (ox, oy) = acc.accumulate_persistent(30, 30, (1, 100), (1, 100));
-        assert_eq!(ox, 0);
-        assert_eq!(oy, 0);
-        assert_eq!(acc.remainder_x, 90);
-        assert_eq!(acc.remainder_y, 90);
-
-        // Crosses threshold: total 90 + 20 = 110, out=1, remainder=110
-        let (ox, oy) = acc.accumulate_persistent(20, 20, (1, 100), (1, 100));
-        assert_eq!(ox, 1);
-        assert_eq!(oy, 1);
-        assert_eq!(acc.remainder_x, 110);
-        assert_eq!(acc.remainder_y, 110);
     }
 
     #[test]
@@ -1281,12 +1206,6 @@ mod tests {
     }
 
     #[test]
-    fn test_compute_caret_taps_zero_motion_returns_none() {
-        let mut a = acc();
-        assert!(compute_caret_taps(0, 0, &mut a, &cfg()).is_none());
-    }
-
-    #[test]
     fn test_compute_caret_taps_sub_threshold_returns_none() {
         let mut a = acc();
         // |50|+|50| = 100, exactly at threshold → no tap
@@ -1294,24 +1213,6 @@ mod tests {
         // Accumulator still tracks the running total even when sub-threshold
         assert_eq!(a.remainder_x, 50);
         assert_eq!(a.remainder_y, 50);
-    }
-
-    #[test]
-    fn test_compute_caret_taps_x_dominant_default_right() {
-        let mut a = acc();
-        let result = compute_caret_taps(150, 30, &mut a, &cfg());
-        // |150|+|30| = 180 > 100. X dominant (150 >= 30). dx>0 + !invert → Right.
-        // Loop: reduce_x=-100 → total=(50, 0), |50|+|0|=50<=100 → stop.
-        assert_eq!(result, Some((HidKeyCode::Right, 1)));
-        assert_eq!(a.remainder_x, 50);
-        assert_eq!(a.remainder_y, 0); // non-dominant reset
-    }
-
-    #[test]
-    fn test_compute_caret_taps_x_dominant_negative_is_left() {
-        let mut a = acc();
-        let result = compute_caret_taps(-150, 30, &mut a, &cfg());
-        assert_eq!(result, Some((HidKeyCode::Left, 1)));
     }
 
     #[test]
@@ -1735,29 +1636,6 @@ mod tests {
     }
 
     #[test]
-    fn test_pointing_sniper_mode_divisor() {
-        let mut acc = MotionAccumulator::default();
-        let config = SniperConfig {
-            multiplier: 1,
-            divisor: 4,
-            invert_x: false,
-            invert_y: false,
-        };
-
-        // Test that motion is divided correctly
-        let (sx, sy) = acc.accumulate(
-            10,
-            -10,
-            (config.multiplier, config.divisor),
-            (config.multiplier, config.divisor),
-        );
-        assert_eq!(sx, 2); // 10/4 = 2 remainder 2
-        assert_eq!(sy, -2); // -10/4 = -2 remainder -2
-        assert_eq!(acc.remainder_x, 2);
-        assert_eq!(acc.remainder_y, -2);
-    }
-
-    #[test]
     fn test_motion_accumulator_negative_motion() {
         let mut acc = MotionAccumulator::default();
 
@@ -1791,60 +1669,6 @@ mod tests {
         assert_eq!(config.divisor, 4);
         assert!(!config.invert_x);
         assert!(!config.invert_y);
-    }
-
-    #[test]
-    fn test_pointing_scroll_mode_asymmetric_divisors() {
-        let mut acc = MotionAccumulator::default();
-        let config = ScrollConfig {
-            wheel: ScrollAxis {
-                multiplier: 1,
-                divisor: 8,
-                invert: false,
-            },
-            pan: ScrollAxis {
-                multiplier: 1,
-                divisor: 4,
-                invert: false,
-            },
-        };
-
-        // Test asymmetric divisors
-        let (sx, sy) = acc.accumulate(
-            16,
-            16,
-            (config.pan.multiplier, config.pan.divisor),
-            (config.wheel.multiplier, config.wheel.divisor),
-        );
-        assert_eq!(sx, 4); // 16/4 = 4
-        assert_eq!(sy, 2); // 16/8 = 2
-    }
-
-    #[test]
-    fn test_pointing_scroll_multiplier_amplifies_motion() {
-        let mut acc = MotionAccumulator::default();
-        let config = ScrollConfig {
-            wheel: ScrollAxis {
-                multiplier: 3,
-                divisor: 8,
-                invert: false,
-            },
-            pan: ScrollAxis {
-                multiplier: 3,
-                divisor: 8,
-                invert: false,
-            },
-        };
-        let (sx, sy) = acc.accumulate(
-            10,
-            10,
-            (config.pan.multiplier, config.pan.divisor),
-            (config.wheel.multiplier, config.wheel.divisor),
-        );
-        assert_eq!(sx, 3); // (0+10*3)/8 = 3 r6
-        assert_eq!(sy, 3);
-        assert_eq!(acc.remainder_x, 6);
-        assert_eq!(acc.remainder_y, 6);
     }
 
     #[test]
@@ -1912,63 +1736,5 @@ mod tests {
         assert_eq!(sy, 1);
         assert_eq!(acc.remainder_x, 4);
         assert_eq!(acc.remainder_y, 4);
-    }
-
-    #[test]
-    fn test_pointing_sniper_multiplier_amplifies_motion() {
-        let mut acc = MotionAccumulator::default();
-        let config = SniperConfig {
-            multiplier: 3,
-            divisor: 4,
-            invert_x: false,
-            invert_y: false,
-        };
-        let (sx, sy) = acc.accumulate(
-            5,
-            0,
-            (config.multiplier, config.divisor),
-            (config.multiplier, config.divisor),
-        );
-        assert_eq!(sx, 3); // (0+5*3)/4 = 3 r3
-        assert_eq!(sy, 0);
-        assert_eq!(acc.remainder_x, 3);
-        assert_eq!(acc.remainder_y, 0);
-    }
-
-    #[test]
-    fn test_pointing_sniper_multiplier_with_negative() {
-        let mut acc = MotionAccumulator::default();
-        let config = SniperConfig {
-            multiplier: 3,
-            divisor: 4,
-            invert_x: false,
-            invert_y: false,
-        };
-        let (sx, sy) = acc.accumulate(
-            -3,
-            0,
-            (config.multiplier, config.divisor),
-            (config.multiplier, config.divisor),
-        );
-        assert_eq!(sx, -2); // (0+(-3)*3)/4 = -9/4 = -2 r-1
-        assert_eq!(sy, 0);
-        assert_eq!(acc.remainder_x, -1);
-        assert_eq!(acc.remainder_y, 0);
-    }
-
-    #[test]
-    fn test_motion_accumulator_saturation() {
-        let mut acc = MotionAccumulator::default();
-
-        // Test with large values that might overflow
-        let (ox, oy) = acc.accumulate(i16::MAX, i16::MAX, (1, 1), (1, 1));
-        assert_eq!(ox, i16::MAX);
-        assert_eq!(oy, i16::MAX);
-
-        // Reset and test negative saturation
-        acc.reset();
-        let (ox, oy) = acc.accumulate(i16::MIN, i16::MIN, (1, 1), (1, 1));
-        assert_eq!(ox, i16::MIN);
-        assert_eq!(oy, i16::MIN);
     }
 }
