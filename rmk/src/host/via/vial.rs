@@ -261,6 +261,16 @@ pub(crate) async fn process_vial<'a>(
                         let hold_after_tap = from_via_keycode(LittleEndian::read_u16(&report.output_data[10..12]));
                         let timeout_ms = LittleEndian::read_u16(&report.output_data[12..14]);
 
+                        // Morse slots hold a single `Action`, which can't express a sticky key.
+                        if [tap, hold, double_tap, hold_after_tap]
+                            .iter()
+                            .any(|a| matches!(a, KeyAction::Sticky(..)))
+                        {
+                            warn!("Sticky keys can't be used in a tap dance");
+                            report.input_data[0] = 0xFF;
+                            return;
+                        }
+
                         let _ = ctx
                             .update_morse(morse_idx, |morse: &mut Morse| {
                                 let _ = morse.put(TAP, tap.to_action());

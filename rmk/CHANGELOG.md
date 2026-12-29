@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resolve morse and tap-hold keys in press order so rolled inputs preserve typing order and use the resolved layer or modifier.
 - Apply `unilateral_tap` in all morse modes and let configured tap-dance continuations take precedence over `quick_tap_timeout`.
 - **BREAKING**: `ActionEvent` carries the action as executed: `Again`/`Repeat` and `GraveEscape` arrive as the key they send, modifier keycodes and modifier-only `WM` as `Action::Modifier`, and empty actions as `Action::No`. `HidKeyCode::is_keyboard_key` and `KeyCode::is_basic_keyboard_key` are removed.
-- **BREAKING**: Replace `[behavior.one_shot]`, `[behavior.one_shot_modifiers]`, `Action::OneShotLayer`, and `Action::OneShotModifier` with unified sticky keys (`[behavior.sticky_key]`, `KeyAction::Sticky`, `SK`, `OSM`, `OSL`) supporting named profiles, release conditions, and ignore key groups. Bump Rynk protocol version to 0.4.
+- **BREAKING**: Replace `[behavior.one_shot]`, `[behavior.one_shot_modifiers]`, `Action::OneShotLayer`, and `Action::OneShotModifier` with unified sticky keys (`[behavior.sticky_key]`, `KeyAction::Sticky`, `SK`, `OSM`, `OSL`) supporting named profiles, release conditions, and ignore key groups. A sticky modifier is now sent to the host as soon as it is tapped, and tap-dance, tap-hold and macro slots no longer accept `OSM`/`OSL`. Bump Rynk protocol version to 0.4.
 - Modifier keys behave like `MOD()`: `Repeat` skips them and Caps Word ends on modifier, `LM` and consumer keys. `GraveEscape` counts sticky modifiers and ignores fork-suppressed ones, and the auto mouse layer classifies `Repeat` and `GraveEscape` by the key they send.
 
 ### Added

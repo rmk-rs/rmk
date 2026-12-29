@@ -106,12 +106,15 @@ impl StickyState {
             .any(|s| matches!(s.phase, Phase::Consuming(src) if src == source))
     }
 
-    /// Mark stickies waiting on `source` to release as ready to release.
+    /// Mark stickies used by `source`, or by any key if `None`, as ready to release.
     /// Returns `true` if any sticky transitioned to `Phase::Releasing`.
-    pub(super) fn release_consumers(&mut self, source: KeyboardEventSource) -> bool {
+    pub(super) fn release_consumers(&mut self, source: Option<KeyboardEventSource>) -> bool {
         let mut released = false;
         for sticky in self.slots.iter_mut().flatten() {
-            if matches!(sticky.phase, Phase::Consuming(src) if src == source) {
+            // A sticky chained to another one ends with it, not with the next key.
+            if let Phase::Consuming(src) = sticky.phase
+                && source.map_or(!matches!(src, KeyboardEventSource::Sticky(_)), |s| s == src)
+            {
                 sticky.phase = Phase::Releasing;
                 released = true;
             }
@@ -241,7 +244,14 @@ impl Keyboard<'_> {
             let ignored = p
                 .ignore
                 .is_some_and(|ignore| ignore.matches(Some(action), source.as_key_pos(), self.keymap.hand(source)));
-            match (holder, waiting, ignored, mode) {
+            // Modifiers combine with a waiting sticky modifier instead of using it up. In `AfterRelease`
+            // mode another sticky modifier is chained instead, so both end together.
+            let joins = waiting
+                && holds_modifier(action)
+                && holds_modifier(sticky.target)
+                && !(mode == StickyOnKeyReleaseMode::AfterRelease
+                    && matches!(holder, Some(KeyboardEventSource::Sticky(_))));
+            match (holder, waiting, ignored || joins, mode) {
                 (None, true, false, StickyOnKeyReleaseMode::BeforePress)
                 | (Some(_), true, false, StickyOnKeyReleaseMode::AfterPress) => {
                     sticky.phase = Phase::Releasing;
@@ -294,7 +304,7 @@ impl Keyboard<'_> {
                 pressed: false,
             };
             // Mark consumers before awaiting so `StickyEntry` doesn't stay live across `.await`.
-            self.stickies.release_consumers(release.source);
+            self.stickies.release_consumers(Some(release.source));
             keyboard_report |= self.execute_action(target, release, source).await;
         }
         if keyboard_report {
@@ -304,6 +314,10 @@ impl Keyboard<'_> {
             }
         }
     }
+}
+
+fn holds_modifier(action: Action) -> bool {
+    matches!(action, Action::Modifier(_) | Action::LayerOnWithModifier(_, _))
 }
 
 /// Whether a resolved `action` can consume a sticky key (before checking `ignore`).

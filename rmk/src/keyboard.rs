@@ -451,12 +451,13 @@ impl<'a> Keyboard<'a> {
                     .keys
                     .iter()
                     .any(|k| k.source == source && matches!(k.state, KeyState::Released(_)))
-                && let Some(action) = match key_action {
-                    KeyAction::Single(a) | KeyAction::Tap(a) => Some(a),
-                    KeyAction::Sticky(a, p) if !self.stickies.matches_sticky_press(source, a, p) => Some(a),
-                    _ => None,
-                }
-                && self.on_sticky_press(self.resolve_action(action, event), source, None)
+                && (self.stickies.release_consumers(None)
+                    || match key_action {
+                        KeyAction::Single(a) | KeyAction::Tap(a) => Some(a),
+                        KeyAction::Sticky(a, p) if !self.stickies.matches_sticky_press(source, a, p) => Some(a),
+                        _ => None,
+                    }
+                    .is_some_and(|a| self.on_sticky_press(self.resolve_action(a, event), source, None)))
             {
                 self.input_time = key.time;
                 key.state = KeyState::Queued {
@@ -584,7 +585,9 @@ impl<'a> Keyboard<'a> {
         input_source: KeyboardEventSource,
     ) -> Action {
         let mut resolved = self.resolve_action(action, event);
-        while event.pressed && self.on_sticky_press(resolved, input_source, None) {
+        while event.pressed
+            && (self.stickies.release_consumers(None) || self.on_sticky_press(resolved, input_source, None))
+        {
             self.release_stickies(false, None).await;
             resolved = self.resolve_action(action, event);
         }
@@ -595,7 +598,7 @@ impl<'a> Keyboard<'a> {
         if event.pressed {
             self.on_sticky_press(resolved, input_source, Some(event.source));
         } else {
-            self.stickies.release_consumers(event.source);
+            self.stickies.release_consumers(Some(event.source));
         }
         self.release_stickies(sent_keyboard_report && event.pressed, None).await;
         resolved
@@ -984,7 +987,7 @@ impl<'a> Keyboard<'a> {
                         let release = if pressed {
                             self.on_sticky_press(action, KeyboardEventSource::Macro, Some(KeyboardEventSource::Macro))
                         } else {
-                            self.stickies.release_consumers(KeyboardEventSource::Macro)
+                            self.stickies.release_consumers(Some(KeyboardEventSource::Macro))
                         };
                         if release {
                             self.release_stickies(false, Some(modifiers)).await;
@@ -1053,15 +1056,12 @@ impl<'a> Keyboard<'a> {
             return;
         }
         let prev_mods = self.held_modifiers();
-        let mut evicted_macro = false;
         // A macro's keys have no physical owner: a matching macro release or physical press takes them over.
         self.registered.retain(|k| match k.source {
             KeyboardEventSource::Macro => {
-                let matched = (source == KeyboardEventSource::Macro || (!synthetic && event.pressed))
+                !((source == KeyboardEventSource::Macro || (!synthetic && event.pressed))
                     && k.output == output
-                    && (output != Output::Modifier || k.mods == mods);
-                evicted_macro |= matched && source != KeyboardEventSource::Macro;
-                !matched
+                    && (output != Output::Modifier || k.mods == mods))
             }
             _ => k.source != source,
         });
@@ -1093,9 +1093,6 @@ impl<'a> Keyboard<'a> {
         let cur_mods = self.held_modifiers();
         if cur_mods != prev_mods {
             publish_event(ModifierEvent { modifier: cur_mods });
-        }
-        if evicted_macro {
-            self.stickies.release_consumers(KeyboardEventSource::Macro);
         }
     }
 

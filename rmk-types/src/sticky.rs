@@ -13,7 +13,8 @@ pub enum StickyOnKeyReleaseMode {
     BeforePress = 1,
     /// End after that press executes, while the consuming key is still held.
     AfterPress = 2,
-    /// End when the consuming input releases; unrelated releases do not end it.
+    /// End when the consuming input releases or before the next press, whichever comes first;
+    /// unrelated releases do not end it.
     #[default]
     AfterRelease = 3,
 }

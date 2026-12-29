@@ -63,7 +63,7 @@ In this example, when both layers 1 (`upper`) and 2 (`lower`) are active, layer 
 
 ## Sticky key
 
-Sticky keys (`SK(action)`, `OSM(modifier)`, and `OSL(layer)`) activate their inner action immediately on press and keep it active after release until a release condition or timeout ends it. Tapping the same sticky key again cancels it; holding it past `hold_timeout`—or pressing a non-ignored key while holding it—turns it into a normal held key that releases when you let go.
+Sticky keys (`SK(action)`, `OSM(modifier)`, and `OSL(layer)`) activate their inner action immediately on press and keep it active after release until a release condition or timeout ends it. Tapping the same sticky key again before using it cancels it; holding it past `hold_timeout`—or pressing a non-ignored key while holding it—turns it into a normal held key that releases when you let go.
 
 Use `[behavior.sticky_key]` to configure the default sticky profile, and `[behavior.sticky_key.profiles.<name>]` to define named profiles that inherit unset fields from the default:
 
@@ -91,9 +91,13 @@ wait_timeout = "0ms"
 
 The three next-key release modes are mutually exclusive:
 
-- `after_next_release` (default): keeps the sticky action active until the next non-ignored key is released.
+- `after_next_release` (default): keeps the sticky action active until the next non-ignored key is released or another key is pressed, so only one key gets it during fast typing.
 - `after_next_press`: releases the sticky action right after the next non-ignored key is pressed (quick-release mode).
 - `before_next_press`: releases the sticky action before the next non-ignored key is sent (useful for switcher profiles such as `alt_tab`).
+
+Modifier keys, `LM` and other sticky modifiers don't use up a waiting sticky modifier: after tapping `OSM(LShift)`, holding `LCtrl` and pressing `A` sends `Ctrl+Shift+A`.
+
+Sticky keys can't be used in tap-dance or tap-hold slots. Vial's tap-dance editor still offers `OSM` and `OSL`, but RMK rejects the write and keeps the previous tap dance.
 
 Attach a named profile in your keymap as an optional second argument: `OSM(LAlt, alt_tab)`, `OSM(LShift, quick)`, `OSL(1, quick)`, or `SK(A, quick)`.
 
