@@ -378,8 +378,11 @@ where
     }
 
     async fn on_sleep_state_event(&mut self, event: SleepStateEvent) {
-        self.ctx.sleeping = event.0;
-        self.render().await;
+        let sleeping = event.is_sleeping();
+        if sleeping != self.ctx.sleeping {
+            self.ctx.sleeping = sleeping;
+            self.render().await;
+        }
     }
 
     #[cfg(feature = "_ble")]
@@ -434,7 +437,7 @@ where
         self.ctx.caps_lock = led.caps_lock();
         self.ctx.num_lock = led.num_lock();
         self.ctx.battery = BatteryStatusEvent::current();
-        self.ctx.sleeping = SleepStateEvent::current().0;
+        self.ctx.sleeping = SleepStateEvent::current().is_sleeping();
         #[cfg(feature = "_ble")]
         {
             self.ctx.connection = crate::state::current_connection_status();
@@ -504,6 +507,7 @@ mod tests {
     use std::vec::Vec;
 
     use embedded_graphics::pixelcolor::BinaryColor;
+    use rmk_types::sleep::SleepState;
 
     use super::*;
     use crate::event::publish_event;
@@ -549,13 +553,13 @@ mod tests {
             select(processor.run(), async {
                 Timer::after_millis(110).await;
                 assert_eq!(frames.borrow().last(), Some(&false));
-                publish_event(SleepStateEvent::new(true));
+                publish_event(SleepStateEvent::new(SleepState::Sleep));
                 Timer::after_millis(50).await;
                 assert_eq!(frames.borrow().last(), Some(&true));
                 let drawn = frames.borrow().len();
                 Timer::after_secs(1).await;
                 assert_eq!(frames.borrow().len(), drawn, "no animation while asleep");
-                publish_event(SleepStateEvent::new(false));
+                publish_event(SleepStateEvent::new(SleepState::Active));
                 Timer::after_millis(50).await;
                 assert_eq!(frames.borrow().last(), Some(&false));
             })

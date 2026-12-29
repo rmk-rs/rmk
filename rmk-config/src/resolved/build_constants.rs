@@ -835,20 +835,18 @@ mod tests {
     }
 
     #[test]
-    fn ble_reserves_advertising_timeout_wake_subscribers() {
-        // ble/mod.rs subscribes to KeyboardEvent/PointingEvent when advertising
-        // times out, on top of every permanent subscriber. Without a reserved
-        // slot that call panics instead of sleeping until the next key press.
+    fn ble_reserves_its_sleep_state_wait() {
+        // The wait after an advertising timeout subscribes to SleepStateEvent on
+        // top of every other subscriber. Without a reserved slot it panics
+        // instead of waiting.
         let base = parse("").build_constants(&[]).unwrap();
         let ble = parse("").build_constants(&["_ble"]).unwrap();
 
-        for event in ["keyboard", "pointing"] {
-            assert_eq!(
-                subscriber_count(&ble, event),
-                subscriber_count(&base, event) + 1,
-                "{event} needs a wake subscriber slot under _ble"
-            );
-        }
+        assert_eq!(
+            subscriber_count(&ble, "sleep_state"),
+            subscriber_count(&base, "sleep_state") + 1,
+            "sleep_state needs a wait subscriber slot under _ble"
+        );
     }
 
     #[test]
