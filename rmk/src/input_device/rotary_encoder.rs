@@ -263,6 +263,51 @@ mod test {
     }
 
     #[test]
+    fn update_decodes_consecutive_samples_and_preserves_baseline_on_error() {
+        use std::io::ErrorKind;
+
+        use embedded_hal_mock::eh1::MockError;
+        use embedded_hal_mock::eh1::digital::{Mock, State, Transaction};
+
+        let mut encoder = RotaryEncoder::new(
+            Mock::new(&[
+                Transaction::get(State::High),
+                Transaction::get(State::High),
+                Transaction::get(State::High),
+                Transaction::get(State::Low),
+                Transaction::get(State::Low),
+                Transaction::get(State::High),
+                Transaction::get(State::High),
+            ]),
+            Mock::new(&[
+                Transaction::get(State::High),
+                Transaction::get(State::High),
+                Transaction::get(State::Low),
+                Transaction::get(State::Low),
+                Transaction::get(State::Low).with_error(MockError::Io(ErrorKind::Other)),
+                Transaction::get(State::Low),
+                Transaction::get(State::High),
+            ]),
+            0,
+        );
+
+        let expected = [
+            Direction::None,
+            Direction::None,
+            Direction::Clockwise,
+            Direction::Clockwise,
+            Direction::None,
+            Direction::CounterClockwise,
+            Direction::CounterClockwise,
+        ];
+        for dir in expected {
+            assert_eq!(encoder.update(), dir);
+        }
+        encoder.pin_a.done();
+        encoder.pin_b.done();
+    }
+
+    #[test]
     fn test_resolutin_phase() {
         // Check with E8H7 phase
         let mut default_phase = E8H7Phase {};
