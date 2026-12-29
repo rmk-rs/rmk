@@ -299,12 +299,6 @@ where
         self
     }
 
-    /// Periodic poll — drives animations even when no events arrive.
-    async fn poll(&mut self) {
-        self.pending_render = true;
-        self.render().await;
-    }
-
     fn next_render_wait(&self) -> Option<Duration> {
         if self.pending_render {
             // A redraw was deferred by the rate limiter, so wait only for the
@@ -451,7 +445,6 @@ where
             self.ctx.dongle_state = DongleStateEvent::current().0;
         }
 
-        self.pending_render = true;
         self.render().await;
         let mut ticker = self.render_interval.map(Ticker::every);
 
@@ -465,15 +458,14 @@ where
                 // or a new event.
                 (Some(ticker), Some(wait)) => {
                     match select3(ticker.next(), Timer::after(wait), sub.next_event()).await {
-                        Either3::First(_) => self.poll().await,
-                        Either3::Second(_) => self.render().await,
+                        Either3::First(_) | Either3::Second(_) => self.render().await,
                         Either3::Third(event) => self.process(event).await,
                     }
                 }
                 // Polling enabled and nothing pending: only animation ticks or
                 // new events can wake the loop.
                 (Some(ticker), None) => match select(ticker.next(), sub.next_event()).await {
-                    Either::First(_) => self.poll().await,
+                    Either::First(_) => self.render().await,
                     Either::Second(event) => self.process(event).await,
                 },
                 // Event-driven mode with a deferred redraw: wait until the
