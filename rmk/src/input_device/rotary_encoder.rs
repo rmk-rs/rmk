@@ -66,7 +66,7 @@ impl Phase for E8H7Phase {
 
 /// Phase implementation based on configurable resolution
 pub struct ResolutionPhase {
-    resolution: u8,
+    resolution: i8,
     lut: [i8; 16],
     current_pulses: i8,
 }
@@ -79,23 +79,17 @@ impl ResolutionPhase {
             lut = lut.map(|x| -x);
         }
         Self {
-            resolution,
+            resolution: resolution.clamp(1, i8::MAX as u8) as i8,
             lut,
             current_pulses: 0,
         }
     }
 
     pub fn new_with_detent_and_pulse(detent: u8, pulse: u8, reverse: bool) -> Self {
-        // Each entry corresponds to a state transition and provides +1, -1, or 0 pulse
-        let mut lut = [0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0];
-        if reverse {
-            lut = lut.map(|x| -x);
-        }
-        Self {
-            resolution: pulse * 4 / detent,
-            lut,
-            current_pulses: 0,
-        }
+        let resolution = (u16::from(pulse) * 4)
+            .checked_div(u16::from(detent))
+            .map_or(1, |r| r.min(u16::from(u8::MAX)) as u8);
+        Self::new(resolution, reverse)
     }
 }
 
@@ -106,11 +100,11 @@ impl Phase for ResolutionPhase {
             // Add pulse value from the lookup table
             self.current_pulses += self.lut[s as usize & 0xF];
             // Check if we've reached the resolution threshold
-            if self.current_pulses >= self.resolution as i8 {
-                self.current_pulses %= self.resolution as i8;
+            if self.current_pulses >= self.resolution {
+                self.current_pulses = 0;
                 return Direction::CounterClockwise;
-            } else if self.current_pulses <= -(self.resolution as i8) {
-                self.current_pulses %= self.resolution as i8;
+            } else if self.current_pulses <= -self.resolution {
+                self.current_pulses = 0;
                 return Direction::Clockwise;
             }
         }
@@ -159,28 +153,16 @@ impl<A: MatrixInputPin, B: MatrixInputPin, P: Phase> RotaryEncoder<A, B, P> {
     /// Sample both pins and return the rotation direction.
     /// The first successful sample and pin read errors return [`Direction::None`].
     pub fn update(&mut self) -> Direction {
-        // use mask to get previous state value
-        let mut s = self.state.unwrap_or(0) & 0b11;
+        let (Ok(a_low), Ok(b_low)) = (self.pin_a.is_low(), self.pin_b.is_low()) else {
+            return Direction::None;
+        };
+        let current = u8::from(a_low) | (u8::from(b_low) << 1);
+        let Some(previous) = self.state.replace(current) else {
+            return Direction::None;
+        };
 
-        let (a_is_low, b_is_low) = (self.pin_a.is_low(), self.pin_b.is_low());
-
-        // move in the new state
-        match a_is_low {
-            Ok(true) => s |= 0b0100,
-            Ok(false) => {}
-            Err(_) => return Direction::None,
-        }
-        match b_is_low {
-            Ok(true) => s |= 0b1000,
-            Ok(false) => {}
-            Err(_) => return Direction::None,
-        }
-
-        // move new state in
-        let previous = self.state.replace(s >> 2);
-
-        // Use the phase implementation
-        previous.map_or(Direction::None, |_| self.phase.direction(s))
+        // Phase expects the previous sample in the low two bits and the current sample in the high two.
+        self.phase.direction(previous | (current << 2))
     }
 
     /// Returns a reference to the first pin. Can be used to clear interrupt.
@@ -281,6 +263,51 @@ mod test {
     }
 
     #[test]
+    fn update_decodes_consecutive_samples_and_preserves_baseline_on_error() {
+        use std::io::ErrorKind;
+
+        use embedded_hal_mock::eh1::MockError;
+        use embedded_hal_mock::eh1::digital::{Mock, State, Transaction};
+
+        let mut encoder = RotaryEncoder::new(
+            Mock::new(&[
+                Transaction::get(State::High),
+                Transaction::get(State::High),
+                Transaction::get(State::High),
+                Transaction::get(State::Low),
+                Transaction::get(State::Low),
+                Transaction::get(State::High),
+                Transaction::get(State::High),
+            ]),
+            Mock::new(&[
+                Transaction::get(State::High),
+                Transaction::get(State::High),
+                Transaction::get(State::Low),
+                Transaction::get(State::Low),
+                Transaction::get(State::Low).with_error(MockError::Io(ErrorKind::Other)),
+                Transaction::get(State::Low),
+                Transaction::get(State::High),
+            ]),
+            0,
+        );
+
+        let expected = [
+            Direction::None,
+            Direction::None,
+            Direction::Clockwise,
+            Direction::Clockwise,
+            Direction::None,
+            Direction::CounterClockwise,
+            Direction::CounterClockwise,
+        ];
+        for dir in expected {
+            assert_eq!(encoder.update(), dir);
+        }
+        encoder.pin_a.done();
+        encoder.pin_b.done();
+    }
+
+    #[test]
     fn test_resolutin_phase() {
         // Check with E8H7 phase
         let mut default_phase = E8H7Phase {};
@@ -309,5 +336,13 @@ mod test {
             info!("Item: {:b}, {:?} {:?}", item, d, d2);
             assert_eq!(d, d2);
         }
+    }
+
+    #[test]
+    fn resolution_phase_clamps_invalid_inputs() {
+        assert_eq!(ResolutionPhase::new(0, false).resolution, 1);
+        assert_eq!(ResolutionPhase::new(200, false).resolution, 127);
+        assert_eq!(ResolutionPhase::new_with_detent_and_pulse(0, 15, false).resolution, 1);
+        assert_eq!(ResolutionPhase::new_with_detent_and_pulse(4, 64, false).resolution, 64);
     }
 }

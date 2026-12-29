@@ -334,6 +334,20 @@ pub struct PointingEvent {
     pub axes: [AxisEvent; 3],
 }
 
+impl PointingEvent {
+    pub(crate) fn relative_xy(device_id: u8, dx: i16, dy: i16) -> Self {
+        let rel = |axis, value| AxisEvent {
+            typ: AxisValType::Rel,
+            axis,
+            value,
+        };
+        Self {
+            device_id,
+            axes: [rel(Axis::X, dx), rel(Axis::Y, dy), rel(Axis::Z, 0)],
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Copy, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct AxisEvent {

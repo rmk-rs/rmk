@@ -334,9 +334,8 @@ mod tests {
 
     #[test]
     fn is_cursor_motion_detects_x_or_y() {
-        let zero = axis(Axis::Z, 0);
-        assert!(is_cursor_motion(&event([axis(Axis::X, 5), zero, zero]), 1));
-        assert!(is_cursor_motion(&event([zero, axis(Axis::Y, -3), zero]), 1));
+        assert!(is_cursor_motion(&PointingEvent::relative_xy(0, 5, 0), 1));
+        assert!(is_cursor_motion(&PointingEvent::relative_xy(0, 0, -3), 1));
     }
 
     #[test]
@@ -349,26 +348,15 @@ mod tests {
 
     #[test]
     fn is_cursor_motion_applies_threshold() {
-        let zero = axis(Axis::Y, 0);
-        assert!(!is_cursor_motion(&event([axis(Axis::X, 2), zero, zero]), 3));
-        assert!(is_cursor_motion(&event([axis(Axis::X, 3), zero, zero]), 3));
+        assert!(!is_cursor_motion(&PointingEvent::relative_xy(0, 2, 0), 3));
+        assert!(is_cursor_motion(&PointingEvent::relative_xy(0, 3, 0), 3));
     }
 
     #[test]
     fn is_cursor_motion_detects_when_both_x_and_y_present() {
-        let zero_z = axis(Axis::Z, 0);
-        assert!(is_cursor_motion(
-            &event([axis(Axis::X, 4), axis(Axis::Y, 7), zero_z]),
-            3
-        ));
-        assert!(is_cursor_motion(
-            &event([axis(Axis::X, 1), axis(Axis::Y, 5), zero_z]),
-            3
-        ));
-        assert!(!is_cursor_motion(
-            &event([axis(Axis::X, 2), axis(Axis::Y, 2), zero_z]),
-            3
-        ));
+        assert!(is_cursor_motion(&PointingEvent::relative_xy(0, 4, 7), 3));
+        assert!(is_cursor_motion(&PointingEvent::relative_xy(0, 1, 5), 3));
+        assert!(!is_cursor_motion(&PointingEvent::relative_xy(0, 2, 2), 3));
     }
 
     #[test]
@@ -818,7 +806,7 @@ mod tests {
             while sub.try_next_message_pure().is_some() {}
             let mut processor = AutoMouseLayerProcessor::new(&keymap);
 
-            let motion = event([axis(Axis::X, 5), axis(Axis::Y, 0), axis(Axis::Z, 0)]);
+            let motion = PointingEvent::relative_xy(0, 5, 0);
 
             // Keep layer 2 active above target layer 1 so top layer stays 2 throughout.
             keymap.activate_layer(2);
@@ -875,17 +863,12 @@ mod tests {
             while sub.try_next_message_pure().is_some() {}
             let mut processor = AutoMouseLayerProcessor::new(&keymap);
 
-            let motion = |device_id| PointingEvent {
-                device_id,
-                axes: [axis(Axis::X, 5), axis(Axis::Y, 0), axis(Axis::Z, 0)],
-            };
-
-            processor.on_pointing_event(motion(1)).await;
+            processor.on_pointing_event(PointingEvent::relative_xy(1, 5, 0)).await;
             drain_keyboard_events(&mut keyboard, &mut sub).await;
             assert!(keymap.is_layer_active(2));
 
             // Sibling entry joins the shared hold without re-emitting activation.
-            processor.on_pointing_event(motion(2)).await;
+            processor.on_pointing_event(PointingEvent::relative_xy(2, 5, 0)).await;
             assert_eq!(sub.try_next_message_pure(), None);
             assert!(processor.active[1].is_some());
 
@@ -936,7 +919,7 @@ mod tests {
             while sub.try_next_message_pure().is_some() {}
             let mut processor = AutoMouseLayerProcessor::new(&keymap);
 
-            let motion = event([axis(Axis::X, 5), axis(Axis::Y, 0), axis(Axis::Z, 0)]);
+            let motion = PointingEvent::relative_xy(0, 5, 0);
 
             // Activate layer 1, then retarget config to layer 2 before timeout.
             processor.on_pointing_event(motion).await;

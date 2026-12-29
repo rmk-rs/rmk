@@ -1628,6 +1628,22 @@ pub enum EncoderResolution {
     Derived { detent: u8, pulse: u8 },
 }
 
+impl EncoderResolution {
+    /// Resolve the configured resolution to a pulse threshold in `1..=127`.
+    pub fn resolve(&self) -> Result<u8, String> {
+        let value = match *self {
+            Self::Value(r) => u16::from(r),
+            Self::Derived { detent, pulse } => (u16::from(pulse) * 4).checked_div(u16::from(detent)).unwrap_or(0),
+        };
+        if !(1..=127).contains(&value) {
+            return Err(format!(
+                "keyboard.toml: encoder resolution must be between 1 and 127, got {self:?}"
+            ));
+        }
+        Ok(value as u8)
+    }
+}
+
 impl Default for EncoderResolution {
     fn default() -> Self {
         Self::Value(4)

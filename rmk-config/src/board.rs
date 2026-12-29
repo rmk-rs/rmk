@@ -418,4 +418,16 @@ mod tests {
         let err = validate_split_config(&split, Some(&layout_4x3())).unwrap_err();
         assert!(err.contains("overlap"), "{err}");
     }
+
+    #[test]
+    fn encoder_resolution_must_be_in_range() {
+        use crate::EncoderResolution::{Derived, Value};
+
+        assert_eq!(Value(127).resolve(), Ok(127));
+        // `pulse * 4` exceeds `u8` here.
+        assert_eq!(Derived { detent: 4, pulse: 64 }.resolve(), Ok(64));
+        for invalid in [Value(0), Value(128), Derived { detent: 0, pulse: 15 }] {
+            assert!(invalid.resolve().is_err());
+        }
+    }
 }

@@ -1,6 +1,6 @@
 use quote::{format_ident, quote};
 use rmk_config::EncoderPhase;
-use rmk_config::resolved::hardware::{ChipModel, EncoderConfig, EncoderResolution};
+use rmk_config::resolved::hardware::{ChipModel, EncoderConfig};
 
 use super::Initializer;
 use crate::codegen::chip::gpio::convert_gpio_str_to_input_pin;
@@ -47,12 +47,14 @@ pub(crate) fn expand_encoder_device(
         let phase = match encoder.phase {
             EncoderPhase::E8h7 => quote! { ::rmk::input_device::rotary_encoder::E8H7Phase },
             EncoderPhase::Resolution => {
-                let resolution = match encoder.resolution.clone().expect(
-                    "`resolution` field needs to be set when the encoder's mode is 'resolution'",
-                ) {
-                    EncoderResolution::Value(r) => r,
-                    EncoderResolution::Derived { detent, pulse } => pulse * 4 / detent,
-                };
+                let resolution = encoder
+                    .resolution
+                    .as_ref()
+                    .expect(
+                        "`resolution` field needs to be set when the encoder's mode is 'resolution'",
+                    )
+                    .resolve()
+                    .unwrap_or_else(|e| panic!("{e}"));
                 let reverse = encoder.reverse;
 
                 quote! {
