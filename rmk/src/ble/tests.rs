@@ -7,7 +7,7 @@ use rmk_types::ble::{BleState, BleStatus};
 use trouble_host::prelude::characteristic;
 
 use super::fake_hci::FakeController;
-use crate::event::{Axis, AxisEvent, AxisValType, KeyboardEvent, PointingEvent, publish_event};
+use crate::event::{KeyboardEvent, PointingEvent, publish_event};
 use crate::state::current_ble_status;
 use crate::storage::schema::ProfileInfo;
 use crate::test_support::test_block_on as block_on;
@@ -209,26 +209,7 @@ fn advertising_follows_the_profile_count_and_wakes_on_input() {
             wait_for_connection_status(|s| s.selected_profile().state == BleState::Inactive).await;
             match wake {
                 0 => publish_event(KeyboardEvent::key(0, 0, true)),
-                1 => publish_event(PointingEvent {
-                    device_id: 0,
-                    axes: [
-                        AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis: Axis::X,
-                            value: 1,
-                        },
-                        AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis: Axis::Y,
-                            value: 0,
-                        },
-                        AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis: Axis::Z,
-                            value: 0,
-                        },
-                    ],
-                }),
+                1 => publish_event(PointingEvent::relative_xy(0, 1, 0)),
                 _ if TOTAL_BLE_PROFILES > 1 => BLE_PROFILE_CHANNEL.send(BleProfileAction::Switch(1)).await,
                 _ => {
                     BLE_PROFILE_CHANNEL.send(BleProfileAction::ClearBond(Some(0))).await;
