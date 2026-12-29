@@ -778,6 +778,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "embassy-boot"
+version = "0.7.0"
+source = "git+https://github.com/embassy-rs/embassy?rev=88d43b66b800d6d5e7483214b35f866c0870f41a#88d43b66b800d6d5e7483214b35f866c0870f41a"
+dependencies = [
+ "document-features",
+ "embassy-crypto",
+ "embassy-embedded-hal",
+ "embassy-sync 0.9.0",
+ "embedded-storage",
+ "embedded-storage-async",
+]
+
+[[package]]
 name = "embassy-crypto"
 version = "0.1.0"
 source = "git+https://github.com/embassy-rs/embassy?rev=88d43b66b800d6d5e7483214b35f866c0870f41a#88d43b66b800d6d5e7483214b35f866c0870f41a"
@@ -1116,6 +1129,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ab29fbac6e381319df12f943869c98846be35face209e3cbac2cc1aa7333ab2"
 dependencies = [
  "document-features",
+ "embedded-storage",
  "esp-config",
  "esp-hal",
  "esp-hal-procmacros",
@@ -2472,6 +2486,7 @@ dependencies = [
  "byteorder",
  "cortex-m",
  "document-features",
+ "embassy-boot",
  "embassy-crypto",
  "embassy-crypto-rustcrypto",
  "embassy-embedded-hal",
@@ -2525,6 +2540,7 @@ dependencies = [
  "cc",
  "const-gen",
  "embassy-executor",
+ "embedded-storage-async",
  "esp-alloc",
  "esp-backtrace",
  "esp-bootloader-esp-idf",
@@ -2558,6 +2574,7 @@ name = "rmk-types"
 version = "0.4.0"
 dependencies = [
  "bitfield-struct",
+ "cobs",
  "heapless 0.9.4",
  "postcard",
  "rmk-config",

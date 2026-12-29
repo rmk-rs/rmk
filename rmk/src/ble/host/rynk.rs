@@ -19,7 +19,7 @@ pub(crate) struct HostConnection<'a> {
     hid: &'a RynkHidService,
     // Configuration writes select the reply route because the OS can subscribe to HID on its own.
     reply_over_hid: Cell<bool>,
-    pipe: Pipe<NoopRawMutex, 512>,
+    pipe: Pipe<NoopRawMutex, { if cfg!(feature = "_dfu") { 1024 } else { 512 } }>,
 }
 
 impl<'a> HostConnection<'a> {

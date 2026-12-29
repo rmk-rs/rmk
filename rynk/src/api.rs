@@ -408,6 +408,17 @@ impl Client {
 
 #[cfg(feature = "alloc")]
 impl Client {
+    /// CRC32 of the active image. Target 0 is local, 1..N select split peripherals.
+    pub async fn get_firmware_hash(&self, target: u8) -> Result<u32, RynkHostError> {
+        self.request::<command::GetFirmwareHash>(&target).await
+    }
+
+    /// Write returns the next accepted offset. Finish waits for storage, CRC
+    /// verification and activation before returning the committed length.
+    pub async fn dfu(&self, request: &rmk_types::protocol::rynk::DfuRequest) -> Result<u32, RynkHostError> {
+        self.request::<command::Dfu>(request).await
+    }
+
     /// [`get_macro`](Self::get_macro) as a growable list.
     pub async fn read_macro(&self, index: u8) -> Result<Vec<MacroOp>, RynkHostError> {
         Ok(self.get_macro(index).await?.ops().collect())

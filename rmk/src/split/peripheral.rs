@@ -14,13 +14,13 @@ use super::driver::{SplitReader, SplitWriter};
 #[cfg(feature = "_ble")]
 use crate::ble_stack::ExtAdvCmds;
 #[cfg(feature = "dfu_split")]
-use crate::dfu::{SPLIT_RESPONSE_CHANNEL, SplitResponse};
+use crate::dfu::session::Session;
 use crate::event::{
     ActiveLayerEvent, BatteryStatusEvent, EventSubscriber, KeyboardEvent, LedIndicatorEvent, PointingEvent, StateEvent,
     SubscribableEvent, publish_event,
 };
 #[cfg(feature = "dfu_split")]
-use crate::event::{DfuCmd, DfuCmdEvent, DfuTarget};
+use crate::event::{DfuCmd, DfuTarget};
 #[cfg(feature = "display")]
 use crate::event::{ModifierEvent, WpmEvent};
 use crate::sleep::follow_central;
@@ -40,9 +40,7 @@ use crate::storage::store_unchecked;
 /// whole BLE stack, sized to its single link (the central) — nothing else
 /// uses it.
 ///
-/// On serial (`dfu_split`) builds the peripheral also takes its DFU download
-/// and boot state partitions so over-the-split-link firmware updates can
-/// write to them directly (no global registry).
+/// With `dfu_split`, run the local FlashDfuHandler alongside this service.
 ///
 /// # Arguments
 ///
@@ -104,13 +102,22 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
         // us even when it booted first and already gave up waiting for a query response.
         #[cfg(feature = "dfu_split")]
         {
-            let hash = crate::dfu::read_embedded_firmware_hash();
+            let hash = crate::dfu::running_crc();
             info!("dfu_split: announcing firmware hash {:#x}", hash);
             self.split_driver
                 .write(&SplitMessage::FirmwareHashResponse(hash))
                 .await
                 .ok();
         }
+
+        #[cfg(feature = "dfu_split")]
+        let mut download = None;
+        #[cfg(feature = "dfu_split")]
+        let mut last_chunk = None;
+        // The split GATT link is not authenticated. Authorize the first
+        // firmware block locally with the peripheral's top-left key.
+        #[cfg(all(feature = "dfu_split", feature = "_ble"))]
+        let mut dfu_key_held = false;
 
         let mut key_sub = KeyboardEvent::subscriber();
         let mut pointing_sub = PointingEvent::subscriber();
@@ -165,7 +172,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                         // --- dfu_split: firmware update handlers ---
                         #[cfg(feature = "dfu_split")]
                         SplitMessage::FirmwareHashQuery => {
-                            let hash = crate::dfu::read_embedded_firmware_hash();
+                            let hash = crate::dfu::running_crc();
                             info!("dfu_split: hash query, responding with {:#x}", hash);
                             self.split_driver
                                 .write(&SplitMessage::FirmwareHashResponse(hash))
@@ -174,84 +181,73 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                         }
                         #[cfg(feature = "dfu_split")]
                         SplitMessage::FirmwareChunk { offset, len, data } => {
-                            let actual_len = (len as usize).min(data.0.len());
-                            let chunk_data = &data.0[..actual_len];
-                            let mut buf: heapless::Vec<u8, { crate::event::BLOCK_SIZE_DFU }> = heapless::Vec::new();
-                            if buf.extend_from_slice(chunk_data).is_err() {
-                                error!("dfu_split: chunk too large for DFU command buffer");
+                            let Some(chunk) = data.0.get(..len as usize) else {
+                                continue;
+                            };
+                            let crc = crate::crc32::crc32(chunk);
+                            // A notification may be lost after a successful write. Only
+                            // acknowledge a retry of the last block, never program it twice.
+                            if offset != 0 && last_chunk == Some((offset, crc)) {
+                                self.split_driver
+                                    .write(&SplitMessage::FirmwareChunkAck { offset, crc })
+                                    .await
+                                    .ok();
                                 continue;
                             }
-                            // The peripheral never receives Start(Local); the first chunk opens the session.
                             if offset == 0 {
-                                publish_event(DfuCmdEvent(DfuCmd::Start(DfuTarget::Local)));
-                            }
-                            publish_event(DfuCmdEvent(DfuCmd::Write(DfuTarget::Local, offset, buf)));
-                            // Wait for handler to finish write_chunk before sending ack
-                            loop {
-                                match SPLIT_RESPONSE_CHANNEL.receiver().receive().await {
-                                    SplitResponse::Write(_) => break,
-                                    _ => continue,
+                                #[cfg(feature = "_ble")]
+                                if !dfu_key_held {
+                                    self.split_driver.write(&SplitMessage::FirmwareCrcFail).await.ok();
+                                    continue;
+                                }
+                                download = None;
+                                if let Ok(session) = Session::claim() {
+                                    session.start(DfuTarget::Local);
+                                    download = Some(session);
                                 }
                             }
-                            // Transport-Ack
-                            let ack = SplitMessage::FirmwareChunkAck {
-                                offset,
-                                crc: crate::crc32::crc32(chunk_data),
+                            let reply = if let Some(session) = &download
+                                && let Ok(buf) = heapless::Vec::from_slice(chunk)
+                                && session
+                                    .request(DfuCmd::Write(DfuTarget::Local, offset, buf))
+                                    .await
+                                    .is_ok()
+                            {
+                                last_chunk = Some((offset, crc));
+                                SplitMessage::FirmwareChunkAck { offset, crc }
+                            } else {
+                                download = None;
+                                last_chunk = None;
+                                SplitMessage::FirmwareCrcFail
                             };
-                            self.split_driver.write(&ack).await.ok();
+                            self.split_driver.write(&reply).await.ok();
                         }
                         #[cfg(feature = "dfu_split")]
                         SplitMessage::FirmwareUpdateComplete => {
-                            // Ask the handler (via Runnable) to compute CRC over flash.
-                            publish_event(DfuCmdEvent(DfuCmd::ComputeCrc));
-                            let dfu_crc = match loop {
-                                match SPLIT_RESPONSE_CHANNEL.receiver().receive().await {
-                                    SplitResponse::Crc(result) => break result,
-                                    _ => continue,
-                                }
-                            } {
-                                Ok(crc) => crc,
-                                Err(()) => {
-                                    error!("dfu_split: CRC computation failed, aborting verification");
-                                    continue;
-                                }
+                            let Some(session) = download.take() else { continue };
+                            last_chunk = None;
+                            let Ok(crc) = session.request(DfuCmd::ComputeCrc).await else {
+                                self.split_driver.write(&SplitMessage::FirmwareCrcFail).await.ok();
+                                continue;
                             };
-                            info!("dfu_split: DFU partition CRC: {:#010x}", dfu_crc);
-                            let crc_msg = SplitMessage::FirmwareCrcReport(dfu_crc);
-                            self.split_driver.write(&crc_msg).await.ok();
-                            info!("dfu_split: CRC report sent");
-
-                            let deadline = embassy_time::Instant::now() + embassy_time::Duration::from_secs(5);
-                            let ok = loop {
-                                match select(self.split_driver.read(), embassy_time::Timer::at(deadline)).await {
-                                    Either::First(Ok(SplitMessage::FirmwareCrcOk)) => {
-                                        info!("dfu_split: central confirmed CRC, resetting");
-                                        break true;
-                                    }
-                                    Either::First(Ok(SplitMessage::FirmwareCrcFail)) => {
-                                        warn!("dfu_split: central rejected CRC, stopping update");
-                                        break false;
-                                    }
-                                    Either::First(Ok(_)) => {}
-                                    Either::First(Err(e)) => {
-                                        error!("read error: {:?}", e);
-                                        break false;
-                                    }
-                                    Either::Second(_) => {
-                                        error!("timeout");
-                                        break false;
-                                    }
-                                }
-                            };
-
-                            if ok {
-                                self.split_driver.write(&SplitMessage::FirmwareUpdateConfirm).await.ok();
-                                embassy_time::Timer::after_millis(50).await;
-                                // Handler does sanity check + mark_updated_and_reset.
-                                publish_event(DfuCmdEvent(DfuCmd::Finish(DfuTarget::Local)));
+                            self.split_driver
+                                .write(&SplitMessage::FirmwareCrcReport(crc))
+                                .await
+                                .ok();
+                            let confirm = embassy_time::with_timeout(
+                                embassy_time::Duration::from_secs(5),
+                                self.split_driver.read(),
+                            )
+                            .await;
+                            if matches!(confirm, Ok(Ok(SplitMessage::FirmwareCrcOk))) {
+                                let reply = match session.request(DfuCmd::Finish(DfuTarget::Local, None)).await {
+                                    Ok(_) => SplitMessage::FirmwareUpdateConfirm,
+                                    Err(_) => SplitMessage::FirmwareCrcFail,
+                                };
+                                self.split_driver.write(&reply).await.ok();
                             }
                         }
-                        #[cfg(feature = "dfu_split")]
+                        #[cfg(all(feature = "dfu_split", not(feature = "_ble")))]
                         SplitMessage::SystemReset => {
                             info!("dfu_split: received system reset from central");
                             crate::boot::reboot_keyboard();
@@ -266,10 +262,103 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                     }
                 },
                 Either::Second(e) => {
+                    #[cfg(all(feature = "dfu_split", feature = "_ble"))]
+                    if let SplitMessage::Key(key) = &e
+                        && let crate::event::KeyboardEventSource::Key(pos) = key.source
+                        && pos.row == 0
+                        && pos.col == 0
+                    {
+                        dfu_key_held = key.pressed;
+                    }
                     debug!("Writing split message {:?} to central", e);
                     self.split_driver.write(&e).await.ok();
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "dfu_split", feature = "_ble", feature = "storage"))]
+mod tests {
+    use embassy_sync::channel::Channel;
+
+    use super::*;
+    use crate::core_traits::Runnable;
+    use crate::dfu::{FlashDfuHandler, FlashMutex, Partition};
+    use crate::split::driver::SplitDriverError;
+    use crate::split::{FirmwareChunkData, SPLIT_CHUNK_SIZE};
+    use crate::test_support::{InMemoryFlash, test_block_on};
+
+    struct Link {
+        request: Channel<crate::RawMutex, SplitMessage, 1>,
+        reply: Channel<crate::RawMutex, SplitMessage, 1>,
+    }
+
+    impl SplitReader for &Link {
+        async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+            Ok(self.request.receive().await)
+        }
+    }
+    impl SplitWriter for &Link {
+        async fn write(&mut self, msg: &SplitMessage) -> Result<usize, SplitDriverError> {
+            self.reply.send(msg.clone()).await;
+            Ok(0)
+        }
+    }
+
+    #[test]
+    fn ble_dfu_requires_a_local_key_and_confirms_only_after_commit() {
+        test_block_on(async {
+            let flash = InMemoryFlash::<8192, 4096, 4>::new();
+            let mutex = FlashMutex::new(crate::storage::async_flash_wrapper(flash.clone()));
+            let state = Partition::new(&mutex, 4096, 4096);
+            let mut handler = FlashDfuHandler::new(Partition::new(&mutex, 0, 4096), state.clone());
+            let link = Link {
+                request: Channel::new(),
+                reply: Channel::new(),
+            };
+            let mut peripheral = SplitPeripheral::new(&link);
+            let data = [1; SPLIT_CHUNK_SIZE];
+            let block = SplitMessage::FirmwareChunk {
+                offset: 0,
+                len: SPLIT_CHUNK_SIZE as u16,
+                data: FirmwareChunkData(data),
+            };
+            let encoded = crate::split::ble::GattSplitMessage::try_from(&block).unwrap();
+            assert!(trouble_host::types::gatt_traits::AsGatt::as_gatt(&encoded).len() <= 244);
+            let script = async {
+                assert!(matches!(
+                    link.reply.receive().await,
+                    SplitMessage::FirmwareHashResponse(_)
+                ));
+                link.request.send(block.clone()).await;
+                assert!(matches!(link.reply.receive().await, SplitMessage::FirmwareCrcFail));
+                publish_event(KeyboardEvent::key(0, 0, true));
+                assert!(matches!(link.reply.receive().await, SplitMessage::Key(_)));
+                flash.fail_writes(true);
+                link.request.send(block.clone()).await;
+                assert!(matches!(link.reply.receive().await, SplitMessage::FirmwareCrcFail));
+                flash.fail_writes(false);
+                link.request.send(block).await;
+                let expected = crate::crc32::crc32(&data);
+                assert!(
+                    matches!(link.reply.receive().await, SplitMessage::FirmwareChunkAck { offset: 0, crc } if crc == expected)
+                );
+                link.request.send(SplitMessage::FirmwareUpdateComplete).await;
+                assert!(matches!(link.reply.receive().await, SplitMessage::FirmwareCrcReport(crc) if crc == expected));
+                link.request.send(SplitMessage::FirmwareCrcOk).await;
+                assert!(matches!(
+                    link.reply.receive().await,
+                    SplitMessage::FirmwareUpdateConfirm
+                ));
+                let mut buf = [0; 4];
+                let mut flags = embassy_boot::FirmwareState::new(state, &mut buf);
+                assert_eq!(flags.get_state().await.unwrap(), embassy_boot::State::Swap);
+            };
+            assert!(matches!(
+                select(handler.run(), select(peripheral.run(), script)).await,
+                Either::Second(Either::Second(()))
+            ));
+        });
     }
 }

@@ -10,6 +10,7 @@ pub const BLOCK_SIZE_DFU: usize = 512;
 
 /// Max DFU alternate settings on a single DFU interface.
 /// Alt 0 is always the central; the remaining slots are split peripherals.
+#[cfg(any(feature = "dfu_split", not(feature = "_no_usb")))]
 pub(crate) const MAX_DFU_ALTS: usize = crate::NUM_SPLIT_PERIPHERALS + 1;
 
 /// Identifies the target of a DFU command — local central firmware or a
@@ -38,8 +39,9 @@ pub(crate) enum DfuCmd {
     Start(DfuTarget),
     /// `Write(target, offset, data)` — offset is the flash byte offset.
     Write(DfuTarget, u32, heapless::Vec<u8, { BLOCK_SIZE_DFU }>),
-    Finish(DfuTarget),
-    SystemReset(DfuTarget),
+    Finish(DfuTarget, Option<u32>),
+    #[cfg(feature = "rynk")]
+    Hash(DfuTarget),
     /// Wake-up signal from `dfu_lock_check()` to the `DfuLock` unlock state machine.
     UnlockRequest,
     /// Peripheral requests end-to-end CRC verification (no target).
@@ -51,21 +53,13 @@ impl DfuCmd {
     /// The target (central or peripheral) of this command, if applicable.
     pub(crate) fn target(&self) -> Option<DfuTarget> {
         match self {
-            DfuCmd::Start(t) | DfuCmd::Write(t, _, _) | DfuCmd::Finish(t) | DfuCmd::SystemReset(t) => Some(*t),
+            DfuCmd::Start(t) | DfuCmd::Write(t, _, _) | DfuCmd::Finish(t, _) => Some(*t),
+            #[cfg(feature = "rynk")]
+            DfuCmd::Hash(t) => Some(*t),
             DfuCmd::UnlockRequest => None,
             #[cfg(feature = "dfu_split")]
-            DfuCmd::ComputeCrc => None,
+            DfuCmd::ComputeCrc => Some(DfuTarget::Local),
         }
-    }
-
-    /// Returns `true` when this command is for the central flash updater.
-    pub(crate) fn is_central(&self) -> bool {
-        matches!(self.target(), Some(DfuTarget::Central))
-    }
-
-    /// Returns `true` when this command targets a known peripheral (valid id range).
-    pub(crate) fn is_valid_peripheral(&self) -> bool {
-        matches!(self.target(), Some(DfuTarget::ForwardPeripheral(id)) if (id as usize) < MAX_DFU_ALTS)
     }
 }
 
@@ -87,9 +81,7 @@ impl DfuStatusEvent {
 
 impl_payload_wrapper!(DfuStatusEvent, DfuStatus);
 
-/// DFU command event — published by the USB proxy (ISR context) and consumed
-/// by [`FlashDfuHandler`](crate::dfu::FlashDfuHandler) (central) and
-/// `PeripheralManager` (peripheral passthrough).
+/// One command and the generation of the session that submitted it.
 #[event(
     channel_size = crate::DFU_CMD_EVENT_CHANNEL_SIZE,
     pubs = crate::DFU_CMD_EVENT_PUB_SIZE,
@@ -97,4 +89,4 @@ impl_payload_wrapper!(DfuStatusEvent, DfuStatus);
 )]
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct DfuCmdEvent(pub(crate) DfuCmd);
+pub struct DfuCmdEvent(pub(crate) DfuCmd, pub(crate) u32);

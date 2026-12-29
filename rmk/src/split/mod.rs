@@ -82,7 +82,7 @@ pub(crate) enum SplitMessage {
         len: u16,
         data: FirmwareChunkData,
     },
-    /// Peripheral → Central: acknowledge that `offset` bytes have been written,
+    /// Peripheral → Central: acknowledge the chunk accepted at `offset`,
     /// together with the CRC-32 of **this single chunk**.
     #[cfg(feature = "dfu_split")]
     FirmwareChunkAck { offset: u32, crc: u32 },
@@ -112,13 +112,11 @@ pub(crate) enum SplitMessage {
 
 /// Maximum firmware chunk size in bytes for the split link transfer.
 #[cfg(feature = "dfu_split")]
-pub(crate) const SPLIT_CHUNK_SIZE: usize = 256;
+pub(crate) const SPLIT_CHUNK_SIZE: usize = if cfg!(feature = "_ble") { 224 } else { 256 };
 
 /// Fixed-size buffer for firmware chunk transfer over the split link.
 ///
-/// Postcard's COBS encoding stores this as `&[u8]` (varint length prefix
-/// + bytes) rather than a fixed array — necessary because serde
-/// does not implement `Deserialize` for arrays larger than 32 elements.
+/// Encode as a byte slice so the wire format includes a length prefix.
 #[cfg(feature = "dfu_split")]
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]

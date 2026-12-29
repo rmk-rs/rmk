@@ -8,6 +8,12 @@ use super::SplitMessage;
 use super::driver::SplitDriverError;
 pub use crate::storage::schema::PeerAddress;
 
+// A slot swap can take 45+ seconds. Keep looking for the saved partner
+// through the swap before allowing another keyboard to claim this half.
+fn reconnect_timeout(seconds: u64) -> embassy_time::Duration {
+    embassy_time::Duration::from_secs(if cfg!(feature = "dfu_split") { 90 } else { seconds })
+}
+
 #[derive(Clone)]
 pub(crate) struct GattSplitMessage {
     buf: [u8; SplitMessage::POSTCARD_MAX_SIZE],

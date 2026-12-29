@@ -80,6 +80,7 @@ thiserror = { version = "2.0", default-features = false }
 wasm-bindgen = { version = "0.2", optional = true }
 
 [dev-dependencies]
+futures-util.workspace = true
 
 embedded-io-adapters = { workspace = true, features = ["tokio-1"] }
 env_logger = "0.11"

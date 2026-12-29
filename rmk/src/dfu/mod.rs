@@ -1,74 +1,16 @@
-//! # DFU — Device Firmware Update
-//!
-//! This module implements USB DFU firmware updates for RMK keyboards.
-//!
-//! ## Data flow
-//!
-//! ```text
-//!                                  ┌──────────────────────┐
-//!                                  │  Host (dfu-util)     │
-//!                                  └──────────┬───────────┘
-//!                                             │ USB DFU_DNLOAD
-//!                          ┌──────────────────┴──────────────────┐
-//!                          ▼                                     ▼
-//!               ┌──────────────────┐               ┌───────────────────────┐
-//!               │  CENTRAL USB     │               │  PERIPHERAL USB (opt) │
-//!               │  alt 0 = Central │               │  alt 0 = Central      │
-//!               │  alt 1 = FwdPeri │               └─────────────┬─────────┘
-//!               └────────┬─────────┘                             │
-//!                        │ publish_event                         │ publish_event
-//!                        │                                       │ DfuCmdEvent(Write(Central))
-//!                        │ DfuCmdEvent(Write(Central))           │ DfuCmdEvent(Write(Central))
-//!                        └───────┐                               │
-//!    DfuCmdEvent(Write(Central)) │    DfuCmdEvent(Write(FwdPeri))│
-//!               ┌────────────────┴──────────────┐                │
-//!               ▼                               ▼                │
-//!  ┌────────────────────────┐     ┌──────────────────┐           │
-//!  │ FlashDfuHandler        │     │ PeripheralManager│           │
-//!  │ (central Runnable)     │     │ (central loop)   │           │
-//!  │                        │     │                  │           │
-//!  │ Match: Central →       │     │ Match:           │           │
-//!  │   handle_cmd()         │     │   ForwardPeri →  │           │
-//!  │   write_chunk()        │     │   UART forward   │           │
-//!  └────────────────────────┘     └────────┬─────────┘           │
-//!                                          │ FirmwareChunk       │
-//!                                   ┌──────┴──────┐              │
-//!                                   │  UART link  │              │
-//!                                   └──────┬──────┘              │
-//!                                          │                     │
-//!                                          ▼                     │
-//!  ┌─────────────────────────────────────────────────────┐       │
-//!  │ SplitPeripheral::run()                              │       │
-//!  │                                                     │       │
-//!  │ SplitMessage::FirmwareChunk →                       │       │
-//!  │   publish_event(DfuCmdEvent(Write(Local, ...))) ────┼───┐   │
-//!  │   ↓ wait for SPLIT_RESPONSE_CHANNEL                 │   │   │
-//!  │   ← SplitResponse::Write(result)                    │   │   │
-//!  │   → UART FirmwareChunkAck                           │   │   │
-//!  └─────────────────────────────────────────────────────┘   │   │
-//!                                                            │   │
-//!   DfuCmdEvent(Write(Local)) ┌──────────────────────────────┘   │
-//!                             │                                  │
-//!                             │ DfuCmdEvent(Write(Central)) ◄────┘
-//!                             ▼
-//!  ┌─────────────────────────────────────────────────────┐
-//!  │ FlashDfuHandler (peripheral Runnable)               │
-//!  │                                                     │
-//!  │ Match: Local → write_chunk() + signal channel       │
-//!  │ Match: Central → handle_cmd() (direct USB)          │
-//!  │ ComputeCrc → SPLIT_RESPONSE_CHANNEL                 │
-//!  │ Finish(Local) → sanity check + mark_updated_reset(  │
-//!  └─────────────────────────────────────────────────────┘
-//! ```
+//! USB and Rynk share a single download session. The flash task handles
+//! local commands and each split manager handles its own forwarded commands.
+//! Write reports the next accepted offset. Finish drains the buffers and commits the image.
 
-use core::sync::atomic::{AtomicBool, Ordering};
+pub(crate) mod session;
+
+use core::cell::Cell;
 
 use embassy_boot::FirmwareState;
 pub use embassy_embedded_hal::flash::partition::Partition;
 #[cfg(feature = "dfu_lock")]
 use embassy_futures::select::{Either, select};
-#[cfg(feature = "dfu_split")]
-use embassy_sync::channel::Channel;
+use embassy_sync::blocking_mutex::Mutex;
 use embedded_storage_async::nor_flash::NorFlash;
 use rmk_types::dfu::DfuStatus;
 
@@ -174,9 +116,7 @@ pub fn partitions_from_linkerscript<'a, F: NorFlash>(
 /// need this free function if they use a swap-based bootloader outside of RMK
 /// and don't have a `FlashDfuHandler`.
 pub async fn mark_booted<STATE: NorFlash>(state: &mut STATE) {
-    let mut aligned = [0u8; 16];
-    let mut firmware_state = FirmwareState::new(state, &mut aligned[..STATE::WRITE_SIZE]);
-    if firmware_state.mark_booted().await.is_err() {
+    if state.confirm().await.is_err() {
         error!("dfu: mark_booted failed — firmware may revert on next reset");
     }
 }
@@ -184,76 +124,125 @@ pub async fn mark_booted<STATE: NorFlash>(state: &mut STATE) {
 #[cfg(feature = "dfu_split")]
 mod split;
 #[cfg(feature = "dfu_split")]
-pub use self::split::{get_firmware_update_data, read_embedded_firmware_hash, set_firmware_update_data};
+pub use self::split::{get_firmware_update_data, set_firmware_update_data};
+mod hash;
+pub use self::hash::read_embedded_firmware_hash;
 
-/// Set to `true` by the [`FlashDfuHandler`] when a flash write fails.
-/// The USB proxy reads this flag to reject subsequent `DFU_DNLOAD` / `DFU_UPLOAD`
-/// requests with `ERR_WRITE` instead of forwarding corrupted data.
-pub(crate) static DFU_WRITE_FAILED: AtomicBool = AtomicBool::new(false);
-
-/// Response from the handler back to the SplitPeripheral event loop.
-/// The peripheral publishes `Write(Local)` or `ComputeCrc`; the
-/// handler computes/writes and sends the result here.  Single outstanding
-/// wait — the SplitPeripheral loop is sequential.
-#[cfg(feature = "dfu_split")]
-pub(crate) enum SplitResponse {
-    Crc(Result<u32, ()>),
-    Write(Result<(), ()>),
-}
-
-#[cfg(feature = "dfu_split")]
-pub(crate) static SPLIT_RESPONSE_CHANNEL: Channel<crate::RawMutex, SplitResponse, 2> = Channel::new();
-
-/// Gate shared by the transport's DFU start handlers (central alt 0 and the
-/// passthrough slots). Returns `Ok` when a download may proceed; while the
-/// keys are locked it wakes the unlock state machine and rejects the download
-/// with `ErrVendor`.
-pub(crate) fn dfu_lock_check() -> Result<(), embassy_usb::class::dfu::device::consts::Status> {
+/// Consume one physical grant at Start, even if the download is later cancelled.
+pub(crate) fn dfu_lock_check() -> Result<(), ()> {
     #[cfg(feature = "dfu_lock")]
-    {
-        use embassy_usb::class::dfu::device::consts::Status;
-        if DFU_LOCKED.load(Ordering::Acquire) {
-            publish_event(DfuCmdEvent(DfuCmd::UnlockRequest));
-            info!("dfu_lock: DFU download rejected — keys not unlocked");
-            return Err(Status::ErrVendor);
-        }
+    if DFU_LOCKED.lock(|locked| locked.replace(true)) {
+        publish_event(DfuCmdEvent(DfuCmd::UnlockRequest, 0));
+        return Err(());
     }
     Ok(())
 }
 
+/// Board bootloader operations. The transport and download partition are shared
+/// across bootloaders. An embassy-boot state partition implements this directly.
+#[allow(async_fn_in_trait)]
+pub trait DfuBoot {
+    /// CRC32 of the running application, using the same bytes as the update file.
+    fn running_crc(&self) -> u32;
+
+    /// Confirm the current boot so a subsequent reset keeps this image.
+    async fn confirm(&mut self) -> Result<(), ()>;
+
+    /// Validate the downloaded image and select it for the next boot.
+    /// Return an error without switching slots if the image is unsuitable.
+    async fn activate(&mut self, header: [u8; 8], len: u32) -> Result<(), ()>;
+
+    /// Some bootloaders reserve scratch space in the download slot.
+    fn max_image_len(&self) -> u32 {
+        u32::MAX
+    }
+}
+
+impl<S: NorFlash> DfuBoot for S {
+    fn running_crc(&self) -> u32 {
+        read_embedded_firmware_hash()
+    }
+
+    async fn confirm(&mut self) -> Result<(), ()> {
+        let mut aligned = [0u8; 16];
+        FirmwareState::new(self, &mut aligned[..S::WRITE_SIZE])
+            .mark_booted()
+            .await
+            .map_err(|_| ())
+    }
+
+    async fn activate(&mut self, hdr: [u8; 8], len: u32) -> Result<(), ()> {
+        #[cfg(not(target_os = "none"))]
+        let _ = len;
+        let msp = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
+        let reset = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
+        #[cfg(target_os = "none")]
+        {
+            unsafe extern "C" {
+                static __vector_table: u8;
+            }
+            let start = core::ptr::addr_of!(__vector_table) as u32;
+            if reset.wrapping_sub(start) >= len {
+                return Err(());
+            }
+        }
+        if msp == 0 || msp == 0xFFFF_FFFF || reset & 1 == 0 || reset == 0xFFFF_FFFF {
+            error!("dfu: sanity check failed (msp={:#010x}, reset={:#010x})", msp, reset);
+            return Err(());
+        }
+        let mut aligned = [0u8; 16];
+        FirmwareState::new(self, &mut aligned[..S::WRITE_SIZE])
+            .mark_updated()
+            .await
+            .map_err(|_| ())
+    }
+
+    fn max_image_len(&self) -> u32 {
+        #[cfg(target_os = "none")]
+        {
+            unsafe extern "C" {
+                static __bootloader_active_start: u8;
+                static __bootloader_active_end: u8;
+            }
+            core::ptr::addr_of!(__bootloader_active_end) as u32 - core::ptr::addr_of!(__bootloader_active_start) as u32
+        }
+        #[cfg(not(target_os = "none"))]
+        {
+            u32::MAX
+        }
+    }
+}
+
+// A split peripheral also announces its running CRC before any host request.
+static IMAGE: Mutex<crate::RawMutex, Cell<(u32, u32)>> = Mutex::new(Cell::new((0, 0)));
+
+pub(crate) fn image_capacity() -> u32 {
+    IMAGE.lock(|image| image.get().0)
+}
+
+#[cfg(any(feature = "rynk", feature = "dfu_split"))]
+pub(crate) fn running_crc() -> u32 {
+    IMAGE.lock(|image| image.get().1)
+}
+
 /// Flash-side DFU updater.
 ///
-/// Owns the DFU download and boot state partitions and runs as a [`Runnable`]
-/// task. It subscribes to [`DfuCmdEvent`] and executes
-/// `start`/`write`/`finish`/`system_reset`, fully decoupled from the
-/// USB device.
-///
-/// On the split peripheral, the same struct is used via the [`Runnable`] impl
-/// in `run_all!()`. The peripheral event loop publishes
-/// `Write(Local)`/`ComputeCrc`/`Finish(Local)` events; the handler picks
-/// them up and signals the result via [`SPLIT_RESPONSE_CHANNEL`].
-///
-/// The USB side (the proxy in `usb.rs`) never touches flash; all commands flow
-/// through the event system. The partitions are typically built with
-/// [`partitions_from_linkerscript`]:
-///
-/// ```ignore
-/// let flash_mutex = ::rmk::dfu::FlashMutex::new(flash_driver);
-/// let (_, mut state_partition, dfu_partition) =
-///     ::rmk::dfu::partitions_from_linkerscript(&flash_mutex);
-/// let mut dfu_iface = ::rmk::dfu::FlashDfuHandler::new(dfu_partition, state_partition);
-/// ```
-pub struct FlashDfuHandler<DFU: NorFlash + Clone, STATE: NorFlash + Clone> {
+/// Owns the download and state partitions. Run it alongside the transports.
+/// Build the partitions with [`partitions_from_linkerscript`].
+pub struct FlashDfuHandler<DFU: NorFlash + Clone, STATE: DfuBoot> {
     dfu_partition: DFU,
     state_partition: STATE,
     last_erased_page: Option<u32>,
     written_len: u32,
 }
 
-impl<DFU: NorFlash + Clone, STATE: NorFlash + Clone> FlashDfuHandler<DFU, STATE> {
+impl<DFU: NorFlash + Clone, STATE: DfuBoot> FlashDfuHandler<DFU, STATE> {
     /// Build the DFU updater from a DFU download partition and a boot state
     /// partition.
     pub fn new(dfu_partition: DFU, state_partition: STATE) -> Self {
+        let capacity = state_partition.max_image_len().min(dfu_partition.capacity() as u32);
+        let crc = state_partition.running_crc();
+        IMAGE.lock(|image| image.set((capacity, crc)));
         Self {
             dfu_partition,
             state_partition,
@@ -268,12 +257,13 @@ impl<DFU: NorFlash + Clone, STATE: NorFlash + Clone> FlashDfuHandler<DFU, STATE>
     /// is encountered. This avoids a long blocking erase of the entire
     /// DFU partition on the very first chunk.
     pub async fn write_chunk(&mut self, offset: u32, data: &[u8]) -> Result<(), ()> {
-        let mut dfu = self.dfu_partition.clone();
+        let dfu = &mut self.dfu_partition;
         if data.is_empty() {
             return Ok(());
         }
-        let write_size = <DFU as NorFlash>::WRITE_SIZE as u32;
-        if offset % write_size != 0 || data.len() as u32 % write_size != 0 {
+        let write_size = DFU::WRITE_SIZE as u32;
+        let tail = data.len() % DFU::WRITE_SIZE;
+        if !offset.is_multiple_of(write_size) || (tail != 0 && DFU::WRITE_SIZE > 16) {
             error!(
                 "dfu: unaligned write — offset={}, len={}, write_size={}",
                 offset,
@@ -282,13 +272,9 @@ impl<DFU: NorFlash + Clone, STATE: NorFlash + Clone> FlashDfuHandler<DFU, STATE>
             );
             return Err(());
         }
-        // Calculate which flash pages overlap with [offset .. offset+len)
-        // and erase each one exactly once.
-        let erase_size = <DFU as NorFlash>::ERASE_SIZE as u32;
-        let start_page = offset / erase_size;
+        let erase_size = DFU::ERASE_SIZE as u32;
         let end = offset + data.len() as u32;
-        let end_page = (end - 1) / erase_size;
-        for page in start_page..=end_page {
+        for page in offset / erase_size..=(end - 1) / erase_size {
             if self.last_erased_page != Some(page) {
                 dfu.erase(page * erase_size, (page + 1) * erase_size)
                     .await
@@ -296,10 +282,19 @@ impl<DFU: NorFlash + Clone, STATE: NorFlash + Clone> FlashDfuHandler<DFU, STATE>
                 self.last_erased_page = Some(page);
             }
         }
-        // Write the actual firmware bytes.
-        dfu.write(offset, data).await.map_err(|_| ())?;
-        // Track the highest written offset (used by compute_dfu_crc).
-        self.written_len = self.written_len.max(offset + data.len() as u32);
+        let (whole, tail) = data.split_at(data.len() - tail);
+        if !whole.is_empty() {
+            dfu.write(offset, whole).await.map_err(|_| ())?;
+        }
+        // Padding a partial flash line must not change the reported length or CRC.
+        if !tail.is_empty() {
+            let mut line = [0xff; 16];
+            line[..tail.len()].copy_from_slice(tail);
+            dfu.write(offset + whole.len() as u32, &line[..DFU::WRITE_SIZE])
+                .await
+                .map_err(|_| ())?;
+        }
+        self.written_len = self.written_len.max(end);
         publish_event(DfuStatusEvent::new(DfuStatus::Downloading));
         Ok(())
     }
@@ -307,7 +302,6 @@ impl<DFU: NorFlash + Clone, STATE: NorFlash + Clone> FlashDfuHandler<DFU, STATE>
     /// Read back the entire DFU partition and compute its CRC-32.
     ///
     /// Only the bytes up to the highest written offset are included.
-    #[cfg(feature = "dfu_split")]
     pub async fn compute_dfu_crc(&self) -> Result<u32, ()> {
         let mut dfu = self.dfu_partition.clone();
         let len = self.written_len as usize;
@@ -325,159 +319,132 @@ impl<DFU: NorFlash + Clone, STATE: NorFlash + Clone> FlashDfuHandler<DFU, STATE>
 
     /// Mark the new firmware as valid and reset into it.
     ///
-    /// Writes the swap magic bytes to the state partition via embassy-boot's
-    /// [`FirmwareState`] and then performs a system reset. The bootloader will
-    /// copy the DFU slot to the active slot on the next boot.
+    /// The boot backend validates and selects the image before reset.
     pub async fn mark_updated_and_reset(&mut self) -> Result<(), ()> {
-        let mut aligned = [0u8; 16];
-        let mut firmware_state = FirmwareState::new(&mut self.state_partition, &mut aligned[..STATE::WRITE_SIZE]);
-        firmware_state.mark_updated().await.map_err(|_| ())?;
+        self.mark_updated().await?;
+        crate::boot::reboot_keyboard();
+        Ok(())
+    }
+
+    async fn mark_updated(&mut self) -> Result<(), ()> {
+        let mut header = [0; 8];
+        self.dfu_partition.read(0, &mut header).await.map_err(|_| ())?;
+        self.state_partition.activate(header, self.written_len).await?;
         publish_event(DfuStatusEvent::new(DfuStatus::Finished));
-        #[cfg(all(
-            target_arch = "arm",
-            target_os = "none",
-            any(target_abi = "eabi", target_abi = "eabihf")
-        ))]
-        cortex_m::peripheral::SCB::sys_reset();
-        #[allow(unreachable_code)]
         Ok(())
     }
 
     /// Mark firmware boot as successful so the bootloader doesn't revert the
     /// update on the next reset.
     ///
-    /// Called automatically on the first iteration of [`Runnable::run`] (central)
-    /// and in [`run_rmk_split_peripheral`](crate::split::peripheral::run_rmk_split_peripheral)
-    /// (peripheral).
+    /// Called when the flash task starts on either half.
     pub async fn mark_booted(&mut self) {
-        mark_booted(&mut self.state_partition).await;
-    }
-
-    /// Read the first 8 bytes of the DFU partition and verify they look like
-    /// a valid Cortex-M vector table (non-blank, non-erased MSP and reset
-    /// handler).  Returns `Err` when the image is obviously corrupt — the
-    /// caller aborts the update instead of resetting into a bricked firmware.
-    async fn check_sanity_from_flash(&self) -> Result<(), ()> {
-        let mut dfu = self.dfu_partition.clone();
-        let mut hdr = [0u8; 8];
-        dfu.read(0, &mut hdr).await.map_err(|_| ())?;
-        info!("dfu: DFU[0..8] = {:?}", hdr);
-        let all_ff = hdr.iter().all(|&b| b == 0xFF);
-        let all_00 = hdr.iter().all(|&b| b == 0x00);
-        let msp = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]);
-        let reset = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]);
-        if all_ff || all_00 || msp == 0 || msp == 0xFFFF_FFFF || reset == 0 || reset == 0xFFFF_FFFF {
-            error!("dfu: sanity check failed (msp={:#010x}, reset={:#010x})", msp, reset);
-            return Err(());
+        if self.state_partition.confirm().await.is_err() {
+            error!("dfu: failed to confirm the running image");
         }
-        Ok(())
     }
 }
 
-impl<DFU: NorFlash + Clone, STATE: NorFlash + Clone> Runnable for FlashDfuHandler<DFU, STATE> {
+impl<DFU: NorFlash + Clone, STATE: DfuBoot> Runnable for FlashDfuHandler<DFU, STATE> {
     async fn run(&mut self) -> ! {
-        self.mark_booted().await;
         let mut sub = DfuCmdEvent::subscriber();
+        self.mark_booted().await;
+        // Two buffers let the transport fill one while flash drains the other.
+        const BATCH: usize = 7 * BLOCK_SIZE_DFU;
+        let mut filling = &mut heapless::Vec::<u8, BATCH>::new();
+        let mut writing = &mut heapless::Vec::<u8, BATCH>::new();
+        let mut accepted = 0;
         loop {
-            let cmd_event = sub.next_message_pure().await;
-            #[cfg(feature = "dfu_split")]
-            if matches!(cmd_event.0, DfuCmd::ComputeCrc) {
-                let crc = self.compute_dfu_crc().await;
-                SPLIT_RESPONSE_CHANNEL.sender().send(SplitResponse::Crc(crc)).await;
-                continue;
-            }
-            // Peripheral local commands — handle + signal write result
-            #[cfg(feature = "dfu_split")]
-            if matches!(
-                cmd_event.0,
-                DfuCmd::Write(DfuTarget::Local, _, _)
-                    | DfuCmd::Start(DfuTarget::Local)
-                    | DfuCmd::Finish(DfuTarget::Local)
-                    | DfuCmd::SystemReset(DfuTarget::Local)
-            ) {
-                if let DfuCmd::Write(DfuTarget::Local, offset, ref data) = cmd_event.0 {
-                    let result = self.write_chunk(offset, data).await;
-                    if result.is_err() {
-                        error!("dfu: firmware write failed at offset {:#010x}", offset);
-                        DFU_WRITE_FAILED.store(true, Ordering::Release);
-                        publish_event(DfuStatusEvent::new(DfuStatus::Error));
+            let receive = async {
+                loop {
+                    let event = sub.next_message_pure().await;
+                    if !event.current() || !matches!(event.0.target(), Some(DfuTarget::Central | DfuTarget::Local)) {
+                        continue;
                     }
-                    SPLIT_RESPONSE_CHANNEL.sender().send(SplitResponse::Write(result)).await;
-                } else {
-                    self.handle_cmd(cmd_event.0).await;
+                    let DfuCmd::Write(_, offset, data) = &event.0 else {
+                        break (event, false);
+                    };
+                    if *offset != accepted
+                        || data.is_empty()
+                        || offset
+                            .checked_add(data.len() as u32)
+                            .is_none_or(|end| end > image_capacity())
+                    {
+                        event.complete(Err(()));
+                        continue;
+                    }
+                    filling.extend_from_slice(data).unwrap();
+                    accepted += data.len() as u32;
+                    // The first write and partial flash lines need an immediate result.
+                    let flush = *offset == 0 || data.len() < 16 || !data.len().is_multiple_of(DFU::WRITE_SIZE);
+                    if flush || filling.capacity() - filling.len() < BLOCK_SIZE_DFU {
+                        break (event, !flush);
+                    }
+                    event.complete(Ok(accepted));
                 }
-                continue;
-            }
-            if cmd_event.0.is_central() {
-                self.handle_cmd(cmd_event.0).await;
-                continue;
-            }
-            // Peripheral target from central passthrough — skip (PeripheralManager handles it)
-            #[cfg(feature = "dfu_split")]
-            if matches!(cmd_event.0, DfuCmd::Write(DfuTarget::ForwardPeripheral(_), _, _)) {
-                continue;
-            }
-            #[cfg(feature = "dfu_split")]
-            if !cmd_event.0.is_valid_peripheral() {
-                warn!("dfu: dropping orphaned command for unknown peripheral target");
-                continue;
-            }
-        }
-    }
-}
-
-impl<DFU: NorFlash + Clone, STATE: NorFlash + Clone> FlashDfuHandler<DFU, STATE> {
-    async fn handle_cmd(&mut self, cmd: DfuCmd) {
-        match cmd {
-            DfuCmd::UnlockRequest => {}
-            DfuCmd::Start(DfuTarget::Central) | DfuCmd::Start(DfuTarget::Local) => {
+            };
+            let ((event, queue_batch), previous) =
+                embassy_futures::join::join(receive, self.write_chunk(self.written_len, writing)).await;
+            writing.clear();
+            if matches!(event.0, DfuCmd::Start(_)) {
+                filling.clear();
                 self.written_len = 0;
                 self.last_erased_page = None;
-                DFU_WRITE_FAILED.store(false, Ordering::Release);
-                info!("dfu: firmware update started");
+                accepted = 0;
+                continue;
             }
-            DfuCmd::Write(DfuTarget::Central, offset, data) => match self.write_chunk(offset, &data).await {
-                Err(()) => {
-                    error!("dfu: firmware write failed at offset {:#010x}", offset);
-                    DFU_WRITE_FAILED.store(true, Ordering::Release);
-                    publish_event(DfuStatusEvent::new(DfuStatus::Error));
-                }
-                _ => {}
-            },
-            DfuCmd::Finish(DfuTarget::Central) | DfuCmd::Finish(DfuTarget::Local) => {
-                if DFU_WRITE_FAILED.load(Ordering::Acquire) {
-                    error!("dfu: update aborted - write errors occurred");
-                    publish_event(DfuStatusEvent::new(DfuStatus::Error));
-                    DFU_WRITE_FAILED.store(false, Ordering::Release);
-                } else {
-                    info!("dfu: {} bytes written, verifying...", self.written_len);
-                    if self.check_sanity_from_flash().await.is_err() {
-                        DFU_WRITE_FAILED.store(true, Ordering::Release);
-                        publish_event(DfuStatusEvent::new(DfuStatus::Error));
+            #[cfg(feature = "rynk")]
+            if matches!(event.0, DfuCmd::Hash(_)) {
+                filling.clear();
+                event.complete(Ok(running_crc()));
+                continue;
+            }
+            if previous.is_err() || !event.current() {
+                filling.clear();
+                event.complete(Err(()));
+                continue;
+            }
+            if queue_batch {
+                core::mem::swap(&mut filling, &mut writing);
+                event.complete(Ok(accepted));
+                continue;
+            }
+            let flushed = self.write_chunk(self.written_len, filling).await;
+            filling.clear();
+            let result = match &event.0 {
+                _ if flushed.is_err() => Err(()),
+                DfuCmd::Write(..) => Ok(self.written_len),
+                #[cfg(feature = "dfu_split")]
+                DfuCmd::ComputeCrc => self.compute_dfu_crc().await,
+                DfuCmd::Finish(_, expected) => {
+                    if self.written_len < 8 || (expected.is_some() && self.compute_dfu_crc().await.ok() != *expected) {
+                        Err(())
                     } else {
-                        info!("dfu: looks good, restarting");
-                        match self.mark_updated_and_reset().await {
-                            Ok(()) => info!("dfu: update complete, resetting"),
-                            Err(()) => {
-                                error!("dfu: firmware finish failed");
-                                publish_event(DfuStatusEvent::new(DfuStatus::Error));
-                            }
-                        }
+                        self.mark_updated().await.map(|_| self.written_len)
                     }
                 }
-            }
-            DfuCmd::SystemReset(DfuTarget::Central) | DfuCmd::SystemReset(DfuTarget::Local) => {
+                _ => unreachable!(),
+            };
+            event.complete(result);
+            if let DfuCmd::Finish(target, expected) = event.0
+                && result.is_ok()
+            {
+                // dfu-util 0.11 waits an extra second after dfuMANIFEST.
+                // Keep local USB alive for its final GETSTATUS and optional reset.
+                let delay = match (target, expected) {
+                    (DfuTarget::Central, None) => 2000,
+                    _ => 300,
+                };
+                embassy_time::Timer::after_millis(delay).await;
                 crate::boot::reboot_keyboard();
             }
-            // ForwardPeripheral commands: skip — handled by PeripheralManager
-            _ => {}
         }
     }
 }
 
 /// `true` while DFU is locked (default). Cleared by `DfuLock` when unlock keys are pressed.
 #[cfg(feature = "dfu_lock")]
-static DFU_LOCKED: AtomicBool = AtomicBool::new(true);
+static DFU_LOCKED: Mutex<crate::RawMutex, Cell<bool>> = Mutex::new(Cell::new(true));
 
 /// Physical-key gate that prevents accidental or unauthorised DFU downloads.
 ///
@@ -488,8 +455,8 @@ static DFU_LOCKED: AtomicBool = AtomicBool::new(true);
 /// the matrix at 50 ms intervals looking for the key combination configured
 /// in `unlock_keys`.  Once all listed keys are pressed simultaneously the
 /// global [`DFU_LOCKED`] flag is cleared and another 10 s countdown starts —
-/// the host must begin the actual download within that window, otherwise the
-/// lock engages again.
+/// the host must start one download within that window. Starting consumes
+/// the grant even when the host later cancels the download.
 ///
 /// # Example
 ///
@@ -518,16 +485,36 @@ impl<'a> DfuLock<'a> {
 
 #[cfg(feature = "dfu_lock")]
 impl<'a> Runnable for DfuLock<'a> {
-    /// Waits for a DFU download attempt, polls the matrix for the unlock
-    /// key combination, then monitors the download until completion or stall.
-    /// Re-locks automatically on every exit path.
     async fn run(&mut self) -> ! {
-        let mut dfu_cmd_sub = DfuCmdEvent::subscriber();
+        use embassy_time::{Duration, Instant, Timer};
 
+        let mut sub = DfuCmdEvent::subscriber();
+        let mut deadline = None;
         loop {
-            // 1. Wait for UnlockRequest
-            match dfu_cmd_sub.next_message_pure().await {
-                DfuCmdEvent(DfuCmd::UnlockRequest) => {}
+            let event = if let Some(at) = deadline {
+                match select(sub.next_message_pure(), Timer::at(at)).await {
+                    Either::First(event) => event,
+                    Either::Second(_) => {
+                        DFU_LOCKED.lock(|locked| locked.set(true));
+                        publish_event(DfuStatusEvent::new(DfuStatus::Idle));
+                        deadline = None;
+                        continue;
+                    }
+                }
+            } else {
+                sub.next_message_pure().await
+            };
+            match event.0 {
+                DfuCmd::UnlockRequest => {}
+                DfuCmd::Start(_) | DfuCmd::Write(..) => {
+                    deadline = Some(Instant::now() + Duration::from_secs(30));
+                    continue;
+                }
+                DfuCmd::Finish(..) => {
+                    deadline = None;
+                    continue;
+                }
+                #[cfg(any(feature = "rynk", feature = "dfu_split"))]
                 _ => continue,
             }
 
@@ -535,70 +522,133 @@ impl<'a> Runnable for DfuLock<'a> {
             info!("dfu_lock: waiting for unlock keys");
             publish_event(DfuStatusEvent::new(DfuStatus::LockWaiting));
 
-            // 2. Unlock key polling (10 s)
-            let deadline = embassy_time::Instant::now() + embassy_time::Duration::from_secs(10);
-            let mut unlocked = false;
+            let until = Instant::now() + Duration::from_secs(10);
             loop {
-                let all_pressed = self
+                if self
                     .unlock_keys
                     .iter()
-                    .all(|(row, col)| self.keymap.read_matrix_key(*row, *col));
-                if all_pressed {
-                    DFU_LOCKED.store(false, Ordering::Release);
-                    info!("dfu_lock: unlock keys pressed, DFU unlocked for 10 s");
+                    .all(|(row, col)| self.keymap.read_matrix_key(*row, *col))
+                {
+                    DFU_LOCKED.lock(|locked| locked.set(false));
+                    deadline = Some(Instant::now() + Duration::from_secs(10));
                     publish_event(DfuStatusEvent::new(DfuStatus::LockUnlocked));
-                    unlocked = true;
                     break;
                 }
-                if embassy_time::Instant::now() >= deadline {
-                    info!("dfu_lock: unlock window expired (10 s timeout)");
+                if Instant::now() >= until {
+                    deadline = None;
                     publish_event(DfuStatusEvent::new(DfuStatus::Idle));
                     break;
                 }
-                embassy_time::Timer::after_millis(50).await;
+                Timer::after_millis(50).await;
             }
-            if !unlocked {
-                continue;
-            }
-
-            // 3. Wait for Start or timeout (10 s)
-            info!("dfu_lock: unlocked, waiting for DFU download");
-            let deadline = embassy_time::Instant::now() + embassy_time::Duration::from_secs(10);
-            match select(dfu_cmd_sub.next_message_pure(), embassy_time::Timer::at(deadline)).await {
-                Either::First(DfuCmdEvent(DfuCmd::Start(_))) => {
-                    info!("dfu_lock: DFU download started");
-                }
-                _ => {
-                    info!("dfu_lock: unlock expired, no download started");
-                    DFU_LOCKED.store(true, Ordering::Release);
-                    publish_event(DfuStatusEvent::new(DfuStatus::Idle));
-                    continue;
-                }
-            }
-
-            // 4. Activity-based wait for Finish
-            let mut write_deadline = embassy_time::Instant::now() + embassy_time::Duration::from_secs(30);
-            loop {
-                match select(dfu_cmd_sub.next_message_pure(), embassy_time::Timer::at(write_deadline)).await {
-                    Either::First(DfuCmdEvent(DfuCmd::Write(..))) => {
-                        write_deadline = embassy_time::Instant::now() + embassy_time::Duration::from_secs(30);
-                    }
-                    Either::First(DfuCmdEvent(DfuCmd::Finish(_))) => {
-                        info!("dfu_lock: download complete, re-locking");
-                        break;
-                    }
-                    Either::First(DfuCmdEvent(DfuCmd::SystemReset(_))) => {
-                        info!("dfu_lock: reset requested, re-locking");
-                        break;
-                    }
-                    _ => {
-                        info!("dfu_lock: download stalled (30 s no activity), re-locking");
-                        break;
-                    }
-                }
-            }
-            DFU_LOCKED.store(true, Ordering::Release);
-            publish_event(DfuStatusEvent::new(DfuStatus::Idle));
         }
     }
+}
+
+#[cfg(all(test, feature = "dfu_lock"))]
+#[test]
+fn a_cancelled_download_does_not_authorize_the_next_one() {
+    use embassy_time::Timer;
+    use rmk_types::action::KeyAction;
+
+    use crate::config::{BehaviorConfig, PositionalConfig};
+    use crate::event::KeyboardEvent;
+    use crate::keymap::{KeyMap, KeymapData};
+    use crate::test_support::test_block_on;
+
+    test_block_on(async {
+        let mut behavior = BehaviorConfig::default();
+        let positional = PositionalConfig::<1, 1>::default();
+        let mut data = KeymapData::<1, 1, 1, 0>::new([[[KeyAction::No]]]);
+        let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+        let mut gate = DfuLock::new(&[(0, 0)], &keymap);
+        let script = async {
+            for _ in 0..2 {
+                assert!(
+                    dfu_lock_check().is_err(),
+                    "a new transfer needs its own physical unlock"
+                );
+                keymap.update_matrix_state(&KeyboardEvent::key(0, 0, true));
+                Timer::after_millis(100).await;
+                keymap.update_matrix_state(&KeyboardEvent::key(0, 0, false));
+                let session = session::Session::claim().unwrap();
+                assert!(dfu_lock_check().is_ok());
+                session.start(DfuTarget::Central);
+                Timer::after_millis(1).await;
+                drop(session);
+            }
+        };
+        select(gate.run(), script).await;
+    });
+}
+
+#[cfg(all(test, feature = "storage", feature = "rynk"))]
+#[test]
+fn buffered_download_drains_before_activation_and_discards_cancelled_data() {
+    use core::cell::Cell;
+
+    use embassy_futures::select::select;
+
+    use crate::test_support::{InMemoryFlash, test_block_on};
+
+    struct Boot<'a>(&'a Cell<u32>);
+    impl DfuBoot for Boot<'_> {
+        fn running_crc(&self) -> u32 {
+            123
+        }
+        async fn confirm(&mut self) -> Result<(), ()> {
+            Ok(())
+        }
+        async fn activate(&mut self, header: [u8; 8], len: u32) -> Result<(), ()> {
+            assert_eq!(header, [7; 8]);
+            self.0.set(len);
+            Ok(())
+        }
+    }
+
+    test_block_on(async {
+        let flash = InMemoryFlash::<12288, 4096, 16>::new();
+        let mutex = FlashMutex::new(crate::storage::async_flash_wrapper(flash.clone()));
+        let activated = Cell::new(0);
+        let mut handler = FlashDfuHandler::new(Partition::new(&mutex, 0, 12288), Boot(&activated));
+        let target = DfuTarget::Central;
+        let block = |offset, data: &[u8]| DfuCmd::Write(target, offset, heapless::Vec::from_slice(data).unwrap());
+        let script = async {
+            {
+                let session = session::Session::claim().unwrap();
+                assert_eq!(session.request(DfuCmd::Hash(target)).await, Ok(123));
+                session.start(target);
+                session.request(block(0, &[1; 224])).await.unwrap();
+                session.request(block(224, &[2; 224])).await.unwrap();
+            }
+            let image = [7; 9048];
+            let crc = crate::crc32::crc32(&image);
+            for fail in [true, false] {
+                let start = flash.writes();
+                let session = session::Session::claim().unwrap();
+                session.start(target);
+                for (i, data) in image.chunks(224).enumerate() {
+                    let offset = i as u32 * 224;
+                    let result = session.request(block(offset, data)).await;
+                    if fail && result.is_err() {
+                        assert_eq!(activated.get(), 0);
+                        break;
+                    }
+                    assert_eq!(result, Ok(offset + data.len() as u32));
+                    if fail {
+                        flash.fail_writes(true);
+                    }
+                }
+                if fail {
+                    flash.fail_writes(false);
+                    assert_eq!(flash.writes(), start + 1);
+                } else {
+                    assert_eq!(session.request(DfuCmd::Finish(target, Some(crc))).await, Ok(9048));
+                    assert_eq!(activated.get(), 9048);
+                    assert!(flash.writes() - start < 10);
+                }
+            }
+        };
+        select(handler.run(), script).await;
+    });
 }

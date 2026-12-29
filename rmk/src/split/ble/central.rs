@@ -96,7 +96,7 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
                 },
             };
             info!("Start connecting, {} peripheral(s) pending", pending.len());
-            let connected = match with_timeout(Duration::from_secs(15), connect(&mut central, &config)).await {
+            let connected = match with_timeout(super::reconnect_timeout(15), connect(&mut central, &config)).await {
                 Ok(Ok(conn)) => {
                     let peer = conn.peer_address();
                     if let Some(&(id, addr)) = pending.iter().find(|(_, addr)| Address::random(*addr) == peer) {
@@ -213,10 +213,12 @@ pub(crate) async fn run_peripheral_sessions<
     'a,
     #[cfg(not(feature = "subrating"))] C: Controller
         + ControllerCmdAsync<LeSetPhy>
+        + crate::ble_stack::DfuLinkCmds
         + ControllerCmdSync<LeReadPhy>
         + ControllerCmdSync<LeReadLocalSupportedFeatures>,
     #[cfg(feature = "subrating")] C: Controller
         + ControllerCmdAsync<LeSetPhy>
+        + crate::ble_stack::DfuLinkCmds
         + ControllerCmdSync<LeReadPhy>
         + ControllerCmdSync<LeReadLocalSupportedFeatures>
         + ControllerCmdAsync<LeSubrateRequest>,
@@ -410,10 +412,12 @@ async fn run_central_manager_task<
     's: 'b,
     #[cfg(not(feature = "subrating"))] C: Controller
         + ControllerCmdAsync<LeSetPhy>
+        + crate::ble_stack::DfuLinkCmds
         + ControllerCmdSync<LeReadPhy>
         + ControllerCmdSync<LeReadLocalSupportedFeatures>,
     #[cfg(feature = "subrating")] C: Controller
         + ControllerCmdAsync<LeSetPhy>
+        + crate::ble_stack::DfuLinkCmds
         + ControllerCmdSync<LeReadPhy>
         + ControllerCmdSync<LeReadLocalSupportedFeatures>
         + ControllerCmdAsync<LeSubrateRequest>,
@@ -425,6 +429,12 @@ async fn run_central_manager_task<
     matrix_config: PeripheralMatrixConfig,
 ) -> Result<(), BleHostError<C::Error>> {
     let client = GattClient::<C, P, 10>::new(stack, conn).await?;
+
+    // Fit a complete ATT write in one link-layer packet when both peers support it.
+    #[cfg(feature = "dfu_split")]
+    if let Err(e) = conn.update_data_length(stack, 251, 2120).await {
+        debug!("Split data length update unavailable: {:?}", e);
+    }
 
     // Split link uses 2M PHY always.
     update_ble_phy(stack, conn, PhyKind::Le2M).await;
@@ -496,15 +506,31 @@ async fn discover_and_run_manager<
         .await?;
     info!("Subscribing notifications");
     let listener = client.subscribe(&message_to_central, false).await?;
+    #[cfg(feature = "dfu_split")]
+    let dfu_activity = Signal::new();
     let split_ble_driver = BleSplitCentralDriver {
         listener,
         message_to_peripheral,
         client,
+        #[cfg(feature = "dfu_split")]
+        dfu_activity: &dfu_activity,
     };
-    // Started only now, so discovery runs on the fast initial link.
-    let conn_params = update_conn_params_on_sleep_change(stack, conn);
+    let manager = PeripheralManager::new(
+        split_ble_driver,
+        id,
+        keys,
+        #[cfg(feature = "dfu_split")]
+        crate::split::dfu::UpdatePolicy::MatchHash,
+    );
+    // Keep discovery on the fast initial link.
+    let conn_params = update_conn_params_on_sleep_change(
+        stack,
+        conn,
+        #[cfg(feature = "dfu_split")]
+        &dfu_activity,
+    );
     #[cfg(not(feature = "custom_message"))]
-    select(PeripheralManager::new(split_ble_driver, id, keys).run(), conn_params).await;
+    select(manager.run(), conn_params).await;
     // A peripheral built without `custom_message` has no such characteristics;
     #[cfg(feature = "custom_message")]
     {
@@ -563,13 +589,7 @@ async fn discover_and_run_manager<
             .await
         };
 
-        select4(
-            PeripheralManager::new(split_ble_driver, id, keys).run(),
-            from_peripheral,
-            to_this_peripheral,
-            conn_params,
-        )
-        .await;
+        select4(manager.run(), from_peripheral, to_this_peripheral, conn_params).await;
     }
     info!("Peripheral manager stopped");
     Ok(())
@@ -581,6 +601,8 @@ struct BleSplitCentralDriver<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSe
     listener: NotificationListener<'b, { trouble_host::config::GATT_CLIENT_NOTIFICATION_MTU }>,
     message_to_peripheral: Characteristic<GattSplitMessage>,
     client: &'c GattClient<'a, C, P, 10>,
+    #[cfg(feature = "dfu_split")]
+    dfu_activity: &'c Signal<NoopRawMutex, ()>,
 }
 
 impl<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> SplitReader
@@ -599,6 +621,10 @@ impl<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> Sp
     for BleSplitCentralDriver<'a, 'b, 'c, C, P>
 {
     async fn write(&mut self, message: &SplitMessage) -> Result<usize, SplitDriverError> {
+        #[cfg(feature = "dfu_split")]
+        if matches!(message, SplitMessage::FirmwareChunk { .. }) {
+            self.dfu_activity.signal(());
+        }
         let gatt_msg = GattSplitMessage::try_from(message)?;
         if let Err(e) = self
             .client
@@ -610,6 +636,7 @@ impl<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> Sp
                 return Err(SplitDriverError::Disconnected);
             }
             error!("BLE message_to_peripheral_write error: {:?}", e);
+            return Err(SplitDriverError::BleError(1));
         }
 
         Ok(gatt_msg.len)
@@ -627,28 +654,57 @@ async fn update_conn_params_on_sleep_change<
 >(
     stack: &'b Stack<'s, C, P>,
     conn: &Connection<'b, P>,
+    #[cfg(feature = "dfu_split")] dfu_activity: &Signal<NoopRawMutex, ()>,
 ) -> ! {
     let mut sleep_events = SleepStateEvent::subscriber();
     let mut state = SleepStateEvent::current().0;
-    // The link starts on the awake parameters.
-    let mut applied = SleepState::Active;
+    let mut applied = (SleepState::Active, false);
+    #[cfg(feature = "dfu_split")]
+    let mut updating = false;
+    #[cfg(not(feature = "dfu_split"))]
+    let updating = false;
     loop {
-        // `Idle` shares the parameters of `Active`.
-        let wanted = match state {
-            SleepState::Idle => SleepState::Active,
-            state => state,
+        let wanted = if updating || state == SleepState::Idle {
+            SleepState::Active
+        } else {
+            state
         };
-        if wanted != applied {
+        if (wanted, updating) != applied {
             #[cfg(not(feature = "subrating"))]
-            let sent = update_conn_params(stack, conn, &split_conn_params(wanted)).await;
+            let mut params = split_conn_params(wanted);
             #[cfg(feature = "subrating")]
-            let sent =
-                subrating::update_subrate_factor(stack, subrating::split_subrating_params(conn.handle(), wanted)).await;
+            let mut params = subrating::split_subrating_params(conn.handle(), wanted);
+            if updating {
+                params.max_latency = 0;
+            }
+            #[cfg(not(feature = "subrating"))]
+            let sent = update_conn_params(stack, conn, &params).await;
+            #[cfg(feature = "subrating")]
+            let sent = subrating::update_subrate_factor(stack, params).await;
             if sent {
-                applied = wanted;
+                applied = (wanted, updating);
             }
         }
-        state = *sleep_events.next_event().await;
+        #[cfg(feature = "dfu_split")]
+        {
+            // Restore the latest sleep state even after an interrupted download.
+            let activity = async {
+                if updating {
+                    with_timeout(Duration::from_secs(2), dfu_activity.wait()).await.is_ok()
+                } else {
+                    dfu_activity.wait().await;
+                    true
+                }
+            };
+            match select(sleep_events.next_event(), activity).await {
+                Either::First(event) => state = *event,
+                Either::Second(active) => updating = active,
+            }
+        }
+        #[cfg(not(feature = "dfu_split"))]
+        {
+            state = *sleep_events.next_event().await;
+        }
     }
 }
 

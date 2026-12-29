@@ -84,7 +84,6 @@ pub(crate) fn rmk_entry_select(
     });
 
     let board = &hardware.board;
-    let communication = &hardware.communication;
     // A BLE split central's transport takes one matrix region per peripheral.
     let split_peripheral_matrices = match board {
         BoardConfig::Split(split) if matches!(split.connection, SplitConnection::Ble) => {
@@ -106,28 +105,8 @@ pub(crate) fn rmk_entry_select(
         }
         _ => quote! {},
     };
-    // The DFU updater task only attaches to a USB transport. Split centrals
-    // seed the transport's passthrough alt slots from the peripheral count.
-    let communication_uses_usb = matches!(
-        communication,
-        CommunicationConfig::Usb(_) | CommunicationConfig::Both(_, _)
-    );
-    let (dfu_interface, num_peripherals) = if cfg!(feature = "_dfu") && communication_uses_usb {
-        let num_peripherals = match board {
-            BoardConfig::Split(split) => split.peripheral.len(),
-            BoardConfig::UniBody(_) => 0,
-        };
-        (expand_dfu_interface(hardware.dfu.as_ref()), num_peripherals)
-    } else {
-        (quote! {}, 0)
-    };
-    let (transport_prelude, transport_tasks) = transport_setup(
-        host,
-        communication,
-        split_peripheral_matrices,
-        &dfu_interface,
-        num_peripherals,
-    );
+    let (transport_prelude, transport_tasks) =
+        transport_setup(host, hardware, split_peripheral_matrices);
 
     let entry = match board {
         BoardConfig::Split(split_config) => {
@@ -248,34 +227,32 @@ pub(crate) fn rmk_entry_unibody(
 /// communication config.
 fn transport_setup(
     host: &Host,
-    communication: &CommunicationConfig,
+    hardware: &Hardware,
     split_peripheral_matrices: TokenStream2,
-    dfu_interface: &TokenStream2,
-    num_peripherals: usize,
 ) -> (TokenStream2, Vec<TokenStream2>) {
+    let communication = &hardware.communication;
+    let dfu_interface = expand_dfu_interface(hardware.dfu.as_ref());
     let wpm_prelude = quote! {
         let mut wpm_processor = ::rmk::processor::builtin::wpm::WpmProcessor::new();
     };
     let wpm_task = quote! { wpm_processor.run() };
 
-    let host_active = host.vial_enabled || host.rynk_enabled;
+    let with_host = (host.vial_enabled || host.rynk_enabled)
+        .then(|| quote! { .with_host_service(&host_service) });
 
-    let with_host = if host_active {
-        quote! { .with_host_service(&host_service) }
-    } else {
-        quote! {}
-    };
-
-    let dfu_split_enabled = is_feature_enabled(&get_rmk_features(), "dfu_split");
     let usb_device_config = if matches!(communication, CommunicationConfig::Both(_, _)) {
         quote! { rmk_config.device_config.clone() }
     } else {
         quote! { rmk_config.device_config }
     };
-    let dfu_split_arg =
-        (dfu_split_enabled && !dfu_interface.is_empty()).then(|| quote! { , #num_peripherals });
+    let dfu_split_arg = cfg!(feature = "dfu_split").then(|| {
+        let count = match &hardware.board {
+            BoardConfig::Split(split) => split.peripheral.len(),
+            BoardConfig::UniBody(_) => 0,
+        };
+        quote! { , #count }
+    });
     let usb_prelude = quote! {
-        #dfu_interface
         let mut usb_transport = ::rmk::usb::UsbTransport::new(driver, #usb_device_config #dfu_split_arg)#with_host;
     };
     let ble_prelude = quote! {
@@ -283,46 +260,20 @@ fn transport_setup(
     };
     let ble_task = quote! { ble_transport.run() };
 
-    // The DFU updater task runs alongside the transport it feeds.
-    let dfu_task = if dfu_interface.is_empty() {
-        quote! {}
-    } else {
-        quote! { dfu_iface.run() }
-    };
-
-    match communication {
-        CommunicationConfig::Usb(_) => {
-            let prelude = quote! {
-                #wpm_prelude
-                #usb_prelude
-            };
-            let mut tasks = vec![quote! { usb_transport.run() }, wpm_task];
-            if !dfu_task.is_empty() {
-                tasks.push(dfu_task);
-            }
-            (prelude, tasks)
-        }
-        CommunicationConfig::Ble(_) => {
-            let prelude = quote! {
-                #wpm_prelude
-                #ble_prelude
-            };
-            (prelude, vec![ble_task, wpm_task])
-        }
-        CommunicationConfig::Both(_, _) => {
-            let prelude = quote! {
-                #wpm_prelude
-                #usb_prelude
-                #ble_prelude
-            };
-            let mut tasks = vec![quote! { usb_transport.run() }, ble_task, wpm_task];
-            if !dfu_task.is_empty() {
-                tasks.insert(1, dfu_task);
-            }
-            (prelude, tasks)
-        }
+    let (transport, mut tasks) = match communication {
+        CommunicationConfig::Usb(_) => (usb_prelude, vec![quote! { usb_transport.run() }]),
+        CommunicationConfig::Ble(_) => (ble_prelude, vec![ble_task]),
+        CommunicationConfig::Both(_, _) => (
+            quote! { #usb_prelude #ble_prelude },
+            vec![quote! { usb_transport.run() }, ble_task],
+        ),
         CommunicationConfig::None => panic!("USB and BLE are both disabled"),
+    };
+    if !dfu_interface.is_empty() {
+        tasks.push(quote! { dfu_iface.run() });
     }
+    tasks.push(wpm_task);
+    (quote! { #wpm_prelude #dfu_interface #transport }, tasks)
 }
 
 pub(crate) fn expand_tasks(tasks: Vec<TokenStream2>) -> TokenStream2 {

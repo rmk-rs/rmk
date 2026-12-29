@@ -88,12 +88,12 @@ pub(crate) struct PeripheralManager<'a, T: SplitReader + SplitWriter> {
     keys: &'a mut PeripheralKeys,
     #[cfg(feature = "dfu_split")]
     pub(crate) passthrough_crc: crate::crc32::Crc32,
+    /// Expected (offset, CRC) replies. An invalid reply fails this download.
+    #[cfg(feature = "dfu_split")]
+    pub(crate) pending_acks: Option<heapless::Deque<(u32, u32), 4>>,
     /// Whether to skip hash comparison and always flash firmware.
     #[cfg(feature = "dfu_split")]
     pub(crate) policy: crate::split::dfu::UpdatePolicy,
-    /// Set after a chunk fails all retries — aborts subsequent writes.
-    #[cfg(feature = "dfu_split")]
-    pub(crate) dfu_aborted: bool,
 }
 
 impl<'a, T: SplitReader + SplitWriter> PeripheralManager<'a, T> {
@@ -110,9 +110,9 @@ impl<'a, T: SplitReader + SplitWriter> PeripheralManager<'a, T> {
             #[cfg(feature = "dfu_split")]
             passthrough_crc: crate::crc32::Crc32::new(),
             #[cfg(feature = "dfu_split")]
-            policy,
+            pending_acks: None,
             #[cfg(feature = "dfu_split")]
-            dfu_aborted: false,
+            policy,
         }
     }
 
@@ -224,7 +224,7 @@ impl<'a, T: SplitReader + SplitWriter> PeripheralManager<'a, T> {
     }
 
     /// Process a single message from the peripheral.
-    async fn process_peripheral_message(&mut self, split_message: SplitMessage) {
+    pub(crate) async fn process_peripheral_message(&mut self, split_message: SplitMessage) {
         trace!("Got message from peripheral: {:?}", split_message);
         match split_message {
             SplitMessage::Key(e) => match e.source {
@@ -239,8 +239,8 @@ impl<'a, T: SplitReader + SplitWriter> PeripheralManager<'a, T> {
                 info!("dfu_split: stale hash response ({:#x}) in event loop", hash);
             }
             #[cfg(feature = "dfu_split")]
-            SplitMessage::FirmwareChunkAck { offset, crc: _ } => {
-                info!("dfu_split: stale chunk ack (offset {}) in event loop, ignoring", offset);
+            reply @ (SplitMessage::FirmwareChunkAck { .. } | SplitMessage::FirmwareCrcFail) => {
+                self.accept_chunk_reply(reply);
             }
             #[cfg(feature = "dfu_split")]
             SplitMessage::FirmwareUpdateConfirm => {
