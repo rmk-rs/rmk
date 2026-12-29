@@ -101,9 +101,15 @@ Sticky keys can't be used in tap-dance or tap-hold slots. Vial's tap-dance edito
 
 Attach a named profile in your keymap as an optional second argument: `OSM(LAlt, alt_tab)`, `OSM(LShift, quick)`, `OSL(1, quick)`, or `SK(A, quick)`.
 
-With Rynk, a host can read and edit the default profile (index `255`) and the named profiles at runtime, including their `ignore` lists. Lists written by a host share `[rmk].key_group_pool_size` with `auto_mouse_layer`: each one with custom items takes one entry per item plus one, and built-in groups take none. By default the pool fits a full list for the default profile and every named profile; set `[rmk].key_group_pool_size` explicitly to resize it.
+### Editing profiles with Rynk
 
-Host edits are saved by profile index, and named profiles are numbered in alphabetical order. After adding, removing, or renaming a profile, [flash once with `clear_layout = true`](../features/storage) so that saved edits don't apply to the wrong profile.
+When you build with [Rynk](../features/rynk), you can edit the default profile and named profiles at runtime without reflashing, including their `ignore` lists. With the `storage` feature enabled, RMK saves your changes to flash.
+
+To reserve extra named profile slots for runtime editing, set [`[rmk].max_sticky_profiles`](./rmk_config#behavior-configuration). Custom `ignore` items edited over Rynk share the [`[rmk].key_group_pool_size`](./rmk_config#behavior-configuration) pool with `auto_mouse_layer`; RMK sizes the pool automatically by default.
+
+::: warning Flash with `clear_layout = true` after changing profile names
+RMK saves runtime edits by numeric index, numbering named profiles in alphabetical order. After you add, remove, or rename a profile in `keyboard.toml`, [flash once with `clear_layout = true`](../features/storage#when-stored-data-is-erased) so saved edits don't apply to the wrong profile.
+:::
 
 ## Combo
 
@@ -636,7 +642,7 @@ Configure the layer via `BehaviorConfig` and run the helper future alongside you
 
 The number of entries defaults to `2` without a `keyboard.toml`; with one it is auto-derived from `[[behavior.auto_mouse_layer]]` (`0` when absent), so set `[rmk].max_auto_mouse_layers` explicitly to override.
 
-The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by `[rmk].max_key_group_items` (default `16`, maximum `32`); built-in groups do not count toward this limit. With Vial or Rynk enabled, custom items are stored in a shared pool of `[rmk].key_group_pool_size` entries (3 bytes each), and each non-empty group uses one extra entry. By default the pool fits a full group for every `auto_mouse_layer` entry, plus the default and named sticky profiles when Rynk is enabled (`(max_auto_mouse_layers + max_sticky_profiles + 1) × (max_key_group_items + 1)`).
+The TOML `deactivate_except` list becomes `AutoMouseLayerConfig::deactivate_except`, a `&'static KeyGroup` (defaulting to `KeyGroup::mouse()`), in the Rust API. Custom actions and positions are limited by [`[rmk].max_key_group_items`](./rmk_config#behavior-configuration) (built-in groups don't count toward this limit). With Vial or Rynk enabled, custom items use the [`[rmk].key_group_pool_size`](./rmk_config#behavior-configuration) pool (shared with sticky profiles when Rynk is enabled), which RMK sizes automatically by default.
 
 ```rust
 use embassy_time::Duration;

@@ -20,6 +20,10 @@ max_morse_profiles = 16
 max_sticky_profiles = 4
 # Maximum number of simultaneously active sticky keys (default: 8, range: 1..=255)
 max_active_stickies = 8
+# Maximum custom actions and positions in a single key group (default: 16, max: 32)
+max_key_group_items = 16
+# Shared pool capacity (in 3-byte entries) for runtime key-group edits (auto-derived if unset)
+# key_group_pool_size = 64
 # Maximum number of patterns a morse key can handle (default: 8, min: 4, max: 32)
 max_patterns_per_key = 8
 # Maximum number of macros
@@ -64,8 +68,10 @@ Increasing the number of combos, forks, morses (tap dances), and macros will inc
 - `max_forks`: Maximum number of forks for conditional key actions, default value is 8. This value must be between 0 and 255.
 - `max_morses`: Maximum number of morses that can be stored, default value is 8. This value must be between 0 and 255.
 - `max_morse_profiles`: Capacity of the morse profile table (the named profiles in `[behavior.morse.profiles]`, referenced by morse and tap-hold keys), default value is 16. This value must be between 0 and 255.
-- `max_sticky_profiles`: Capacity of the named sticky key profile table (`[behavior.sticky_key.profiles]`). Auto-derived from `keyboard.toml` if unset (`0` when no profiles are defined); defaults to 4 when building without `keyboard.toml`. This value must be between 0 and 255.
+- `max_sticky_profiles`: Capacity of the named sticky key profile table (`[behavior.sticky_key.profiles]`). Auto-derived from `keyboard.toml` if unset (`0` when no profiles are defined); defaults to 4 when building without `keyboard.toml`. Set this explicitly to reserve extra named slots for runtime editing over [Rynk](../features/rynk). Must be between 0 and 255.
 - `max_active_stickies`: Maximum number of sticky keys that can be held, waiting, or consuming simultaneously, default value is 8. This value must be between 1 and 255.
+- `max_key_group_items`: Maximum number of custom actions and matrix positions in one key group (`[[behavior.auto_mouse_layer]].deactivate_except` or `[behavior.sticky_key].ignore`). Built-in groups such as `"Mouse"` and `"Modifier"` don't count toward this limit. Defaults to 16; maximum is 32.
+- `key_group_pool_size`: Capacity, in 3-byte entries, of the shared RAM pool that stores custom key-group items when Vial or Rynk is enabled. Each group with custom items uses one entry per item plus one terminator entry; built-in-only groups use none. Auto-derived by default to fit a full group for each `auto_mouse_layer` entry (`max_auto_mouse_layers × (max_key_group_items + 1)`), plus the default and named sticky profiles when Rynk is enabled (`(max_auto_mouse_layers + max_sticky_profiles + 1) × (max_key_group_items + 1)`).
 - `max_patterns_per_key` : Maximum number of tap/hold patterns a morse key can handle, default value is 8. This value must be between 4 and 32. (Automatically raised to fit the largest `tap_actions` + `hold_actions` + `morse_actions` count among the configured morse keys.)
 - `max_macros`: Maximum number of macros, default value is 32. This value must be between 0 and 255.
 - `macro_space_size`: Bytes of memory all macros share, default value is 256. This value must be a multiple of 32 between 32 and 8192, and costs as many bytes of RAM. Saved macros take flash too, so a large value may need more [storage sectors](./storage). See [Keyboard macros](./keymap_configuration/keyboard_macros#limits) for how much a macro takes.
