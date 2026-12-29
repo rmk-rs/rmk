@@ -4,10 +4,10 @@
 
 [layout]
 rows = 2
-cols = 10
+cols = 11
 map = """
-(0,0,L) (0,1,L) (0,2,L) (0,3,L) (0,4,L) (0,5,R) (0,6,R) (0,7,R) (0,8,R) (0,9,R)
-(1,0,L) (1,1,L) (1,2,L) (1,3,L) (1,4,L) (1,5,R) (1,6,R) (1,7,R) (1,8,R) (1,9,R)
+(0,0,L) (0,1,L) (0,2,L) (0,3,L) (0,4,L) (0,5,R) (0,6,R) (0,7,R) (0,8,R) (0,9,R) (0,10,R)
+(1,0,L) (1,1,L) (1,2,L) (1,3,L) (1,4,L) (1,5,R) (1,6,R) (1,7,R) (1,8,R) (1,9,R) (1,10,R)
 """
 
 [behavior.macro]
@@ -27,18 +27,18 @@ release_on = ["after_next_press", "layer_change"]
 release_on = ["before_next_press"]
 
 [behavior.sticky_key.profiles.left_exempt]
-ignore = ["LeftHand", "(0, 6)"]
+ignore = ["LeftHand", "(0, 7)"]
 
 [[keymap.layer]]
 keys = """
-SK(LAlt, alttab)  Tab               A          MO(1)                 SK(A)                 SK(LShift, layerchange)  LCtrl        LShift  LM(1, LShift)          TG(1)
-No                SK(LM(1, LShift)) MouseBtn1  OSM(LCtrl)            SK(LAlt, left_exempt) MACRO(0)                 OSM(LShift)  OSL(1)  OSM(LAlt, beforepress) OSM(LCtrl | LShift)
+SK(LAlt, alttab)  Tab               A          MO(1)                 SK(A)                 SK(LShift, layerchange)  LCtrl        B       LM(1, LShift)          TG(1)                E
+No                SK(LM(1, LShift)) MouseBtn1  OSM(LCtrl)            SK(LAlt, left_exempt) MACRO(0)                 OSM(LShift)  OSL(1)  OSM(LAlt, beforepress) OSM(LCtrl | LShift)  No
 """
 
 [[keymap.layer]]
 keys = """
-No  No  C  _  No  _   No  _  _  _
-_   _   No B  No  No  No  _  _  _
+No  No  C  _  No  _   No  _  _  _  _
+_   _   No B  No  No  No  _  _  _  _
 """
 
 # 1. SK(A) holds a plain keycode until the next key releases.
@@ -191,17 +191,17 @@ name = "sticky_ignore_key_group"
 steps = [
   { tap = { pos = [1, 4], duration = 10 } }, # SK(LAlt, left_exempt)
   { tap = { pos = [0, 2], duration = 10 } }, # (0,2) LeftHand -> ignored
-  { tap = { pos = [0, 6], duration = 10 } }, # (0,6) RightHand explicit pos -> ignored
-  { tap = { pos = [0, 7], duration = 10 } }, # (0,7) RightHand LShift -> consumes
+  { tap = { pos = [0, 7], duration = 10 } }, # (0,7) RightHand explicit pos -> ignored
+  { tap = { pos = [0, 10], duration = 10 } }, # (0,10) RightHand E -> consumes
   { tap = { pos = [0, 2], duration = 10 } }, # Plain A
 ]
 expect = [
   ["LAlt"],
   ["LAlt", "A"],
   ["LAlt"],
-  ["LAlt", "LCtrl"],
+  ["LAlt", "B"],
   ["LAlt"],
-  ["LAlt", "LShift"],
+  ["LAlt", "E"],
   ["LAlt"],
   [],
   ["A"],
@@ -293,17 +293,16 @@ steps = [
 ]
 expect = [["LCtrl"], ["LCtrl", "A"], ["LCtrl"], [], ["A"], []]
 
-# 19. LM taking over an unreleased macro modifier releases the consuming sticky modifier.
+# 19. A physical key taking over an unreleased macro key ends the sticky modifier that macro key used.
 [[test]]
-name = "sticky_macro_modifier_handed_off_to_lm"
-behavior.macro = { macros = [{ operations = [{ operation = "down", keycode = "LShift" }] }] }
+name = "sticky_macro_key_handed_off_to_physical_key"
+behavior.macro = { macros = [{ operations = [{ operation = "down", keycode = "A" }] }] }
 steps = [
   { tap = { pos = [1, 3], duration = 10 } }, # OSM(LCtrl)
-  { tap = { pos = [1, 5], duration = 10 } }, # MACRO(0): down LShift (consumes OSM on release)
-  { tap = { pos = [0, 8], duration = 10 } }, # LM(1, LShift) takes over macro LShift, releasing OSM(LCtrl)
-  { tap = { pos = [0, 2], duration = 10 } }, # Plain A (LCtrl must not remain stuck)
+  { tap = { pos = [1, 5], duration = 10 } }, # MACRO(0): down A under LCtrl, never released
+  { tap = { pos = [0, 2], duration = 10 } }, # Physical A takes over; LCtrl must not remain stuck
 ]
-expect = [["LCtrl"], ["LCtrl", "LShift"], ["LCtrl", "LShift"], ["LShift"], [], ["A"], []]
+expect = [["LCtrl"], ["LCtrl", "A"], ["A"], ["A"], []]
 
 # 20. Sticky modifier stays held around a mouse click and releases right after the click.
 [[test]]

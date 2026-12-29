@@ -243,6 +243,29 @@ fn morse_write_changes_the_tap() {
     });
 }
 
+#[test]
+fn morse_write_with_a_sticky_key_is_rejected() {
+    test_block_on(async {
+        let mut keyboard = SimKeyboard::builder([[[rmk::td!(0)]]]).build().await;
+        let mut request = dynamic(VialDynamic::DynamicVialMorseSet, 0);
+        request[4..6].copy_from_slice(&to_via_keycode(k!(A)).to_le_bytes());
+        request[12..14].copy_from_slice(&80u16.to_le_bytes());
+        keyboard.echo_with_status(request);
+
+        request[4..6].copy_from_slice(&0x52A2u16.to_le_bytes()); // OSM(LShift)
+        let mut reply = request;
+        reply[0] = 0xFF;
+        keyboard.host_exchange(request, reply);
+        keyboard
+            .delay(150)
+            .tap(0, 0, 20)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}
+
 /// Macro 0 is `tap A`, a pause Vial cannot spell, then `tap B`; macro 1 types `hi`.
 const MACROS: &[&[MacroOp]] = &[
     &[
