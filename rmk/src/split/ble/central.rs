@@ -20,9 +20,9 @@ use crate::ble_stack::scan::{SPLIT_CENTRAL_SCAN_WINDOW, connect, scan_config, st
 use crate::ble_stack::{CentralCmds, update_ble_phy, update_conn_params, wait_for_stack_started};
 use crate::event::{EventSubscriber, SleepStateEvent, StateEvent, SubscribableEvent};
 use crate::sleep::wait_for_sleep_state;
-use crate::split::driver::{PeripheralKeys, PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
+use crate::split::driver::{PeripheralManager, SplitDriverError, SplitReader, SplitWriter};
 use crate::split::{PeripheralMatrixConfig, SPLIT_MESSAGE_MAX_SIZE, SplitMessage};
-use crate::state::set_peripheral_connected;
+use crate::state::{set_peripheral_connected, set_peripheral_matrix};
 use crate::storage::schema::{PeerAddress, StorageKey};
 use crate::storage::{read, store_unchecked};
 
@@ -227,12 +227,16 @@ pub(crate) async fn run_peripheral_sessions<
     matrix_configs: &[PeripheralMatrixConfig; crate::NUM_SPLIT_PERIPHERALS],
 ) -> ! {
     trace!("SPLIT_MESSAGE_MAX_SIZE: {}", SPLIT_MESSAGE_MAX_SIZE);
+    for (id, &matrix) in matrix_configs.iter().enumerate() {
+        set_peripheral_matrix(id, matrix);
+    }
     let mut sessions = crate::ble_stack::array_from_fn::<_, { crate::NUM_SPLIT_PERIPHERALS }>(|id| {
+        let matrix_config = matrix_configs[id];
         async move {
             loop {
                 let conn = conns[id].receive().await;
                 set_peripheral_connected(id, true);
-                if let Err(e) = run_central_manager_task(id, stack, &conn, matrix_configs[id]).await {
+                if let Err(e) = run_central_manager_task(id, stack, &conn, matrix_config).await {
                     error!("BLE central error: {:?}", e);
                 }
                 set_peripheral_connected(id, false);
@@ -432,14 +436,11 @@ async fn run_central_manager_task<
     info!("Updating connection parameters for peripheral");
     update_conn_params(stack, conn, &default_split_conn_params()).await;
 
-    // Outlives the session futures, which are cancelled when the link drops.
-    let mut keys = PeripheralKeys::new(matrix_config);
     let (Either::First(e) | Either::Second(e)) = select(
         ble_central_task(&client, conn),
-        discover_and_run_manager(id, stack, conn, &client, &mut keys),
+        discover_and_run_manager(id, stack, conn, &client, matrix_config),
     )
     .await;
-    keys.release_all().await;
     e
 }
 
@@ -478,7 +479,7 @@ async fn discover_and_run_manager<
     stack: &'b Stack<'s, C, P>,
     conn: &Connection<'b, P>,
     client: &GattClient<'_, C, P, 10>,
-    keys: &mut PeripheralKeys,
+    matrix_config: PeripheralMatrixConfig,
 ) -> Result<(), BleHostError<C::Error>> {
     let services = client
         .services_by_uuid(&Uuid::new_long(SPLIT_SERVICE_UUID.to_le_bytes()))
@@ -504,7 +505,11 @@ async fn discover_and_run_manager<
     // Started only now, so discovery runs on the fast initial link.
     let conn_params = update_conn_params_on_sleep_change(stack, conn);
     #[cfg(not(feature = "custom_message"))]
-    select(PeripheralManager::new(split_ble_driver, id, keys).run(), conn_params).await;
+    select(
+        PeripheralManager::new(split_ble_driver, id, matrix_config).run(),
+        conn_params,
+    )
+    .await;
     // A peripheral built without `custom_message` has no such characteristics;
     #[cfg(feature = "custom_message")]
     {
@@ -564,7 +569,7 @@ async fn discover_and_run_manager<
         };
 
         select4(
-            PeripheralManager::new(split_ble_driver, id, keys).run(),
+            PeripheralManager::new(split_ble_driver, id, matrix_config).run(),
             from_peripheral,
             to_this_peripheral,
             conn_params,
