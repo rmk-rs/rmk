@@ -881,6 +881,11 @@ impl ReportCharacteristics {
 /// Release whatever the keyboard was holding when the link dropped, so nothing
 /// stays stuck down on the host.
 async fn release_held_keys() {
+    // A suspended USB writer treats every report as a wake request, including these synthetic releases.
+    if current_usb_state() == UsbState::Suspended {
+        return;
+    }
+
     for report in [
         Report::KeyboardReport(KeyboardReport::default()),
         Report::MouseReport(MouseReport {
@@ -943,6 +948,23 @@ mod tests {
         let handler = ScanHandler::new();
         handler.bonded_addr.lock(|a| a.set(Some(BdAddr::new(BONDED))));
         handler
+    }
+
+    #[cfg(not(feature = "_no_usb"))]
+    #[test]
+    fn disconnect_cleanup_only_queues_releases_for_an_awake_host() {
+        use crate::channel::USB_REPORT_CHANNEL;
+        use crate::state::set_usb_state;
+        use crate::test_support::test_block_on;
+
+        set_usb_state(UsbState::Configured);
+        set_usb_state(UsbState::Suspended);
+        test_block_on(release_held_keys());
+        assert_eq!(USB_REPORT_CHANNEL.len(), 0);
+
+        set_usb_state(UsbState::Configured);
+        test_block_on(release_held_keys());
+        assert_eq!(USB_REPORT_CHANNEL.len(), 4);
     }
 
     #[test]
