@@ -123,10 +123,10 @@ impl crate::KeyboardTomlConfig {
         board.validate_pointing_ids()?;
         let storage = self.storage.filter(|s| s.enabled).map(|storage_toml| Storage {
             start_addr: storage_toml.start_addr.unwrap_or(0),
-            num_sectors: match &self.dfu {
-                None => storage_toml.num_sectors.unwrap_or(2),
-                Some(_) if self.has_storage_override() => storage_toml.num_sectors.unwrap_or(8),
-                Some(_) => 8,
+            num_sectors: if self.dfu.is_some() && !self.storage_num_sectors_user_set {
+                8
+            } else {
+                storage_toml.num_sectors.unwrap_or(2)
             },
             clear_storage: storage_toml.clear_storage,
             clear_layout: storage_toml.clear_layout,

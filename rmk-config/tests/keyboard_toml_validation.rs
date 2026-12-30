@@ -414,6 +414,25 @@ fn dfu_storage_conflict_reports_explicit_storage_keys() {
 }
 
 #[test]
+fn dfu_storage_num_sectors_ignores_chip_default() {
+    let keyboard = MINIMAL_KEYBOARD_TOML.replace("chip = \"rp2040\"", "chip = \"nrf52840\"");
+    for (storage, expected) in [
+        ("", 8),
+        ("[storage]\nstart_addr = 0x100000\n", 8),
+        ("[storage]\nnum_sectors = 6\n", 6),
+    ] {
+        let path = write_temp_keyboard_toml("dfu-num-sectors", &format!("{keyboard}\n[dfu]\n{storage}"));
+        let config = KeyboardTomlConfig::new_from_toml_path(&path);
+        std::fs::remove_file(path).ok();
+        assert_eq!(
+            config.hardware().unwrap().storage.unwrap().num_sectors,
+            expected,
+            "{storage}"
+        );
+    }
+}
+
+#[test]
 fn dfu_storage_conflict_absent_without_user_storage() {
     let cases = [
         ("dfu-only", "[dfu]\n"),

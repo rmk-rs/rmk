@@ -212,10 +212,6 @@ impl KeyboardTomlConfig {
         self.storage_num_sectors_user_set = user_storage.is_some_and(|s| s.num_sectors.is_some());
     }
 
-    fn has_storage_override(&self) -> bool {
-        self.storage_start_addr_user_set || self.storage_num_sectors_user_set
-    }
-
     /// Detect a `[storage]`/`[dfu]` conflict in the user's keyboard.toml.
     ///
     /// While DFU is enabled, the storage region is a partition fixed by the
@@ -224,7 +220,8 @@ impl KeyboardTomlConfig {
     /// `num_sectors` must match the partition size. Explicit `[storage]`
     /// values have no effect there, so return which keys the user set.
     pub fn dfu_storage_conflict(&self) -> Option<DfuStorageConflict> {
-        (self.dfu_user_set && self.has_storage_override()).then_some(DfuStorageConflict {
+        let storage_user_set = self.storage_start_addr_user_set || self.storage_num_sectors_user_set;
+        (self.dfu_user_set && storage_user_set).then_some(DfuStorageConflict {
             start_addr_set: self.storage_start_addr_user_set,
             num_sectors_set: self.storage_num_sectors_user_set,
         })
