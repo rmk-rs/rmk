@@ -19,7 +19,7 @@ GetBatteryStatus reply Ok(Available{Discharging,85})                            
 GetBatteryStatus request ()                                                     04 03 08 01 00
 GetBehaviorConfig reply Ok(BehaviorConfig{50..120})                             04 01 06 01 0c 32 46 50 da 80 a6 86 e8 8d 08 78 00
 GetBehaviorConfig request ()                                                    04 01 06 01 00
-GetCapabilities reply Ok(DeviceCapabilities{1..19})                             02 02 02 01 10 01 02 03 04 05 06 07 08 01 09 0a 0b 0c 0d 01 03 01 0e 09 0f 10 01 03 11 12 13 01 00
+GetCapabilities reply Ok(DeviceCapabilities{1..20})                             02 02 02 01 11 01 02 03 04 05 06 07 08 01 09 0a 0b 0c 0d 0e 01 03 01 0f 09 10 11 01 03 12 13 14 01 00
 GetCapabilities request ()                                                      02 02 02 01 00
 GetCombo reply Ok(Combo{[Single(A)],Morse(1),L2})                               04 01 03 01 04 01 02 01 06 04 05 01 01 02 00
 GetCombo request 3                                                              05 01 03 01 03 00
@@ -39,6 +39,8 @@ GetFork reply Ok(Fork{Single(A),No,Morse(2)})                                   
 GetFork request 2                                                               05 01 05 01 02 00
 GetKeyAction reply Ok(Morse(7))                                                 04 01 01 01 03 05 07 00
 GetKeyAction request KeyPosition{0,5,13}                                        04 01 01 01 03 05 0d 00
+GetKeyGroupPoolUsage reply Ok(KeyGroupPoolUsage{40,2})                          04 05 06 01 03 28 02 00
+GetKeyGroupPoolUsage request ()                                                 04 05 06 01 00
 GetLayout reply Ok(LayoutChunk{300,[0x0a,0x0b,0x0c]})                           02 09 02 01 07 ac 02 03 0a 0b 0c 00
 GetLayout request 256                                                           02 09 04 01 80 02 00
 GetLedIndicator reply Ok(LedIndicator(Num|Scroll))                              04 07 08 01 02 05 00

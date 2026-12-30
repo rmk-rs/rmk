@@ -122,6 +122,7 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(caps.max_forks, 8);
     assert_eq!(caps.max_sticky_profiles, 4);
     assert_eq!(caps.max_key_group_items, 16);
+    assert_eq!(caps.key_group_pool_size, 34);
     assert!(!caps.storage_enabled);
     assert!(!caps.ble_enabled);
     assert!(!caps.is_split);
