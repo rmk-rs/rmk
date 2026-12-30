@@ -906,25 +906,56 @@ mod tests {
     }
 
     #[test]
-    fn key_group_pool_reserves_sticky_groups_only_for_rynk() {
+    fn key_group_pool_fits_the_compiled_groups() {
         let pool = |toml: &str, features: &[&str]| {
             let mut config = parse(toml);
             config.auto_calculate_parameters();
-            config.build_constants(features).unwrap().key_group_pool_size
+            config.build_constants(features).map(|c| c.key_group_pool_size)
         };
-        // One group is 16 items and a terminator; Rynk always includes the default sticky profile.
-        assert_eq!(pool("", &["rynk"]), 17);
-        assert_eq!(pool("", &["vial"]), 0);
-        assert_eq!(pool("[behavior.sticky_key]\nignore = [\"Tab\"]\n", &["rynk"]), 17);
-        assert_eq!(pool("[behavior.sticky_key]\nignore = [\"Tab\"]\n", &["vial"]), 0);
-        assert_eq!(pool("[rmk]\nmax_sticky_profiles = 3\n", &["rynk"]), 4 * 17);
-        let combined = "[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n[behavior.sticky_key.profiles.a]\n";
-        assert_eq!(pool(combined, &["rynk"]), 3 * 17);
-        assert_eq!(pool(combined, &["vial"]), 17);
+        // Without sticky ignores the default only covers auto-mouse entries (16 items + terminator each).
+        assert_eq!(pool("", &["rynk"]), Ok(0));
         assert_eq!(
-            pool("[rmk]\nkey_group_pool_size = 10\nmax_sticky_profiles = 3\n", &["rynk"]),
-            10
+            pool("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n", &["rynk"]),
+            Ok(17)
         );
-        assert_eq!(pool("[rmk]\nkey_group_pool_size = 0\n", &["rynk"]), 0);
+        // Rynk copies every sticky `ignore` into the pool; free slots copy the default profile's.
+        let default_tab = "[behavior.sticky_key]\nignore = [\"Tab\"]\n";
+        assert_eq!(pool(default_tab, &["rynk"]), Ok(2));
+        assert_eq!(pool(default_tab, &["vial"]), Ok(0));
+        assert_eq!(
+            pool(&format!("[rmk]\nmax_sticky_profiles = 3\n{default_tab}"), &["rynk"]),
+            Ok(4 * 2)
+        );
+        // A named profile without `ignore` inherits the default profile's.
+        let named = format!(
+            "{default_tab}[behavior.sticky_key.profiles.a]\nignore = [\"A\", \"B\"]\n[behavior.sticky_key.profiles.b]\n"
+        );
+        assert_eq!(pool(&named, &["rynk"]), Ok(2 + 3 + 2));
+
+        // An explicit size is kept if the compiled-in groups fit it.
+        let auto_mouse =
+            "[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\"]\n";
+        assert_eq!(
+            pool(
+                &format!("[rmk]\nkey_group_pool_size = 4\n{auto_mouse}{default_tab}"),
+                &["rynk"]
+            ),
+            Ok(4)
+        );
+        assert_eq!(
+            pool(
+                &format!("[rmk]\nkey_group_pool_size = 2\n{auto_mouse}{default_tab}"),
+                &["vial"]
+            ),
+            Ok(2)
+        );
+        let err = pool(
+            &format!("[rmk]\nkey_group_pool_size = 3\n{auto_mouse}{default_tab}"),
+            &["rynk"],
+        )
+        .unwrap_err();
+        assert!(err.contains("need 4 key group pool entries"), "unexpected error: {err}");
+        let err = pool(&format!("[rmk]\nkey_group_pool_size = 1\n{auto_mouse}"), &["vial"]).unwrap_err();
+        assert!(err.contains("key_group_pool_size (1)"), "unexpected error: {err}");
     }
 }

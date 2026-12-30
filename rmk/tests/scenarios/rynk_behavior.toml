@@ -310,6 +310,19 @@ steps = [
 ]
 expect = [["LShift"], [], ["B"], [], ["LShift"], [], ["B"], []]
 
+# The pool usage a host checks writes against follows each `ignore` write; clearing a
+# group in front of another leaves a reusable single-entry slot.
+[[test]]
+name = "key_group_pool_usage_follows_sticky_ignore_writes"
+steps = [
+  { rynk = { cmd = "GetKeyGroupPoolUsage", reply = { used = 0, reusable = 0 } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [{ Action = { Key = { Hid = "B" } } }, { Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 1, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { rynk = { cmd = "GetKeyGroupPoolUsage", reply = { used = 5, reusable = 0 } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = { modifier = true }, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { rynk = { cmd = "GetKeyGroupPoolUsage", reply = { used = 3, reusable = 1 } } },
+]
+
 # The board names no profile, so slot 0 must behave like `[behavior.sticky_key]`
 # rather than the built-in 1s `after_next_release` profile.
 [[test]]

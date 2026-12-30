@@ -412,4 +412,30 @@ mod tests {
             assert_eq!(decoded, group);
         }
     }
+
+    #[test]
+    fn pool_usage_fits_matches_how_the_firmware_stores_a_group() {
+        let group = |n: usize| {
+            let mut g = KeyGroup::from_builtin(BuiltinKeyGroup::MOUSE);
+            for col in 0..n {
+                g.keys
+                    .push(KeyGroupItem::Pos(KeyPos { row: 0, col: col as u8 }))
+                    .unwrap();
+            }
+            g
+        };
+        let usage = |used, reusable| KeyGroupPoolUsage { used, reusable };
+        // Resized in place: only the growth counts.
+        assert!(usage(8, 0).fits(10, &group(2), &group(4)));
+        assert!(!usage(8, 0).fits(10, &group(2), &group(5)));
+        assert!(usage(10, 0).fits(10, &group(4), &group(1)));
+        // Cleared or built-in only: always fits.
+        assert!(usage(10, 0).fits(10, &group(3), &group(0)));
+        assert!(usage(10, 0).fits(10, &group(0), &group(0)));
+        // New group: appends items plus a terminator, or fills a reusable slot.
+        assert!(usage(7, 0).fits(10, &group(0), &group(2)));
+        assert!(!usage(8, 0).fits(10, &group(0), &group(2)));
+        assert!(usage(8, 1).fits(10, &group(0), &group(2)));
+        assert!(!usage(8, 1).fits(10, &group(0), &group(3)));
+    }
 }

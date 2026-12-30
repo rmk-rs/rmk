@@ -1162,43 +1162,66 @@ mod test {
 
     #[cfg(feature = "rynk")]
     #[test]
-    fn full_key_group_pool_keeps_the_compiled_sticky_profile() {
+    fn sticky_ignore_write_succeeds_exactly_when_pool_usage_says_it_fits() {
         use rmk_types::action::Action;
-        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
-        use rmk_types::keycode::{HidKeyCode, KeyCode};
+        use rmk_types::key_group::{KeyGroup, KeyGroupItem};
+        use rmk_types::key_position::KeyPos;
         use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyProfile};
 
         use crate::config::{BehaviorConfig, PositionalConfig};
-        use crate::event::KeyboardEventSource;
         use crate::keymap::{KeyMap, KeymapData};
 
-        const TAB: Action = Action::Key(KeyCode::Hid(HidKeyCode::Tab));
-        static IGNORE_TAB: KeyGroup = KeyGroup::from_array(BuiltinKeyGroup::EMPTY, [KeyGroupItem::Action(TAB)]);
-
+        let group = |n: usize| {
+            let mut g = KeyGroup::new();
+            for col in 0..n {
+                g.keys
+                    .push(KeyGroupItem::Pos(KeyPos { row: 0, col: col as u8 }))
+                    .unwrap();
+            }
+            g
+        };
         let mut data = KeymapData::<1, 1, 1>::new([[[k!(A)]]]);
-        // One group takes the whole pool; the last entry is its terminator.
-        let (_, items) = data.key_group_pool.split_last_mut().unwrap();
-        items.fill(Some(KeyGroupItem::Action(Action::No)));
+        // Another group takes all but 12 entries of the pool.
+        let capacity = data.key_group_pool.len();
+        data.key_group_pool[..capacity - 13].fill(Some(KeyGroupItem::Action(Action::No)));
         let mut behavior = BehaviorConfig::default();
-        behavior.sticky_key.default_profile.ignore = Some(&IGNORE_TAB);
+        behavior.sticky_key.fill_profiles();
         let positional = PositionalConfig::<1, 1>::default();
         let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
 
-        let compiled = StickyProfile {
-            ignore: IGNORE_TAB.clone(),
-            ..Default::default()
-        };
-        let edited = StickyProfile {
-            ignore: KeyGroup::from_array(
-                BuiltinKeyGroup::EMPTY,
-                [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Escape)))],
-            ),
-            wait_timeout_ms: 1,
-            ..Default::default()
-        };
-        assert!(!keymap.set_sticky_profile(STICKY_PROFILE_DEFAULT, &edited));
-        assert_eq!(keymap.get_sticky_profile(STICKY_PROFILE_DEFAULT), Some(compiled));
-        assert!(keymap.matches_sticky_ignore(STICKY_PROFILE_DEFAULT, TAB, KeyboardEventSource::key_pos(0, 0)));
+        // Append, clear an interior group, reuse its slot, then hit the capacity growing and appending.
+        let mut reused = false;
+        for (idx, n, fits) in [
+            (0, 3, true),
+            (1, 2, true),
+            (0, 0, true),
+            (2, 3, true),
+            (3, 5, false),
+            (3, 4, true),
+            (1, 3, false),
+            (STICKY_PROFILE_DEFAULT, 1, false),
+            (1, 1, true),
+        ] {
+            let old = keymap.get_sticky_profile(idx).unwrap();
+            let new = StickyProfile {
+                ignore: group(n),
+                ..old.clone()
+            };
+            let usage = keymap.key_group_pool_usage();
+            reused |= usage.reusable > 0;
+            assert_eq!(
+                usage.fits(capacity as u16, &old.ignore, &new.ignore),
+                fits,
+                "{idx} -> {n} with {usage:?}"
+            );
+            assert_eq!(
+                keymap.set_sticky_profile(idx, &new),
+                fits,
+                "{idx} -> {n} with {usage:?}"
+            );
+            assert_eq!(keymap.get_sticky_profile(idx), Some(if fits { new } else { old }));
+        }
+        assert!(reused);
     }
 
     #[test]
