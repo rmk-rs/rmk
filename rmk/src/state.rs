@@ -325,8 +325,8 @@ pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
             return false;
         }
         slot.connected = connected;
-        slot.pending_release = !connected;
         if !connected {
+            slot.pending_release = true;
             state.keyboard_waker.wake();
         }
         true
