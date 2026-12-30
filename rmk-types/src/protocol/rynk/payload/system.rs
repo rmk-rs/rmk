@@ -54,6 +54,9 @@ pub struct DeviceCapabilities {
     pub max_sticky_profiles: u8,
     /// Maximum custom items in one [`KeyGroup`](crate::key_group::KeyGroup).
     pub max_key_group_items: u8,
+    /// Entries in the key group pool that sticky profiles and auto-mouse layers share;
+    /// see [`KeyGroupPoolUsage`](crate::key_group::KeyGroupPoolUsage).
+    pub key_group_pool_size: u16,
 
     // -- Feature flags --
     pub storage_enabled: bool,

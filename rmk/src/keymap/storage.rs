@@ -96,10 +96,13 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     if let Some(slot) = behavior.sticky_key.profile_mut(idx) {
                         let saved = StorageKey::sticky_profile(idx).decode(bytes)?;
                         slot.update_from(&saved);
-                        let ignore = &mut self.sticky_ignores[sticky_ignore_slot(idx)];
-                        if !KeyGroupPool::new(&mut self.key_group_pool).set(ignore, &saved.ignore) {
+                        let i = sticky_ignore_slot(idx);
+                        if !KeyGroupPool::new(&mut self.key_group_pool)
+                            .update(&mut self.sticky_ignores[i], &saved.ignore)
+                        {
                             warn!("sticky_key: key group pool exhausted; stored ignore dropped");
                         }
+                        self.sticky_ignores_stored[i] = true;
                     }
                 }
                 StorageKey::StorageConfig | StorageKey::ConnectionType | StorageKey::UserData(_) => {}

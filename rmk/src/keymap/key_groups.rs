@@ -1,6 +1,8 @@
 //! Compact in-RAM storage for [`KeyGroup`]s backed by a single shared pool.
 
 use rmk_types::action::Action;
+#[cfg(feature = "rynk")]
+use rmk_types::key_group::KeyGroupPoolUsage;
 use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem, matches_items};
 use rmk_types::key_position::{Hand, KeyPos};
 
@@ -150,15 +152,18 @@ impl<'a> KeyGroupPool<'a> {
         true
     }
 
-    /// [`Self::update`] for a group that stays `None` until its first write.
+    /// Entries in use and the single-entry slots [`Self::alloc_slot`] reuses.
     #[cfg(feature = "rynk")]
-    pub(crate) fn set(&mut self, current: &mut Option<KeyGroupHandle>, new_group: &KeyGroup) -> bool {
-        let mut handle = current.unwrap_or(KeyGroupHandle::EMPTY);
-        let stored = self.update(&mut handle, new_group);
-        if stored {
-            *current = Some(handle);
+    pub(crate) fn usage(&self) -> KeyGroupPoolUsage {
+        let used = self.used_len();
+        let reusable = self.pool[..used]
+            .split_inclusive(Option::is_none)
+            .filter(|group| group.len() == 1)
+            .count();
+        KeyGroupPoolUsage {
+            used: used as u16,
+            reusable: reusable as u16,
         }
-        stored
     }
 
     pub(crate) fn read(&self, handle: KeyGroupHandle) -> KeyGroup {

@@ -61,6 +61,7 @@ impl Handle<GetCapabilities> for RynkService<'_> {
             max_forks: constants::MAX_FORKS as u8,
             max_sticky_profiles: constants::MAX_STICKY_PROFILES as u8,
             max_key_group_items: constants::KEY_GROUP_ITEMS as u8,
+            key_group_pool_size: constants::KEY_GROUP_POOL_SIZE as u16,
 
             // Feature flags
             storage_enabled: cfg!(feature = "storage"),

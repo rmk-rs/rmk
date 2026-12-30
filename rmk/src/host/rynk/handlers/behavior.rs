@@ -1,6 +1,9 @@
 //! Behavior-config and sticky-profile handlers.
 
-use rmk_types::protocol::rynk::command::{GetBehaviorConfig, GetStickyProfile, SetBehaviorConfig, SetStickyProfile};
+use rmk_types::key_group::KeyGroupPoolUsage;
+use rmk_types::protocol::rynk::command::{
+    GetBehaviorConfig, GetKeyGroupPoolUsage, GetStickyProfile, SetBehaviorConfig, SetStickyProfile,
+};
 use rmk_types::protocol::rynk::{BehaviorConfig, RynkError, SetStickyProfileRequest};
 use rmk_types::sticky::StickyProfile;
 
@@ -38,5 +41,11 @@ impl Handle<SetStickyProfile> for RynkService<'_> {
             Ok(false) => Err(RynkError::Invalid),
             Err(()) => Err(RynkError::StorageFault),
         }
+    }
+}
+
+impl Handle<GetKeyGroupPoolUsage> for RynkService<'_> {
+    async fn handle(&self, _: ()) -> Result<KeyGroupPoolUsage, RynkError> {
+        Ok(self.ctx.keymap.key_group_pool_usage())
     }
 }

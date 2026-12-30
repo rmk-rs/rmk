@@ -48,6 +48,8 @@ Each peer holds one frame in a buffer of `rynk_buffer_size` bytes (a `[rmk]` opt
 
 `GetStickyProfile`/`SetStickyProfile` read and write one `StickyProfile` by index: `0..max_sticky_profiles` for named profiles (numbered alphabetically as configured), or `255` for the default profile. Each profile's `ignore` group holds up to `max_key_group_items` custom actions or positions (built-in groups don't count toward this limit). `SetStickyProfile` answers `Invalid` if the index is out of range or the shared key-group pool is full.
 
+Sticky profiles and auto-mouse layers keep their key groups' custom items in one pool of `key_group_pool_size` entries: a group with custom items takes one entry per item plus a terminator, and built-in groups take none. `GetKeyGroupPoolUsage` reports the entries in `used` and the `reusable` single-entry slots a cleared group leaves between others. A group grows or shrinks in place; a new one fills a reusable slot, or else appends its items and terminator. `KeyGroupPoolUsage::fits` (`key_group_fits` in `rynk-wasm`) applies this rule, so a host can check a write before sending it.
+
 ## Connections
 
 `DeviceCapabilities` lists the BLE profiles a host can address: host profiles `0..num_ble_profiles`, plus the dongle profile at index `dongle_profile` when it is set. The profile commands below answer `Invalid` for any other index.
@@ -126,6 +128,7 @@ The lock belongs to the connection and starts locked; `Lock` or disconnection re
 | `0x0602` | `SetBehaviorConfig`    | `BehaviorConfig`          | `()`                    |         |                                                                                                     |
 | `0x0603` | `GetStickyProfile`     | `u8`                      | `StickyProfile`         |         | Read a sticky profile (`0..max_sticky_profiles`, or `255` for the default profile).                 |
 | `0x0604` | `SetStickyProfile`     | `SetStickyProfileRequest` | `()`                    |         | Write a sticky profile (`0..max_sticky_profiles`, or `255` for the default profile) and persist it. |
+| `0x0605` | `GetKeyGroupPoolUsage` | `()`                      | `KeyGroupPoolUsage`     |         | Shared key group pool usage, for checking that a group fits before writing it.                      |
 | `0x0701` | `GetConnectionType`    | `()`                      | `ConnectionType`        |         | Preferred transport, not the active one.                                                            |
 | `0x0702` | `GetConnectionStatus`  | `()`                      | `ConnectionStatus`      |         | Full `ConnectionStatus` snapshot, every BLE profile included.                                       |
 | `0x0704` | `SwitchBleProfile`     | `u8`                      | `()`                    | `_ble`  | Select a profile.                                                                                   |

@@ -25,6 +25,7 @@ use crate::battery::BatteryStatus;
 use crate::combo::Combo;
 use crate::connection::{ConnectionStatus, ConnectionType};
 use crate::fork::Fork;
+use crate::key_group::KeyGroupPoolUsage;
 use crate::keyboard_macros::Macro;
 use crate::led_indicator::LedIndicator;
 use crate::morse::Morse;
@@ -314,6 +315,8 @@ endpoints! {
     GetStickyProfile = 0x0603: u8 => StickyProfile;
     /// Write a sticky profile (`0..max_sticky_profiles`, or `255` for the default profile) and persist it.
     SetStickyProfile = 0x0604: SetStickyProfileRequest => ();
+    /// Shared key group pool usage, for checking that a group fits before writing it.
+    GetKeyGroupPoolUsage = 0x0605: () => KeyGroupPoolUsage;
 
     // Connection (0x07xx).
     /// Preferred transport, not the active one.

@@ -267,6 +267,34 @@ impl KeyGroup {
     }
 }
 
+/// Usage of the firmware's shared key group pool, in entries.
+///
+/// Each group with custom items takes one entry per item plus a terminator; built-in groups
+/// take none.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
+pub struct KeyGroupPoolUsage {
+    /// Entries in use, `reusable` ones included.
+    pub used: u16,
+    /// Single-entry slots left between groups by a cleared group; the next new group fills one.
+    pub reusable: u16,
+}
+
+impl KeyGroupPoolUsage {
+    /// Whether replacing group `old` with `new` fits a pool of `capacity` entries.
+    pub fn fits(&self, capacity: u16, old: &KeyGroup, new: &KeyGroup) -> bool {
+        let (old, new) = (old.keys.len(), new.keys.len());
+        // A group with custom items is resized in place; a new one fills a reusable slot or
+        // appends its items and terminator.
+        let need = if old > 0 || new == 0 {
+            new.saturating_sub(old)
+        } else {
+            new + usize::from(self.reusable == 0)
+        };
+        usize::from(self.used) + need <= usize::from(capacity)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

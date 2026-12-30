@@ -123,6 +123,7 @@ impl<'a> RynkService<'a> {
             Cmd::SetBehaviorConfig => serve::<command::SetBehaviorConfig, _>(self, msg).await,
             Cmd::GetStickyProfile => serve::<command::GetStickyProfile, _>(self, msg).await,
             Cmd::SetStickyProfile => serve::<command::SetStickyProfile, _>(self, msg).await,
+            Cmd::GetKeyGroupPoolUsage => serve::<command::GetKeyGroupPoolUsage, _>(self, msg).await,
 
             Cmd::GetConnectionType => serve::<command::GetConnectionType, _>(self, msg).await,
             Cmd::GetConnectionStatus => serve::<command::GetConnectionStatus, _>(self, msg).await,

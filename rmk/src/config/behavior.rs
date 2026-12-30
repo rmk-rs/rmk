@@ -201,7 +201,7 @@ pub struct StickyProfile {
     pub release_on: StickyReleaseConditions,
     /// Key group excluded from consumption and hold detection; presses restart the wait timer.
     ///
-    /// With the `rynk` feature, a group written by a host takes its place.
+    /// With the `rynk` feature, the keymap holds the runtime copy and this stays the compiled-in default.
     pub ignore: Option<&'static KeyGroup>,
     /// Milliseconds to wait after source release; `0` disables expiry.
     pub wait_timeout_ms: u16,
