@@ -17,6 +17,7 @@ use rynk::rmk_types::combo::Combo;
 use rynk::rmk_types::connection::{ConnectionType, UsbState};
 use rynk::rmk_types::fork::{Fork, StateBits};
 use rynk::rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+use rynk::rmk_types::key_position::KeyPos;
 use rynk::rmk_types::keyboard_macros::MacroOp;
 use rynk::rmk_types::keycode::{HidKeyCode, KeyCode};
 use rynk::rmk_types::led_indicator::LedIndicator;
@@ -122,7 +123,7 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(caps.max_forks, 8);
     assert_eq!(caps.max_sticky_profiles, 4);
     assert_eq!(caps.max_key_group_items, 16);
-    assert_eq!(caps.key_group_pool_size, 34);
+    assert_eq!(caps.key_group_pool_size, 64);
     assert!(!caps.storage_enabled);
     assert!(!caps.ble_enabled);
     assert!(!caps.is_split);
@@ -281,14 +282,17 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
         wait_timeout_ms: 500,
         hold_timeout_ms: 100,
     };
+    assert_eq!(client.get_key_group_pool_usage().await?, 0);
     client
         .set_sticky_profile(STICKY_PROFILE_DEFAULT, changed_sticky.clone())
         .await?;
+    assert_eq!(client.get_key_group_pool_usage().await?, 1);
     assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await?, changed_sticky);
     assert_eq!(client.get_sticky_profile(0).await?, StickyProfile::default());
     client
         .set_sticky_profile(STICKY_PROFILE_DEFAULT, default_sticky.clone())
         .await?;
+    assert_eq!(client.get_key_group_pool_usage().await?, 0);
     assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await?, default_sticky);
     client.set_sticky_profile(0, changed_sticky.clone()).await?;
     assert_eq!(client.get_sticky_profile(0).await?, changed_sticky);
@@ -299,6 +303,27 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
         "get_sticky_profile out of range",
         client.get_sticky_profile(250).await,
         RynkError::Invalid,
+    );
+    let mut oversized_ignore = KeyGroup::new();
+    for col in 0..=caps.max_key_group_items {
+        oversized_ignore
+            .keys
+            .push(KeyGroupItem::Pos(KeyPos { row: 0, col }))
+            .unwrap();
+    }
+    assert!(!client.key_group_fits(0, &KeyGroup::new(), &oversized_ignore));
+    expect_rejected(
+        "set_sticky_profile exceeding max_key_group_items",
+        client
+            .set_sticky_profile(
+                STICKY_PROFILE_DEFAULT,
+                StickyProfile {
+                    ignore: oversized_ignore,
+                    ..StickyProfile::default()
+                },
+            )
+            .await,
+        RynkError::Malformed,
     );
 
     assert_eq!(client.get_current_layer().await?, 0);

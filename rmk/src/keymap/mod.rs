@@ -1101,65 +1101,89 @@ mod test {
     #[cfg(feature = "rynk")]
     #[test]
     fn sticky_ignore_write_succeeds_exactly_when_pool_usage_says_it_fits() {
-        use rmk_types::action::Action;
-        use rmk_types::key_group::{KeyGroup, KeyGroupItem};
+        use embassy_time::Duration;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem, key_group_fits};
         use rmk_types::key_position::KeyPos;
         use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyProfile};
 
-        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::config::behavior::AutoMouseLayer;
+        use crate::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig};
         use crate::keymap::{KeyMap, KeymapData};
 
-        let group = |n: usize| {
-            let mut g = KeyGroup::new();
+        let group = |row: u8, n: usize| {
+            let mut g = KeyGroup::from_builtin(BuiltinKeyGroup::MODIFIER);
             for col in 0..n {
-                g.keys
-                    .push(KeyGroupItem::Pos(KeyPos { row: 0, col: col as u8 }))
-                    .unwrap();
+                g.keys.push(KeyGroupItem::Pos(KeyPos { row, col: col as u8 })).unwrap();
             }
             g
         };
         let mut data = KeymapData::<1, 1, 1>::new([[[k!(A)]]]);
-        // Another group takes all but 12 entries of the pool.
-        let capacity = data.key_group_pool.len();
-        data.key_group_pool[..capacity - 13].fill(Some(KeyGroupItem::Action(Action::No)));
         let mut behavior = BehaviorConfig::default();
+        for i in 0..2 {
+            behavior
+                .auto_mouse_layer
+                .push(AutoMouseLayerConfig::new(None, i, Duration::from_millis(500), 1))
+                .unwrap();
+        }
         behavior.sticky_key.fill_profiles();
         let positional = PositionalConfig::<1, 1>::default();
         let keymap = KeyMap::build(&mut data, &mut behavior, &positional);
 
-        // Append, clear an interior group, reuse its slot, then hit the capacity growing and appending.
-        let mut reused = false;
+        let capacity = crate::KEY_GROUP_POOL_SIZE as u16;
+        let max_items = crate::KEY_GROUP_ITEMS as u8;
+        // Fill auto-mouse entries first (2 * 16 = 32 entries) so sticky shares the remaining space.
+        for i in 0..2 {
+            let mut entry = keymap.get_auto_mouse_layer(i).unwrap();
+            entry.deactivate_except = group(10 + i as u8, 16);
+            assert!(keymap.set_auto_mouse_layer(i, &entry));
+        }
+        assert_eq!(keymap.key_group_pool_usage(), 32);
+
+        // Append, hit capacity, clear an interior group (compacting later ones), and grow/shrink.
         for (idx, n, fits) in [
-            (0, 3, true),
-            (1, 2, true),
+            (0, 16, true),
+            (1, 10, true),
+            (2, 7, false),
+            (2, 6, true),
             (0, 0, true),
-            (2, 3, true),
-            (3, 5, false),
-            (3, 4, true),
-            (1, 3, false),
+            (3, 16, true),
             (STICKY_PROFILE_DEFAULT, 1, false),
-            (1, 1, true),
+            (1, 11, false),
+            (1, 5, true),
         ] {
             let old = keymap.get_sticky_profile(idx).unwrap();
             let new = StickyProfile {
-                ignore: group(n),
+                ignore: group(idx, n),
                 ..old.clone()
             };
-            let usage = keymap.key_group_pool_usage();
-            reused |= usage.reusable > 0;
+            let used = keymap.key_group_pool_usage();
             assert_eq!(
-                usage.fits(capacity as u16, &old.ignore, &new.ignore),
+                key_group_fits(capacity, max_items, used, &old.ignore, &new.ignore),
                 fits,
-                "{idx} -> {n} with {usage:?}"
+                "{idx} -> {n} with used={used}"
             );
             assert_eq!(
                 keymap.set_sticky_profile(idx, &new),
                 fits,
-                "{idx} -> {n} with {usage:?}"
+                "{idx} -> {n} with used={used}"
             );
             assert_eq!(keymap.get_sticky_profile(idx), Some(if fits { new } else { old }));
         }
-        assert!(reused);
+
+        // Clearing an auto-mouse group compacts sticky groups behind it without corrupting them.
+        let before_sticky_1 = keymap.get_sticky_profile(1).unwrap();
+        let before_sticky_2 = keymap.get_sticky_profile(2).unwrap();
+        let before_sticky_3 = keymap.get_sticky_profile(3).unwrap();
+        let cleared = AutoMouseLayer {
+            deactivate_except: KeyGroup::from_builtin(BuiltinKeyGroup::MOUSE),
+            ..keymap.get_auto_mouse_layer(0).unwrap()
+        };
+        assert!(keymap.set_auto_mouse_layer(0, &cleared));
+        assert_eq!(keymap.key_group_pool_usage(), 43);
+        assert_eq!(keymap.get_sticky_profile(1), Some(before_sticky_1));
+        assert_eq!(keymap.get_sticky_profile(2), Some(before_sticky_2));
+        assert_eq!(keymap.get_sticky_profile(3), Some(before_sticky_3));
+        assert_eq!(keymap.get_auto_mouse_layer(1).unwrap().deactivate_except, group(11, 16));
     }
 
     #[test]

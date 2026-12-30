@@ -22,7 +22,7 @@ use crate::ble::{BleState, BleStatus};
 use crate::combo::Combo;
 use crate::connection::{ConnectionStatus, ConnectionType, UsbState};
 use crate::fork::{Fork, StateBits};
-use crate::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem, KeyGroupPoolUsage};
+use crate::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
 use crate::key_position::KeyPos;
 use crate::keyboard_macros::{Macro, MacroOp};
 use crate::keycode::{ConsumerKey, HidKeyCode, KeyCode, SpecialKey, SystemControlKey};
@@ -987,12 +987,8 @@ fn wire_frames_locked() {
             encode_frame(Cmd::GetKeyGroupPoolUsage, SEQ, &()),
         ),
         (
-            "GetKeyGroupPoolUsage reply Ok(KeyGroupPoolUsage{40,2})",
-            encode_frame(
-                Cmd::GetKeyGroupPoolUsage,
-                SEQ,
-                &Ok::<KeyGroupPoolUsage, RynkError>(KeyGroupPoolUsage { used: 40, reusable: 2 }),
-            ),
+            "GetKeyGroupPoolUsage reply Ok(40)",
+            encode_frame(Cmd::GetKeyGroupPoolUsage, SEQ, &Ok::<u16, RynkError>(40)),
         ),
         // Connection (0x07xx).
         (
@@ -1338,7 +1334,7 @@ mod protocol_reference {
              `DeviceCapabilities::max_connections` reports the maximum simultaneous BLE host and dongle connections: 0 without BLE, otherwise `[ble] max_connections` (1 by default). USB and split peripheral links are excluded.\n\n\
              `DeviceCapabilities` also advertises `bulk_transfer_supported` and the paging strides `max_bulk_keys` (worst-case keys per `GetKeymapBulk` page) and `max_bulk_items` (worst-case entries per `GetComboBulk`/`GetMorseBulk` page). A bulk read names a start — for the keymap `(layer, row, col)`, read forward through the flat row-major, layer-major keymap; for combos and morses a slot index — and returns as many consecutive entries as fit in one payload, or fewer at the end. A host pages by advancing its start by the stride; a short page ends the read. A bulk write carries a start plus a list of entries and is packed by encoded size up to `max_payload_size`. A reply that does not fit beside other pipelined requests answers `Busy`; retry once they complete.\n\n\
              `GetLayout` serves the compressed layout blob {ble_chunk} bytes per call: the request is a byte offset and `LayoutChunk` carries `total_len` plus that page's bytes. `GetMacro`/`SetMacro` move one whole macro per call, a `MacroOp` list indexed below `max_macros`; every macro shares one buffer of `macro_space_size` bytes, in the list's postcard encoding plus a length prefix per slot, so a write that no longer fits answers `Invalid`; `macros_writable` is false on a firmware without storage, whose `SetMacro` answers `Unimplemented`.\n\n\
-             Sticky profiles and auto-mouse layers keep their key groups' custom items in one pool of `key_group_pool_size` entries: a group with custom items takes one entry per item plus a terminator, and built-in groups take none. `GetKeyGroupPoolUsage` reports the entries in `used` and the `reusable` single-entry slots a cleared group leaves between others. A group grows or shrinks in place; a new one fills a reusable slot, or else appends its items and terminator. `KeyGroupPoolUsage::fits` (`key_group_fits` in `rynk-wasm`) applies this rule, so a host can check a write before sending it.\n\n\
+             Sticky profiles and auto-mouse layers keep their key groups' custom items in one pool of `key_group_pool_size` entries: each custom item takes one entry, and built-in groups take none. `GetKeyGroupPoolUsage` reports how many entries are currently in use, and `key_group_fits` (`Client::key_group_fits` / `RynkClient.key_group_fits` in `rynk-wasm`) checks both `max_key_group_items` and `key_group_pool_size` before writing.\n\n\
              ## Connections\n\n\
              `DeviceCapabilities` lists the BLE profiles a host can address: host profiles `0..num_ble_profiles`, plus the dongle profile at index `dongle_profile` when it is set. The profile commands below answer `Invalid` for any other index.\n\n\
              `GetConnectionStatus` returns every profile at once, and each `ConnectionChange` push carries the same payload. `ble[i]` is profile `i`, so `ble` holds the host profiles, then the dongle profile; without BLE (`ble_enabled` false) its entries stay `Inactive`. `selected` is the profile that carries input when BLE is active. `state` is `Connected` only when the profile has an encrypted link that can carry input. `bonded` reports whether the profile has a paired host, and is false while the selected profile waits to pair a new one.\n\n\

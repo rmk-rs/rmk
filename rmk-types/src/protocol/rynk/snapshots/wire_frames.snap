@@ -39,7 +39,7 @@ GetFork reply Ok(Fork{Single(A),No,Morse(2)})                                   
 GetFork request 2                                                               05 01 05 01 02 00
 GetKeyAction reply Ok(Morse(7))                                                 04 01 01 01 03 05 07 00
 GetKeyAction request KeyPosition{0,5,13}                                        04 01 01 01 03 05 0d 00
-GetKeyGroupPoolUsage reply Ok(KeyGroupPoolUsage{40,2})                          04 05 06 01 03 28 02 00
+GetKeyGroupPoolUsage reply Ok(40)                                               04 05 06 01 02 28 00
 GetKeyGroupPoolUsage request ()                                                 04 05 06 01 00
 GetLayout reply Ok(LayoutChunk{300,[0x0a,0x0b,0x0c]})                           02 09 02 01 07 ac 02 03 0a 0b 0c 00
 GetLayout request 256                                                           02 09 04 01 80 02 00
