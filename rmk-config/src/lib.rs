@@ -348,8 +348,9 @@ pub(crate) struct RmkConstantsConfig {
     pub max_active_stickies: usize,
     /// Maximum custom items in a single key group
     pub max_key_group_items: usize,
-    /// Shared pool capacity (in entries, 3 bytes each) for custom key group items; defaults to a full group per
-    /// auto mouse layer entry and, with Rynk, per sticky profile (named profiles plus the default).
+    /// Shared pool capacity (in entries, 3 bytes each) for custom key group items; defaults to
+    /// `max_auto_mouse_layers * max_key_group_items` plus, with Rynk, compiled-in sticky `ignore`
+    /// items and 32 entries of runtime headroom (`max(32, max_key_group_items)`).
     pub key_group_pool_size: Option<usize>,
     /// Exact RAM of each Rynk RX/TX frame buffer (bytes), payload capacity and bulk counts derive from it.
     /// Default 488 fills exactly two BLE notifications.

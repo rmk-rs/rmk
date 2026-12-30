@@ -5,9 +5,7 @@ use rmk_types::constants::MACRO_CHUNK_SIZE;
 #[cfg(feature = "rynk")]
 use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 
-use super::key_groups::KeyGroupPool;
-#[cfg(feature = "rynk")]
-use super::sticky_ignore_slot;
+use super::key_groups::KeyGroupId;
 use crate::config::BehaviorConfig;
 use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::keymap::KeymapData;
@@ -84,25 +82,23 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     {
                         let saved = StorageKey::auto_mouse_layer(idx).decode(bytes)?;
                         saved.update(slot);
-                        let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
-                        if !pool.update(&mut self.auto_mouse_deactivate_except[i], &saved.deactivate_except) {
-                            warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
+                        let slot_idx = KeyGroupId::AutoMouse(i).index();
+                        if !self.key_groups.store(slot_idx, &saved.deactivate_except) {
+                            warn!("auto_mouse_layer: key group pool exhausted; custom deactivate_except items dropped");
                         }
-                        self.auto_mouse_stored[i] = true;
+                        self.key_groups_stored[slot_idx] = true;
                     }
                 }
                 #[cfg(feature = "rynk")]
                 StorageKey::StickyProfile(idx) => {
-                    if let Some(slot) = behavior.sticky_key.profile_mut(idx) {
+                    if let Some(slot) = behavior.sticky_key.get_mut(idx) {
                         let saved = StorageKey::sticky_profile(idx).decode(bytes)?;
                         slot.update_from(&saved);
-                        let i = sticky_ignore_slot(idx);
-                        if !KeyGroupPool::new(&mut self.key_group_pool)
-                            .update(&mut self.sticky_ignores[i], &saved.ignore)
-                        {
-                            warn!("sticky_key: key group pool exhausted; stored ignore dropped");
+                        let slot_idx = KeyGroupId::Sticky(idx).index();
+                        if !self.key_groups.store(slot_idx, &saved.ignore) {
+                            warn!("sticky_key: key group pool exhausted; stored custom ignore items dropped");
                         }
-                        self.sticky_ignores_stored[i] = true;
+                        self.key_groups_stored[slot_idx] = true;
                     }
                 }
                 StorageKey::StorageConfig | StorageKey::ConnectionType | StorageKey::UserData(_) => {}

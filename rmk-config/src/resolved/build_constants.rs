@@ -320,14 +320,14 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
-        // The firmware copies every compiled-in key group into the shared pool at boot, taking its
-        // custom items plus a terminator. With Rynk that includes each sticky profile's `ignore`,
-        // and free profile slots start as copies of the default profile.
+        // The firmware packs every compiled-in key group's custom items into the shared pool at
+        // boot (one entry per custom item; built-in groups take none). With Rynk that includes the
+        // default sticky profile and defined named profiles; free slots start empty.
         let entries = |items: &Option<Vec<String>>, context: &str| -> Result<Option<usize>, String> {
-            items.clone().map_or(Ok(None), |items| {
-                let n = self.resolve_key_group(items, context)?.items.len();
-                Ok(Some(if n == 0 { 0 } else { n + 1 }))
-            })
+            items
+                .as_deref()
+                .map(|items| Ok(self.resolve_key_group(items.to_vec(), context)?.items.len()))
+                .transpose()
         };
         let mut auto_mouse_entries = 0;
         let mut sticky_entries = 0;
@@ -339,22 +339,31 @@ impl crate::KeyboardTomlConfig {
             if active_features.contains(&"rynk") {
                 let s = &b.sticky_key;
                 let default = entries(&s.ignore, "[behavior.sticky_key].ignore")?.unwrap_or(0);
-                sticky_entries = (max_sticky_profiles - s.profiles.len() + 1) * default;
-                for p in s.profiles.values() {
-                    // A profile without `ignore` inherits the default profile's.
-                    sticky_entries += entries(&p.ignore, "[behavior.sticky_key.profiles].ignore")?.unwrap_or(default);
+                sticky_entries = default;
+                for (name, p) in &s.profiles {
+                    // A defined named profile without `ignore` inherits the default profile's.
+                    let context = format!("[behavior.sticky_key.profiles.{name}].ignore");
+                    sticky_entries += entries(&p.ignore, &context)?.unwrap_or(default);
                 }
             }
         }
+        let compiled_entries = auto_mouse_entries + sticky_entries;
         let key_group_pool_size = match rmk.key_group_pool_size {
-            Some(size) if size < auto_mouse_entries + sticky_entries => {
+            Some(size) if size < compiled_entries => {
                 return Err(format!(
-                    "keyboard.toml: compiled-in key groups need {} key group pool entries (custom items plus one per non-empty group), exceeding [rmk] key_group_pool_size ({size})",
-                    auto_mouse_entries + sticky_entries
+                    "keyboard.toml: compiled-in key groups need {compiled_entries} key group pool entries, exceeding [rmk] key_group_pool_size ({size})"
                 ));
             }
             Some(size) => size,
-            None => max_auto_mouse_layers * (rmk.max_key_group_items + 1) + sticky_entries,
+            None => {
+                let auto_mouse_budget = max_auto_mouse_layers * rmk.max_key_group_items;
+                let sticky_budget = if active_features.contains(&"rynk") {
+                    sticky_entries + 32.max(rmk.max_key_group_items)
+                } else {
+                    0
+                };
+                auto_mouse_budget + sticky_budget
+            }
         };
 
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound

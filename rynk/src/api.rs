@@ -17,7 +17,7 @@ use rmk_types::battery::BatteryStatus;
 use rmk_types::combo::Combo;
 use rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rmk_types::fork::Fork;
-use rmk_types::key_group::KeyGroupPoolUsage;
+use rmk_types::key_group::{KeyGroup, key_group_fits};
 use rmk_types::keyboard_macros::{Macro, MacroOp};
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::Morse;
@@ -339,10 +339,21 @@ impl Client {
             .await
     }
 
-    /// Read the shared key group pool usage; check a group with [`KeyGroupPoolUsage::fits`]
-    /// before writing it.
-    pub async fn get_key_group_pool_usage(&self) -> Result<KeyGroupPoolUsage, RynkHostError> {
+    /// Read how many entries are currently used in the shared key group pool.
+    pub async fn get_key_group_pool_usage(&self) -> Result<u16, RynkHostError> {
         self.request::<command::GetKeyGroupPoolUsage>(&()).await
+    }
+
+    /// Whether replacing key group `current` with `next` fits this keyboard's key group limits
+    /// (`max_key_group_items` and `key_group_pool_size`) when `used` entries are occupied.
+    pub fn key_group_fits(&self, used: u16, current: &KeyGroup, next: &KeyGroup) -> bool {
+        key_group_fits(
+            self.capabilities.key_group_pool_size,
+            self.capabilities.max_key_group_items,
+            used,
+            current,
+            next,
+        )
     }
 
     /// Read the currently active layer.

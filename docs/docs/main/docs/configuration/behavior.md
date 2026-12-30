@@ -105,7 +105,7 @@ Attach a named profile in your keymap as an optional second argument: `OSM(LAlt,
 
 When you build with [Rynk](../features/rynk), you can edit the default profile and named profiles at runtime without reflashing, including their `ignore` lists. With the `storage` feature enabled, RMK saves your changes to flash.
 
-To reserve extra named profile slots for runtime editing, set [`[rmk].max_sticky_profiles`](./rmk_config#behavior-configuration). Custom `ignore` items share the [`[rmk].key_group_pool_size`](./rmk_config#behavior-configuration) pool with `auto_mouse_layer`. By default the pool only fits the compiled-in lists, so set `key_group_pool_size` to leave room for items you add at runtime.
+To reserve extra named profile slots for runtime editing, set [`[rmk].max_sticky_profiles`](./rmk_config#behavior-configuration) (free slots start with the built-in defaults and empty `ignore`). Custom `ignore` items share the [`[rmk].key_group_pool_size`](./rmk_config#behavior-configuration) pool with `auto_mouse_layer`; by default RMK reserves 32 extra entries (96 bytes) for runtime edits on top of the compiled-in lists.
 
 ::: warning Flash with `clear_layout = true` after changing profile names
 RMK saves runtime edits by numeric index, numbering named profiles in alphabetical order. After you add, remove, or rename a profile in `keyboard.toml`, [flash once with `clear_layout = true`](../features/storage#when-stored-data-is-erased) so saved edits don't apply to the wrong profile.

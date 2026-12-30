@@ -246,7 +246,9 @@ pub struct StickyKeyConfig {
     /// Named sticky profiles (`[behavior.sticky_key.profiles]`), indexed by
     /// `KeyAction::Sticky(_, idx)`. A missing index resolves to [`Self::default_profile`].
     ///
-    /// With the `rynk` feature, free slots are filled with the default profile so a host can edit them.
+    /// With the `rynk` feature, free slots are filled with [`StickyProfile::default()`] so a host
+    /// can edit them without duplicating the board default; use `STICKY_PROFILE_DEFAULT` (255) for
+    /// [`Self::default_profile`].
     pub profiles: Vec<StickyProfile, MAX_STICKY_PROFILES>,
 }
 
@@ -255,15 +257,25 @@ impl StickyKeyConfig {
         self.profiles.get(idx as usize).unwrap_or(&self.default_profile)
     }
 
-    /// Give every free slot the default profile, so a host can edit it.
+    /// Give every free slot [`StickyProfile::default()`] so a host can edit it.
     #[cfg(feature = "rynk")]
     pub(crate) fn fill_profiles(&mut self) {
-        while self.profiles.push(self.default_profile).is_ok() {}
+        while self.profiles.push(StickyProfile::default()).is_ok() {}
     }
 
-    /// The profile a host edits at `idx`; only `STICKY_PROFILE_DEFAULT` names the default one.
+    /// The profile a host addresses at `idx`; only `STICKY_PROFILE_DEFAULT` names the default one.
     #[cfg(feature = "rynk")]
-    pub(crate) fn profile_mut(&mut self, idx: u8) -> Option<&mut StickyProfile> {
+    pub(crate) fn get(&self, idx: u8) -> Option<&StickyProfile> {
+        if idx == rmk_types::sticky::STICKY_PROFILE_DEFAULT {
+            Some(&self.default_profile)
+        } else {
+            self.profiles.get(idx as usize)
+        }
+    }
+
+    /// Mutable counterpart to [`Self::get`].
+    #[cfg(feature = "rynk")]
+    pub(crate) fn get_mut(&mut self, idx: u8) -> Option<&mut StickyProfile> {
         if idx == rmk_types::sticky::STICKY_PROFILE_DEFAULT {
             Some(&mut self.default_profile)
         } else {

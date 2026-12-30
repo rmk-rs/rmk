@@ -1,191 +1,155 @@
 //! Compact in-RAM storage for [`KeyGroup`]s backed by a single shared pool.
 
 use rmk_types::action::Action;
-#[cfg(feature = "rynk")]
-use rmk_types::key_group::KeyGroupPoolUsage;
 use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem, matches_items};
 use rmk_types::key_position::{Hand, KeyPos};
 
-/// Runtime [`KeyGroup`] handle into the shared pool; `slot == None` for built-in-only groups.
+/// Total runtime [`KeyGroup`] owners across all enabled features.
+#[cfg(feature = "host")]
+pub(crate) const NUM_KEY_GROUPS: usize = crate::MAX_AUTO_MOUSE_LAYERS
+    + if cfg!(feature = "rynk") {
+        crate::MAX_STICKY_PROFILES + 1
+    } else {
+        0
+    };
+
+/// Shared key-group storage owned by [`KeymapData`](super::KeymapData).
+#[cfg(feature = "host")]
+pub(crate) type KeymapKeyGroups = KeyGroupPool<NUM_KEY_GROUPS, { crate::KEY_GROUP_POOL_SIZE }>;
+
+/// Typed owner slot in [`KeymapKeyGroups`]; every runtime key-group feature registers here
+/// so compaction updates every handle automatically.
+#[cfg(feature = "host")]
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum KeyGroupId {
+    AutoMouse(usize),
+    #[cfg(feature = "rynk")]
+    Sticky(u8),
+}
+
+#[cfg(feature = "host")]
+impl KeyGroupId {
+    pub(crate) fn index(self) -> usize {
+        match self {
+            Self::AutoMouse(i) => i,
+            #[cfg(feature = "rynk")]
+            Self::Sticky(profile) => crate::MAX_AUTO_MOUSE_LAYERS + (profile as usize).min(crate::MAX_STICKY_PROFILES),
+        }
+    }
+}
+
+/// Per-owner handle into the packed pool; `len == 0` for built-in-only groups.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) struct KeyGroupHandle {
+struct KeyGroupHandle {
     builtin: BuiltinKeyGroup,
-    slot: Option<u8>,
+    offset: u16,
+    len: u8,
 }
 
 impl KeyGroupHandle {
-    pub(crate) const EMPTY: Self = Self {
+    const EMPTY: Self = Self {
         builtin: BuiltinKeyGroup::EMPTY,
-        slot: None,
+        offset: 0,
+        len: 0,
     };
 }
 
-/// Flat pool storing each custom group's items as a `None`-terminated slice.
+/// Flat pool storing each owner's custom items contiguously without terminators or fragmentation.
 ///
-/// Freed interior slots shrink to a single `None` so existing slot indices stay valid,
-/// and are reused on the next allocation; freed trailing slots are trimmed immediately.
-pub(crate) struct KeyGroupPool<'a> {
-    pool: &'a mut [Option<KeyGroupItem>],
+/// Growing, shrinking, or clearing an owner splices `pool[..used]` and shifts later handles'
+/// offsets in place; built-in-only groups consume zero pool entries.
+pub(crate) struct KeyGroupPool<const SLOTS: usize, const CAP: usize> {
+    handles: [KeyGroupHandle; SLOTS],
+    pool: [KeyGroupItem; CAP],
+    used: u16,
 }
 
-impl<'a> KeyGroupPool<'a> {
-    pub(crate) fn new(pool: &'a mut [Option<KeyGroupItem>]) -> Self {
-        Self { pool }
-    }
-
-    fn used_len(&self) -> usize {
-        // Interior empty slots can also produce consecutive `None` entries.
-        self.pool.iter().rposition(Option::is_some).map_or(0, |last| last + 2)
-    }
-
-    /// Returns `(start, end)` within `pool[..limit]` where `pool[start..end]` are `slot`'s items
-    /// and `pool[end]` is `None`.
-    fn slot_bounds(&self, slot: u8, limit: usize) -> Option<(usize, usize)> {
-        let target = slot as usize;
-        let mut start = 0usize;
-        let mut current = 0usize;
-        for (i, entry) in self.pool[..limit].iter().enumerate() {
-            if entry.is_none() {
-                if current == target {
-                    return Some((start, i));
-                }
-                current += 1;
-                start = i + 1;
-            }
+impl<const SLOTS: usize, const CAP: usize> KeyGroupPool<SLOTS, CAP> {
+    pub(crate) const fn new() -> Self {
+        const {
+            core::assert!(CAP <= u16::MAX as usize, "key group pool exceeds u16 indexing");
         }
-        None
-    }
-
-    fn slot_slice(&self, slot: u8) -> &[Option<KeyGroupItem>] {
-        // Unused trailing entries are all `None` (empty slices), so reads can scan forward
-        // without calling `used_len()`.
-        match self.slot_bounds(slot, self.pool.len()) {
-            Some((start, end)) => &self.pool[start..end],
-            None => &[],
+        Self {
+            handles: [KeyGroupHandle::EMPTY; SLOTS],
+            pool: [KeyGroupItem::Action(Action::No); CAP],
+            used: 0,
         }
     }
 
-    fn set_slot(&mut self, slot: u8, items: &[KeyGroupItem]) -> bool {
-        let used = self.used_len();
-        let Some((start, old_end)) = self.slot_bounds(slot, used) else {
-            return false;
-        };
-        let old_len = old_end - start;
-        let new_len = items.len();
+    pub(crate) fn used(&self) -> u16 {
+        self.used
+    }
+
+    fn slice(&self, idx: usize) -> &[KeyGroupItem] {
+        let h = self.handles[idx];
+        let start = usize::from(h.offset);
+        &self.pool[start..start + usize::from(h.len)]
+    }
+
+    /// Replaces owner `idx` in place; leaves the pool unchanged and returns `false` if full.
+    pub(crate) fn update(&mut self, idx: usize, group: &KeyGroup) -> bool {
+        let old = self.handles[idx];
+        let old_len = usize::from(old.len);
+        let new_len = group.keys.len();
+        let used = usize::from(self.used);
         let new_used = used - old_len + new_len;
-        if new_used > self.pool.len() {
+        if new_used > CAP {
             return false;
         }
-        // Shifting from `old_end` moves this slot's `None` terminator and all later slots.
-        self.pool.copy_within(old_end..used, start + new_len);
-        for (dst, &item) in self.pool[start..start + new_len].iter_mut().zip(items) {
-            *dst = Some(item);
-        }
-        if new_used < used {
-            self.pool[new_used..used].fill(None);
-        }
-        true
-    }
 
-    fn alloc_slot(&mut self, items: &[KeyGroupItem]) -> Option<u8> {
-        // Reuse an empty interior slot (`[None]`) if one exists.
-        let used = self.used_len();
-        let mut slot = 0u8;
-        for group in self.pool[..used].split_inclusive(Option::is_none) {
-            if group.len() == 1 {
-                return self.set_slot(slot, items).then_some(slot);
+        let new_offset = if old_len == 0 {
+            if new_len > 0 {
+                self.pool[used..used + new_len].copy_from_slice(&group.keys);
             }
-            slot = slot.checked_add(1)?;
-        }
-
-        let end = used + items.len();
-        if end + 1 > self.pool.len() {
-            return None;
-        }
-        for (dst, &item) in self.pool[used..end].iter_mut().zip(items) {
-            *dst = Some(item);
-        }
-        self.pool[end] = None;
-        Some(slot)
-    }
-
-    /// Stores `group`; if the pool is full, keeps only its built-in groups.
-    pub(crate) fn store(&mut self, group: &KeyGroup) -> KeyGroupHandle {
-        let slot = if group.keys.is_empty() {
-            None
+            if new_len == 0 { 0 } else { used as u16 }
         } else {
-            let slot = self.alloc_slot(&group.keys);
-            if slot.is_none() {
-                warn!("Key group pool exhausted; custom key group items dropped");
+            let old_offset = usize::from(old.offset);
+            if new_len != old_len {
+                self.pool.copy_within(old_offset + old_len..used, old_offset + new_len);
+                for h in &mut self.handles {
+                    if h.len > 0 && usize::from(h.offset) > old_offset {
+                        h.offset = (usize::from(h.offset) - old_len + new_len) as u16;
+                    }
+                }
             }
-            slot
+            self.pool[old_offset..old_offset + new_len].copy_from_slice(&group.keys);
+            if new_len == 0 { 0 } else { old_offset as u16 }
         };
-        KeyGroupHandle {
+
+        self.handles[idx] = KeyGroupHandle {
             builtin: group.builtin,
-            slot,
-        }
-    }
-
-    /// Replaces `current` in place; leaves `current` unchanged and returns `false` if the pool is full.
-    pub(crate) fn update(&mut self, current: &mut KeyGroupHandle, new_group: &KeyGroup) -> bool {
-        let new_slot = if new_group.keys.is_empty() {
-            if let Some(slot) = current.slot {
-                self.set_slot(slot, &[]);
-            }
-            None
-        } else if let Some(slot) = current.slot {
-            if !self.set_slot(slot, &new_group.keys) {
-                return false;
-            }
-            Some(slot)
-        } else {
-            let Some(slot) = self.alloc_slot(&new_group.keys) else {
-                return false;
-            };
-            Some(slot)
+            offset: new_offset,
+            len: new_len as u8,
         };
-        *current = KeyGroupHandle {
-            builtin: new_group.builtin,
-            slot: new_slot,
-        };
+        self.used = new_used as u16;
         true
     }
 
-    /// Entries in use and the single-entry slots [`Self::alloc_slot`] reuses.
-    #[cfg(feature = "rynk")]
-    pub(crate) fn usage(&self) -> KeyGroupPoolUsage {
-        let used = self.used_len();
-        let reusable = self.pool[..used]
-            .split_inclusive(Option::is_none)
-            .filter(|group| group.len() == 1)
-            .count();
-        KeyGroupPoolUsage {
-            used: used as u16,
-            reusable: reusable as u16,
+    /// Replaces owner `idx`; if the pool is full, keeps `group.builtin` and returns `false`.
+    pub(crate) fn store(&mut self, idx: usize, group: &KeyGroup) -> bool {
+        if self.update(idx, group) {
+            return true;
         }
+        // Clearing custom items shrinks usage and always succeeds.
+        self.update(idx, &KeyGroup::from_builtin(group.builtin));
+        false
     }
 
-    pub(crate) fn read(&self, handle: KeyGroupHandle) -> KeyGroup {
-        let items = handle.slot.map_or(&[][..], |s| self.slot_slice(s));
+    pub(crate) fn read(&self, idx: usize) -> KeyGroup {
+        let mut keys = heapless::Vec::new();
+        let _ = keys.extend_from_slice(self.slice(idx));
         KeyGroup {
-            builtin: handle.builtin,
-            keys: items.iter().flatten().copied().collect(),
+            builtin: self.handles[idx].builtin,
+            keys,
         }
     }
 
-    pub(crate) fn matches(
-        &self,
-        handle: KeyGroupHandle,
-        action: Option<Action>,
-        pos: Option<KeyPos>,
-        hand: Hand,
-    ) -> bool {
-        handle.builtin.matches_hand(hand)
-            || action.is_some_and(|a| handle.builtin.matches_action(a))
-            || handle
-                .slot
-                .is_some_and(|s| matches_items(self.slot_slice(s).iter().flatten().copied(), action, pos))
+    pub(crate) fn matches(&self, idx: usize, action: Option<Action>, pos: Option<KeyPos>, hand: Hand) -> bool {
+        let h = self.handles[idx];
+        h.builtin.matches_hand(hand)
+            || action.is_some_and(|a| h.builtin.matches_action(a))
+            || (h.len > 0 && matches_items(self.slice(idx).iter().copied(), action, pos))
     }
 }
 

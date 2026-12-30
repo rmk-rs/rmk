@@ -15,7 +15,7 @@ use rynk::rmk_types::battery::BatteryStatus;
 use rynk::rmk_types::combo::Combo;
 use rynk::rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rynk::rmk_types::fork::Fork;
-use rynk::rmk_types::key_group::{KeyGroup, KeyGroupPoolUsage};
+use rynk::rmk_types::key_group::KeyGroup;
 use rynk::rmk_types::keyboard_macros::{Macro, MacroOp};
 use rynk::rmk_types::led_indicator::LedIndicator;
 use rynk::rmk_types::morse::Morse;
@@ -112,16 +112,10 @@ impl RynkClient {
         })
     }
 
-    /// Whether replacing key group `old` with `new` fits the keyboard's key group pool of
-    /// `capacity` entries (`key_group_pool_size`), given its current `usage`.
-    pub fn key_group_fits(
-        &self,
-        capacity: u16,
-        usage: Ts<KeyGroupPoolUsage>,
-        old: Ts<KeyGroup>,
-        new: Ts<KeyGroup>,
-    ) -> Result<bool, JsError> {
-        Ok(usage.to_rust()?.fits(capacity, &old.to_rust()?, &new.to_rust()?))
+    /// Whether replacing key group `current` with `next` fits this keyboard's key group limits
+    /// (`max_key_group_items` and `key_group_pool_size`) when `used` entries are occupied.
+    pub fn key_group_fits(&self, used: u16, current: Ts<KeyGroup>, next: Ts<KeyGroup>) -> Result<bool, JsError> {
+        Ok(self.client.key_group_fits(used, &current.to_rust()?, &next.to_rust()?))
     }
 }
 
@@ -192,7 +186,7 @@ endpoints! {
     set_behavior(config: Ts<BehaviorConfig>) -> (),
     get_sticky_profile(index: u8) -> Ts<StickyProfile>,
     set_sticky_profile(index: u8, config: Ts<StickyProfile>) -> (),
-    get_key_group_pool_usage() -> Ts<KeyGroupPoolUsage>,
+    get_key_group_pool_usage() -> u16,
     // status
     get_current_layer() -> u8,
     get_matrix_state() -> Ts<MatrixState>,
