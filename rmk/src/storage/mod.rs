@@ -1222,16 +1222,31 @@ mod tests {
             let mut behavior = compiled();
             let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
             let ctx = KeyboardContext::new(&keymap);
-            // Slot 0 is the named profile; slot 1 is free, so it starts as the board's default.
-            for idx in [0, 1, STICKY_PROFILE_DEFAULT] {
-                assert_eq!(ctx.set_sticky_profile(idx, StickyProfile::default()).await, Ok(true));
-            }
+            // Slot 0 is the named profile; slot 1 is free and starts as `StickyProfile::default()`.
+            assert_eq!(keymap.get_sticky_profile(1), Some(StickyProfile::default()));
+            assert_eq!(ctx.set_sticky_profile(0, StickyProfile::default()).await, Ok(true));
+            assert_eq!(ctx.set_sticky_profile(1, expected_named.clone()).await, Ok(true));
+            assert_eq!(
+                ctx.set_sticky_profile(STICKY_PROFILE_DEFAULT, StickyProfile::default())
+                    .await,
+                Ok(true)
+            );
         });
-        // The edits outlast a reboot, `clear_layout` drops them for good.
-        for (clear_layout, default, named) in [
-            (false, StickyProfile::default(), StickyProfile::default()),
-            (true, expected_default.clone(), expected_named.clone()),
-            (false, expected_default, expected_named),
+        // The edits outlast a reboot, `clear_layout` restores compiled defaults and clears free slots.
+        for (clear_layout, default, named, free) in [
+            (
+                false,
+                StickyProfile::default(),
+                StickyProfile::default(),
+                expected_named.clone(),
+            ),
+            (
+                true,
+                expected_default.clone(),
+                expected_named.clone(),
+                StickyProfile::default(),
+            ),
+            (false, expected_default, expected_named, StickyProfile::default()),
         ] {
             block_on(async {
                 let config = RuntimeStorageConfig {
@@ -1242,11 +1257,75 @@ mod tests {
                 let mut data = KeymapData::new([[[KeyAction::No]]]);
                 let mut behavior = compiled();
                 let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
-                for idx in [1, STICKY_PROFILE_DEFAULT] {
-                    assert_eq!(keymap.get_sticky_profile(idx).as_ref(), Some(&default), "slot {idx}");
-                }
-                assert_eq!(keymap.get_sticky_profile(0).as_ref(), Some(&named));
+                assert_eq!(keymap.get_sticky_profile(STICKY_PROFILE_DEFAULT), Some(default));
+                assert_eq!(keymap.get_sticky_profile(0), Some(named));
+                assert_eq!(keymap.get_sticky_profile(1), Some(free));
             });
         }
+    }
+
+    #[cfg(feature = "rynk")]
+    #[test]
+    fn read_from_storage_preserves_builtin_key_groups_when_pool_is_exhausted() {
+        use rmk_types::action::KeyAction;
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::key_position::KeyPos;
+        use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyProfile};
+
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::keymap::{KeyMap, KeymapData};
+
+        // 5 full 16-item sticky ignores need 80 entries, exceeding the 64-entry test pool.
+        let part = Part::new();
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            for (slot_no, idx) in [0u8, 1, 2, 3, STICKY_PROFILE_DEFAULT].into_iter().enumerate() {
+                let mut ignore = KeyGroup::from_builtin(BuiltinKeyGroup::MODIFIER);
+                for col in 0..crate::KEY_GROUP_ITEMS {
+                    ignore
+                        .keys
+                        .push(KeyGroupItem::Pos(KeyPos {
+                            row: slot_no as u8,
+                            col: col as u8,
+                        }))
+                        .unwrap();
+                }
+                let profile = StickyProfile {
+                    ignore,
+                    ..StickyProfile::default()
+                };
+                storage.put(StorageKey::sticky_profile(idx), &profile).await.unwrap();
+            }
+        });
+
+        block_on(async {
+            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = BehaviorConfig::default();
+            let positional = PositionalConfig::default();
+            let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+            let mut full = 0usize;
+            let mut dropped_custom = 0usize;
+            for idx in [0u8, 1, 2, 3, STICKY_PROFILE_DEFAULT] {
+                let p = keymap.get_sticky_profile(idx).unwrap();
+                assert_eq!(
+                    p.ignore.builtin,
+                    BuiltinKeyGroup::MODIFIER,
+                    "slot {idx} must retain built-in group even when custom items overflow"
+                );
+                if p.ignore.keys.len() == crate::KEY_GROUP_ITEMS {
+                    full += 1;
+                } else {
+                    assert!(
+                        p.ignore.keys.is_empty(),
+                        "slot {idx} should drop custom items atomically"
+                    );
+                    dropped_custom += 1;
+                }
+            }
+            assert_eq!(full, 4);
+            assert_eq!(dropped_custom, 1);
+            assert_eq!(keymap.key_group_pool_usage(), crate::KEY_GROUP_POOL_SIZE as u16);
+        });
     }
 }

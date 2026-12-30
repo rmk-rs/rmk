@@ -193,7 +193,8 @@ async fn client_against_run_session() {
             assert_eq!(client.get_combo(0).await.unwrap(), combo);
         }
 
-        // Sticky profile round-trip (default + named slot) over the wire.
+        // Sticky profile round-trip (default + named slot) and pool usage over the wire.
+        assert_eq!(client.get_key_group_pool_usage().await.unwrap(), 0);
         let sticky = StickyProfile {
             release_on: StickyReleaseConditions {
                 key: StickyOnKeyReleaseMode::BeforePress,
@@ -206,10 +207,12 @@ async fn client_against_run_session() {
             wait_timeout_ms: 450,
             hold_timeout_ms: 120,
         };
+        assert!(client.key_group_fits(0, &KeyGroup::new(), &sticky.ignore));
         client
             .set_sticky_profile(STICKY_PROFILE_DEFAULT, sticky.clone())
             .await
             .unwrap();
+        assert_eq!(client.get_key_group_pool_usage().await.unwrap(), 1);
         assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await.unwrap(), sticky);
         if caps.max_sticky_profiles > 0 {
             let named_sticky = StickyProfile {
@@ -225,7 +228,12 @@ async fn client_against_run_session() {
                 hold_timeout_ms: 0,
             };
             client.set_sticky_profile(0, named_sticky.clone()).await.unwrap();
+            assert_eq!(client.get_key_group_pool_usage().await.unwrap(), 2);
             assert_eq!(client.get_sticky_profile(0).await.unwrap(), named_sticky);
+            assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await.unwrap(), sticky);
+            // Clearing slot 0 compacts the pool immediately while keeping the default profile intact.
+            client.set_sticky_profile(0, StickyProfile::default()).await.unwrap();
+            assert_eq!(client.get_key_group_pool_usage().await.unwrap(), 1);
             assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await.unwrap(), sticky);
         }
 

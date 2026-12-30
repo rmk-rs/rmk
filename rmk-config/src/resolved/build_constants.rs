@@ -941,50 +941,71 @@ mod tests {
             config.auto_calculate_parameters();
             config.build_constants(features).map(|c| c.key_group_pool_size)
         };
-        // Without sticky ignores the default only covers auto-mouse entries (16 items + terminator each).
-        assert_eq!(pool("", &["rynk"]), Ok(0));
+        // Without Rynk, the default covers auto-mouse entries (16 custom items each, no terminators).
+        assert_eq!(pool("", &["vial"]), Ok(0));
+        assert_eq!(
+            pool("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n", &["vial"]),
+            Ok(16)
+        );
+        // Rynk adds 32 entries of runtime headroom on top of compiled-in sticky ignores.
+        assert_eq!(pool("", &["rynk"]), Ok(32));
         assert_eq!(
             pool("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n", &["rynk"]),
-            Ok(17)
+            Ok(16 + 32)
         );
-        // Rynk copies every sticky `ignore` into the pool; free slots copy the default profile's.
+        assert_eq!(pool("[rmk]\nmax_key_group_items = 32\n", &["rynk"]), Ok(32));
+
+        // Compiled-in sticky ignores count the default profile and defined named profiles;
+        // free slots start as `StickyProfile::default()` with empty `ignore`.
         let default_tab = "[behavior.sticky_key]\nignore = [\"Tab\"]\n";
-        assert_eq!(pool(default_tab, &["rynk"]), Ok(2));
+        assert_eq!(pool(default_tab, &["rynk"]), Ok(1 + 32));
         assert_eq!(pool(default_tab, &["vial"]), Ok(0));
         assert_eq!(
             pool(&format!("[rmk]\nmax_sticky_profiles = 3\n{default_tab}"), &["rynk"]),
-            Ok(4 * 2)
+            Ok(1 + 32)
         );
-        // A named profile without `ignore` inherits the default profile's.
+        // A defined named profile without `ignore` inherits the default profile's.
         let named = format!(
             "{default_tab}[behavior.sticky_key.profiles.a]\nignore = [\"A\", \"B\"]\n[behavior.sticky_key.profiles.b]\n"
         );
-        assert_eq!(pool(&named, &["rynk"]), Ok(2 + 3 + 2));
+        assert_eq!(pool(&named, &["rynk"]), Ok(1 + 2 + 1 + 32));
 
-        // An explicit size is kept if the compiled-in groups fit it.
+        // An explicit size is kept if the compiled-in groups fit it (including 0 to opt out of headroom).
+        assert_eq!(pool("[rmk]\nkey_group_pool_size = 0\n", &["rynk"]), Ok(0));
         let auto_mouse =
             "[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\"]\n";
         assert_eq!(
             pool(
-                &format!("[rmk]\nkey_group_pool_size = 4\n{auto_mouse}{default_tab}"),
-                &["rynk"]
-            ),
-            Ok(4)
-        );
-        assert_eq!(
-            pool(
                 &format!("[rmk]\nkey_group_pool_size = 2\n{auto_mouse}{default_tab}"),
-                &["vial"]
+                &["rynk"]
             ),
             Ok(2)
         );
+        assert_eq!(
+            pool(
+                &format!("[rmk]\nkey_group_pool_size = 1\n{auto_mouse}{default_tab}"),
+                &["vial"]
+            ),
+            Ok(1)
+        );
         let err = pool(
-            &format!("[rmk]\nkey_group_pool_size = 3\n{auto_mouse}{default_tab}"),
+            &format!("[rmk]\nkey_group_pool_size = 1\n{auto_mouse}{default_tab}"),
             &["rynk"],
         )
         .unwrap_err();
-        assert!(err.contains("need 4 key group pool entries"), "unexpected error: {err}");
-        let err = pool(&format!("[rmk]\nkey_group_pool_size = 1\n{auto_mouse}"), &["vial"]).unwrap_err();
-        assert!(err.contains("key_group_pool_size (1)"), "unexpected error: {err}");
+        assert!(err.contains("need 2 key group pool entries"), "unexpected error: {err}");
+        let err = pool(&format!("[rmk]\nkey_group_pool_size = 0\n{auto_mouse}"), &["vial"]).unwrap_err();
+        assert!(err.contains("key_group_pool_size (0)"), "unexpected error: {err}");
+
+        // Invalid `ignore` entries in a named sticky profile report that profile's name.
+        let err = pool(
+            "[layout]\nrows = 2\ncols = 2\n[behavior.sticky_key.profiles.bad]\nignore = [\"(9, 9)\"]\n",
+            &["rynk"],
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("[behavior.sticky_key.profiles.bad].ignore"),
+            "unexpected error: {err}"
+        );
     }
 }
