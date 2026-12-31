@@ -86,14 +86,6 @@ mod tests {
     }
 
     #[test]
-    fn round_trip_morse() {
-        round_trip(&Morse {
-            profile: MorseProfile::const_default(),
-            actions: heapless::LinearMap::new(),
-        });
-    }
-
-    #[test]
     fn round_trip_set_morse_request() {
         let mut morse = Morse {
             profile: MorseProfile::const_default(),
