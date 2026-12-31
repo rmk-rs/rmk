@@ -1176,11 +1176,13 @@ mod tests {
         );
         let default_release = StickyReleaseConditions {
             key: StickyOnKeyReleaseMode::AfterPress,
-            layer_change: true,
+            layer_enter: true,
+            layer_exit: true,
         };
         let named_release = StickyReleaseConditions {
             key: StickyOnKeyReleaseMode::BeforePress,
-            layer_change: false,
+            layer_enter: false,
+            layer_exit: false,
         };
         let compiled = || {
             let mut behavior = BehaviorConfig::default();
@@ -1189,6 +1191,7 @@ mod tests {
                 ignore: Some(&TAB),
                 wait_timeout_ms: 4000,
                 hold_timeout_ms: 200,
+                repeat: false,
             };
             behavior
                 .sticky_key
@@ -1198,6 +1201,7 @@ mod tests {
                     ignore: Some(&ESC),
                     wait_timeout_ms: 5000,
                     hold_timeout_ms: 150,
+                    repeat: false,
                 })
                 .unwrap();
             behavior
@@ -1207,12 +1211,14 @@ mod tests {
             ignore: TAB.clone(),
             wait_timeout_ms: 4000,
             hold_timeout_ms: 200,
+            repeat: false,
         };
         let expected_named = StickyProfile {
             release_on: named_release,
             ignore: ESC.clone(),
             wait_timeout_ms: 5000,
             hold_timeout_ms: 150,
+            repeat: false,
         };
         let part = Part::new();
         let positional = PositionalConfig::default();
@@ -1348,7 +1354,8 @@ mod tests {
         );
         let default_release = StickyReleaseConditions {
             key: StickyOnKeyReleaseMode::AfterPress,
-            layer_change: true,
+            layer_enter: true,
+            layer_exit: true,
         };
         let compiled = || {
             let mut behavior = BehaviorConfig::default();
@@ -1357,6 +1364,7 @@ mod tests {
                 ignore: Some(&TAB),
                 wait_timeout_ms: 4000,
                 hold_timeout_ms: 200,
+                repeat: false,
             };
             behavior
         };

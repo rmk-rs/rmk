@@ -250,19 +250,21 @@ steps = [
   { rynk = { cmd = "GetFork", payload = 8, error = "Invalid" } },
   { rynk = { cmd = "SetFork", payload = { index = 8, config = { trigger = { Single = { Key = { Hid = "A" } } }, negative_output = { Single = { Key = { Hid = "B" } } }, positive_output = { Single = { Key = { Hid = "C" } } }, match_any = { modifiers = { left_shift = true }, leds = {}, mouse = {} }, match_none = { modifiers = {}, leds = {}, mouse = {} }, kept_modifiers = {}, bindable = true, layers = 0xFFFFFFFF } }, error = "Invalid" } },
   { rynk = { cmd = "GetStickyProfile", payload = 4, error = "Invalid" } },
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 4, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } }, error = "Invalid" } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 4, config = { release_on = { key = "AfterRelease", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } }, error = "Invalid" } },
+  # A repeating key that nothing ends would hold its modifiers forever.
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "None", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 0, hold_timeout_ms = 250, repeat = true } }, error = "Invalid" } },
 ]
 
 [[test]]
 name = "sticky_profile_read_returns_what_was_written"
 steps = [
-  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } },
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "BeforePress", layer_change = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120 } } } },
-  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "BeforePress", layer_change = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120 } } },
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterPress", layer_change = false }, ignore = { builtin = { left_hand = true }, keys = [{ Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 400, hold_timeout_ms = 0 } } } },
-  { rynk = { cmd = "GetStickyProfile", payload = 0, reply = { release_on = { key = "AfterPress", layer_change = false }, ignore = { builtin = { left_hand = true }, keys = [{ Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 400, hold_timeout_ms = 0 } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "AfterRelease", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "BeforePress", layer_enter = true, layer_exit = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120, repeat = false } } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "BeforePress", layer_enter = true, layer_exit = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120, repeat = false } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterPress", layer_enter = false, layer_exit = false }, ignore = { builtin = { left_hand = true }, keys = [{ Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 400, hold_timeout_ms = 0, repeat = false } } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 0, reply = { release_on = { key = "AfterPress", layer_enter = false, layer_exit = false }, ignore = { builtin = { left_hand = true }, keys = [{ Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 400, hold_timeout_ms = 0, repeat = false } } },
   # Writing slot 0 must leave the default profile (255) and its ignore group intact.
-  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "BeforePress", layer_change = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120 } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "BeforePress", layer_enter = true, layer_exit = true }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }, { Pos = { row = 0, col = 1 } }] }, wait_timeout_ms = 600, hold_timeout_ms = 120, repeat = false } } },
 ]
 
 # Updating a sticky profile's `ignore` key group and `release_on` over Rynk takes
@@ -276,14 +278,14 @@ steps = [
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 1], duration = 10 } },
   # Now profile 0 ignores B (by action) and releases on after_next_press.
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterPress", layer_change = false }, ignore = { builtin = {}, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterPress", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } } },
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 1], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
   # Default profile (255) ignores (0, 2) by matrix position and releases before_next_press.
   # Tapping (0, 2) twice proves LAlt stays armed across ignored releases before (0, 1) ends it.
   { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ Key = { Hid = "LAlt" } }, 255] } } } },
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "BeforePress", layer_change = false }, ignore = { builtin = {}, keys = [{ Pos = { row = 0, col = 2 } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "BeforePress", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [{ Pos = { row = 0, col = 2 } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } } },
   { tap = { pos = [0, 0], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
   { tap = { pos = [0, 2], duration = 10 } },
@@ -299,7 +301,7 @@ expect = [
 name = "sticky_profile_write_changes_the_live_timeouts"
 steps = [
   { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ Key = { Hid = "LShift" } }, 255] } } } },
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 100, hold_timeout_ms = 50 } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "AfterRelease", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 100, hold_timeout_ms = 50, repeat = false } } } },
   # Tapped, it expires 100ms after release.
   { tap = { pos = [0, 0], duration = 10 } },
   { delay = 200 },
@@ -316,12 +318,12 @@ expect = [["LShift"], [], ["B"], [], ["LShift"], [], ["B"], []]
 name = "key_group_pool_usage_follows_sticky_ignore_writes"
 steps = [
   { rynk = { cmd = "GetKeyGroupPoolUsage", reply = 0 } },
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [{ Action = { Key = { Hid = "B" } } }, { Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 1, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterRelease", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [{ Action = { Key = { Hid = "B" } } }, { Action = { Key = { Hid = "C" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 1, config = { release_on = { key = "AfterRelease", layer_enter = false, layer_exit = false }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } } },
   { rynk = { cmd = "GetKeyGroupPoolUsage", reply = 3 } },
-  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = { modifier = true }, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "AfterRelease", layer_enter = false, layer_exit = false }, ignore = { builtin = { modifier = true }, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } } },
   { rynk = { cmd = "GetKeyGroupPoolUsage", reply = 1 } },
-  { rynk = { cmd = "GetStickyProfile", payload = 1, reply = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 1, reply = { release_on = { key = "AfterRelease", layer_enter = false, layer_exit = false }, ignore = { builtin = { modifier = true }, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } },
 ]
 
 # Unconfigured named slots start as `StickyProfile::default()` with empty `ignore`,
@@ -330,8 +332,8 @@ steps = [
 name = "unconfigured_sticky_profile_starts_default_while_255_keeps_board_default"
 behavior.sticky_key = { release_on = ["after_next_press"], ignore = ["B"], wait_timeout = "3s" }
 steps = [
-  { rynk = { cmd = "GetStickyProfile", payload = 0, reply = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } },
-  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "AfterPress", layer_change = false }, ignore = { builtin = {}, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 3000, hold_timeout_ms = 250 } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 0, reply = { release_on = { key = "AfterRelease", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } },
+  { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "AfterPress", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [{ Action = { Key = { Hid = "B" } } }] }, wait_timeout_ms = 3000, hold_timeout_ms = 250, repeat = false } } },
   { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ Key = { Hid = "LShift" } }, 255] } } } },
   { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 2 }, action = { Single = { Key = { Hid = "C" } } } } } },
   { tap = { pos = [0, 0], duration = 10 } },
@@ -369,3 +371,32 @@ steps = [
   { rynk = { cmd = "GetComboBulk", payload = { start_index = 8 }, reply = { configs = [] } } },
   { rynk = { cmd = "GetMorseBulk", payload = { start_index = 8 }, reply = { configs = [] } } },
 ]
+
+# With `repeat` turned off while the key is down, the release still has to follow the plain Tab
+# that the press sent, or Tab stays stuck.
+[[test]]
+name = "sticky_repeat_turned_off_while_held_still_releases_the_key"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ KeyWithModifier = ["Tab", { left_alt = true }] }, 0] } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "BeforePress", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = true } } } },
+  { press = [0, 0] },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "BeforePress", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } } },
+  { release = [0, 0] },
+  { delay = 1500 },
+  { tap = { pos = [0, 1], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], [], ["B"], []]
+
+# Turning it on is the reverse: the press held both keys, so they still wait and expire together.
+[[test]]
+name = "sticky_repeat_turned_on_while_held_still_releases_the_sticky"
+steps = [
+  { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Sticky = [{ KeyWithModifier = ["Tab", { left_alt = true }] }, 0] } } } },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "BeforePress", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = false } } } },
+  { press = [0, 0] },
+  { rynk = { cmd = "SetStickyProfile", payload = { index = 0, config = { release_on = { key = "BeforePress", layer_enter = false, layer_exit = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250, repeat = true } } } },
+  { release = [0, 0] },
+  { delay = 1500 },
+  { tap = { pos = [0, 1], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], [], ["B"], []]

@@ -332,6 +332,48 @@ mod tests {
         }
     }
 
+    /// The mouse layer counts as a layer turning on, so motion ends a waiting `layer_enter` sticky.
+    #[test]
+    fn motion_ends_layer_enter_stickies_only() {
+        use rmk_types::action::KeyAction;
+
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::keymap::KeymapData;
+        use crate::test_support::test_block_on;
+
+        for layer_enter in [false, true] {
+            test_block_on(async {
+                let sticky = KeyAction::Sticky(
+                    Action::Modifier(ModifierCombination::LCTRL),
+                    rmk_types::sticky::STICKY_PROFILE_DEFAULT,
+                );
+                let mut data = KeymapData::<1, 1, 2>::new([[[sticky]], [[KeyAction::Transparent]]]);
+                let mut behavior = BehaviorConfig::default();
+                behavior.sticky_key.default_profile.release_on.layer_enter = layer_enter;
+                behavior
+                    .auto_mouse_layer
+                    .push(AutoMouseLayerConfig::new(None, 1, Duration::from_millis(500), 1))
+                    .unwrap();
+                let positional = PositionalConfig::<1, 1>::default();
+                let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+                let mut keyboard = Keyboard::new(&keymap);
+                let mut sub = KeyboardEvent::subscriber();
+                while sub.try_next_message_pure().is_some() {}
+                let mut processor = AutoMouseLayerProcessor::new(&keymap);
+
+                keyboard.process_inner(KeyboardEvent::key(0, 0, true)).await;
+                keyboard.process_inner(KeyboardEvent::key(0, 0, false)).await;
+                assert_eq!(keyboard.resolve_modifiers(false), ModifierCombination::LCTRL);
+
+                processor.on_pointing_event(PointingEvent::relative_xy(0, 5, 0)).await;
+                drain_keyboard_events(&mut keyboard, &mut sub).await;
+                assert!(keymap.is_layer_active(1));
+                let held = keyboard.resolve_modifiers(false) == ModifierCombination::LCTRL;
+                assert_eq!(held, !layer_enter);
+            });
+        }
+    }
+
     #[test]
     fn is_cursor_motion_detects_x_or_y() {
         assert!(is_cursor_motion(&PointingEvent::relative_xy(0, 5, 0), 1));

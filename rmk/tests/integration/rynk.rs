@@ -233,9 +233,9 @@ fn set_key_on_failing_flash_replies_storage_fault() {
 #[cfg(feature = "storage")]
 #[test]
 fn sticky_profile_write_survives_restart_unless_flash_rejected_it() {
-    const IGNORE_B: &str = r#"{"release_on":{"key":"AfterRelease","layer_change":true},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":600,"hold_timeout_ms":120}"#;
-    const SET_IGNORE_B: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease","layer_change":true},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":600,"hold_timeout_ms":120}}"#;
-    const SET_NO_IGNORE: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease","layer_change":false},"ignore":{"builtin":{},"keys":[]},"wait_timeout_ms":400,"hold_timeout_ms":250}}"#;
+    const IGNORE_B: &str = r#"{"release_on":{"key":"AfterRelease","layer_enter":true,"layer_exit":true},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":600,"hold_timeout_ms":120,"repeat":false}"#;
+    const SET_IGNORE_B: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease","layer_enter":true,"layer_exit":true},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":600,"hold_timeout_ms":120,"repeat":false}}"#;
+    const SET_NO_IGNORE: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease","layer_enter":false,"layer_exit":false},"ignore":{"builtin":{},"keys":[]},"wait_timeout_ms":400,"hold_timeout_ms":250,"repeat":false}}"#;
 
     let lshift = rmk::types::modifier::ModifierCombination::LSHIFT;
     let keys = || [[[rmk::osm!(lshift), k!(B), k!(C)]]];

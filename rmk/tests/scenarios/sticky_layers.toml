@@ -1,0 +1,136 @@
+# Sticky keys that end on `layer_enter` (any layer turns on) or `layer_exit` (the layer they
+# were pressed on turns off).
+
+[layout]
+rows = 1
+cols = 9
+map = "(0,0,L) (0,1,L) (0,2,L) (0,3,L) (0,4,L) (0,5,R) (0,6,R) (0,7,R) (0,8,R)"
+
+[behavior.sticky_key.profiles.enter]
+release_on = ["after_next_release", "layer_enter"]
+wait_timeout = "0ms"
+
+[behavior.sticky_key.profiles.exit]
+release_on = ["layer_exit"]
+wait_timeout = "0ms"
+
+[[keymap.layer]]
+keys = "MO(1) MO(2) OSM(LCtrl, enter) A OSM(LAlt, exit) TO(1) TO(2) OSL(1, enter) SK(LM(1, LShift), enter)"
+
+[[keymap.layer]]
+keys = "_ _ _ B _ _ _ _ _"
+
+[[keymap.layer]]
+keys = "_ _ _ C _ _ _ _ _"
+
+# Leaving a layer is not entering one, so Ctrl still applies to A.
+[[test]]
+name = "enter_survives_leaving_a_layer"
+steps = [
+  { press = [0, 0] },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { release = [0, 0] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LCtrl"], ["LCtrl", "A"], ["LCtrl"], []]
+
+# Tapping the layer key again drops the unused Ctrl.
+[[test]]
+name = "enter_ends_on_tapping_a_layer_key"
+steps = [
+  { press = [0, 0] },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { release = [0, 0] },
+  { tap = { pos = [0, 0], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LCtrl"], [], ["A"], []]
+
+# A layer turning on while the sticky key is still held counts too, or Ctrl would stay waiting.
+[[test]]
+name = "enter_while_held_ends_on_release"
+steps = [
+  { press = [0, 2] },
+  { press = [0, 0] },
+  { release = [0, 2] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 0] },
+]
+expect = [["LCtrl"], [], ["B"], []]
+
+# Entering counts by layer, not by number: `TO(1)` from layer 2 turns layer 1 on.
+[[test]]
+name = "enter_ends_on_a_lower_layer"
+steps = [
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 5], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LCtrl"], [], ["B"], []]
+
+# Layer 1 turns on underneath layer 2.
+[[test]]
+name = "enter_ends_on_a_layer_underneath"
+steps = [
+  { press = [0, 1] },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { press = [0, 0] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 0] },
+  { release = [0, 1] },
+]
+expect = [["LCtrl"], [], ["C"], []]
+
+# Holding `MO(1)` while layer 1 is already on turns nothing on.
+[[test]]
+name = "enter_ignores_a_layer_already_on"
+steps = [
+  { tap = { pos = [0, 5], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { press = [0, 0] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 0] },
+]
+expect = [["LCtrl"], ["LCtrl", "B"], ["LCtrl"], []]
+
+# A sticky layer ends the other sticky keys but not itself.
+[[test]]
+name = "enter_on_a_sticky_layer_ends_the_others"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 7], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 8], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LCtrl"], [], ["B"], [], ["LCtrl"], ["LCtrl", "LShift"], ["LShift"], ["LShift", "B"], ["LShift"], []]
+
+# Layer 1 stays on under layer 2, so Alt lasts until layer 1 turns off.
+[[test]]
+name = "exit_survives_a_layer_on_top"
+steps = [
+  { press = [0, 0] },
+  { tap = { pos = [0, 4], duration = 10 } },
+  { press = [0, 1] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 1] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 0] },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt"], ["LAlt", "C"], ["LAlt"], ["LAlt", "B"], ["LAlt"], [], ["A"], []]
+
+# The default layer never turns off, so Alt outlives a trip to layer 1.
+[[test]]
+name = "exit_never_ends_on_the_default_layer"
+steps = [
+  { tap = { pos = [0, 4], duration = 10 } },
+  { press = [0, 0] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { release = [0, 0] },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 4], duration = 10 } },
+]
+expect = [["LAlt"], ["LAlt", "B"], ["LAlt"], ["LAlt", "A"], ["LAlt"], []]

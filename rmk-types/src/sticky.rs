@@ -72,6 +72,6 @@ mod tests {
     fn default_releases_after_next_release_only() {
         let cond = StickyReleaseConditions::default();
         assert_eq!(cond.key, StickyOnKeyReleaseMode::AfterRelease);
-        assert!(!cond.layer_change);
+        assert!(!cond.layer_enter && !cond.layer_exit);
     }
 }
