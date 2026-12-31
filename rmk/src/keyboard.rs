@@ -615,7 +615,7 @@ impl<'a> Keyboard<'a> {
         if event.pressed {
             self.on_sticky_press(resolved, input_source, Some(event.source));
         } else {
-            self.stickies.release_consumers(Some(event.source));
+            self.on_sticky_release(event.source);
         }
         self.release_stickies(sent_keyboard_report && event.pressed, None).await;
         resolved
