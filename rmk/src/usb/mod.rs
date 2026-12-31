@@ -50,7 +50,7 @@ use vial as host_usb;
 pub(crate) static USB_REMOTE_WAKEUP: Signal<RawMutex, ()> = Signal::new();
 
 /// Ask the device task to wake the host if `report` carries input. Releases must not wake it.
-fn request_remote_wakeup(report: &Report) -> bool {
+fn request_remote_wakeup(report: &Report) {
     let has_input = match report {
         // `leds` is the lock state, so a release can carry it too.
         Report::KeyboardReport(r) => r.modifier != 0 || r.keycodes != [0; 6],
@@ -63,7 +63,6 @@ fn request_remote_wakeup(report: &Report) -> bool {
     if has_input {
         USB_REMOTE_WAKEUP.signal(());
     }
-    has_input
 }
 
 // Set while the host has selected the boot protocol (BIOS, UEFI, some KVMs).
@@ -135,8 +134,8 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
                 // OTG can report a disabled endpoint before the suspend event is handled.
                 if let HidError::UsbEndpointError(EndpointError::Disabled) = e
                     && matches!(current_usb_state(), UsbState::Configured | UsbState::Suspended)
-                    && request_remote_wakeup(&report)
                 {
+                    request_remote_wakeup(&report);
                     embassy_time::Timer::after_millis(500).await;
                     if let Err(e) = self.write_report(&report).await {
                         error!("Failed to send report after wakeup: {:?}", e);
@@ -522,7 +521,7 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
 
         let usb_device_task = async {
             loop {
-                // Input during resume or a failed remote wakeup must not wake the next suspend.
+                // Input during a resume must not wake the host from its next suspend.
                 USB_REMOTE_WAKEUP.reset();
                 device.run_until_suspend().await;
                 match select(device.wait_resume(), USB_REMOTE_WAKEUP.wait()).await {
@@ -742,14 +741,12 @@ impl Handler for UsbDeviceHandler {
             info!("Device disabled");
             set_usb_state(UsbState::Disabled);
         }
-        USB_REMOTE_WAKEUP.reset();
     }
 
     fn reset(&mut self) {
         BOOT_MODE.store(false, Ordering::Relaxed);
         self.pre_suspend = UsbState::Enabled;
         set_usb_state(UsbState::Enabled);
-        USB_REMOTE_WAKEUP.reset();
         info!("Bus reset, the Vbus current limit is 100mA");
     }
 
@@ -765,7 +762,6 @@ impl Handler for UsbDeviceHandler {
             set_usb_state(UsbState::Enabled);
             info!("Device is no longer configured, the Vbus current limit is 100mA.");
         }
-        USB_REMOTE_WAKEUP.reset();
     }
 
     fn suspended(&mut self, suspended: bool) {
@@ -795,7 +791,6 @@ impl Handler for UsbDeviceHandler {
             if current_usb_state() == UsbState::Suspended {
                 set_usb_state(self.pre_suspend);
             }
-            USB_REMOTE_WAKEUP.reset();
             info!(
                 "Device resumed, the Vbus current limit is 500µA (or 2.5mA for high-power devices with remote wakeup enabled)."
             );
@@ -846,9 +841,8 @@ mod tests {
     fn only_input_requests_a_remote_wakeup() {
         let wakes = |report| {
             USB_REMOTE_WAKEUP.reset();
-            let requested = request_remote_wakeup(&report);
-            assert_eq!(USB_REMOTE_WAKEUP.signaled(), requested);
-            requested
+            request_remote_wakeup(&report);
+            USB_REMOTE_WAKEUP.signaled()
         };
         clear_and_release_report_channel(ConnectionType::Usb);
         while let Ok(release) = USB_REPORT_CHANNEL.try_receive() {
@@ -874,34 +868,6 @@ mod tests {
         })));
         assert!(wakes(Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 1 })));
         assert!(wakes(Report::SystemControlReport(SystemControlReport { usage_id: 1 })));
-    }
-
-    /// Non-suspend transitions mean the host is not suspended, so any earlier
-    /// wakeup request must be cleared; `suspended(true)` keeps a wakeup raised
-    /// just before the suspend event was polled (e.g. OTG endpoint disable).
-    #[test]
-    fn handler_clears_stale_wakeup_except_on_suspend() {
-        let mut handler = UsbDeviceHandler::new();
-        handler.enabled(true);
-        handler.configured(true);
-
-        USB_REMOTE_WAKEUP.signal(());
-        handler.suspended(true);
-        assert!(USB_REMOTE_WAKEUP.signaled());
-
-        let transitions: [(&str, fn(&mut UsbDeviceHandler)); 6] = [
-            ("resume", |h| h.suspended(false)),
-            ("reset", |h| h.reset()),
-            ("configured(true)", |h| h.configured(true)),
-            ("configured(false)", |h| h.configured(false)),
-            ("enabled(false)", |h| h.enabled(false)),
-            ("enabled(true)", |h| h.enabled(true)),
-        ];
-        for (name, transition) in transitions {
-            USB_REMOTE_WAKEUP.signal(());
-            transition(&mut handler);
-            assert!(!USB_REMOTE_WAKEUP.signaled(), "{name}");
-        }
     }
 
     /// A BIOS or KVM switch selects the boot protocol before it will use the
