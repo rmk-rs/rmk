@@ -1,5 +1,7 @@
 use embassy_time::Duration;
 use heapless::Vec;
+#[cfg(feature = "host")]
+use rmk_types::auto_mouse_layer::AutoMouseLayer;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::{DEFAULT_STICKY_HOLD_TIMEOUT_MS, DEFAULT_STICKY_WAIT_TIMEOUT_MS};
 use rmk_types::fork::Fork;
@@ -109,44 +111,28 @@ impl AutoMouseLayerConfig {
     }
 }
 
-/// Owned auto-mouse layer entry used by host APIs and flash storage.
 #[cfg(feature = "host")]
-#[derive(
-    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, postcard::experimental::max_size::MaxSize,
-)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub(crate) struct AutoMouseLayer {
-    pub(crate) device_id: Option<u8>,
-    pub(crate) target_layer: u8,
-    pub(crate) timeout_ms: u32,
-    pub(crate) threshold: u16,
-    pub(crate) deactivate_on_key: bool,
-    pub(crate) deactivate_except: KeyGroup,
-    pub(crate) reset_timeout_on_key: bool,
-}
-
-#[cfg(feature = "host")]
-impl AutoMouseLayer {
-    pub(crate) fn from_config(cfg: &AutoMouseLayerConfig, deactivate_except: KeyGroup) -> Self {
-        Self {
-            device_id: cfg.device_id,
-            target_layer: cfg.target_layer,
-            timeout_ms: cfg.timeout.as_millis() as u32,
-            threshold: cfg.threshold,
-            deactivate_on_key: cfg.deactivate_on_key,
+impl AutoMouseLayerConfig {
+    pub(crate) fn to_auto_mouse_layer(self, deactivate_except: KeyGroup) -> AutoMouseLayer {
+        AutoMouseLayer {
+            device_id: self.device_id,
+            target_layer: self.target_layer,
+            timeout_ms: self.timeout.as_millis() as u32,
+            threshold: self.threshold,
+            deactivate_on_key: self.deactivate_on_key,
             deactivate_except,
-            reset_timeout_on_key: cfg.reset_timeout_on_key,
+            reset_timeout_on_key: self.reset_timeout_on_key,
         }
     }
 
-    /// Updates scalar settings on `slot`, preserving `slot.deactivate_except` as the compiled-in default.
-    pub(crate) fn update(&self, slot: &mut AutoMouseLayerConfig) {
-        slot.device_id = self.device_id;
-        slot.target_layer = self.target_layer;
-        slot.timeout = Duration::from_millis(self.timeout_ms as u64);
-        slot.threshold = self.threshold;
-        slot.deactivate_on_key = self.deactivate_on_key;
-        slot.reset_timeout_on_key = self.reset_timeout_on_key;
+    /// Updates scalar settings on `self`, preserving `self.deactivate_except` as the compiled-in default.
+    pub(crate) fn update_from(&mut self, entry: &AutoMouseLayer) {
+        self.device_id = entry.device_id;
+        self.target_layer = entry.target_layer;
+        self.timeout = Duration::from_millis(entry.timeout_ms as u64);
+        self.threshold = entry.threshold;
+        self.deactivate_on_key = entry.deactivate_on_key;
+        self.reset_timeout_on_key = entry.reset_timeout_on_key;
     }
 }
 

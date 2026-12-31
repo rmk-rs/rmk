@@ -1,5 +1,6 @@
 //! Rynk payload types and the bulk capacities that size them.
 
+mod auto_mouse_layer;
 mod bulk_capacity;
 mod combo;
 mod encoder;
@@ -12,6 +13,7 @@ mod status;
 mod sticky;
 mod system;
 
+pub use self::auto_mouse_layer::*;
 pub use self::bulk_capacity::*;
 pub use self::combo::*;
 pub use self::encoder::*;

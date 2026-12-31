@@ -893,8 +893,8 @@ mod tests {
     fn runtime_target_layer_change_releases_actual_activated_layer() {
         use embassy_time::MockDriver;
         use rmk_types::action::KeyAction;
+        use rmk_types::auto_mouse_layer::AutoMouseLayer;
 
-        use crate::config::behavior::AutoMouseLayer;
         use crate::config::{BehaviorConfig, PositionalConfig};
         use crate::keymap::{KeyMap, KeymapData};
         use crate::test_support::test_block_on;

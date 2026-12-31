@@ -22,7 +22,7 @@ Through Rynk, a host tool can read and change:
 
 - Keymap entries per layer, plus encoders and the default layer
 - Combos, forks, tap-dance / morse keys, and macros
-- Sticky key profiles, tap-hold, and other behavior settings
+- Sticky key profiles, auto mouse layers, tap-hold, and other behavior settings
 
 It can also show live status:
 

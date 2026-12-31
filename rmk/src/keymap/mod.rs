@@ -748,21 +748,18 @@ impl<'a> KeyMap<'a> {
     }
 
     #[cfg(feature = "host")]
-    pub(crate) fn get_auto_mouse_layer(&self, idx: usize) -> Option<crate::config::behavior::AutoMouseLayer> {
+    pub(crate) fn get_auto_mouse_layer(&self, idx: usize) -> Option<rmk_types::auto_mouse_layer::AutoMouseLayer> {
         if idx >= crate::MAX_AUTO_MOUSE_LAYERS {
             return None;
         }
         let inner = self.inner.borrow();
         let cfg = inner.behavior.auto_mouse_layer.get(idx)?;
         let deactivate_except = inner.key_groups.read(KeyGroupId::AutoMouse(idx).index());
-        Some(crate::config::behavior::AutoMouseLayer::from_config(
-            cfg,
-            deactivate_except,
-        ))
+        Some(cfg.to_auto_mouse_layer(deactivate_except))
     }
 
     #[cfg(feature = "host")]
-    pub(crate) fn set_auto_mouse_layer(&self, idx: usize, entry: &crate::config::behavior::AutoMouseLayer) -> bool {
+    pub(crate) fn set_auto_mouse_layer(&self, idx: usize, entry: &rmk_types::auto_mouse_layer::AutoMouseLayer) -> bool {
         if idx >= crate::MAX_AUTO_MOUSE_LAYERS {
             return false;
         }
@@ -777,7 +774,7 @@ impl<'a> KeyMap<'a> {
         {
             return false;
         }
-        entry.update(slot);
+        slot.update_from(entry);
         true
     }
 
@@ -1187,9 +1184,9 @@ mod test {
     #[test]
     fn set_auto_mouse_layer_updates_config_without_changing_layer_state() {
         use embassy_time::Duration;
+        use rmk_types::auto_mouse_layer::AutoMouseLayer;
         use rmk_types::key_group::KeyGroup;
 
-        use crate::config::behavior::AutoMouseLayer;
         use crate::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig};
         use crate::event::KeyboardEvent;
         use crate::keymap::{KeyMap, KeymapData};
@@ -1224,11 +1221,11 @@ mod test {
     #[test]
     fn sticky_ignore_write_succeeds_exactly_when_pool_usage_says_it_fits() {
         use embassy_time::Duration;
+        use rmk_types::auto_mouse_layer::AutoMouseLayer;
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem, key_group_fits};
         use rmk_types::key_position::KeyPos;
         use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyProfile};
 
-        use crate::config::behavior::AutoMouseLayer;
         use crate::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig};
         use crate::keymap::{KeyMap, KeymapData};
 

@@ -371,6 +371,7 @@ impl crate::KeyboardTomlConfig {
         validate_u8_capability("num_ble_profiles", rmk.num_ble_profiles)?;
         validate_u8_capability("max_connections", num_host_links)?;
         validate_u8_capability("max_macros", rmk.max_macros)?;
+        validate_u8_capability("max_auto_mouse_layers", max_auto_mouse_layers)?;
         validate_u16_capability("macro_space_size", rmk.macro_space_size)?;
         validate_u16_capability("key_group_pool_size", key_group_pool_size)?;
         validate_u16_capability("rynk_buffer_size", rmk.rynk_buffer_size)?;

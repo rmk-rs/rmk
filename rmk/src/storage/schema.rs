@@ -4,6 +4,8 @@ use postcard::experimental::max_size::MaxSize;
 #[cfg(feature = "host")]
 use rmk_types::action::{EncoderAction, KeyAction};
 #[cfg(feature = "host")]
+use rmk_types::auto_mouse_layer::AutoMouseLayer;
+#[cfg(feature = "host")]
 use rmk_types::combo::Combo as ComboConfig;
 #[cfg(any(feature = "_ble", test))]
 use rmk_types::connection::ConnectionType;
@@ -23,8 +25,6 @@ use trouble_host::prelude::{Address, Identity, SecurityLevel};
 use trouble_host::{BondInformation, LongTermKey};
 
 use crate::config;
-#[cfg(feature = "host")]
-use crate::config::behavior::AutoMouseLayer;
 
 /// The most one user slot holds. Changing it reframes stored values, but the new
 /// commit also changes [`SCHEMA_HASH`], so the next boot reinitializes on its own.

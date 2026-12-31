@@ -16,11 +16,12 @@ use super::message::{RynkHeader, encode_frame};
 use super::{
     BehaviorConfig, DeviceCapabilities, DeviceInfo, GetComboBulkRequest, GetComboBulkResponse, GetEncoderRequest,
     GetKeymapBulkRequest, GetKeymapBulkResponse, GetMorseBulkRequest, GetMorseBulkResponse, KeyPosition, LayoutChunk,
-    LockStatus, MatrixState, ProtocolVersion, RynkError, SetComboBulkRequest, SetComboRequest, SetEncoderRequest,
-    SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest, SetMorseBulkRequest, SetMorseRequest,
-    SetStickyProfileRequest, StorageResetMode,
+    LockStatus, MatrixState, ProtocolVersion, RynkError, SetAutoMouseLayerRequest, SetComboBulkRequest,
+    SetComboRequest, SetEncoderRequest, SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest,
+    SetMorseBulkRequest, SetMorseRequest, SetStickyProfileRequest, StorageResetMode,
 };
 use crate::action::{EncoderAction, KeyAction};
+use crate::auto_mouse_layer::AutoMouseLayer;
 use crate::battery::BatteryStatus;
 use crate::combo::Combo;
 use crate::connection::{ConnectionStatus, ConnectionType};
@@ -317,6 +318,10 @@ endpoints! {
     SetStickyProfile = 0x0604: SetStickyProfileRequest => ();
     /// Entries currently used in the shared key group pool.
     GetKeyGroupPoolUsage = 0x0605: () => u16;
+    /// Read an auto mouse layer entry (`0..num_auto_mouse_layers`).
+    GetAutoMouseLayer = 0x0606: u8 => AutoMouseLayer;
+    /// Write an auto mouse layer entry (`0..num_auto_mouse_layers`) and persist it.
+    SetAutoMouseLayer = 0x0607: SetAutoMouseLayerRequest => ();
 
     // Connection (0x07xx).
     /// Preferred transport, not the active one.
