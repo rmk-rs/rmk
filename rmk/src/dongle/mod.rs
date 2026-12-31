@@ -882,19 +882,8 @@ impl ReportCharacteristics {
 /// Release whatever the keyboard was holding when the link dropped, so nothing
 /// stays stuck down on the host.
 async fn release_held_keys() {
-    for report in [
-        Report::KeyboardReport(KeyboardReport::default()),
-        Report::MouseReport(MouseReport {
-            buttons: 0,
-            x: 0,
-            y: 0,
-            wheel: 0,
-            pan: 0,
-        }),
-        Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0 }),
-        Report::SystemControlReport(SystemControlReport { usage_id: 0 }),
-    ] {
-        send_hid_report(report).await;
+    for report in Report::RELEASE_REPORTS {
+        send_hid_report(*report).await;
     }
 }
 

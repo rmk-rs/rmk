@@ -6,7 +6,7 @@ use bt_hci::cmd::le::{LeRand, LeReadLocalSupportedFeatures, LeReadPhy, LeSetPhy}
 use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
 #[cfg(feature = "split")]
 use embassy_futures::join::join3;
-use embassy_futures::join::{join, join5};
+use embassy_futures::join::{join, join4, join5};
 use embassy_futures::select::{Either, Either3, select, select_slice, select3};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::channel::Channel;
@@ -16,7 +16,6 @@ use rmk_types::ble::BleState;
 use rmk_types::connection::ConnectionType;
 use rmk_types::sleep::SleepState;
 use trouble_host::prelude::*;
-use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
 use crate::ble::battery_service::BleBatteryServer;
 use crate::ble::ble_server::{HidConnection, Server};
@@ -587,18 +586,18 @@ async fn set_conn_params(
     stack: &Stack<'_, impl Controller + ControllerCmdSync<LeReadLocalSupportedFeatures>, DefaultPacketPool>,
     conn: &GattConnection<'_, '_, DefaultPacketPool>,
 ) {
-    let requests = [
-        // The first request is what Apple devices accept:
-        // https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf
-        (Duration::from_millis(15), 30, Duration::from_secs(6)),
-        // The second request is for best performance
-        (Duration::from_micros(7500), 60, Duration::from_secs(6)),
-    ];
-
-    for (interval, max_latency, supervision_timeout) in requests {
+    // The first request is what Apple devices accept:
+    // https://developer.apple.com/accessories/Accessory-Design-Guidelines.pdf
+    // The second request is for best performance.
+    for step in 0..2u8 {
         // Wait 5 seconds before each request to avoid connection drop
         embassy_time::Timer::after_secs(5).await;
 
+        let (interval, max_latency) = if step == 0 {
+            (Duration::from_millis(15), 30)
+        } else {
+            (Duration::from_micros(7500), 60)
+        };
         update_conn_params(
             stack,
             conn.raw(),
@@ -606,7 +605,7 @@ async fn set_conn_params(
                 min_connection_interval: interval,
                 max_connection_interval: interval,
                 max_latency,
-                supervision_timeout,
+                supervision_timeout: Duration::from_secs(6),
                 ..Default::default()
             },
         )
@@ -653,10 +652,13 @@ async fn serve_keyboard_connection<
     let battery_task = join(ble_battery_server.run(), server.batteries.notify_peripherals(conn));
 
     // A PHY request sent while the link is still being set up races the controller's own
-    // link-layer setup, so wait until the connection reports itself ready.
-    let phy_task = async {
+    // link-layer setup, so wait until the connection reports itself ready, then apply
+    // connection parameter updates sequentially to avoid holding both HCI command futures
+    // at once or racing concurrent link-layer control procedures.
+    let link_params_task = async {
         wait_for_connection_status(|s| s.ble[profile_id as usize].state == BleState::Connected).await;
         update_ble_phy(stack, conn.raw(), host_phy).await;
+        set_conn_params(stack, conn).await;
     };
 
     let writer_task = async {
@@ -671,15 +673,8 @@ async fn serve_keyboard_connection<
                     error!("Failed to send report: {:?}", e);
                 }
             }
-            for report in [
-                Report::KeyboardReport(Default::default()),
-                Report::MouseReport(Default::default()),
-                Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0 }),
-                Report::SystemControlReport(SystemControlReport { usage_id: 0 }),
-                #[cfg(feature = "steno")]
-                Report::StenoReport(Default::default()),
-            ] {
-                let _ = hid.write_report(&report).await;
+            for report in Report::RELEASE_REPORTS {
+                let _ = hid.write_report(report).await;
             }
         }
     };
@@ -711,10 +706,9 @@ async fn serve_keyboard_connection<
             #[cfg(feature = "host")]
             protocol.as_ref().map(|(host, _)| host),
         ),
-        join5(
+        join4(
             host_sessions,
-            set_conn_params(stack, conn),
-            join(phy_task, battery_task),
+            join(link_params_task, battery_task),
             writer_task,
             dongle_events,
         ),
