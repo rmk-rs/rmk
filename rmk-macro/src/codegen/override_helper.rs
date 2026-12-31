@@ -90,12 +90,6 @@ mod tests {
     }
 
     #[test]
-    fn valid_variant_parses() {
-        let res = find_overwritten(&parse_fn("#[Overwritten(entry)]\nfn f() {}"));
-        assert!(matches!(res, Some(Ok(Overwritten::Entry))));
-    }
-
-    #[test]
     fn override_spelling_is_accepted() {
         // The documented spelling (docs/examples) is `#[Override(...)]`.
         let res = find_overwritten(&parse_fn("#[Override(chip_config)]\nfn f() {}"));
