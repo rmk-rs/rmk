@@ -211,9 +211,22 @@ impl Keyboard<'_> {
         release
     }
 
-    /// Expire waiting stickies whose deadlines have passed by `now` and are not blocked.
-    pub(super) async fn expire_stickies(&mut self, now: Instant) {
-        if self.mark_expired_stickies(now) {
+    /// Expire waiting stickies due by `now` and, on a fresh press into an idle queue, release
+    /// already-consumed stickies before combo lookup.
+    pub(super) async fn expire_stickies(&mut self, now: Instant, event: Option<KeyboardEvent>) {
+        let mut release = self.mark_expired_stickies(now);
+        if event.is_some_and(|e| {
+            e.pressed
+                && !matches!(
+                    e.source,
+                    KeyboardEventSource::KeyCode(_) | KeyboardEventSource::TempLayer(_)
+                )
+        }) && !self.macro_holds_queue
+            && !self.held_buffer.blocks_deadline(Instant::MAX)
+        {
+            release |= self.stickies.release_consumers(None);
+        }
+        if release {
             self.input_time = now;
             self.release_stickies(false, None).await;
         }
