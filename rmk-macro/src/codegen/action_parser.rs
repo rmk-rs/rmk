@@ -863,13 +863,13 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "cannot be wrapped inside sticky action")]
+    #[should_panic(expected = "cannot be used where a single Action is required")]
     fn sticky_action_rejects_osm() {
         let _ = expand("SK(OSM(LShift))");
     }
 
     #[test]
-    #[should_panic(expected = "cannot be wrapped inside sticky action")]
+    #[should_panic(expected = "cannot be used where a single Action is required")]
     fn sticky_action_rejects_osl() {
         let _ = expand("SK(OSL(1))");
     }

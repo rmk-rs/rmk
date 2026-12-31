@@ -41,11 +41,13 @@ pub struct StickyReleaseConditions {
     /// Whether and when the next non-ignored input action ends the sticky key.
     #[bits(2)]
     pub key: StickyOnKeyReleaseMode,
-    /// End when the active layer differs from the layer where the sticky key was activated
-    /// (observed on keyboard events and sticky deadlines).
+    /// End when a layer becomes active (observed on keyboard events and sticky deadlines).
     #[bits(1)]
-    pub layer_change: bool,
-    #[bits(5)]
+    pub layer_enter: bool,
+    /// End when a layer becomes inactive (observed on keyboard events and sticky deadlines).
+    #[bits(1)]
+    pub layer_exit: bool,
+    #[bits(4)]
     _reserved: u8,
 }
 

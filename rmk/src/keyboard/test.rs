@@ -419,7 +419,10 @@ fn direct_keycodes_use_normal_sticky_and_consumer_execution() {
         let mut keyboard = create_test_keyboard();
         crate::state::set_usb_state(UsbState::Configured);
         USB_REPORT_CHANNEL.clear();
-        let osm = KeyAction::Sticky(Action::Modifier(ModifierCombination::LSHIFT), 0);
+        let osm = KeyAction::Sticky(
+            Action::Modifier(ModifierCombination::LSHIFT),
+            rmk_types::sticky::STICKY_PROFILE_DEFAULT,
+        );
         for pressed in [true, false] {
             let event = KeyboardEvent::key(3, 0, pressed);
             keyboard.held_buffer.push(HeldKey::input(event, osm, Instant::now()));

@@ -117,7 +117,8 @@ pub enum StickyOnKeyReleaseMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StickyReleaseConditions {
     pub key: StickyOnKeyReleaseMode,
-    pub layer_change: bool,
+    pub layer_enter: bool,
+    pub layer_exit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -529,20 +530,25 @@ fn is_valid_profile_name(name: &str) -> bool {
 fn parse_sticky_release_conditions(entries: &[String], context: &str) -> Result<StickyReleaseConditions, String> {
     let mut cond = StickyReleaseConditions {
         key: StickyOnKeyReleaseMode::None,
-        layer_change: false,
+        layer_enter: false,
+        layer_exit: false,
     };
     for entry in entries {
         let key = match entry.trim() {
             "before_next_press" => Some(StickyOnKeyReleaseMode::BeforePress),
             "after_next_press" => Some(StickyOnKeyReleaseMode::AfterPress),
             "after_next_release" => Some(StickyOnKeyReleaseMode::AfterRelease),
-            "layer_change" => {
-                cond.layer_change = true;
+            "layer_enter" => {
+                cond.layer_enter = true;
+                None
+            }
+            "layer_exit" => {
+                cond.layer_exit = true;
                 None
             }
             other => {
                 return Err(format!(
-                    "keyboard.toml: unknown release condition `{other}` in {context} (expected one of: before_next_press, after_next_press, after_next_release, layer_change)"
+                    "keyboard.toml: unknown release condition `{other}` in {context} (expected one of: before_next_press, after_next_press, after_next_release, layer_enter, layer_exit)"
                 ));
             }
         };

@@ -60,7 +60,8 @@ fn expand_sticky_profile(
             quote! { ::rmk::types::sticky::StickyOnKeyReleaseMode::AfterRelease }
         }
     };
-    let layer_change = profile.release_on.layer_change;
+    let layer_enter = profile.release_on.layer_enter;
+    let layer_exit = profile.release_on.layer_exit;
     let wait_timeout_ms = profile.wait_timeout_ms;
     let hold_timeout_ms = profile.hold_timeout_ms;
 
@@ -68,7 +69,8 @@ fn expand_sticky_profile(
         ::rmk::config::StickyProfile {
             release_on: ::rmk::types::sticky::StickyReleaseConditions::new()
                 .with_key(#key)
-                .with_layer_change(#layer_change),
+                .with_layer_enter(#layer_enter)
+                .with_layer_exit(#layer_exit),
             ignore: #ignore,
             wait_timeout_ms: #wait_timeout_ms,
             hold_timeout_ms: #hold_timeout_ms,
