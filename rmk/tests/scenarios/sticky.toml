@@ -442,6 +442,23 @@ steps = [
 ]
 expect = [["C"], ["C", "W"], ["W"], []]
 
+# Rollover: releasing a consumed OSL before combo lookup lets a rolled base-layer
+# combo fire even when its keys are `No` on layer 1.
+[[test]]
+name = "osl_rollover_second_key_triggers_base_layer_combo"
+behavior.combo = { timeout = "50ms", combos = [{ actions = ["W", "E"], output = "Tab", layer = 0 }] }
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },  # OSL(1)
+  { press = [0, 2] },                         # C on layer 1
+  { press = [1, 3] },                         # W on layer 0 while C is still held
+  { delay = 10 },
+  { press = [1, 4] },                         # E on layer 0 -> W+E combo fires Tab
+  { release = [0, 2] },
+  { release = [1, 3] },
+  { release = [1, 4] },
+]
+expect = [["C"], ["C", "Tab"], ["Tab"], []]
+
 # Tapping the OSL again while the key that used it is still down arms layer 1 for
 # the next key.
 [[test]]
@@ -466,7 +483,7 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "C"], ["LShift"], []]
 
-# Held OSL also chains a pending OSM until the OSL key releases.
+# Held OSL does not consume a pending OSM, so the first layer-1 key still arrives shifted.
 [[test]]
 name = "osm_then_held_osl"
 steps = [
