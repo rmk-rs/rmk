@@ -54,10 +54,11 @@ bind_interrupts!(struct Irqs {
 });
 
 use rmk::display::DisplayProcessor;
+use rmk::display::drivers::oled_i2c::OledI2c;
 use rmk::core_traits::Runnable;
 
 // SSD1306 via ssd1306 crate
-use ssd1306::{I2CDisplayInterface, Ssd1306Async, prelude::*};
+use ssd1306::{Ssd1306Async, prelude::*};
 
 // in main function
 // use embassy HAL crate of your chip (for example RP2040)
@@ -65,7 +66,7 @@ let config = embassy_rp::i2c::Config::default();
 // for example using I2C1 on PIN_3 (scl) and PIN_2 (sda)
 let i2c = I2c::new_async(p.I2C1, p.PIN_3, p.PIN_2, Irqs, config);
 
-let interface = I2CDisplayInterface::new(i2c);
+let interface = OledI2c::new(i2c, 0x3C);
 let display = Ssd1306Async::new(interface, DisplaySize128x32, DisplayRotation::Rotate0)
     .into_buffered_graphics_mode();
 
@@ -82,14 +83,14 @@ run_all!(matrix, oled).await;
 ### SH1106 / oled-async
 
 ```rust
-use display_interface_i2c::I2CInterface;
 use oled_async::Builder;
 use oled_async::displayrotation::DisplayRotation;
 use oled_async::displays::sh1106::Sh1106_128_64;
 use oled_async::mode::graphics::GraphicsMode;
 use rmk::display::DisplayProcessor;
+use rmk::display::drivers::oled_i2c::OledI2c;
 
-let interface = I2CInterface::new(i2c, 0x3C, 0x40);
+let interface = OledI2c::new(i2c, 0x3C);
 let display: GraphicsMode<_, _> = Builder::new(Sh1106_128_64 {})
     .with_rotation(DisplayRotation::Rotate0)
     .connect(interface)

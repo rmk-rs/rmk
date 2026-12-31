@@ -26,6 +26,7 @@ use panic_probe as _;
 use rmk::config::{BehaviorConfig, DeviceConfig, PositionalConfig, RmkConfig, StorageConfig, VialConfig};
 use rmk::debounce::default_debouncer::DefaultDebouncer;
 use rmk::display::DisplayProcessor;
+use rmk::display::drivers::oled_i2c::OledI2c;
 use rmk::host::HostService;
 use rmk::keyboard::Keyboard;
 use rmk::matrix::Matrix;
@@ -100,7 +101,7 @@ async fn main(_spawner: Spawner) {
 
     // Initialize I2C1 on PIN_2 (SDA) and PIN_3 (SCL)
     let i2c = i2c::I2c::new(p.I2C1, p.PIN_3, p.PIN_2, Irqs, i2c::Config::default());
-    let interface = display_interface_i2c::I2CInterface::new(i2c, 0x3C, 0x40);
+    let interface = OledI2c::new(i2c, 0x3C);
     let display: GraphicsMode<_, _> = Builder::new(Sh1106_128_64 {})
         .with_rotation(DisplayRotation::Rotate0)
         .connect(interface)

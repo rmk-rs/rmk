@@ -70,7 +70,7 @@ RMK_TEST_FEATURESETS=(
     "rynk,_ble,split,async_matrix,storage"
     "rynk,_ble,ext_adv,split,async_matrix,storage"
     "dongle,rynk,_ble,ext_adv,split,async_matrix,storage"
-    "display,_ble,ext_adv,split,storage,async_matrix"
+    "oled_async,_ble,ext_adv,split,storage,async_matrix"
     "dongle,vial,_ble,ext_adv,storage,custom_message"
     "dongle,_ble,storage,custom_message"
     "dongle,vial,_ble,storage,custom_message"

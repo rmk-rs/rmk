@@ -33,7 +33,6 @@ embassy-usb-logger = "0.6.0"
 cortex-m-rt = "0.7.5"
 defmt = "1"
 defmt-rtt = "1"
-display-interface-i2c = "0.5"
 embedded-graphics = "0.8"
 log = "0.4.29"
 oled_async = { version = "0.2.1", features = ["i2c"] }
