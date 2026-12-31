@@ -17,8 +17,7 @@ pub(crate) const NUM_KEY_GROUPS: usize = crate::MAX_AUTO_MOUSE_LAYERS
 #[cfg(feature = "host")]
 pub(crate) type KeymapKeyGroups = KeyGroupPool<NUM_KEY_GROUPS, { crate::KEY_GROUP_POOL_SIZE }>;
 
-/// Typed owner slot in [`KeymapKeyGroups`]; every runtime key-group feature registers here
-/// so compaction updates every handle automatically.
+/// Typed owner slot in [`KeymapKeyGroups`]; every runtime key-group feature registers here.
 #[cfg(feature = "host")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum KeyGroupId {
@@ -38,31 +37,26 @@ impl KeyGroupId {
     }
 }
 
-/// Per-owner handle into the packed pool; `len == 0` for built-in-only groups.
+/// One owner's built-in groups and its number of custom items in the pool.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 struct KeyGroupHandle {
     builtin: BuiltinKeyGroup,
-    offset: u16,
     len: u8,
 }
 
 impl KeyGroupHandle {
     const EMPTY: Self = Self {
         builtin: BuiltinKeyGroup::EMPTY,
-        offset: 0,
         len: 0,
     };
 }
 
-/// Flat pool storing each owner's custom items contiguously without terminators or fragmentation.
-///
-/// Growing, shrinking, or clearing an owner splices `pool[..used]` and shifts later handles'
-/// offsets in place; built-in-only groups consume zero pool entries.
+/// Flat pool packing custom items in owner order, so an owner's items start right after those
+/// of all earlier owners.
 pub(crate) struct KeyGroupPool<const SLOTS: usize, const CAP: usize> {
     handles: [KeyGroupHandle; SLOTS],
     pool: [KeyGroupItem; CAP],
-    used: u16,
 }
 
 impl<const SLOTS: usize, const CAP: usize> KeyGroupPool<SLOTS, CAP> {
@@ -73,56 +67,36 @@ impl<const SLOTS: usize, const CAP: usize> KeyGroupPool<SLOTS, CAP> {
         Self {
             handles: [KeyGroupHandle::EMPTY; SLOTS],
             pool: [KeyGroupItem::Action(Action::No); CAP],
-            used: 0,
         }
     }
 
     pub(crate) fn used(&self) -> u16 {
-        self.used
+        self.handles.iter().map(|h| u16::from(h.len)).sum()
+    }
+
+    fn range(&self, idx: usize) -> core::ops::Range<usize> {
+        let start = self.handles[..idx].iter().map(|h| usize::from(h.len)).sum();
+        start..start + usize::from(self.handles[idx].len)
     }
 
     fn slice(&self, idx: usize) -> &[KeyGroupItem] {
-        let h = self.handles[idx];
-        let start = usize::from(h.offset);
-        &self.pool[start..start + usize::from(h.len)]
+        &self.pool[self.range(idx)]
     }
 
     /// Replaces owner `idx` in place; leaves the pool unchanged and returns `false` if full.
     pub(crate) fn update(&mut self, idx: usize, group: &KeyGroup) -> bool {
-        let old = self.handles[idx];
-        let old_len = usize::from(old.len);
-        let new_len = group.keys.len();
-        let used = usize::from(self.used);
-        let new_used = used - old_len + new_len;
-        if new_used > CAP {
+        let used = usize::from(self.used());
+        let old = self.range(idx);
+        let new_end = old.start + group.keys.len();
+        if used - old.end + new_end > CAP {
             return false;
         }
-
-        let new_offset = if old_len == 0 {
-            if new_len > 0 {
-                self.pool[used..used + new_len].copy_from_slice(&group.keys);
-            }
-            if new_len == 0 { 0 } else { used as u16 }
-        } else {
-            let old_offset = usize::from(old.offset);
-            if new_len != old_len {
-                self.pool.copy_within(old_offset + old_len..used, old_offset + new_len);
-                for h in &mut self.handles {
-                    if h.len > 0 && usize::from(h.offset) > old_offset {
-                        h.offset = (usize::from(h.offset) - old_len + new_len) as u16;
-                    }
-                }
-            }
-            self.pool[old_offset..old_offset + new_len].copy_from_slice(&group.keys);
-            if new_len == 0 { 0 } else { old_offset as u16 }
-        };
-
+        self.pool.copy_within(old.end..used, new_end);
+        self.pool[old.start..new_end].copy_from_slice(&group.keys);
         self.handles[idx] = KeyGroupHandle {
             builtin: group.builtin,
-            offset: new_offset,
-            len: new_len as u8,
+            len: group.keys.len() as u8,
         };
-        self.used = new_used as u16;
         true
     }
 
