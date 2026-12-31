@@ -41,6 +41,7 @@
 extern crate alloc;
 
 pub mod action;
+pub mod auto_mouse_layer;
 pub mod battery;
 pub mod ble;
 pub mod combo;

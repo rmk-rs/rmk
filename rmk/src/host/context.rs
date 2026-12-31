@@ -2,6 +2,7 @@
 
 use embassy_time::Duration;
 use rmk_types::action::{EncoderAction, KeyAction};
+use rmk_types::auto_mouse_layer::AutoMouseLayer;
 use rmk_types::battery::BatteryStatus;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::connection::{ConnectionStatus, ConnectionType};
@@ -15,7 +16,7 @@ use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 #[cfg(feature = "rynk")]
 use rmk_types::sticky::StickyProfile;
 
-use crate::config::behavior::{AutoMouseLayer, Combo};
+use crate::config::behavior::Combo;
 use crate::event::{BatteryStatusEvent, KeyboardEventSource, LedIndicatorEvent, StateEvent};
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
@@ -154,6 +155,10 @@ impl<'a> KeyboardContext<'a> {
             self.keymap.with_morse_mut(idx as usize, f);
         }
         Ok(())
+    }
+
+    pub fn num_auto_mouse_layers(&self) -> usize {
+        self.keymap.with_auto_mouse_layers(|entries| entries.len())
     }
 
     pub fn get_auto_mouse_layer(&self, idx: u8) -> Option<AutoMouseLayer> {

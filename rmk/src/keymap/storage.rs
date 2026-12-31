@@ -6,7 +6,7 @@ use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 
 use super::key_groups::KeyGroupId;
 use crate::config::BehaviorConfig;
-use crate::config::behavior::{AutoMouseLayer, Combo};
+use crate::config::behavior::Combo;
 use crate::keymap::KeymapData;
 use crate::storage::schema::StorageKey;
 use crate::storage::{Storage, print_storage_error};
@@ -76,7 +76,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                         && let Some(slot) = behavior.auto_mouse_layer.get_mut(i)
                     {
                         let saved = StorageKey::auto_mouse_layer(idx).decode(bytes)?;
-                        saved.update(slot);
+                        slot.update_from(&saved);
                         let slot_idx = KeyGroupId::AutoMouse(i).index();
                         if !self.key_groups.store(slot_idx, &saved.deactivate_except) {
                             warn!("auto_mouse_layer: key group pool exhausted; custom deactivate_except items dropped");
@@ -160,7 +160,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             .take(crate::MAX_AUTO_MOUSE_LAYERS)
             .enumerate()
         {
-            let config = AutoMouseLayer::from_config(cfg, cfg.deactivate_except.clone());
+            let config = cfg.to_auto_mouse_layer(cfg.deactivate_except.clone());
             log_err(storage.put(StorageKey::auto_mouse_layer(idx as u8), &config).await);
         }
         #[cfg(feature = "rynk")]
@@ -230,6 +230,7 @@ mod tests {
 
     #[test]
     fn auto_mouse_layer_round_trips_through_a_storage_value() {
+        use rmk_types::auto_mouse_layer::AutoMouseLayer;
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
         use rmk_types::key_position::KeyPos;
 

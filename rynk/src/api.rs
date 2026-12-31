@@ -13,6 +13,7 @@ use postcard::experimental::max_size::MaxSize;
 #[cfg(feature = "alloc")]
 use postcard::experimental::serialized_size;
 use rmk_types::action::{EncoderAction, KeyAction};
+use rmk_types::auto_mouse_layer::AutoMouseLayer;
 use rmk_types::battery::BatteryStatus;
 use rmk_types::combo::Combo;
 use rmk_types::connection::{ConnectionStatus, ConnectionType};
@@ -24,9 +25,9 @@ use rmk_types::morse::Morse;
 use rmk_types::protocol::rynk::{
     BehaviorConfig, Cmd, DeviceCapabilities, DeviceInfo, GetComboBulkRequest, GetComboBulkResponse, GetEncoderRequest,
     GetKeymapBulkRequest, GetKeymapBulkResponse, GetMorseBulkRequest, GetMorseBulkResponse, KeyPosition, LockStatus,
-    MatrixState, PeripheralStatus, ProtocolVersion, RynkError, SetComboBulkRequest, SetComboRequest, SetEncoderRequest,
-    SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest, SetMorseBulkRequest, SetMorseRequest,
-    SetStickyProfileRequest, StorageResetMode, command,
+    MatrixState, PeripheralStatus, ProtocolVersion, RynkError, SetAutoMouseLayerRequest, SetComboBulkRequest,
+    SetComboRequest, SetEncoderRequest, SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest,
+    SetMorseBulkRequest, SetMorseRequest, SetStickyProfileRequest, StorageResetMode, command,
 };
 #[cfg(feature = "alloc")]
 use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, max_wire_size};
@@ -355,6 +356,17 @@ impl Client {
             current,
             next,
         )
+    }
+
+    /// Read one auto mouse layer entry (`0..num_auto_mouse_layers`).
+    pub async fn get_auto_mouse_layer(&self, index: u8) -> Result<AutoMouseLayer, RynkHostError> {
+        self.request::<command::GetAutoMouseLayer>(&index).await
+    }
+
+    /// Write one auto mouse layer entry (`0..num_auto_mouse_layers`).
+    pub async fn set_auto_mouse_layer(&self, index: u8, config: AutoMouseLayer) -> Result<(), RynkHostError> {
+        self.request::<command::SetAutoMouseLayer>(&SetAutoMouseLayerRequest { index, config })
+            .await
     }
 
     /// Read the currently active layer.

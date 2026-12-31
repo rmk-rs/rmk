@@ -973,7 +973,7 @@ mod tests {
                 ))))
                 .unwrap();
         }
-        let stored = crate::config::behavior::AutoMouseLayer {
+        let stored = rmk_types::auto_mouse_layer::AutoMouseLayer {
             device_id: Some(u8::MAX),
             target_layer: u8::MAX,
             timeout_ms: u32::MAX,
@@ -996,11 +996,11 @@ mod tests {
     fn auto_mouse_layer_and_deactivate_except_persist_across_reboot_and_clear_layout() {
         use embassy_time::Duration;
         use rmk_types::action::{Action, KeyAction};
+        use rmk_types::auto_mouse_layer::AutoMouseLayer;
         use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
         use rmk_types::key_position::{Hand, KeyPos};
         use rmk_types::keycode::{HidKeyCode, KeyCode};
 
-        use crate::config::behavior::AutoMouseLayer;
         use crate::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig};
         use crate::event::KeyboardEventSource;
         use crate::host::context::KeyboardContext;

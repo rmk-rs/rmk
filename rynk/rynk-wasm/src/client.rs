@@ -11,6 +11,7 @@
 use embassy_futures::select::{Either, select};
 use futures_intrusive::sync::LocalMutex;
 use rynk::rmk_types::action::{EncoderAction, KeyAction};
+use rynk::rmk_types::auto_mouse_layer::AutoMouseLayer;
 use rynk::rmk_types::battery::BatteryStatus;
 use rynk::rmk_types::combo::Combo;
 use rynk::rmk_types::connection::{ConnectionStatus, ConnectionType};
@@ -188,6 +189,8 @@ endpoints! {
     get_sticky_profile(index: u8) -> Ts<StickyProfile>,
     set_sticky_profile(index: u8, config: Ts<StickyProfile>) -> (),
     get_key_group_pool_usage() -> u16,
+    get_auto_mouse_layer(index: u8) -> Ts<AutoMouseLayer>,
+    set_auto_mouse_layer(index: u8, config: Ts<AutoMouseLayer>) -> (),
     // status
     get_current_layer() -> u8,
     get_matrix_state() -> Ts<MatrixState>,

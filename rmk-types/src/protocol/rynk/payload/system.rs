@@ -56,6 +56,8 @@ pub struct DeviceCapabilities {
     pub max_key_group_items: u8,
     /// Entries in the shared key group pool (one entry per custom item; built-in groups take none).
     pub key_group_pool_size: u16,
+    /// Configured auto mouse layer entries; a host can edit them but not add more.
+    pub num_auto_mouse_layers: u8,
 
     // -- Feature flags --
     pub storage_enabled: bool,
@@ -175,6 +177,7 @@ mod tests {
             max_sticky_profiles: 4,
             max_key_group_items: 16,
             key_group_pool_size: 85,
+            num_auto_mouse_layers: 2,
             storage_enabled: true,
             lighting_enabled: false,
             is_split: false,
@@ -204,6 +207,7 @@ mod tests {
             max_sticky_profiles: 0,
             max_key_group_items: 0,
             key_group_pool_size: 0,
+            num_auto_mouse_layers: 0,
             storage_enabled: false,
             lighting_enabled: false,
             is_split: false,
