@@ -65,7 +65,7 @@ impl StickyEntry {
     fn is_layer_invalidated(&self, keymap: &crate::keymap::KeyMap, active_layer: u8) -> bool {
         self.phase.is_cancellable()
             && self.layer != active_layer
-            && keymap.sticky_profile(self.profile).release_on.layer_change()
+            && keymap.sticky_profile(self.profile).release_on.layer_change
     }
 }
 
@@ -193,7 +193,7 @@ impl Keyboard<'_> {
             let same = sticky.trigger == action && sticky.profile == profile;
             // A new sticky layer replaces an unused one, which would win if it were higher.
             let replaced = matches!((sticky.target, action), (Action::LayerOn(_), Action::LayerOn(_)))
-                && self.keymap.sticky_profile(sticky.profile).release_on.key() != StickyOnKeyReleaseMode::None;
+                && self.keymap.sticky_profile(sticky.profile).release_on.key != StickyOnKeyReleaseMode::None;
             if sticky.phase.is_cancellable() && (same || replaced) {
                 sticky.phase = Phase::Releasing;
                 cancel |= same;
@@ -267,13 +267,11 @@ impl Keyboard<'_> {
                 continue;
             }
             let p = self.keymap.sticky_profile(sticky.profile);
-            let mode = p.release_on.key();
+            let mode = p.release_on.key;
             if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
-            let ignored = p
-                .ignore
-                .is_some_and(|ignore| ignore.matches(Some(action), source.as_key_pos(), self.keymap.hand(source)));
+            let ignored = self.keymap.matches_sticky_ignore(sticky.profile, action, source);
             // A macro may never release its key, so it can't pause the timeout.
             if ignored
                 && let Some(holder) = holder

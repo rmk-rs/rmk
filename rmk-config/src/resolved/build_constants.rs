@@ -318,6 +318,52 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
+        // The firmware packs every compiled-in key group's custom items into the shared pool at
+        // boot (one entry per custom item; built-in groups take none). With Rynk that includes the
+        // default sticky profile and defined named profiles; free slots start empty.
+        let entries = |items: &Option<Vec<String>>, context: &str| -> Result<Option<usize>, String> {
+            items
+                .as_deref()
+                .map(|items| Ok(self.resolve_key_group(items.to_vec(), context)?.items.len()))
+                .transpose()
+        };
+        let mut auto_mouse_entries = 0;
+        let mut sticky_entries = 0;
+        if let Some(b) = &self.behavior {
+            for a in b.auto_mouse_layer.iter().flatten() {
+                auto_mouse_entries +=
+                    entries(&a.deactivate_except, "[[behavior.auto_mouse_layer]].deactivate_except")?.unwrap_or(0);
+            }
+            if active_features.contains(&"rynk") {
+                let s = &b.sticky_key;
+                let default = entries(&s.ignore, "[behavior.sticky_key].ignore")?.unwrap_or(0);
+                sticky_entries = default;
+                for (name, p) in &s.profiles {
+                    // A defined named profile without `ignore` inherits the default profile's.
+                    let context = format!("[behavior.sticky_key.profiles.{name}].ignore");
+                    sticky_entries += entries(&p.ignore, &context)?.unwrap_or(default);
+                }
+            }
+        }
+        let compiled_entries = auto_mouse_entries + sticky_entries;
+        let key_group_pool_size = match rmk.key_group_pool_size {
+            Some(size) if size < compiled_entries => {
+                return Err(format!(
+                    "keyboard.toml: compiled-in key groups need {compiled_entries} key group pool entries, exceeding [rmk] key_group_pool_size ({size})"
+                ));
+            }
+            Some(size) => size,
+            None => {
+                let auto_mouse_budget = max_auto_mouse_layers * rmk.max_key_group_items;
+                let sticky_budget = if active_features.contains(&"rynk") {
+                    sticky_entries + 32.max(rmk.max_key_group_items)
+                } else {
+                    0
+                };
+                auto_mouse_budget + sticky_budget
+            }
+        };
+
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound
         // covers (max_morses and num_split_peripherals can also be auto-raised past 255).
         validate_u8_capability("max_morses", rmk.max_morses)?;
@@ -326,6 +372,7 @@ impl crate::KeyboardTomlConfig {
         validate_u8_capability("max_connections", num_host_links)?;
         validate_u8_capability("max_macros", rmk.max_macros)?;
         validate_u16_capability("macro_space_size", rmk.macro_space_size)?;
+        validate_u16_capability("key_group_pool_size", key_group_pool_size)?;
         validate_u16_capability("rynk_buffer_size", rmk.rynk_buffer_size)?;
         Ok(BuildConstants {
             max_custom_message_size: rmk.max_custom_message_size,
@@ -359,9 +406,7 @@ impl crate::KeyboardTomlConfig {
             max_sticky_profiles,
             max_active_stickies: rmk.max_active_stickies,
             max_key_group_items: rmk.max_key_group_items,
-            key_group_pool_size: rmk
-                .key_group_pool_size
-                .unwrap_or(max_auto_mouse_layers * (rmk.max_key_group_items + 1)),
+            key_group_pool_size,
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
             events,

@@ -1,58 +1,63 @@
-//! Sticky key release conditions and defaults.
+//! Sticky key profiles and release conditions.
 
-use bitfield_struct::bitfield;
+use postcard::experimental::max_size::MaxSize;
+use serde::{Deserialize, Serialize};
+
+use crate::constants::{DEFAULT_STICKY_HOLD_TIMEOUT_MS, DEFAULT_STICKY_WAIT_TIMEOUT_MS};
+use crate::key_group::KeyGroup;
 
 /// When the next non-ignored input action ends a waiting sticky key.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-#[repr(u8)]
+#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub enum StickyOnKeyReleaseMode {
     /// Do not end on subsequent input actions (timeout, layer change, or cancel only).
-    None = 0,
+    None,
     /// End before the next non-ignored input action executes.
-    BeforePress = 1,
+    BeforePress,
     /// End after that press executes, while the consuming key is still held.
-    AfterPress = 2,
+    AfterPress,
     /// End when the consuming input releases or before the next press, whichever comes first;
     /// unrelated releases do not end it.
     #[default]
-    AfterRelease = 3,
-}
-
-impl StickyOnKeyReleaseMode {
-    const fn into_bits(self) -> u8 {
-        self as u8
-    }
-
-    const fn from_bits(value: u8) -> Self {
-        match value {
-            1 => Self::BeforePress,
-            2 => Self::AfterPress,
-            3 => Self::AfterRelease,
-            _ => Self::None,
-        }
-    }
+    AfterRelease,
 }
 
 /// Release conditions after source release; the first match wins.
 /// Waiting timeout, cancellation and hold behavior apply separately.
-#[bitfield(u8, order = Lsb, default = false, defmt = cfg(feature = "defmt"))]
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub struct StickyReleaseConditions {
     /// Whether and when the next non-ignored input action ends the sticky key.
-    #[bits(2)]
     pub key: StickyOnKeyReleaseMode,
     /// End when the active layer differs from the layer where the sticky key was activated
     /// (observed on keyboard events and sticky deadlines).
-    #[bits(1)]
     pub layer_change: bool,
-    #[bits(5)]
-    _reserved: u8,
 }
 
-impl Default for StickyReleaseConditions {
+/// Owned sticky profile used by host APIs and flash storage.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
+pub struct StickyProfile {
+    pub release_on: StickyReleaseConditions,
+    /// Keys that neither consume the sticky key nor count as using it while held.
+    pub ignore: KeyGroup,
+    /// Milliseconds to wait after source release; `0` disables expiry.
+    pub wait_timeout_ms: u16,
+    /// Hold duration in milliseconds that ends the sticky on source release; `0` disables the check.
+    pub hold_timeout_ms: u16,
+}
+
+impl Default for StickyProfile {
     fn default() -> Self {
-        Self::new().with_key(StickyOnKeyReleaseMode::AfterRelease)
+        Self {
+            release_on: StickyReleaseConditions::default(),
+            ignore: KeyGroup::new(),
+            wait_timeout_ms: DEFAULT_STICKY_WAIT_TIMEOUT_MS,
+            hold_timeout_ms: DEFAULT_STICKY_HOLD_TIMEOUT_MS,
+        }
     }
 }
 

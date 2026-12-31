@@ -267,6 +267,15 @@ impl KeyGroup {
     }
 }
 
+/// Whether replacing key group `current` with `next` fits within a firmware's per-group custom
+/// item limit (`max_items`) and shared pool of `capacity` entries when `used` entries are occupied.
+///
+/// Each custom item takes one entry; built-in groups take none.
+pub fn key_group_fits(capacity: u16, max_items: u8, used: u16, current: &KeyGroup, next: &KeyGroup) -> bool {
+    next.keys.len() <= usize::from(max_items)
+        && usize::from(used).saturating_sub(current.keys.len()) + next.keys.len() <= usize::from(capacity)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

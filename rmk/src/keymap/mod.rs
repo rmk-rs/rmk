@@ -11,12 +11,14 @@ use bitfield_struct::bitfield;
 use embassy_time::Duration;
 use rmk_types::action::{Action, EncoderAction, KeyAction, TouchAction, TouchGesture};
 use rmk_types::fork::Fork;
-#[cfg(feature = "host")]
-use rmk_types::key_group::KeyGroupItem;
+#[cfg(feature = "rynk")]
+use rmk_types::key_group::KeyGroup;
 use rmk_types::key_position::Hand;
 #[cfg(any(feature = "host_lock", feature = "split"))]
 use rmk_types::key_position::KeyPos;
 use rmk_types::morse::{Morse, MorseProfile};
+#[cfg(feature = "rynk")]
+use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 #[cfg(all(feature = "storage", feature = "host"))]
 use {
     crate::{boot::reboot_keyboard, storage::Storage},
@@ -25,7 +27,7 @@ use {
 
 use self::combo::ComboState;
 #[cfg(feature = "host")]
-use self::key_groups::{KeyGroupHandle, KeyGroupPool};
+use self::key_groups::{KeyGroupId, KeymapKeyGroups, NUM_KEY_GROUPS};
 use self::macros::Macros;
 use crate::config::behavior::Combo;
 use crate::config::{BehaviorConfig, MouseKeyConfig, PositionalConfig, StickyProfile};
@@ -69,15 +71,12 @@ pub struct KeymapData<
     /// Whether flash holds the buffer; otherwise it is seeded from the defaults.
     #[cfg(feature = "host")]
     pub(crate) macros_stored: bool,
-    /// Shared pool of custom key group items across all features.
+    /// Shared pool and owner table for all runtime key groups.
     #[cfg(feature = "host")]
-    pub(crate) key_group_pool: [Option<KeyGroupItem>; crate::KEY_GROUP_POOL_SIZE],
-    /// Runtime `deactivate_except` handles for each auto-mouse layer entry.
+    pub(crate) key_groups: KeymapKeyGroups,
+    /// Whether each owner's key group was restored from flash; otherwise seeded from defaults.
     #[cfg(feature = "host")]
-    pub(crate) auto_mouse_deactivate_except: [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
-    /// Whether each auto-mouse entry was restored from flash; otherwise seeded from defaults.
-    #[cfg(feature = "host")]
-    pub(crate) auto_mouse_stored: [bool; crate::MAX_AUTO_MOUSE_LAYERS],
+    pub(crate) key_groups_stored: [bool; NUM_KEY_GROUPS],
 }
 
 impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize> KeymapData<ROW, COL, NUM_LAYER, 0> {
@@ -109,11 +108,9 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             #[cfg(feature = "host")]
             macros_stored: false,
             #[cfg(feature = "host")]
-            key_group_pool: [None; crate::KEY_GROUP_POOL_SIZE],
+            key_groups: KeymapKeyGroups::new(),
             #[cfg(feature = "host")]
-            auto_mouse_deactivate_except: [KeyGroupHandle::EMPTY; crate::MAX_AUTO_MOUSE_LAYERS],
-            #[cfg(feature = "host")]
-            auto_mouse_stored: [false; crate::MAX_AUTO_MOUSE_LAYERS],
+            key_groups_stored: [false; NUM_KEY_GROUPS],
         }
     }
 }
@@ -140,11 +137,9 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             #[cfg(feature = "host")]
             macros_stored: self.macros_stored,
             #[cfg(feature = "host")]
-            key_group_pool: self.key_group_pool,
+            key_groups: self.key_groups,
             #[cfg(feature = "host")]
-            auto_mouse_deactivate_except: self.auto_mouse_deactivate_except,
-            #[cfg(feature = "host")]
-            auto_mouse_stored: self.auto_mouse_stored,
+            key_groups_stored: self.key_groups_stored,
         }
     }
 }
@@ -198,9 +193,7 @@ struct KeyMapInner<'a> {
     layout_option: u32,
     macros: Macros<'a>,
     #[cfg(feature = "host")]
-    key_groups: KeyGroupPool<'a>,
-    #[cfg(feature = "host")]
-    auto_mouse_deactivate_except: &'a mut [KeyGroupHandle; crate::MAX_AUTO_MOUSE_LAYERS],
+    key_groups: &'a mut KeymapKeyGroups,
 }
 
 impl KeyMapInner<'_> {
@@ -526,19 +519,30 @@ impl<'a> KeyMap<'a> {
         #[cfg(not(feature = "host"))]
         let macros = Macros::new(behavior.keyboard_macros, &mut [], false);
         #[cfg(feature = "host")]
-        let (key_groups, auto_mouse_deactivate_except) = {
-            let mut pool = KeyGroupPool::new(&mut data.key_group_pool);
-            for ((slot, &stored), cfg) in data
-                .auto_mouse_deactivate_except
-                .iter_mut()
-                .zip(data.auto_mouse_stored.iter())
-                .zip(behavior.auto_mouse_layer.iter())
-            {
-                if !stored {
-                    *slot = pool.store(cfg.deactivate_except);
+        let key_groups = {
+            let key_groups = &mut data.key_groups;
+            for (i, cfg) in behavior.auto_mouse_layer.iter().enumerate() {
+                let slot = KeyGroupId::AutoMouse(i).index();
+                if !data.key_groups_stored[slot] && !key_groups.store(slot, cfg.deactivate_except) {
+                    warn!("Key group pool exhausted; custom key group items dropped");
                 }
             }
-            (pool, &mut data.auto_mouse_deactivate_except)
+            // Seed the default profile before named slots so a constrained pool keeps it first.
+            #[cfg(feature = "rynk")]
+            for idx in core::iter::once(STICKY_PROFILE_DEFAULT).chain(0..crate::MAX_STICKY_PROFILES as u8) {
+                let slot = KeyGroupId::Sticky(idx).index();
+                if !data.key_groups_stored[slot] {
+                    let group = behavior
+                        .sticky_key
+                        .get(idx)
+                        .and_then(|p| p.ignore)
+                        .unwrap_or(KeyGroup::empty());
+                    if !key_groups.store(slot, group) {
+                        warn!("Key group pool exhausted; custom key group items dropped");
+                    }
+                }
+            }
+            key_groups
         };
 
         let keymap = KeyMap {
@@ -564,8 +568,6 @@ impl<'a> KeyMap<'a> {
                 macros,
                 #[cfg(feature = "host")]
                 key_groups,
-                #[cfg(feature = "host")]
-                auto_mouse_deactivate_except,
             }),
         };
         publish_event(ActiveLayerEvent::new(keymap.active_layer()));
@@ -586,6 +588,8 @@ impl<'a> KeyMap<'a> {
     ) -> Self {
         fill_vec(&mut behavior.fork.forks);
         fill_vec(&mut behavior.morse.morses);
+        #[cfg(feature = "rynk")]
+        behavior.sticky_key.fill_profiles();
         Self::build(data, behavior, positional_config)
     }
 
@@ -605,6 +609,8 @@ impl<'a> KeyMap<'a> {
     ) -> Self {
         fill_vec(&mut behavior.fork.forks);
         fill_vec(&mut behavior.morse.morses);
+        #[cfg(feature = "rynk")]
+        behavior.sticky_key.fill_profiles();
 
         // Read from storage BEFORE flattening (storage expects typed arrays).
         if let Some(storage) = storage {
@@ -731,7 +737,7 @@ impl<'a> KeyMap<'a> {
         {
             inner
                 .key_groups
-                .matches(inner.auto_mouse_deactivate_except[idx], Some(action), pos, hand)
+                .matches(KeyGroupId::AutoMouse(idx).index(), Some(action), pos, hand)
         }
         #[cfg(not(feature = "host"))]
         {
@@ -748,7 +754,7 @@ impl<'a> KeyMap<'a> {
         }
         let inner = self.inner.borrow();
         let cfg = inner.behavior.auto_mouse_layer.get(idx)?;
-        let deactivate_except = inner.key_groups.read(inner.auto_mouse_deactivate_except[idx]);
+        let deactivate_except = inner.key_groups.read(KeyGroupId::AutoMouse(idx).index());
         Some(crate::config::behavior::AutoMouseLayer::from_config(
             cfg,
             deactivate_except,
@@ -767,7 +773,7 @@ impl<'a> KeyMap<'a> {
         };
         if !inner
             .key_groups
-            .update(&mut inner.auto_mouse_deactivate_except[idx], &entry.deactivate_except)
+            .update(KeyGroupId::AutoMouse(idx).index(), &entry.deactivate_except)
         {
             return false;
         }
@@ -829,11 +835,56 @@ impl<'a> KeyMap<'a> {
     }
 
     pub(crate) fn sticky_profile(&self, profile: u8) -> StickyProfile {
-        let inner = self.inner.borrow();
-        let sk = &inner.behavior.sticky_key;
-        *sk.profiles.get(profile as usize).unwrap_or(&sk.default_profile)
+        *self.inner.borrow().behavior.sticky_key.profile(profile)
     }
 
+    pub(crate) fn matches_sticky_ignore(&self, profile: u8, action: Action, source: KeyboardEventSource) -> bool {
+        let inner = self.inner.borrow();
+        let (pos, hand) = (source.as_key_pos(), inner.hand(source));
+        #[cfg(feature = "rynk")]
+        return inner
+            .key_groups
+            .matches(KeyGroupId::Sticky(profile).index(), Some(action), pos, hand);
+        #[cfg(not(feature = "rynk"))]
+        inner
+            .behavior
+            .sticky_key
+            .profile(profile)
+            .ignore
+            .is_some_and(|ignore| ignore.matches(Some(action), pos, hand))
+    }
+
+    #[cfg(feature = "rynk")]
+    pub(crate) fn get_sticky_profile(&self, idx: u8) -> Option<rmk_types::sticky::StickyProfile> {
+        let inner = self.inner.borrow();
+        let profile = *inner.behavior.sticky_key.get(idx)?;
+        Some(profile.to_sticky_profile(inner.key_groups.read(KeyGroupId::Sticky(idx).index())))
+    }
+
+    /// `false` when `idx` is out of range or the key group pool is full.
+    #[cfg(feature = "rynk")]
+    pub(crate) fn set_sticky_profile(&self, idx: u8, profile: &rmk_types::sticky::StickyProfile) -> bool {
+        let mut inner = self.inner.borrow_mut();
+        let inner = &mut *inner;
+        let Some(slot) = inner.behavior.sticky_key.get_mut(idx) else {
+            return false;
+        };
+        if !inner
+            .key_groups
+            .update(KeyGroupId::Sticky(idx).index(), &profile.ignore)
+        {
+            return false;
+        }
+        slot.update_from(profile);
+        true
+    }
+
+    #[cfg(feature = "rynk")]
+    pub(crate) fn key_group_pool_usage(&self) -> u16 {
+        self.inner.borrow().key_groups.used()
+    }
+
+    #[cfg(feature = "vial")]
     pub(crate) fn one_shot_timeout(&self) -> u16 {
         self.inner.borrow().behavior.sticky_key.default_profile.wait_timeout_ms
     }
@@ -882,6 +933,7 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().behavior.combo.timeout = timeout;
     }
 
+    #[cfg(feature = "vial")]
     pub(crate) fn set_one_shot_timeout(&self, ms: u16) {
         self.inner
             .borrow_mut()

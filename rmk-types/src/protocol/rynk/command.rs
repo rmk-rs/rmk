@@ -18,7 +18,7 @@ use super::{
     GetKeymapBulkRequest, GetKeymapBulkResponse, GetMorseBulkRequest, GetMorseBulkResponse, KeyPosition, LayoutChunk,
     LockStatus, MatrixState, ProtocolVersion, RynkError, SetComboBulkRequest, SetComboRequest, SetEncoderRequest,
     SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest, SetMorseBulkRequest, SetMorseRequest,
-    StorageResetMode,
+    SetStickyProfileRequest, StorageResetMode,
 };
 use crate::action::{EncoderAction, KeyAction};
 use crate::battery::BatteryStatus;
@@ -31,6 +31,7 @@ use crate::morse::Morse;
 #[cfg(feature = "split")]
 use crate::protocol::rynk::PeripheralStatus;
 use crate::sleep::SleepState;
+use crate::sticky::StickyProfile;
 
 /// CMD high bit marking a topic (server → host push).
 const RYNK_TOPIC_BIT: u16 = 0x8000;
@@ -310,6 +311,12 @@ endpoints! {
     // Behavior (0x06xx).
     GetBehaviorConfig = 0x0601: () => BehaviorConfig;
     SetBehaviorConfig = 0x0602: BehaviorConfig => ();
+    /// Read a sticky profile (`0..max_sticky_profiles`, or `255` for the default profile).
+    GetStickyProfile = 0x0603: u8 => StickyProfile;
+    /// Write a sticky profile (`0..max_sticky_profiles`, or `255` for the default profile) and persist it.
+    SetStickyProfile = 0x0604: SetStickyProfileRequest => ();
+    /// Entries currently used in the shared key group pool.
+    GetKeyGroupPoolUsage = 0x0605: () => u16;
 
     // Connection (0x07xx).
     /// Preferred transport, not the active one.
