@@ -124,7 +124,7 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
         };
         log_err(storage.put(StorageKey::behavior_config(), &behavior.into()).await);
-        log_err(storage.put(StorageKey::default_layer(), &0).await);
+        log_err(storage.put(StorageKey::default_layer(), &behavior.default_layer).await);
         log_err(storage.put(StorageKey::layout_option(), &0).await);
 
         for (layer, layer_data) in self.keymap.iter().enumerate() {
