@@ -419,7 +419,7 @@ mod ble_report_map_tests {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy)]
 pub enum Report {
     /// Normal keyboard hid report
     KeyboardReport(KeyboardReport),
@@ -432,6 +432,30 @@ pub enum Report {
     /// Plover HID stenography chord report
     #[cfg(feature = "steno")]
     StenoReport(StenoReport),
+}
+
+impl Report {
+    /// All-zero reports for every HID report kind, kept in `.rodata` so async callers
+    /// iterate a slice instead of holding an array of reports across `.await`.
+    pub(crate) const RELEASE_REPORTS: &'static [Self] = &[
+        Self::KeyboardReport(KeyboardReport {
+            modifier: 0,
+            reserved: 0,
+            leds: 0,
+            keycodes: [0; 6],
+        }),
+        Self::MouseReport(MouseReport {
+            buttons: 0,
+            x: 0,
+            y: 0,
+            wheel: 0,
+            pan: 0,
+        }),
+        Self::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0 }),
+        Self::SystemControlReport(SystemControlReport { usage_id: 0 }),
+        #[cfg(feature = "steno")]
+        Self::StenoReport(StenoReport { keys: [0; 8] }),
+    ];
 }
 
 impl AsInputReport for Report {

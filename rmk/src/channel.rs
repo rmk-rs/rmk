@@ -10,11 +10,8 @@ pub use embassy_sync::{blocking_mutex, channel, pubsub, zerocopy_channel};
 use rmk_types::connection::ConnectionType;
 #[cfg(feature = "_ble")]
 use rmk_types::led_indicator::LedIndicator;
-use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
-#[cfg(feature = "steno")]
-use crate::hid::StenoReport;
-use crate::hid::{KeyboardReport, MouseReport, Report};
+use crate::hid::Report;
 use crate::{REPORT_CHANNEL_SIZE, RawMutex};
 
 pub(crate) type ReportChannel = Channel<RawMutex, Report, REPORT_CHANNEL_SIZE>;
@@ -49,15 +46,8 @@ pub(crate) fn report_channel(transport: ConnectionType) -> Option<&'static Repor
 pub(crate) fn clear_and_release_report_channel(transport: ConnectionType) {
     if let Some(ch) = report_channel(transport) {
         ch.clear();
-        for report in [
-            Report::KeyboardReport(KeyboardReport::default()),
-            Report::MouseReport(MouseReport::default()),
-            Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0 }),
-            Report::SystemControlReport(SystemControlReport { usage_id: 0 }),
-            #[cfg(feature = "steno")]
-            Report::StenoReport(StenoReport::default()),
-        ] {
-            let _ = ch.try_send(report);
+        for report in Report::RELEASE_REPORTS {
+            let _ = ch.try_send(*report);
         }
     }
 }
