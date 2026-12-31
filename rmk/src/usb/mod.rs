@@ -521,9 +521,9 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
 
         let usb_device_task = async {
             loop {
-                // Input during a resume must not wake the host from its next suspend.
-                USB_REMOTE_WAKEUP.reset();
                 device.run_until_suspend().await;
+                // Input from before this suspend must not wake the host from it.
+                USB_REMOTE_WAKEUP.reset();
                 match select(device.wait_resume(), USB_REMOTE_WAKEUP.wait()).await {
                     Either::First(_) => continue,
                     Either::Second(_) => {
