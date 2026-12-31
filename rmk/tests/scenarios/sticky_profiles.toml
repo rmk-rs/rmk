@@ -443,3 +443,43 @@ steps = [
   { tap = { pos = [0, 2], duration = 10 } }, # Plain A
 ]
 expect = [["LAlt"], ["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], [], ["A"], []]
+
+# 27. The pause also applies when the ignored key is pressed before the sticky key is released.
+[[test]]
+name = "sticky_ignored_key_rolled_over_sticky_pauses_timeout"
+behavior.sticky_key.profiles.alttab.wait_timeout = "100ms"
+steps = [
+  { press = [0, 0] },                        # SK(LAlt, alttab)
+  { press = [0, 1] },                        # Tab before the sticky key is released
+  { release = [0, 0] },
+  { delay = 300 },                           # LAlt stays while Tab is held
+  { release = [0, 1] },
+  { delay = 200 },                           # LAlt times out
+]
+expect = [["LAlt"], ["LAlt", "Tab"], ["LAlt"], []]
+
+# 28. Releasing one ignored key keeps the timeout paused while another is still held.
+[[test]]
+name = "sticky_timeout_stays_paused_until_last_ignored_key_released"
+behavior.sticky_key.profiles.alttab = { wait_timeout = "100ms", ignore = ["Tab", "A"] }
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } }, # SK(LAlt, alttab)
+  { press = [0, 1] },                        # Hold Tab
+  { tap = { pos = [0, 2], duration = 10 } }, # Tap A, also ignored
+  { delay = 300 },                           # LAlt stays while Tab is held
+  { release = [0, 1] },
+  { delay = 200 },                           # LAlt times out
+]
+expect = [["LAlt"], ["LAlt", "Tab"], ["LAlt", "Tab", "A"], ["LAlt", "Tab"], ["LAlt"], []]
+
+# 29. A sticky layer that no key press releases also stays when another OSL is tapped.
+[[test]]
+name = "sticky_layer_without_key_release_survives_another_osl"
+behavior.sticky_key.release_on = []
+steps = [
+  { tap = { pos = [1, 10], duration = 10 } }, # OSL(2), kept until its timeout
+  { tap = { pos = [0, 2], duration = 10 } },  # Layer 2 D
+  { tap = { pos = [1, 7], duration = 10 } },  # OSL(1)
+  { tap = { pos = [0, 2], duration = 10 } },  # Still layer 2 D
+]
+expect = [["D"], [], ["D"], []]

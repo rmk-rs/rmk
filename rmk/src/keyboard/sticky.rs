@@ -1,6 +1,7 @@
 //! Sticky key lifetimes and their keyboard actions.
 
 use embassy_time::{Duration, Instant};
+use heapless::Vec;
 use rmk_types::action::Action;
 use rmk_types::keycode::KeyCode;
 use rmk_types::modifier::ModifierCombination;
@@ -15,8 +16,6 @@ enum Phase {
     HeldConsumed,
     Waiting,
     WaitingForever,
-    /// Waiting, with the timeout paused while this ignored key is held.
-    Paused(KeyboardEventSource),
     Consuming(KeyboardEventSource),
     Releasing,
 }
@@ -27,7 +26,7 @@ impl Phase {
     }
 
     fn is_waiting(&self) -> bool {
-        matches!(self, Self::Waiting | Self::WaitingForever | Self::Paused(_))
+        matches!(self, Self::Waiting | Self::WaitingForever)
     }
 
     fn is_cancellable(&self) -> bool {
@@ -73,12 +72,15 @@ impl StickyEntry {
 /// Active sticky keys.
 pub(super) struct StickyState {
     slots: [Option<StickyEntry>; MAX_ACTIVE_STICKIES],
+    /// Held keys that a slot's sticky ignored. They pause its timeout.
+    ignored_held: Vec<(u8, KeyboardEventSource), 8>,
 }
 
 impl Default for StickyState {
     fn default() -> Self {
         Self {
             slots: [const { None }; MAX_ACTIVE_STICKIES],
+            ignored_held: Vec::new(),
         }
     }
 }
@@ -150,9 +152,13 @@ impl Keyboard<'_> {
         self.stickies
             .slots
             .iter()
-            .flatten()
-            .filter_map(|e| {
-                (matches!(e.phase, Phase::Waiting) && !self.held_buffer.blocks_deadline(e.time)).then_some(e.time)
+            .enumerate()
+            .filter_map(|(slot, e)| {
+                let e = e.as_ref()?;
+                (matches!(e.phase, Phase::Waiting)
+                    && !self.stickies.ignored_held.iter().any(|&(s, _)| s as usize == slot)
+                    && !self.held_buffer.blocks_deadline(e.time))
+                .then_some(e.time)
             })
             .min()
     }
@@ -186,7 +192,8 @@ impl Keyboard<'_> {
         for sticky in self.stickies.slots.iter_mut().flatten() {
             let same = sticky.trigger == action && sticky.profile == profile;
             // A new sticky layer replaces an unused one, which would win if it were higher.
-            let replaced = matches!((sticky.target, action), (Action::LayerOn(_), Action::LayerOn(_)));
+            let replaced = matches!((sticky.target, action), (Action::LayerOn(_), Action::LayerOn(_)))
+                && self.keymap.sticky_profile(sticky.profile).release_on.key != StickyOnKeyReleaseMode::None;
             if sticky.phase.is_cancellable() && (same || replaced) {
                 sticky.phase = Phase::Releasing;
                 cancel |= same;
@@ -205,9 +212,11 @@ impl Keyboard<'_> {
         }
         let active_layer = self.keymap.active_layer();
         let mut release = false;
-        for sticky in self.stickies.slots.iter_mut().flatten() {
+        for (slot, sticky) in self.stickies.slots.iter_mut().enumerate() {
+            let Some(sticky) = sticky else { continue };
             if (matches!(sticky.phase, Phase::Waiting)
                 && sticky.time <= now
+                && !self.stickies.ignored_held.iter().any(|&(s, _)| s as usize == slot)
                 && !self.held_buffer.blocks_deadline(sticky.time))
                 || sticky.is_layer_invalidated(self.keymap, active_layer)
             {
@@ -251,7 +260,8 @@ impl Keyboard<'_> {
             return false;
         }
         let mut released = false;
-        for sticky in self.stickies.slots.iter_mut().flatten() {
+        for (slot, sticky) in self.stickies.slots.iter_mut().enumerate() {
+            let Some(sticky) = sticky else { continue };
             let waiting = sticky.phase.is_waiting();
             if !waiting && (holder.is_none() || !matches!(sticky.phase, Phase::Held)) {
                 continue;
@@ -262,6 +272,13 @@ impl Keyboard<'_> {
                 continue;
             }
             let ignored = self.keymap.matches_sticky_ignore(sticky.profile, action, source);
+            // A macro may never release its key, so it can't pause the timeout.
+            if ignored
+                && let Some(holder) = holder
+                && !matches!(holder, KeyboardEventSource::Macro | KeyboardEventSource::Sticky(_))
+            {
+                let _ = self.stickies.ignored_held.push((slot as u8, holder));
+            }
             // Modifiers combine with a waiting sticky modifier instead of using it up. In `AfterRelease`
             // mode another sticky modifier is chained instead, so both end together.
             let joins = waiting
@@ -278,12 +295,6 @@ impl Keyboard<'_> {
                 (Some(holder), true, false, StickyOnKeyReleaseMode::AfterRelease) => {
                     sticky.phase = Phase::Consuming(holder);
                 }
-                // A macro may never release its key, so it only restarts the timeout.
-                (Some(holder), true, true, _)
-                    if ignored && !matches!(holder, KeyboardEventSource::Macro | KeyboardEventSource::Sticky(_)) =>
-                {
-                    sticky.phase = Phase::Paused(holder);
-                }
                 (Some(_), true, true, _) => sticky.enter_waiting(self.input_time, p.wait_timeout_ms),
                 (Some(holder), false, false, _) if !matches!(holder, KeyboardEventSource::Sticky(_)) => {
                     sticky.phase = Phase::HeldConsumed;
@@ -297,12 +308,16 @@ impl Keyboard<'_> {
     /// Mark stickies used by `source` as ready to release and restart the timeouts it paused.
     pub(super) fn on_sticky_release(&mut self, source: KeyboardEventSource) {
         self.stickies.release_consumers(Some(source));
-        for sticky in self.stickies.slots.iter_mut().flatten() {
-            if matches!(sticky.phase, Phase::Paused(src) if src == source) {
+        self.stickies.ignored_held.retain(|&(slot, held)| {
+            if held == source
+                && let Some(sticky) = &mut self.stickies.slots[slot as usize]
+                && sticky.phase.is_waiting()
+            {
                 let wait_timeout_ms = self.keymap.sticky_profile(sticky.profile).wait_timeout_ms;
                 sticky.enter_waiting(self.input_time, wait_timeout_ms);
             }
-        }
+            held != source
+        });
     }
 
     /// Drain all pending sticky releases and layer/consumer cascades in slot order.
@@ -334,6 +349,7 @@ impl Keyboard<'_> {
             })
         } {
             let StickyEntry { target, source, .. } = self.stickies.slots[slot].take().unwrap();
+            self.stickies.ignored_held.retain(|&(s, _)| s as usize != slot);
             let release = KeyboardEvent {
                 source: KeyboardEventSource::Sticky(slot as u8),
                 pressed: false,
