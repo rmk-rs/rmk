@@ -1724,19 +1724,6 @@ pub struct OutputConfig {
     pub initial_state_active: bool,
 }
 
-impl KeyboardTomlConfig {
-    pub(crate) fn get_output_config(&self) -> Result<Vec<OutputConfig>, String> {
-        let output_config = self.output.clone();
-        let split = self.split.clone();
-        match (output_config, split) {
-            (None, Some(s)) => Ok(s.central.output.unwrap_or_default()),
-            (Some(c), None) => Ok(c),
-            (None, None) => Ok(Default::default()),
-            _ => Err("Use [[split.output]] to define outputs for split in your keyboard.toml!".to_string()),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

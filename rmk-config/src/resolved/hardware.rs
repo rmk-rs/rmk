@@ -138,7 +138,13 @@ impl crate::KeyboardTomlConfig {
         let dfu = self.split_side_dfu(None)?;
         let light = self.light.clone().unwrap_or_default();
         let display = self.display.clone();
-        let output = self.get_output_config()?;
+        let output = match &board {
+            BoardConfig::UniBody(_) => self.output.clone().unwrap_or_default(),
+            BoardConfig::Split(_) if self.output.is_some() => {
+                return Err("Use [[split.output]] to define outputs for split in your keyboard.toml!".to_string());
+            }
+            BoardConfig::Split(split) => split.central.output.clone().unwrap_or_default(),
+        };
         let battery = BatteryConfig::resolve(self.resolve_battery_config(None)?, &chip)?;
         let peripheral_batteries = match &board {
             BoardConfig::Split(split) => (0..split.peripheral.len())
