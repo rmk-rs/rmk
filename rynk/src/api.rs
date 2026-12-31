@@ -29,6 +29,7 @@ use rmk_types::protocol::rynk::{
 };
 #[cfg(feature = "alloc")]
 use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, max_wire_size};
+use rmk_types::sleep::SleepState;
 #[cfg(feature = "alloc")]
 use serde::Serialize;
 
@@ -358,7 +359,7 @@ impl Client {
     }
 
     /// Read the firmware's sleep state.
-    pub async fn get_sleep_state(&self) -> Result<bool, RynkHostError> {
+    pub async fn get_sleep_state(&self) -> Result<SleepState, RynkHostError> {
         self.request::<command::GetSleepState>(&()).await
     }
 

@@ -1,11 +1,11 @@
-#[cfg(feature = "split")]
-use core::cell::Cell;
 use core::cell::RefCell;
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
+#[cfg(feature = "split")]
+use embassy_sync::waitqueue::WakerRegistration;
 #[cfg(feature = "_ble")]
 use embassy_sync::watch::Watch;
 #[cfg(feature = "split")]
@@ -36,6 +36,27 @@ static CONNECTION_STATUS: Mutex<RawMutex, RefCell<ConnectionStatus>> =
 
 pub(crate) fn active_transport() -> Option<ConnectionType> {
     CONNECTION_STATUS.lock(|c| c.borrow().decide_active())
+}
+
+/// Whether a host uses the keyboard's reports now or may connect any moment.
+/// An input for the sleep manager only: other code reads the resulting state
+/// from [`SleepStateEvent`](crate::event::SleepStateEvent).
+pub(crate) fn host_listening() -> bool {
+    CONNECTION_STATUS.lock(|c| {
+        let c = c.borrow();
+        #[cfg(feature = "_ble")]
+        {
+            let profile = c.selected_profile();
+            // Advertising counts even while a suspended USB host is the active one.
+            if profile.state == BleState::Advertising {
+                return true;
+            }
+            if c.decide_active() == Some(ConnectionType::Ble) {
+                return !profile.suspended;
+            }
+        }
+        c.usb == UsbState::Configured
+    })
 }
 
 /// Snapshot of the current connection status.
@@ -96,6 +117,7 @@ pub(crate) fn update_status(f: impl FnOnce(&mut ConnectionStatus)) {
     }
 
     publish_event(ConnectionStatusChangeEvent(new));
+    crate::sleep::host_changed();
 }
 
 pub fn set_usb_state(s: UsbState) {
@@ -103,7 +125,22 @@ pub fn set_usb_state(s: UsbState) {
 }
 
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
-    update_status(|c| c.ble[profile as usize].state = state);
+    update_status(|c| {
+        let profile = &mut c.ble[profile as usize];
+        profile.state = state;
+        // A host that connects or encrypts the link again is awake.
+        profile.suspended = false;
+    });
+}
+
+/// Record HID suspend (`true`) or resume (`false`) from the host on `profile`.
+/// A suspend is ignored unless the profile is `Connected`.
+#[cfg(feature = "_ble")]
+pub(crate) fn set_ble_host_suspended(profile: u8, suspended: bool) {
+    update_status(|c| {
+        let profile = &mut c.ble[profile as usize];
+        profile.suspended = suspended && profile.state == BleState::Connected;
+    });
 }
 
 pub(crate) fn set_ble_bonded(profile: u8, bonded: bool) {
@@ -208,41 +245,93 @@ pub(crate) async fn run_led_reader<R: HidReaderTrait<ReportType = LedIndicator>>
 /// time, even if no host was connected when it changed. Peripherals that don't report
 /// battery stay `Unavailable`.
 #[cfg(feature = "split")]
-#[derive(Copy, Clone, PartialEq, Eq)]
 struct PeripheralSlot {
     connected: bool,
+    pending_release: bool,
     battery: BatteryStatus,
+    matrix: crate::split::PeripheralMatrixConfig,
 }
 
 #[cfg(feature = "split")]
-static PERIPHERAL_SLOTS: Mutex<RawMutex, Cell<[PeripheralSlot; crate::NUM_SPLIT_PERIPHERALS]>> = Mutex::new(Cell::new(
-    [PeripheralSlot {
-        connected: false,
-        battery: BatteryStatus::Unavailable,
-    }; crate::NUM_SPLIT_PERIPHERALS],
-));
+struct PeripheralSlots {
+    slots: [PeripheralSlot; crate::NUM_SPLIT_PERIPHERALS],
+    /// Wakes `Keyboard` when any slot's `pending_release` transitions to `true`.
+    keyboard_waker: WakerRegistration,
+}
 
 #[cfg(feature = "split")]
-fn update_peripheral_slot(id: usize, f: impl FnOnce(&mut PeripheralSlot)) -> bool {
-    PERIPHERAL_SLOTS.lock(|slots| {
-        let mut all = slots.get();
-        let Some(slot) = all.get_mut(id) else {
-            return false;
-        };
-        let prev = *slot;
-        f(slot);
-        if *slot == prev {
-            return false;
+static PERIPHERAL_SLOTS: Mutex<RawMutex, RefCell<PeripheralSlots>> = Mutex::new(RefCell::new(PeripheralSlots {
+    slots: [const {
+        PeripheralSlot {
+            connected: false,
+            pending_release: false,
+            battery: BatteryStatus::Unavailable,
+            matrix: crate::split::PeripheralMatrixConfig {
+                rows: 0,
+                cols: 0,
+                row_offset: 0,
+                col_offset: 0,
+            },
         }
-        slots.set(all);
-        true
+    }; crate::NUM_SPLIT_PERIPHERALS],
+    keyboard_waker: WakerRegistration::new(),
+}));
+
+/// Record peripheral `id`'s matrix placement in the central's keymap.
+#[cfg(feature = "split")]
+pub(crate) fn set_peripheral_matrix(id: usize, matrix: crate::split::PeripheralMatrixConfig) {
+    PERIPHERAL_SLOTS.lock(|state| {
+        if let Some(slot) = state.borrow_mut().slots.get_mut(id) {
+            slot.matrix = matrix;
+        }
+    });
+}
+
+/// Wait until a disconnected peripheral has a pending key release and return its `(id, matrix)`.
+#[cfg(feature = "split")]
+pub(crate) async fn wait_pending_peripheral_release() -> (usize, crate::split::PeripheralMatrixConfig) {
+    poll_fn(|cx| {
+        PERIPHERAL_SLOTS.lock(|state| {
+            let mut state = state.borrow_mut();
+            if let Some((id, slot)) = state.slots.iter().enumerate().find(|(_, s)| s.pending_release) {
+                return Poll::Ready((id, slot.matrix));
+            }
+            state.keyboard_waker.register(cx.waker());
+            Poll::Pending
+        })
     })
+    .await
+}
+
+/// Mark peripheral `id`'s disconnect release complete.
+#[cfg(feature = "split")]
+pub(crate) fn clear_peripheral_pending_release(id: usize) {
+    PERIPHERAL_SLOTS.lock(|state| {
+        if let Some(slot) = state.borrow_mut().slots.get_mut(id) {
+            slot.pending_release = false;
+        }
+    });
 }
 
 /// Latch peripheral `id`'s connected state and broadcast the change.
 #[cfg(feature = "split")]
 pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
-    if update_peripheral_slot(id, |s| s.connected = connected) {
+    let changed = PERIPHERAL_SLOTS.lock(|state| {
+        let mut state = state.borrow_mut();
+        let Some(slot) = state.slots.get_mut(id) else {
+            return false;
+        };
+        if slot.connected == connected {
+            return false;
+        }
+        slot.connected = connected;
+        if !connected {
+            slot.pending_release = true;
+            state.keyboard_waker.wake();
+        }
+        true
+    });
+    if changed {
         publish_event(PeripheralConnectedEvent { id, connected });
     }
 }
@@ -250,7 +339,18 @@ pub(crate) fn set_peripheral_connected(id: usize, connected: bool) {
 /// Latch peripheral `id`'s battery status and broadcast the change.
 #[cfg(feature = "split")]
 pub(crate) fn set_peripheral_battery(id: usize, battery: BatteryStatus) {
-    if update_peripheral_slot(id, |s| s.battery = battery) {
+    let changed = PERIPHERAL_SLOTS.lock(|state| {
+        let mut state = state.borrow_mut();
+        let Some(slot) = state.slots.get_mut(id) else {
+            return false;
+        };
+        if slot.battery == battery {
+            return false;
+        }
+        slot.battery = battery;
+        true
+    });
+    if changed {
         publish_event(PeripheralBatteryEvent {
             id,
             state: BatteryStatusEvent(battery),
@@ -261,14 +361,14 @@ pub(crate) fn set_peripheral_battery(id: usize, battery: BatteryStatus) {
 /// Latest battery status reported by peripheral `id`.
 #[cfg(feature = "split")]
 pub(crate) fn current_peripheral_battery_status(id: usize) -> Option<BatteryStatus> {
-    PERIPHERAL_SLOTS.lock(|slots| slots.get().get(id).map(|slot| slot.battery))
+    PERIPHERAL_SLOTS.lock(|state| state.borrow().slots.get(id).map(|slot| slot.battery))
 }
 
 /// Latest snapshot for peripheral `id`, or `None` when `id` is out of range.
 #[cfg(all(feature = "split", feature = "rynk"))]
 pub(crate) fn current_peripheral_status(id: usize) -> Option<PeripheralStatus> {
-    PERIPHERAL_SLOTS.lock(|slots| {
-        slots.get().get(id).map(|s| PeripheralStatus {
+    PERIPHERAL_SLOTS.lock(|state| {
+        state.borrow().slots.get(id).map(|s| PeripheralStatus {
             connected: s.connected,
             battery: s.battery,
         })
@@ -371,6 +471,23 @@ mod tests {
 
     #[cfg(feature = "_ble")]
     #[test]
+    fn only_a_connected_profile_is_suspended() {
+        let _guard = state_test_lock().lock().unwrap();
+        reset_state();
+        super::set_ble_host_suspended(0, true);
+        assert!(!super::current_ble_status().suspended);
+
+        set_ble_state(0, BleState::Connected);
+        let mut sub = ConnectionStatusChangeEvent::subscriber();
+        super::set_ble_host_suspended(0, true);
+        assert!(block_on(sub.next_event()).0.ble[0].suspended);
+
+        set_ble_state(0, BleState::Inactive);
+        assert!(!super::current_ble_status().suspended);
+    }
+
+    #[cfg(feature = "_ble")]
+    #[test]
     fn each_profile_update_publishes_a_status_event() {
         let _guard = state_test_lock().lock().unwrap();
         reset_state();
@@ -404,14 +521,16 @@ mod tests {
             status.ble[1],
             BleStatus {
                 state: BleState::Connected,
-                bonded: true
+                bonded: true,
+                suspended: false,
             }
         );
         assert_eq!(
             status.selected_profile(),
             BleStatus {
                 state: BleState::Connected,
-                bonded: false
+                bonded: false,
+                suspended: false,
             }
         );
         assert!(

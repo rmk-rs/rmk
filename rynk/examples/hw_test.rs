@@ -52,11 +52,17 @@ fn report<V: Debug>(fails: &mut u32, label: &str, res: Result<V, RynkHostError>)
     }
 }
 
-/// Log a unit-returning command.
-fn ack(fails: &mut u32, label: &str, res: Result<(), RynkHostError>) {
+/// Log a setter's result. Only an accepted write has a new value to verify.
+fn ack(fails: &mut u32, label: &str, res: Result<(), RynkHostError>) -> bool {
     match res {
-        Ok(()) => info!("  ✓ {label}"),
-        Err(e) => note_error(fails, label, e),
+        Ok(()) => {
+            info!("  ✓ {label}");
+            true
+        }
+        Err(e) => {
+            note_error(fails, label, e);
+            false
+        }
     }
 }
 
@@ -150,12 +156,13 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
             info!("  ✓ {:<22} {orig}", "get default_layer");
             let new = orig.wrapping_add(1) % caps.num_layers.max(1);
             if new != orig {
-                ack(
+                if ack(
                     &mut fails,
                     &format!("set default_layer ={new}"),
                     client.set_default_layer(new).await,
-                );
-                verify(&mut fails, "default_layer", &new, client.get_default_layer().await);
+                ) {
+                    verify(&mut fails, "default_layer", &new, client.get_default_layer().await);
+                }
                 ack(
                     &mut fails,
                     &format!("restore default_layer ={orig}"),
@@ -203,12 +210,13 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
     match (key_00, key_01) {
         (Ok(orig), Ok(alt)) if alt != orig => {
             info!("  ✓ {:<22} {orig:?}", "get key L0(0,0)");
-            ack(
+            if ack(
                 &mut fails,
                 &format!("set key L0(0,0) ={alt:?}"),
                 client.set_key(0, 0, 0, alt).await,
-            );
-            verify(&mut fails, "key L0(0,0)", &alt, client.get_key(0, 0, 0).await);
+            ) {
+                verify(&mut fails, "key L0(0,0)", &alt, client.get_key(0, 0, 0).await);
+            }
             ack(&mut fails, "restore key L0(0,0)", client.set_key(0, 0, 0, orig).await);
             verify(&mut fails, "key L0(0,0)", &orig, client.get_key(0, 0, 0).await);
         }
@@ -227,12 +235,13 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
             info!("  ✓ {:<22} {orig:?}", "get_encoder 0/L0");
             let changed = EncoderAction::new(orig.counter_clockwise, orig.clockwise);
             if changed != orig {
-                ack(
+                if ack(
                     &mut fails,
                     "set_encoder 0/L0 (swap)",
                     client.set_encoder(0, 0, changed).await,
-                );
-                verify(&mut fails, "encoder 0/L0", &changed, client.get_encoder(0, 0).await);
+                ) {
+                    verify(&mut fails, "encoder 0/L0", &changed, client.get_encoder(0, 0).await);
+                }
                 ack(&mut fails, "restore encoder 0/L0", client.set_encoder(0, 0, orig).await);
                 verify(&mut fails, "encoder 0/L0", &orig, client.get_encoder(0, 0).await);
             } else {
@@ -281,12 +290,13 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
                         output: k0,
                         layer: Some(1),
                     };
-                    ack(
+                    if ack(
                         &mut fails,
                         "set combo 0 (mutate)",
                         client.set_combo(0, changed.clone()).await,
-                    );
-                    verify(&mut fails, "combo 0", &changed, client.get_combo(0).await);
+                    ) {
+                        verify(&mut fails, "combo 0", &changed, client.get_combo(0).await);
+                    }
                     ack(&mut fails, "restore combo 0", client.set_combo(0, orig.clone()).await);
                     verify(&mut fails, "combo 0", &orig, client.get_combo(0).await);
                 } else {
@@ -312,16 +322,19 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
                     Some(key) if key != orig.positive_output => {
                         let mut changed = orig;
                         changed.positive_output = key;
-                        ack(
+                        if ack(
                             &mut fails,
                             &format!("set fork 0 (positive_output={key:?})"),
                             client.set_fork(0, changed).await,
-                        );
-                        verify(&mut fails, "fork 0", &changed, client.get_fork(0).await);
+                        ) {
+                            verify(&mut fails, "fork 0", &changed, client.get_fork(0).await);
+                        }
                         ack(&mut fails, "restore fork 0", client.set_fork(0, orig).await);
                         verify(&mut fails, "fork 0", &orig, client.get_fork(0).await);
                     }
-                    _ => ack(&mut fails, "set fork 0 (write-back)", client.set_fork(0, orig).await),
+                    _ => {
+                        ack(&mut fails, "set fork 0 (write-back)", client.set_fork(0, orig).await);
+                    }
                 }
             }
             other => report(&mut fails, "get fork 0", other),
@@ -337,12 +350,13 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
                 let mut changed = orig.clone();
                 changed.profile = MorseProfile::const_default().with_hold_timeout_ms(Some(180));
                 if changed != orig {
-                    ack(
+                    if ack(
                         &mut fails,
                         "set morse 0 (mutate)",
                         client.set_morse(0, changed.clone()).await,
-                    );
-                    verify(&mut fails, "morse 0", &changed, client.get_morse(0).await);
+                    ) {
+                        verify(&mut fails, "morse 0", &changed, client.get_morse(0).await);
+                    }
                     ack(&mut fails, "restore morse 0", client.set_morse(0, orig.clone()).await);
                     verify(&mut fails, "morse 0", &orig, client.get_morse(0).await);
                 } else {
@@ -359,12 +373,13 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
             info!("  ✓ {:<22} {orig:?}", "get behavior");
             let mut changed = orig;
             changed.combo_timeout_ms = orig.combo_timeout_ms.wrapping_add(5);
-            ack(
+            if ack(
                 &mut fails,
                 &format!("set behavior (combo_timeout={})", changed.combo_timeout_ms),
                 client.set_behavior(changed).await,
-            );
-            verify(&mut fails, "behavior", &changed, client.get_behavior().await);
+            ) {
+                verify(&mut fails, "behavior", &changed, client.get_behavior().await);
+            }
             ack(&mut fails, "restore behavior", client.set_behavior(orig).await);
             verify(&mut fails, "behavior", &orig, client.get_behavior().await);
         }

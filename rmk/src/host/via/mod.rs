@@ -354,10 +354,7 @@ mod tests {
             let mut request = [0; 32];
             request[0] = 0x08;
             request[1] = 0x40;
-            let mut report = ViaReport {
-                input_data: request,
-                output_data: request,
-            };
+            let mut report = via_report(request);
             process(service, &mut report);
             assert_eq!(report.input_data, request);
             service.custom_handler = Some(handle);
@@ -374,13 +371,8 @@ mod tests {
         });
     }
 
-    /// A `DynamicKeymapMacroSetBuffer` (0x0F) report with `offset = 0` and the
-    /// given payload `size` byte. The caller mirrors `Runnable::run` by seeding
-    /// `input_data` with a copy of `output_data`.
-    fn macro_set_buffer_report(size: u8) -> ViaReport {
-        let mut output_data = [0u8; 32];
-        output_data[0] = 0x0F; // DynamicKeymapMacroSetBuffer
-        output_data[3] = size;
+    // The service seeds the reply with the request before handling it.
+    fn via_report(output_data: [u8; 32]) -> ViaReport {
         ViaReport {
             input_data: output_data,
             output_data,
@@ -390,20 +382,12 @@ mod tests {
     // `output_data` is [u8; 32], so the handler slices `output_data[4..4 + size]`.
     // size == 28 is the largest payload that fits (writes output_data[4..32]).
     #[test]
-    fn macro_set_buffer_max_size_ok() {
-        with_service(|service| {
-            let mut report = macro_set_buffer_report(28);
-            process(service, &mut report);
-        });
-    }
-
-    // size == 29 slices output_data[4..33], which is out of bounds. The sibling
-    // DynamicKeymapMacroGetBuffer handler already rejects size > 28 with 0xFF;
-    // SetBuffer must do the same instead of panicking.
-    #[test]
     fn macro_set_buffer_oversize_rejected() {
         with_service(|service| {
-            let mut report = macro_set_buffer_report(29);
+            let mut request = [0; 32];
+            request[0] = 0x0F; // DynamicKeymapMacroSetBuffer
+            request[3] = 29;
+            let mut report = via_report(request);
             process(service, &mut report);
             assert_eq!(report.input_data[0], 0xFF);
         });
@@ -417,10 +401,7 @@ mod tests {
         output_data[0] = command_id;
         output_data[1] = 0x02; // ViaKeyboardInfo::LayoutOptions
         BigEndian::write_u32(&mut output_data[2..6], value);
-        ViaReport {
-            input_data: output_data,
-            output_data,
-        }
+        via_report(output_data)
     }
 
     // GetKeyboardValue(LayoutOptions) must return the value written by

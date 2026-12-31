@@ -44,7 +44,7 @@ name = "idle_status_reads_are_served"
 steps = [
   { rynk = { cmd = "GetBatteryStatus", reply = "Unavailable" } },
   { rynk = { cmd = "GetWpm", reply = 0 } },
-  { rynk = { cmd = "GetSleepState", reply = false } },
+  { rynk = { cmd = "GetSleepState", reply = "Active" } },
   { rynk = { cmd = "GetLedIndicator", reply = { num_lock = false, caps_lock = false, scroll_lock = false, compose = false, kana = false } } },
 ]
 
@@ -54,7 +54,7 @@ name = "connection_reads_agree_with_each_other"
 features = ["!dongle"]
 steps = [
   { rynk = { cmd = "GetConnectionType", reply = "Usb" } },
-  { rynk = { cmd = "GetConnectionStatus", reply = { usb = "Configured", ble = [{ state = "Inactive", bonded = false }, { state = "Inactive", bonded = false }, { state = "Inactive", bonded = false }], selected = 0, preferred = "Usb" } } },
+  { rynk = { cmd = "GetConnectionStatus", reply = { usb = "Configured", ble = [{ state = "Inactive", bonded = false, suspended = false }, { state = "Inactive", bonded = false, suspended = false }, { state = "Inactive", bonded = false, suspended = false }], selected = 0, preferred = "Usb" } } },
 ]
 
 # Profile bounds come from `num_ble_profiles`; a profile past them is refused

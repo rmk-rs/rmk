@@ -40,7 +40,7 @@ RMK provides built-in event types organized by category. All of them are exporte
 - `ActiveLayerEvent` - Topmost active layer index
 - `LedIndicatorEvent` - LED indicator state (NumLock, CapsLock, ScrollLock)
 - `WpmEvent` - Words per minute estimate
-- `SleepStateEvent` - Sleep state
+- `SleepStateEvent` - Sleep state (`Active`, `Idle`, `Sleep`, `Dormant`)
 
 **Battery Events**:
 
@@ -50,7 +50,7 @@ RMK provides built-in event types organized by category. All of them are exporte
 
 **Connection Events**:
 
-- `ConnectionStatusChangeEvent` - Full `ConnectionStatus` snapshot (USB lifecycle, BLE profile/state/bond, preferred transport); fires on every transition.
+- `ConnectionStatusChangeEvent` - Full `ConnectionStatus` snapshot (USB lifecycle, BLE profile/state/bond/suspend, preferred transport); fires on every transition.
 
 **Split Keyboard Events** (when split is enabled):
 
