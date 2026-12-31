@@ -1210,8 +1210,8 @@ fn full_buffer_waiting_combo_during_macro_holds_queue_rereads_layer() {
         }
         kb.held_buffer
             .push(HeldKey::input(KeyboardEvent::key(0, 1, true), mo!(1), now));
-        kb.process_action(Action::TriggerMacro(0), KeyboardEvent::key(0, 0, true))
-            .await;
+        let event = KeyboardEvent::key(0, 0, true);
+        kb.process_action(Action::TriggerMacro(0), event, event.source).await;
         assert!(kb.macro_holds_queue);
         assert_eq!(kb.held_buffer.keys.len(), 15);
 
@@ -1335,7 +1335,7 @@ fn layer_activation_supports_layers_above_32() {
 fn sticky_layer_change_supports_layers_above_32() {
     block_on(async {
         let mut behavior = BehaviorConfig::default();
-        behavior.sticky_key.default_profile.release_on.set_layer_change(true);
+        behavior.sticky_key.default_profile.release_on.layer_change = true;
         let behavior_config: &'static mut BehaviorConfig = Box::leak(Box::new(behavior));
         let per_key_config: &'static PositionalConfig<1, 2> = Box::leak(Box::new(PositionalConfig::default()));
         let mut layers = [[[KeyAction::No; 2]; 1]; 35];
@@ -1416,7 +1416,7 @@ fn process_action_publishes_resolved_action_events() {
 
         for (input, col, pressed, expected) in cases {
             let event = KeyboardEvent::key(0, col, pressed);
-            keyboard.process_action(input, event).await;
+            keyboard.process_action(input, event, event.source).await;
             assert_eq!(
                 sub.try_next_message_pure(),
                 Some(ActionEvent {

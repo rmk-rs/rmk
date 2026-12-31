@@ -260,6 +260,8 @@ pub enum KeyboardEventSource {
     KeyCode(HidKeyCode),
     /// A momentary layer hold, independent of the keymap.
     TempLayer(u8),
+    /// Output of the sticky key held in this active slot.
+    Sticky(u8),
 }
 
 impl KeyboardEventSource {

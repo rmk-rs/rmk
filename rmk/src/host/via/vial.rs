@@ -117,7 +117,7 @@ pub(crate) async fn process_vial<'a>(
                 SettingKey::None => report.input_data[0] = 0xFF,
                 SettingKey::ComboTimeout => write_ms(ctx.combo_timeout().as_millis() as u16),
                 SettingKey::MorseTimeout => write_ms(ctx.morse_default_profile().hold_timeout_ms().unwrap_or(250)),
-                SettingKey::OneShotTimeout => write_ms(ctx.one_shot_timeout().as_millis() as u16),
+                SettingKey::OneShotTimeout => write_ms(ctx.one_shot_timeout()),
                 SettingKey::TapInterval => write_ms(ctx.tap_interval()),
                 SettingKey::TapCapslockInterval => write_ms(ctx.tap_capslock_interval()),
                 SettingKey::PermissiveHold => {
@@ -222,6 +222,16 @@ pub(crate) async fn process_vial<'a>(
                         let double_tap = from_via_keycode(LittleEndian::read_u16(&report.output_data[8..10]));
                         let hold_after_tap = from_via_keycode(LittleEndian::read_u16(&report.output_data[10..12]));
                         let timeout_ms = LittleEndian::read_u16(&report.output_data[12..14]);
+
+                        // Morse slots hold a single `Action`, which can't express a sticky key.
+                        if [tap, hold, double_tap, hold_after_tap]
+                            .iter()
+                            .any(|a| matches!(a, KeyAction::Sticky(..)))
+                        {
+                            warn!("Sticky keys can't be used in a tap dance");
+                            report.input_data[0] = 0xFF;
+                            return;
+                        }
 
                         let _ = ctx
                             .update_morse(morse_idx, |morse: &mut Morse| {

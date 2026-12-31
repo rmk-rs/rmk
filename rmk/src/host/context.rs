@@ -10,6 +10,10 @@ use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
+#[cfg(all(feature = "vial", feature = "storage"))]
+use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
+#[cfg(feature = "rynk")]
+use rmk_types::sticky::StickyProfile;
 
 use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::event::{BatteryStatusEvent, KeyboardEventSource, LedIndicatorEvent, StateEvent};
@@ -169,11 +173,31 @@ impl<'a> KeyboardContext<'a> {
         Ok(true)
     }
 
+    #[cfg(feature = "rynk")]
+    pub fn get_sticky_profile(&self, idx: u8) -> Option<StickyProfile> {
+        self.keymap.get_sticky_profile(idx)
+    }
+
+    /// Replace sticky profile `idx` (`STICKY_PROFILE_DEFAULT` for the default one) and persist.
+    /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
+    #[cfg(feature = "rynk")]
+    pub async fn set_sticky_profile(&self, idx: u8, profile: StickyProfile) -> Result<bool, ()> {
+        if !self.keymap.set_sticky_profile(idx, &profile) {
+            return Ok(false);
+        }
+        #[cfg(feature = "storage")]
+        store(StorageKey::sticky_profile(idx), profile).await?;
+        #[cfg(not(feature = "storage"))]
+        let _ = profile;
+        Ok(true)
+    }
+
     pub fn combo_timeout(&self) -> Duration {
         self.keymap.combo_timeout()
     }
 
-    pub fn one_shot_timeout(&self) -> Duration {
+    #[cfg(feature = "vial")]
+    pub fn one_shot_timeout(&self) -> u16 {
         self.keymap.one_shot_timeout()
     }
 
@@ -200,10 +224,15 @@ impl<'a> KeyboardContext<'a> {
         Ok(())
     }
 
+    #[cfg(feature = "vial")]
     pub async fn set_one_shot_timeout(&self, ms: u16) -> Result<(), ()> {
-        self.keymap.set_one_shot_timeout(Duration::from_millis(ms as u64));
+        self.keymap.set_one_shot_timeout(ms);
         #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
+        {
+            let cfg = self.keymap.sticky_profile(STICKY_PROFILE_DEFAULT);
+            let profile = cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default());
+            store(StorageKey::sticky_profile(STICKY_PROFILE_DEFAULT), profile).await?;
+        }
         Ok(())
     }
 
@@ -239,8 +268,6 @@ impl<'a> KeyboardContext<'a> {
     pub async fn set_behavior_config(&self, cfg: BehaviorConfig) -> Result<(), ()> {
         self.keymap
             .set_combo_timeout(Duration::from_millis(cfg.combo_timeout_ms as u64));
-        self.keymap
-            .set_one_shot_timeout(Duration::from_millis(cfg.oneshot_timeout_ms as u64));
         self.keymap.set_tap_interval(cfg.tap_interval_ms);
         self.keymap.set_tap_capslock_interval(cfg.tap_capslock_interval_ms);
         self.keymap.set_morse_default_profile(cfg.morse_default_profile);

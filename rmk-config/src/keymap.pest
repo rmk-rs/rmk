@@ -54,8 +54,8 @@ wm_action = { ^"WM" ~ "(" ~ keycode_name ~ "," ~ modifier_combination ~ ")" }
 // MOD(modifier) - Held Modifier Combination
 mod_action = { ^"MOD" ~ "(" ~ modifier_combination ~ ")" }
 
-// Rule 4.6: OSM(modifier) - One-Shot Modifier (requires quotes)
-osm_action = { ^"OSM" ~ "(" ~ modifier_combination ~ ")" }
+// Rule 4.6: OSM(modifier[, profile]) - One-Shot / Sticky Modifier
+osm_action = { ^"OSM" ~ "(" ~ modifier_combination ~ ("," ~ profile_name)? ~ ")" }
 
 // Rule 4.1: DF(n) - Switch Default Layer
 df_action = { ^"DF" ~ "(" ~ layer_reference ~ ")" }
@@ -72,11 +72,11 @@ lm_action = { ^"LM" ~ "(" ~ layer_reference ~ "," ~ modifier_combination ~ ")" }
 // Rule 4.4: LT(n, key) - Layer Activate or Tap Key (Tap/Hold)
 lt_action = { ^"LT" ~ "(" ~ layer_reference ~ "," ~ nestable_action ~ ("," ~ profile_name)? ~ ")" }
 
-// Rule 4.5: OSL(n) - One-Shot Layer
-osl_action = { ^"OSL" ~ "(" ~ layer_reference ~ ")" }
+// Rule 4.5: OSL(n[, profile]) - One-Shot / Sticky Layer
+osl_action = { ^"OSL" ~ "(" ~ layer_reference ~ ("," ~ profile_name)? ~ ")" }
 
 // Rule 4.10: SK(action[, profile]) - Sticky key
-sk_action = { ^"SK" ~ "(" ~ sk_target ~ ("," ~ profile_name)? ~ ")" }
+sk_action = { ^"SK" ~ "(" ~ nestable_action ~ ("," ~ profile_name)? ~ ")" }
 
 // Rule 4.7: TT(n) - Layer Activate or Tap Toggle
 tt_action = { ^"TT" ~ "(" ~ layer_reference ~ ")" }
@@ -93,20 +93,16 @@ layer_action = _{
     osl_action | tt_action | tg_action | to_action
 }
 
-// Single-action forms allowed inside `SK(...)` (excludes composite key-level forms
-// and legacy `OSM`/`OSL` one-shot wrappers). The bare `keycode_name` fallback (not
-// `simple_keycode`) keeps a lone `,` from being accepted as a slot argument.
-sk_target = _{
+// Actions that resolve to a single `Action` and may therefore be nested inside
+// the tap/hold slots of MT/TH/LT or inside SK. Composite forms (MT/TH/LT/TT/TD/
+// OSM/OSL/SK/Transparent) are intentionally excluded — they only exist at the
+// top level. The bare `keycode_name` fallback (not `simple_keycode`) keeps a
+// lone `,` from being accepted as a slot argument.
+nestable_action = _{
     wm_action | mod_action | shifted_action | trigger_macro_action |
     df_action | pdf_action | mo_action | lm_action | tg_action | to_action |
     stn_action | keycode_name
 }
-
-// Actions that resolve to a single `Action` and may therefore be nested inside
-// the tap/hold slots of MT/TH/LT. Composite forms (MT/TH/LT/TT/TD/SK/Transparent)
-// are intentionally excluded — they only exist at the top level.
-// `osm_action` and `osl_action` must precede `sk_target`'s `keycode_name` fallback.
-nestable_action = _{ osm_action | osl_action | sk_target }
 
 // Rule 5: MT(key, modifier) - Modifier Tap-Hold
 mt_action = { ^"MT" ~ "(" ~ nestable_action ~ "," ~ modifier_combination ~ ("," ~ profile_name)? ~ ")" }

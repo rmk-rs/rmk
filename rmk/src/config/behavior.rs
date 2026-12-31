@@ -17,8 +17,6 @@ pub struct BehaviorConfig {
     pub default_layer: u8,
     pub tri_layer: Option<[u8; 3]>,
     pub tap: TapConfig,
-    pub one_shot: OneShotConfig,
-    pub one_shot_modifiers: OneShotModifiersConfig,
     pub sticky_key: StickyKeyConfig,
     pub combo: CombosConfig,
     pub fork: ForksConfig,
@@ -54,8 +52,9 @@ pub struct AutoMouseLayerConfig {
     pub threshold: u16,
     /// When `true`, pressing a key outside [`Self::deactivate_except`] deactivates [`Self::target_layer`] immediately.
     ///
-    /// Layer switches, macro triggers, one-shot modifiers, and other actions that emit
-    /// no keycode or modifier never trigger deactivation.
+    /// Layer switches (including `OSL`), macro trigger keys, user keys, and keyboard
+    /// controls never trigger deactivation; resolved actions (including `SK`/`OSM`,
+    /// `Again`/`Repeat`, `GraveEscape`, and macro-emitted keycodes) are classified directly.
     pub deactivate_on_key: bool,
     /// Key group (built-in groups, actions, or matrix positions) spared from deactivation
     /// when [`Self::deactivate_on_key`] is set. Defaults to [`KeyGroup::mouse()`].
@@ -195,38 +194,15 @@ impl Default for MorsesConfig {
     }
 }
 
-/// Config for one shot behavior
-#[derive(Clone, Copy, Debug)]
-pub struct OneShotConfig {
-    /// Timeout after which modifiers/layers are canceled/released
-    pub timeout: Duration,
-}
-
-impl Default for OneShotConfig {
-    fn default() -> Self {
-        Self {
-            timeout: Duration::from_secs(1),
-        }
-    }
-}
-
-/// Config for one-shot behavior
-#[derive(Clone, Copy, Debug, Default)]
-pub struct OneShotModifiersConfig {
-    /// Should modifiers be active from keypress (sticky modifiers)
-    pub activate_on_keypress: bool,
-    /// If true, OSM releases on next key press (ZMK skq); if false, on next key release (ZMK skn)
-    pub quick_release: bool,
-}
-
 /// Configuration for one sticky key profile.
 #[derive(Clone, Copy, Debug)]
 pub struct StickyProfile {
     /// Release conditions after source release; the first match wins.
     pub release_on: StickyReleaseConditions,
     /// Key group excluded from consumption and hold detection; presses restart the wait timer.
-    /// Defaults to [`KeyGroup::empty()`] in `.rodata`.
-    pub ignore: &'static KeyGroup,
+    ///
+    /// With the `rynk` feature, the keymap holds the runtime copy and this stays the compiled-in default.
+    pub ignore: Option<&'static KeyGroup>,
     /// Milliseconds to wait after source release; `0` disables expiry.
     pub wait_timeout_ms: u16,
     /// Hold duration in milliseconds that ends the sticky on source release; `0` disables duration check.
@@ -237,10 +213,29 @@ impl Default for StickyProfile {
     fn default() -> Self {
         Self {
             release_on: StickyReleaseConditions::default(),
-            ignore: KeyGroup::empty(),
+            ignore: None,
             wait_timeout_ms: DEFAULT_STICKY_WAIT_TIMEOUT_MS,
             hold_timeout_ms: DEFAULT_STICKY_HOLD_TIMEOUT_MS,
         }
+    }
+}
+
+#[cfg(any(feature = "rynk", all(feature = "host", feature = "storage")))]
+impl StickyProfile {
+    pub(crate) fn to_sticky_profile(self, ignore: KeyGroup) -> rmk_types::sticky::StickyProfile {
+        rmk_types::sticky::StickyProfile {
+            release_on: self.release_on,
+            ignore,
+            wait_timeout_ms: self.wait_timeout_ms,
+            hold_timeout_ms: self.hold_timeout_ms,
+        }
+    }
+
+    /// Updates scalar settings on `self`, preserving `self.ignore` as the compiled-in default.
+    pub(crate) fn update_from(&mut self, profile: &rmk_types::sticky::StickyProfile) {
+        self.release_on = profile.release_on;
+        self.wait_timeout_ms = profile.wait_timeout_ms;
+        self.hold_timeout_ms = profile.hold_timeout_ms;
     }
 }
 
@@ -250,7 +245,43 @@ pub struct StickyKeyConfig {
     pub default_profile: StickyProfile,
     /// Named sticky profiles (`[behavior.sticky_key.profiles]`), indexed by
     /// `KeyAction::Sticky(_, idx)`. A missing index resolves to [`Self::default_profile`].
+    ///
+    /// With the `rynk` feature, free slots are filled with [`StickyProfile::default()`] so a host
+    /// can edit them without duplicating the board default; use `STICKY_PROFILE_DEFAULT` (255) for
+    /// [`Self::default_profile`].
     pub profiles: Vec<StickyProfile, MAX_STICKY_PROFILES>,
+}
+
+impl StickyKeyConfig {
+    pub(crate) fn profile(&self, idx: u8) -> &StickyProfile {
+        self.profiles.get(idx as usize).unwrap_or(&self.default_profile)
+    }
+
+    /// Give every free slot [`StickyProfile::default()`] so a host can edit it.
+    #[cfg(feature = "rynk")]
+    pub(crate) fn fill_profiles(&mut self) {
+        while self.profiles.push(StickyProfile::default()).is_ok() {}
+    }
+
+    /// The profile a host addresses at `idx`; only `STICKY_PROFILE_DEFAULT` names the default one.
+    #[cfg(feature = "rynk")]
+    pub(crate) fn get(&self, idx: u8) -> Option<&StickyProfile> {
+        if idx == rmk_types::sticky::STICKY_PROFILE_DEFAULT {
+            Some(&self.default_profile)
+        } else {
+            self.profiles.get(idx as usize)
+        }
+    }
+
+    /// Mutable counterpart to [`Self::get`].
+    #[cfg(feature = "rynk")]
+    pub(crate) fn get_mut(&mut self, idx: u8) -> Option<&mut StickyProfile> {
+        if idx == rmk_types::sticky::STICKY_PROFILE_DEFAULT {
+            Some(&mut self.default_profile)
+        } else {
+            self.profiles.get_mut(idx as usize)
+        }
+    }
 }
 
 /// A combo slot in the board's behavior configuration.

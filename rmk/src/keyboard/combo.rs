@@ -110,6 +110,7 @@ impl Keyboard<'_> {
                                             .is_some_and(|r| r.time.saturating_duration_since(k.time) < hold)
                                             .then(|| Self::action_from_pattern(self.keymap, &k.action, TAP))?
                                     }
+                                    KeyAction::Sticky(a, _) => a,
                                     _ => k.action.to_action(),
                                 },
                                 k.time,

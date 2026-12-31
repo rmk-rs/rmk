@@ -188,7 +188,7 @@ impl MouseState {
                 }
                 return motion_report(report);
             }
-            key if (MouseBtn1..=MouseBtn8).contains(&key) => {
+            key if key.is_mouse_button() => {
                 let mask = 1 << (key as u8 - MouseBtn1 as u8);
                 self.buttons = if pressed {
                     self.buttons | mask
