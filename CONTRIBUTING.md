@@ -81,7 +81,7 @@ A good bug report shouldn't leave others needing to chase you up for more inform
 - Collect information about the bug:
   - Log (Traceback)
   - Your target platform(stm32, rp2040, etc.)
-  - Version of RMK and your Rust complier 
+  - Version of RMK and your Rust compiler 
   - Possibly your keyboard config
   - Can you reliably reproduce the issue?
 

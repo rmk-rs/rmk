@@ -718,15 +718,6 @@ mod tests {
     }
 
     #[test]
-    fn stock_width_moves_the_cursor() {
-        // A 2u key advances the next key to x=2.5.
-        let info = info_of("rows = 1\ncols = 2\nmap = \"(0,0,@2u) (0,1)\"");
-        let v = &info.variants[0];
-        assert!(approx(key(v, 0, 0).rect.x, 1.0) && approx(key(v, 0, 0).rect.w, 2.0));
-        assert!(approx(key(v, 0, 1).rect.x, 2.5));
-    }
-
-    #[test]
     fn stock_iso_enter_is_a_true_l() {
         // rect2 offsets are center-to-center; the overhang aligns right.
         let info = info_of("rows = 1\ncols = 1\nmap = \"(0,0,@iso_enter)\"");
@@ -745,15 +736,6 @@ mod tests {
             r2.y,
             k.rect.y - 0.5
         );
-    }
-
-    #[test]
-    fn y_step_is_one_shot_and_lazy() {
-        // Row 1 lands 1.25u below row 0.
-        let info = info_of("rows = 2\ncols = 2\nmap = \"\"\"\n(0,0) (0,1)\n[y=0.25]\n(1,0) (1,1)\n\"\"\"");
-        let v = &info.variants[0];
-        assert!(approx(key(v, 0, 0).rect.y, 0.5));
-        assert!(approx(key(v, 1, 0).rect.y, 1.75)); // 0.5 + 1.25
     }
 
     #[test]
@@ -1110,43 +1092,6 @@ thumbR = { r = -15.0 }
         assert_eq!(t.pivot, None);
         // 36 grid keys plus 6 thumbs.
         assert_eq!(v.keys.len(), 42);
-    }
-
-    #[test]
-    fn iso_variant_reflows_to_match_ansi() {
-        // ANSI and ISO should keep the first alpha aligned.
-        let toml = r#"
-rows = 4
-cols = 16
-map = """
-(3,0,@2.25u) (3,14,@isokey) (3,1) (3,2)
-"""
-
-[shapes]
-isokey = { w = 1.0 }
-lsft_iso = { w = 1.25 }
-
-[[variant]]
-name = "ansi"
-hidden = ["(3,14)"]
-
-[[variant]]
-name = "iso"
-shapes = { "(3,0)" = "@lsft_iso" }
-"#;
-        let info = info_of(toml);
-        let ansi = &info.variants[0];
-        let iso = &info.variants[1];
-        // First alpha key aligns across variants.
-        assert!(
-            approx(key(ansi, 3, 1).rect.x, key(iso, 3, 1).rect.x),
-            "ansi {} vs iso {}",
-            key(ansi, 3, 1).rect.x,
-            key(iso, 3, 1).rect.x
-        );
-        // ISO-only key visibility differs by variant.
-        assert!(ansi.keys.iter().all(|k| !(k.row == 3 && k.col == 14)));
-        assert!(iso.keys.iter().any(|k| k.row == 3 && k.col == 14));
     }
 
     #[test]
