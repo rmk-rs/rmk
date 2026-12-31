@@ -115,7 +115,7 @@ Browse the examples in the [`examples`](https://github.com/rmk-rs/rmk/tree/main/
       Finished release [optimized + debuginfo] target(s) in 0.21s
       Running `elf2uf2-rs -d 'target\thumbv6m-none-eabi\release\rmk-rp2040'`
       Found pico uf2 disk G:\
-      Transfering program to pico
+      Transferring program to pico
       173.00 KB / 173.00 KB [=======================] 100.00 % 193.64 KB/s
       ```
 

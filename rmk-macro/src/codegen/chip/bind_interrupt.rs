@@ -177,39 +177,25 @@ pub(crate) fn bind_interrupt_default(
 
     match chip.series {
         rmk_config::resolved::hardware::ChipSeries::Stm32 => {
-            if let Some(usb_info) = communication.get_usb_info() {
+            let usb_interrupt = communication.get_usb_info().map(|usb_info| {
                 let interrupt_name = format_ident!("{}", usb_info.interrupt_name);
                 let peripheral_name = format_ident!("{}", usb_info.peripheral_name);
                 quote! {
-                    use ::embassy_stm32::bind_interrupts;
-                    bind_interrupts!(struct Irqs {
-                        #interrupt_name => ::embassy_stm32::usb::InterruptHandler<::embassy_stm32::peripherals::#peripheral_name>;
-                        #gpio_interrupts
-                        #display_interrupt
-                        #extern_irqs
-                    });
+                    #interrupt_name => ::embassy_stm32::usb::InterruptHandler<::embassy_stm32::peripherals::#peripheral_name>;
                 }
-            } else if async_matrix {
-                quote! {
-                    use ::embassy_stm32::bind_interrupts;
-                    bind_interrupts!(struct Irqs {
-                        #gpio_interrupts
-                        #display_interrupt
-                        #extern_irqs
-                    });
-                }
-            } else if !display_interrupt.is_empty() {
-                quote! {
-                    use ::embassy_stm32::bind_interrupts;
-                    bind_interrupts!(struct Irqs {
-                        #display_interrupt
-                        #extern_irqs
-                    });
-                }
-            } else {
-                quote! {
+            });
+            if usb_interrupt.is_none() && !async_matrix && display_interrupt.is_empty() {
+                return extern_irqs;
+            }
+
+            quote! {
+                use ::embassy_stm32::bind_interrupts;
+                bind_interrupts!(struct Irqs {
+                    #usb_interrupt
+                    #gpio_interrupts
+                    #display_interrupt
                     #extern_irqs
-                }
+                });
             }
         }
         rmk_config::resolved::hardware::ChipSeries::Nrf52 => {

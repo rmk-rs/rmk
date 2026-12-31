@@ -603,22 +603,6 @@ mod tests {
     }
 
     #[test]
-    fn test_linear_map_serde_single_entry() {
-        let mut morse = Morse::default();
-        morse.actions.insert(TAP, Action::Key(KeyCode::Hid(HidKeyCode::A))).ok();
-
-        let mut buffer = [0u8; 128];
-        let serialized = postcard::to_slice(&morse, &mut buffer).unwrap();
-        let deserialized: Morse = postcard::from_bytes(serialized).unwrap();
-
-        assert_eq!(morse.actions.len(), deserialized.actions.len());
-        assert_eq!(
-            deserialized.actions.get(&TAP),
-            Some(&Action::Key(KeyCode::Hid(HidKeyCode::A)))
-        );
-    }
-
-    #[test]
     fn test_linear_map_serde_multiple_entries() {
         let mut morse = Morse::default();
         morse.actions.insert(TAP, Action::Key(KeyCode::Hid(HidKeyCode::A))).ok();

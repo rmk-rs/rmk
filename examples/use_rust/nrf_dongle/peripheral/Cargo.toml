@@ -19,6 +19,7 @@ rmk = { path = "../../../../rmk", default-features = false, features = [
     "defmt",
     "storage",
     "split",
+    "dongle", # Match the central's BLE profile count in split connection snapshots.
     "nrf54l15_ble",
 ] }
 

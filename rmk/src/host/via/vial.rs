@@ -110,29 +110,16 @@ pub(crate) async fn process_vial<'a>(
         }
         VialCommand::GetBehaviorSetting => {
             report.input_data.fill(0xFF);
-            let value = u16::from_le_bytes([report.output_data[2], report.output_data[3]]);
+            let key = LittleEndian::read_u16(&report.output_data[2..4]);
             report.input_data[0] = 0;
-            match value.into() {
+            let mut write_ms = |ms| LittleEndian::write_u16(&mut report.input_data[1..3], ms);
+            match key.into() {
                 SettingKey::None => report.input_data[0] = 0xFF,
-                SettingKey::ComboTimeout => {
-                    let combo_timeout = ctx.combo_timeout().as_millis() as u16;
-                    LittleEndian::write_u16(&mut report.input_data[1..3], combo_timeout);
-                }
-                SettingKey::MorseTimeout => {
-                    let tapping_term = ctx.morse_default_profile().hold_timeout_ms().unwrap_or(250);
-                    LittleEndian::write_u16(&mut report.input_data[1..3], tapping_term);
-                }
-                SettingKey::OneShotTimeout => {
-                    LittleEndian::write_u16(&mut report.input_data[1..3], ctx.one_shot_timeout());
-                }
-                SettingKey::TapInterval => {
-                    let tap_interval = ctx.tap_interval();
-                    LittleEndian::write_u16(&mut report.input_data[1..3], tap_interval);
-                }
-                SettingKey::TapCapslockInterval => {
-                    let tap_capslock_interval = ctx.tap_capslock_interval();
-                    LittleEndian::write_u16(&mut report.input_data[1..3], tap_capslock_interval);
-                }
+                SettingKey::ComboTimeout => write_ms(ctx.combo_timeout().as_millis() as u16),
+                SettingKey::MorseTimeout => write_ms(ctx.morse_default_profile().hold_timeout_ms().unwrap_or(250)),
+                SettingKey::OneShotTimeout => write_ms(ctx.one_shot_timeout()),
+                SettingKey::TapInterval => write_ms(ctx.tap_interval()),
+                SettingKey::TapCapslockInterval => write_ms(ctx.tap_capslock_interval()),
                 SettingKey::PermissiveHold => {
                     report.input_data[1] =
                         u8::from(ctx.morse_default_profile().mode() == Some(MorseMode::PermissiveHold));
@@ -141,17 +128,11 @@ pub(crate) async fn process_vial<'a>(
                     report.input_data[1] =
                         u8::from(ctx.morse_default_profile().mode() == Some(MorseMode::HoldOnOtherPress));
                 }
-                SettingKey::QuickTapTerm => {
-                    let quick_tap_term = ctx.morse_default_profile().quick_tap_timeout_ms().unwrap_or(0);
-                    LittleEndian::write_u16(&mut report.input_data[1..3], quick_tap_term);
-                }
+                SettingKey::QuickTapTerm => write_ms(ctx.morse_default_profile().quick_tap_timeout_ms().unwrap_or(0)),
                 SettingKey::UnilateralTap => {
                     report.input_data[1] = u8::from(ctx.morse_default_profile().unilateral_tap().unwrap_or(false));
                 }
-                SettingKey::PriorIdleTime => {
-                    let prior_idle_time = ctx.morse_prior_idle_time().as_millis() as u16;
-                    LittleEndian::write_u16(&mut report.input_data[1..3], prior_idle_time);
-                }
+                SettingKey::PriorIdleTime => write_ms(ctx.morse_prior_idle_time().as_millis() as u16),
             }
         }
         VialCommand::SetBehaviorSetting => {
