@@ -56,14 +56,21 @@ pub(crate) struct ProfileManager<const PROFILES: usize> {
 }
 
 impl<const PROFILES: usize> ProfileManager<PROFILES> {
-    /// Create the manager and restore the stored bonds and selected profile from storage.
-    pub(crate) async fn new() -> Self {
-        let mut manager = Self {
+    /// Create an empty manager without loading persisted state from storage.
+    // Kept synchronous and never inlined so callers can construct `Self` in-place
+    // and await `restore()` via `poll_separately` without a `Poll<Self>` stack buffer.
+    #[inline(never)]
+    pub(crate) fn empty() -> Self {
+        Self {
             profiles: [const { Watch::new() }; PROFILES],
             updated_active_profile: Signal::new(),
             pairing: Cell::new(None),
-        };
-        for (profile, state) in manager.profiles.iter_mut().enumerate() {
+        }
+    }
+
+    /// Restore the stored bonds and selected profile from storage.
+    pub(crate) async fn restore(&mut self) {
+        for (profile, state) in self.profiles.iter_mut().enumerate() {
             *state = match read(StorageKey::bond_info(profile as u8)).await {
                 Ok(Some(info)) if !info.removed => Watch::new_with(info),
                 _ => Watch::new(),
@@ -82,9 +89,15 @@ impl<const PROFILES: usize> ProfileManager<PROFILES> {
             }
         };
         for profile in 0..PROFILES as u8 {
-            set_ble_bonded(profile, manager.bond_info(profile).is_some());
+            set_ble_bonded(profile, self.bond_info(profile).is_some());
         }
         select_ble_profile(selected);
+    }
+
+    /// Create the manager and restore the stored bonds and selected profile from storage.
+    pub(crate) async fn new() -> Self {
+        let mut manager = Self::empty();
+        manager.restore().await;
         manager
     }
 

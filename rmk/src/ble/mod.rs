@@ -249,7 +249,7 @@ where
 
         #[cfg(not(feature = "split"))]
         {
-            poll_separately(keyboard).await
+            keyboard.await
         }
         #[cfg(feature = "split")]
         {
@@ -319,7 +319,8 @@ async fn run_ble_keyboard<
 
     // Restore the persisted state from storage
     poll_separately(pin!(restore_preferred_connection())).await;
-    let profile_manager: ProfileManager<TOTAL_BLE_PROFILES> = poll_separately(pin!(ProfileManager::new())).await;
+    let mut profile_manager: ProfileManager<TOTAL_BLE_PROFILES> = ProfileManager::empty();
+    poll_separately(pin!(profile_manager.restore())).await;
 
     let mut peripheral = stack.peripheral();
     let runner = stack.runner();
