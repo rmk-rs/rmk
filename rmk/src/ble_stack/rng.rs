@@ -8,13 +8,7 @@ use core::cell::RefCell;
 use bt_hci::cmd::le::LeRand;
 use bt_hci::controller::ControllerCmdSync;
 // Link the selected software crypto drivers.
-#[cfg(any(
-    test,
-    feature = "_nrf_ble",
-    feature = "_esp_ble",
-    feature = "pico_w_ble",
-    feature = "sf32lb52x_ble"
-))]
+#[cfg(any(test, feature = "_ble_rustcrypto"))]
 use embassy_crypto_rustcrypto as _;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
