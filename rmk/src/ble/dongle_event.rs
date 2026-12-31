@@ -1,5 +1,6 @@
 //! The keyboard's dongle event service.
 
+use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use trouble_host::prelude::{DefaultPacketPool, GattConnection};
 
 use crate::ble::ble_server::Server;
@@ -10,9 +11,16 @@ use crate::event::{
     WpmEvent,
 };
 
+/// Send one event to the dongle. It is dropped unless the dongle has subscribed.
+pub(crate) async fn notify(server: &Server<'_>, conn: &GattConnection<'_, '_, DefaultPacketPool>, event: &DongleEvent) {
+    let mut buf = [0u8; DONGLE_EVENT_MAX];
+    if let Ok(encoded) = postcard::to_slice(event, &mut buf) {
+        let _ = server.dongle_event_service.event.notify_raw(conn, encoded, false).await;
+    }
+}
+
 /// Stream keyboard events to the dongle until the connection drops.
 pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, DefaultPacketPool>) {
-    use embassy_sync::blocking_mutex::raw::NoopRawMutex;
     use embassy_sync::channel::Channel;
     use futures::FutureExt;
 
@@ -51,12 +59,8 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
     };
 
     let notify_events = async {
-        let mut buf = [0u8; DONGLE_EVENT_MAX];
         loop {
-            let event = queue.receive().await;
-            if let Ok(encoded) = postcard::to_slice(&event, &mut buf) {
-                let _ = server.dongle_event_service.event.notify_raw(conn, encoded, false).await;
-            }
+            notify(server, conn, &queue.receive().await).await;
         }
     };
 

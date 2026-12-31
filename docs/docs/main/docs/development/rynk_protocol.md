@@ -54,7 +54,7 @@ Sticky profiles and auto-mouse layers keep their key groups' custom items in one
 
 `DeviceCapabilities` lists the BLE profiles a host can address: host profiles `0..num_ble_profiles`, plus the dongle profile at index `dongle_profile` when it is set. The profile commands below answer `Invalid` for any other index.
 
-`GetConnectionStatus` returns every profile at once, and each `ConnectionChange` push carries the same payload. `ble[i]` is profile `i`, so `ble` holds the host profiles, then the dongle profile; without BLE (`ble_enabled` false) its entries stay `Inactive`. `selected` is the profile that carries input when BLE is active. `state` is `Connected` only when the profile has an encrypted link that can carry input. `bonded` reports whether the profile has a paired host, and is false while the selected profile waits to pair a new one.
+`GetConnectionStatus` returns every profile at once, and each `ConnectionChange` push carries the same payload. `ble[i]` is profile `i`, so `ble` holds the host profiles, then the dongle profile; without BLE (`ble_enabled` false) its entries stay `Inactive`. `selected` is the profile that carries input when BLE is active. `state` is `Connected` only when the profile has an encrypted link that can carry input. `bonded` reports whether the profile has a paired host, and is false while the selected profile waits to pair a new one. `suspended` reports whether the connected host sent HID suspend.
 
 The transport that carries input follows one rule: USB is ready when `usb` is `Configured` or `Suspended`, BLE is ready when `ble[selected].state` is `Connected`, and `preferred` decides when both are ready; `ConnectionStatus::decide_active()` (`decide_active_connection` in `rynk-wasm`) applies this rule. `GetConnectionType` returns only `preferred`.
 
@@ -139,7 +139,7 @@ The lock belongs to the connection and starts locked; `Lock` or disconnection re
 | `0x0803` | `GetBatteryStatus`     | `()`                      | `BatteryStatus`         |         |                                                                                                     |
 | `0x0804` | `GetPeripheralStatus`  | `u8`                      | `PeripheralStatus`      | `split` |                                                                                                     |
 | `0x0805` | `GetWpm`               | `()`                      | `u16`                   |         | Latest WPM, sourced from the `WpmUpdate` topic snapshot.                                            |
-| `0x0806` | `GetSleepState`        | `()`                      | `bool`                  |         | Latest sleep flag, sourced from the `SleepState` topic snapshot.                                    |
+| `0x0806` | `GetSleepState`        | `()`                      | `SleepState`            |         | Latest sleep state, sourced from the `SleepState` topic snapshot.                                   |
 | `0x0807` | `GetLedIndicator`      | `()`                      | `LedIndicator`          |         | Latest HID LED bitmap, sourced from the `LedIndicatorChange` topic snapshot.                        |
 
 ## Topics
@@ -151,6 +151,6 @@ Topics are best-effort pushes; the `Get*` endpoints above mirror their payloads 
 | `0x8001` | `LayerChange`         | `u8`               |         |       |
 | `0x8002` | `WpmUpdate`           | `u16`              |         |       |
 | `0x8003` | `ConnectionChange`    | `ConnectionStatus` |         |       |
-| `0x8004` | `SleepState`          | `bool`             |         |       |
+| `0x8004` | `SleepState`          | `SleepState`       |         |       |
 | `0x8005` | `LedIndicatorChange`  | `LedIndicator`     |         |       |
 | `0x8006` | `BatteryStatusChange` | `BatteryStatus`    |         |       |

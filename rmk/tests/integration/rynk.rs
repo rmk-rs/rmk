@@ -10,7 +10,7 @@
 //! Endpoint coverage lives in `tests/scenarios/rynk_*.toml`; this file keeps the
 //! cases TOML cannot express.
 
-use rmk::event::{ConnectionStatusChangeEvent, LedIndicatorEvent, SleepStateEvent, WpmEvent, publish_event_async};
+use rmk::event::{LedIndicatorEvent, WpmEvent, publish_event_async};
 use rmk::k;
 use rmk::test_support::test_block_on;
 use rmk::types::keycode::HidKeyCode;
@@ -18,6 +18,7 @@ use rmk_types::connection::ConnectionStatus;
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::protocol::rynk::command::Endpoint;
 use rmk_types::protocol::rynk::{Cmd, RynkError, RynkHeader, command, encode_frame};
+use rmk_types::sleep::SleepState;
 
 use crate::simulator::SimKeyboard;
 
@@ -49,7 +50,7 @@ impl SimKeyboard {
             Cmd::LayerChange => frame(cmd, 0, &payload::<u8>(json, "topic")),
             Cmd::WpmUpdate => frame(cmd, 0, &payload::<u16>(json, "topic")),
             Cmd::ConnectionChange => frame(cmd, 0, &payload::<ConnectionStatus>(json, "topic")),
-            Cmd::SleepState => frame(cmd, 0, &payload::<bool>(json, "topic")),
+            Cmd::SleepState => frame(cmd, 0, &payload::<SleepState>(json, "topic")),
             Cmd::LedIndicatorChange => frame(cmd, 0, &payload::<LedIndicator>(json, "topic")),
             Cmd::BatteryStatusChange => frame(cmd, 0, &payload::<rmk_types::battery::BatteryStatus>(json, "topic")),
             cmd => panic!("{cmd:?} is not a topic"),
@@ -63,10 +64,10 @@ impl SimKeyboard {
     pub(crate) fn rynk_publish(&mut self, cmd: Cmd, json: &str) -> &mut Self {
         match cmd {
             Cmd::WpmUpdate => self.publish(publish_event_async(WpmEvent(payload(json, "topic")))),
-            Cmd::SleepState => self.publish(publish_event_async(SleepStateEvent(payload(json, "topic")))),
             Cmd::LedIndicatorChange => self.publish(publish_event_async(LedIndicatorEvent(payload(json, "topic")))),
             Cmd::ConnectionChange => {
-                self.publish(publish_event_async(ConnectionStatusChangeEvent(payload(json, "topic"))))
+                let status = payload(json, "topic");
+                self.publish(async move { rmk::test_support::set_connection_status(status) })
             }
             Cmd::BatteryStatusChange => self.publish(publish_event_async(rmk::event::BatteryStatusEvent(payload(
                 json, "topic",

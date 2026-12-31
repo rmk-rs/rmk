@@ -15,6 +15,8 @@ enum Phase {
     HeldConsumed,
     Waiting,
     WaitingForever,
+    /// Waiting, with the timeout paused while this ignored key is held.
+    Paused(KeyboardEventSource),
     Consuming(KeyboardEventSource),
     Releasing,
 }
@@ -25,11 +27,11 @@ impl Phase {
     }
 
     fn is_waiting(&self) -> bool {
-        matches!(self, Self::Waiting | Self::WaitingForever)
+        matches!(self, Self::Waiting | Self::WaitingForever | Self::Paused(_))
     }
 
     fn is_cancellable(&self) -> bool {
-        matches!(self, Self::Waiting | Self::WaitingForever | Self::Consuming(_))
+        self.is_waiting() || matches!(self, Self::Consuming(_))
     }
 }
 
@@ -182,9 +184,14 @@ impl Keyboard<'_> {
         }
         let mut cancel = false;
         for sticky in self.stickies.slots.iter_mut().flatten() {
-            if sticky.trigger == action && sticky.profile == profile && sticky.phase.is_cancellable() {
+            let same = sticky.trigger == action && sticky.profile == profile;
+            // A new sticky layer replaces an unused one, which would win if it were higher.
+            let replaced = matches!((sticky.target, action), (Action::LayerOn(_), Action::LayerOn(_)));
+            if sticky.phase.is_cancellable() && (same || replaced) {
                 sticky.phase = Phase::Releasing;
-                cancel = true;
+                cancel |= same;
+            } else if replaced && matches!(sticky.phase, Phase::Held) {
+                sticky.phase = Phase::HeldConsumed;
             }
         }
         !cancel
@@ -271,6 +278,12 @@ impl Keyboard<'_> {
                 (Some(holder), true, false, StickyOnKeyReleaseMode::AfterRelease) => {
                     sticky.phase = Phase::Consuming(holder);
                 }
+                // A macro may never release its key, so it only restarts the timeout.
+                (Some(holder), true, true, _)
+                    if ignored && !matches!(holder, KeyboardEventSource::Macro | KeyboardEventSource::Sticky(_)) =>
+                {
+                    sticky.phase = Phase::Paused(holder);
+                }
                 (Some(_), true, true, _) => sticky.enter_waiting(self.input_time, p.wait_timeout_ms),
                 (Some(holder), false, false, _) if !matches!(holder, KeyboardEventSource::Sticky(_)) => {
                     sticky.phase = Phase::HeldConsumed;
@@ -279,6 +292,17 @@ impl Keyboard<'_> {
             }
         }
         released
+    }
+
+    /// Mark stickies used by `source` as ready to release and restart the timeouts it paused.
+    pub(super) fn on_sticky_release(&mut self, source: KeyboardEventSource) {
+        self.stickies.release_consumers(Some(source));
+        for sticky in self.stickies.slots.iter_mut().flatten() {
+            if matches!(sticky.phase, Phase::Paused(src) if src == source) {
+                let wait_timeout_ms = self.keymap.sticky_profile(sticky.profile).wait_timeout_ms;
+                sticky.enter_waiting(self.input_time, wait_timeout_ms);
+            }
+        }
     }
 
     /// Drain all pending sticky releases and layer/consumer cascades in slot order.

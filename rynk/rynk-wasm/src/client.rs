@@ -24,6 +24,7 @@ use rynk::rmk_types::protocol::rynk::{
     LockStatus, MatrixState, PeripheralStatus, ProtocolVersion, SetComboBulkRequest, SetKeymapBulkRequest,
     SetMorseBulkRequest, StorageResetMode,
 };
+use rynk::rmk_types::sleep::SleepState;
 use rynk::rmk_types::sticky::StickyProfile;
 use rynk::{Client, Driver, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
 use tsify::Ts;
@@ -194,7 +195,7 @@ endpoints! {
     get_led_indicator() -> LedIndicator,
     get_peripheral_status(slot: u8) -> Ts<PeripheralStatus>,
     get_wpm() -> u16,
-    get_sleep_state() -> bool,
+    get_sleep_state() -> Ts<SleepState>,
     // connection
     get_connection_type() -> Ts<ConnectionType>,
     get_connection_status() -> Ts<ConnectionStatus>,

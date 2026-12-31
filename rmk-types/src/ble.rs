@@ -21,7 +21,7 @@ pub enum BleState {
     Inactive,
 }
 
-/// Connection state and bond of one BLE host or dongle profile.
+/// Connection state, bond and host suspend of one BLE host or dongle profile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
@@ -29,4 +29,6 @@ pub struct BleStatus {
     pub state: BleState,
     /// Whether the profile holds a bond, independent of connection state. False while it re-pairs.
     pub bonded: bool,
+    /// Whether the connected host sent HID suspend. Always false unless the profile is `Connected`.
+    pub suspended: bool,
 }
