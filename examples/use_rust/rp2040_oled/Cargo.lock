@@ -1891,7 +1891,6 @@ dependencies = [
  "cortex-m-rt",
  "defmt 1.2.0",
  "defmt-rtt",
- "display-interface-i2c",
  "embassy-executor",
  "embassy-rp",
  "embassy-time",

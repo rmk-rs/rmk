@@ -18,10 +18,11 @@
 //! # Example — SSD1306 with default renderer
 //!
 //! ```rust,ignore
-//! use ssd1306::{I2CDisplayInterface, Ssd1306Async, prelude::*};
+//! use rmk::display::drivers::oled_i2c::OledI2c;
+//! use ssd1306::{Ssd1306Async, prelude::*};
 //! use rmk::display::DisplayProcessor;
 //!
-//! let interface = I2CDisplayInterface::new(i2c);
+//! let interface = OledI2c::new(i2c, 0x3C);
 //! let display = Ssd1306Async::new(interface, DisplaySize128x32, DisplayRotation::Rotate0)
 //!     .into_buffered_graphics_mode();
 //!

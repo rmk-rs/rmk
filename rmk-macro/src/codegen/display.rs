@@ -151,7 +151,7 @@ fn expand_display_driver_init(config: &DisplayConfig, address: u8) -> TokenStrea
         DisplayDriver::Ssd1306 => {
             let display_size = parse_ssd1306_size(&config.size);
             quote! {
-                let display_interface = ::rmk::display::ssd1306::I2CDisplayInterface::new_custom_address(display_i2c, #address);
+                let display_interface = ::rmk::display::drivers::oled_i2c::OledI2c::new(display_i2c, #address);
                 let display = ::rmk::display::ssd1306::Ssd1306Async::new(
                     display_interface,
                     #display_size,
@@ -165,7 +165,7 @@ fn expand_display_driver_init(config: &DisplayConfig, address: u8) -> TokenStrea
         | DisplayDriver::Ssd1309) => {
             let display_variant_path = parse_oled_async_variant(driver, &config.size);
             quote! {
-                let display_interface = ::rmk::display::display_interface_i2c::I2CInterface::new(display_i2c, #address, 0x40);
+                let display_interface = ::rmk::display::drivers::oled_i2c::OledI2c::new(display_i2c, #address);
                 let display: ::rmk::display::oled_async::mode::graphics::GraphicsMode<_, _> =
                     ::rmk::display::oled_async::Builder::new(#display_variant_path {})
                         .with_rotation(::rmk::display::oled_async::displayrotation::DisplayRotation::#rotation)

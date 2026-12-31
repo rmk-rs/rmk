@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **BREAKING**: Replace `[behavior.one_shot]`, `[behavior.one_shot_modifiers]`, `Action::OneShotLayer`, `Action::OneShotModifier`, and `Action::OneShotKey` with unified sticky keys (`[behavior.sticky_key]`, `KeyAction::Sticky`, `SK`, `OSM`, `OSL`) supporting named profiles, release conditions, and ignore key groups. A sticky modifier is now sent to the host as soon as it is tapped, and tap-dance, tap-hold and macro slots no longer accept `OSM`/`OSL`. Bump Rynk protocol version to 0.4.
 - **BREAKING**: Add Rynk `GetStickyProfile`/`SetStickyProfile` endpoints for reading and writing sticky profiles (including `ignore` groups), report `max_sticky_profiles`, `max_key_group_items`, and `key_group_pool_size` in `DeviceCapabilities`, add `GetKeyGroupPoolUsage` so a host can check that a key group fits before writing it, and remove `BehaviorConfig.oneshot_timeout_ms` in favor of the default sticky profile's `wait_timeout_ms`.
 - Modifier keys behave like `MOD()`: `Repeat` skips them and Caps Word ends on modifier, `LM` and consumer keys. `GraveEscape` counts sticky modifiers and ignores fork-suppressed ones, and the auto mouse layer classifies `Repeat` and `GraveEscape` by the key they send.
+- Send each OLED row in one I2C transfer through the new `OledI2c` interface, instead of 16 bytes at a time.
 
 ### Added
 
