@@ -65,11 +65,11 @@ pub(crate) fn expand_iqs5xx_device(
                 let #i2c_buf_ident = #i2c_buf_cell_ident.init([0u8; 16]);
                 let #i2c_ident = ::embassy_nrf::twim::Twim::new(
                     p.#instance_ident,
-                    Irqs,
-                    p.#sda_ident,
                     p.#scl_ident,
-                    ::embassy_nrf::twim::Config::default(),
+                    p.#sda_ident,
+                    Irqs,
                     #i2c_buf_ident,
+                    ::embassy_nrf::twim::Config::default(),
                 );
             },
             ChipSeries::Rp2040 => quote! {
