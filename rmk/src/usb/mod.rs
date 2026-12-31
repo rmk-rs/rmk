@@ -830,44 +830,40 @@ mod tests {
     use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
     use super::{
-        HidProtocolMode, KeyboardReport, OutResponse, Report, ReportId, USB_REMOTE_WAKEUP, UsbDeviceHandler,
-        UsbRequestHandler, request_remote_wakeup,
+        ConnectionType, HidProtocolMode, KeyboardReport, OutResponse, Report, ReportId, USB_REMOTE_WAKEUP,
+        USB_REPORT_CHANNEL, UsbDeviceHandler, UsbRequestHandler, request_remote_wakeup,
     };
+    use crate::channel::clear_and_release_report_channel;
     use crate::hid::MouseReport;
     use crate::state::{current_usb_state, set_usb_state};
 
     #[test]
     fn only_input_requests_a_remote_wakeup() {
-        let keyboard = |modifier, leds| {
-            Report::KeyboardReport(KeyboardReport {
-                modifier,
-                leds,
-                ..Default::default()
-            })
-        };
-        let mouse = |x| {
-            Report::MouseReport(MouseReport {
-                x,
-                ..Default::default()
-            })
-        };
-        let media = |usage_id| Report::MediaKeyboardReport(MediaKeyboardReport { usage_id });
-        let system = |usage_id| Report::SystemControlReport(SystemControlReport { usage_id });
-
-        for (report, wakes) in [
-            (keyboard(0, 2), false),
-            (keyboard(2, 0), true),
-            (mouse(0), false),
-            (mouse(1), true),
-            (media(0), false),
-            (media(1), true),
-            (system(0), false),
-            (system(1), true),
-        ] {
+        let wakes = |report| {
             USB_REMOTE_WAKEUP.reset();
             request_remote_wakeup(&report);
-            assert_eq!(USB_REMOTE_WAKEUP.signaled(), wakes, "{report:?}");
+            USB_REMOTE_WAKEUP.signaled()
+        };
+        clear_and_release_report_channel(ConnectionType::Usb);
+        while let Ok(release) = USB_REPORT_CHANNEL.try_receive() {
+            assert!(!wakes(release));
         }
+        // A release while Caps Lock is on.
+        assert!(!wakes(Report::KeyboardReport(KeyboardReport {
+            leds: 2,
+            ..Default::default()
+        })));
+
+        assert!(wakes(Report::KeyboardReport(KeyboardReport {
+            modifier: 2,
+            ..Default::default()
+        })));
+        assert!(wakes(Report::MouseReport(MouseReport {
+            x: 1,
+            ..Default::default()
+        })));
+        assert!(wakes(Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 1 })));
+        assert!(wakes(Report::SystemControlReport(SystemControlReport { usage_id: 1 })));
     }
 
     /// A BIOS or KVM switch selects the boot protocol before it will use the
