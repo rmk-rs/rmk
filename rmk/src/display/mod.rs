@@ -236,6 +236,7 @@ where
     display: D,
     renderer: R,
     ctx: RenderContext,
+    held_matrix_keys: u16,
     initialized: bool,
     last_render: Instant,
     pending_render: bool,
@@ -274,6 +275,7 @@ where
             display,
             renderer,
             ctx: RenderContext::default(),
+            held_matrix_keys: 0,
             initialized: false,
             last_render: Instant::from_ticks(0),
             pending_render: false,
@@ -360,10 +362,15 @@ where
         if matches!(event.source, KeyboardEventSource::TempLayer(_)) {
             return;
         }
-        self.ctx.key_pressed = event.pressed;
-        if event.pressed {
-            self.ctx.key_press_latch = true;
+        if matches!(event.source, KeyboardEventSource::Key(_)) {
+            self.held_matrix_keys = if event.pressed {
+                self.held_matrix_keys.saturating_add(1)
+            } else {
+                self.held_matrix_keys.saturating_sub(1)
+            };
         }
+        self.ctx.key_pressed = self.held_matrix_keys != 0 || event.pressed;
+        self.ctx.key_press_latch |= event.pressed;
         self.render().await;
     }
 
@@ -535,6 +542,20 @@ mod tests {
         async fn render<D: DrawTarget<Color = BinaryColor>>(&mut self, ctx: &RenderContext, _display: &mut D) {
             self.0.borrow_mut().push(ctx.sleeping);
         }
+    }
+
+    #[test]
+    fn key_pressed_stays_true_until_the_last_key_is_released() {
+        block_on(async {
+            let mut processor = DisplayProcessor::new(NoDisplay);
+            processor.on_keyboard_event(KeyboardEvent::key(2, 2, true)).await;
+            processor.on_keyboard_event(KeyboardEvent::key(0, 1, true)).await;
+            processor.on_keyboard_event(KeyboardEvent::key(0, 1, false)).await;
+            assert!(processor.ctx.key_pressed);
+
+            processor.on_keyboard_event(KeyboardEvent::key(2, 2, false)).await;
+            assert!(!processor.ctx.key_pressed);
+        });
     }
 
     #[test]
