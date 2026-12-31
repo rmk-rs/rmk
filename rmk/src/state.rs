@@ -2,7 +2,8 @@ use core::cell::RefCell;
 use core::future::{Future, poll_fn};
 use core::pin::pin;
 #[cfg(any(feature = "_ble", not(feature = "_no_usb")))]
-use core::sync::atomic::{AtomicU8, Ordering};
+use core::sync::atomic::AtomicU8;
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
@@ -19,6 +20,7 @@ use rmk_types::connection::{ConnectionStatus, ConnectionType, UsbState};
 use rmk_types::led_indicator::LedIndicator;
 #[cfg(all(feature = "split", feature = "rynk"))]
 use rmk_types::protocol::rynk::PeripheralStatus;
+use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
 use crate::RawMutex;
 #[cfg(any(feature = "_ble", not(feature = "_no_usb")))]
@@ -229,6 +231,34 @@ fn active_report_channel() -> Option<(ConnectionType, &'static crate::channel::R
     crate::channel::report_channel(transport).map(|ch| (transport, ch))
 }
 
+static HID_REPORTS_MUTED: AtomicBool = AtomicBool::new(false);
+
+/// Keep input from reaching the host, for user code that takes the input
+/// itself, such as a macro recorder.
+///
+/// While muted, every HID report is sent empty, with no keys or buttons
+/// pressed and no motion. This includes pointing devices. Empty reports are
+/// sent rather than none so that whatever was held gets released on the host.
+/// Events are not affected.
+pub fn set_hid_reports_muted(muted: bool) {
+    HID_REPORTS_MUTED.store(muted, Ordering::Relaxed);
+}
+
+/// `report`, or an empty report of the same kind while reports are muted.
+fn maybe_mute(report: Report) -> Report {
+    if !HID_REPORTS_MUTED.load(Ordering::Relaxed) {
+        return report;
+    }
+    match report {
+        Report::KeyboardReport(_) => Report::KeyboardReport(Default::default()),
+        Report::MouseReport(_) => Report::MouseReport(Default::default()),
+        Report::MediaKeyboardReport(_) => Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0 }),
+        Report::SystemControlReport(_) => Report::SystemControlReport(SystemControlReport { usage_id: 0 }),
+        #[cfg(feature = "steno")]
+        Report::StenoReport(_) => Report::StenoReport(Default::default()),
+    }
+}
+
 /// Reports generated while no transport is selected are dropped on the floor.
 pub(crate) async fn send_hid_report(report: Report) {
     let Some((transport, ch)) = active_report_channel() else {
@@ -238,7 +268,7 @@ pub(crate) async fn send_hid_report(report: Report) {
     #[cfg(feature = "_ble")]
     let profile = current_profile();
 
-    let mut send = pin!(ch.send(report));
+    let mut send = pin!(ch.send(maybe_mute(report)));
     poll_fn(|cx| {
         if active_transport() != Some(transport) {
             return Poll::Ready(());
@@ -257,7 +287,7 @@ pub(crate) async fn send_hid_report(report: Report) {
 /// report still restates every held key because steno reports are absolute.
 pub(crate) fn try_send_hid_report(report: Report) {
     if let Some((_, ch)) = active_report_channel() {
-        let _ = ch.try_send(report);
+        let _ = ch.try_send(maybe_mute(report));
     }
 }
 
@@ -635,6 +665,41 @@ mod tests {
         ));
 
         assert_all_released(&USB_REPORT_CHANNEL);
+    }
+
+    #[cfg(not(feature = "_no_usb"))]
+    #[test]
+    fn muted_hid_reports_are_empty() {
+        use super::{MediaKeyboardReport, SystemControlReport, send_hid_report, set_hid_reports_muted};
+        use crate::channel::USB_REPORT_CHANNEL;
+
+        let _guard = state_test_lock().lock().unwrap();
+        reset_state();
+        set_usb_state(UsbState::Configured);
+        USB_REPORT_CHANNEL.clear();
+
+        set_hid_reports_muted(true);
+        for report in [
+            pressed_keyboard_report(),
+            Report::MouseReport(MouseReport {
+                buttons: 1,
+                x: 2,
+                y: 3,
+                wheel: 4,
+                pan: 5,
+            }),
+            Report::MediaKeyboardReport(MediaKeyboardReport { usage_id: 0xe9 }),
+            Report::SystemControlReport(SystemControlReport { usage_id: 0x82 }),
+        ] {
+            block_on(send_hid_report(report));
+        }
+        #[cfg(feature = "steno")]
+        super::try_send_hid_report(Report::StenoReport(crate::hid::StenoReport { keys: [1; 8] }));
+        set_hid_reports_muted(false);
+        assert_all_released(&USB_REPORT_CHANNEL);
+
+        block_on(send_hid_report(pressed_keyboard_report()));
+        assert!(matches!(USB_REPORT_CHANNEL.try_receive(), Ok(Report::KeyboardReport(r)) if r.keycodes[0] == 4));
     }
 
     /// Switching between two connected profiles keeps BLE active, so the profile must cancel the send too.
