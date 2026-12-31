@@ -46,6 +46,10 @@ Each peer holds one frame in a buffer of `rynk_buffer_size` bytes (a `[rmk]` opt
 
 `GetLayout` serves the compressed layout blob 244 bytes per call: the request is a byte offset and `LayoutChunk` carries `total_len` plus that page's bytes. `GetMacro`/`SetMacro` move one whole macro per call, a `MacroOp` list indexed below `max_macros`; every macro shares one buffer of `macro_space_size` bytes, in the list's postcard encoding plus a length prefix per slot, so a write that no longer fits answers `Invalid`; `macros_writable` is false on a firmware without storage, whose `SetMacro` answers `Unimplemented`.
 
+`GetStickyProfile`/`SetStickyProfile` read and write one `StickyProfile` by index: `0..max_sticky_profiles` for named profiles (numbered alphabetically as configured), or `255` for the default profile. Each profile's `ignore` group holds up to `max_key_group_items` custom actions or positions (built-in groups don't count toward this limit). `SetStickyProfile` answers `Invalid` if the index is out of range or the shared key-group pool is full, and `Malformed` if `ignore` exceeds `max_key_group_items`.
+
+Sticky profiles and auto-mouse layers keep their key groups' custom items in one pool of `key_group_pool_size` entries: each custom item takes one entry, and built-in groups take none. `GetKeyGroupPoolUsage` reports how many entries are currently in use, and `key_group_fits` (`Client::key_group_fits` / `RynkClient.key_group_fits` in `rynk-wasm`) checks both `max_key_group_items` and `key_group_pool_size` before writing.
+
 ## Connections
 
 `DeviceCapabilities` lists the BLE profiles a host can address: host profiles `0..num_ble_profiles`, plus the dongle profile at index `dongle_profile` when it is set. The profile commands below answer `Invalid` for any other index.
@@ -88,52 +92,55 @@ The lock belongs to the connection and starts locked; `Lock` or disconnection re
 
 ## Endpoints
 
-| CMD      | Name                   | Request                | Response                | Feature | Notes                                                                        |
-| -------- | ---------------------- | ---------------------- | ----------------------- | ------- | ---------------------------------------------------------------------------- |
-| `0x0001` | `GetVersion`           | `()`                   | `ProtocolVersion`       |         |                                                                              |
-| `0x0002` | `GetCapabilities`      | `()`                   | `DeviceCapabilities`    |         |                                                                              |
-| `0x0003` | `Reboot`               | `()`                   | `()`                    |         |                                                                              |
-| `0x0004` | `BootloaderJump`       | `()`                   | `()`                    |         |                                                                              |
-| `0x0005` | `StorageReset`         | `StorageResetMode`     | `()`                    |         |                                                                              |
-| `0x0006` | `GetLockStatus`        | `()`                   | `LockStatus`            |         | Pure read of the current lock state — no side effects.                       |
-| `0x0007` | `UnlockPoll`           | `()`                   | `LockStatus`            |         | Arms/refreshes the unlock attempt and samples the held challenge keys.       |
-| `0x0008` | `Lock`                 | `()`                   | `()`                    |         | Relock immediately.                                                          |
-| `0x0009` | `GetLayout`            | `u32`                  | `LayoutChunk`           |         | Get layout blob chunk. `u32` is the byte offset.                             |
-| `0x000A` | `GetDeviceInfo`        | `()`                   | `DeviceInfo`            |         | Identity strings and USB ids; feature gating stays in `GetCapabilities`.     |
-| `0x0101` | `GetKeyAction`         | `KeyPosition`          | `KeyAction`             |         |                                                                              |
-| `0x0102` | `SetKeyAction`         | `SetKeyRequest`        | `()`                    |         |                                                                              |
-| `0x0103` | `GetDefaultLayer`      | `()`                   | `u8`                    |         |                                                                              |
-| `0x0104` | `SetDefaultLayer`      | `u8`                   | `()`                    |         |                                                                              |
-| `0x0105` | `GetEncoderAction`     | `GetEncoderRequest`    | `EncoderAction`         |         |                                                                              |
-| `0x0106` | `SetEncoderAction`     | `SetEncoderRequest`    | `()`                    |         |                                                                              |
-| `0x0107` | `GetKeymapBulk`        | `GetKeymapBulkRequest` | `GetKeymapBulkResponse` |         |                                                                              |
-| `0x0108` | `SetKeymapBulk`        | `SetKeymapBulkRequest` | `()`                    |         |                                                                              |
-| `0x0201` | `GetMacro`             | `u8`                   | `Macro`                 |         |                                                                              |
-| `0x0202` | `SetMacro`             | `SetMacroRequest`      | `()`                    |         |                                                                              |
-| `0x0301` | `GetCombo`             | `u8`                   | `Combo`                 |         |                                                                              |
-| `0x0302` | `SetCombo`             | `SetComboRequest`      | `()`                    |         |                                                                              |
-| `0x0303` | `GetComboBulk`         | `GetComboBulkRequest`  | `GetComboBulkResponse`  |         |                                                                              |
-| `0x0304` | `SetComboBulk`         | `SetComboBulkRequest`  | `()`                    |         |                                                                              |
-| `0x0401` | `GetMorse`             | `u8`                   | `Morse`                 |         |                                                                              |
-| `0x0402` | `SetMorse`             | `SetMorseRequest`      | `()`                    |         |                                                                              |
-| `0x0403` | `GetMorseBulk`         | `GetMorseBulkRequest`  | `GetMorseBulkResponse`  |         |                                                                              |
-| `0x0404` | `SetMorseBulk`         | `SetMorseBulkRequest`  | `()`                    |         |                                                                              |
-| `0x0501` | `GetFork`              | `u8`                   | `Fork`                  |         |                                                                              |
-| `0x0502` | `SetFork`              | `SetForkRequest`       | `()`                    |         |                                                                              |
-| `0x0601` | `GetBehaviorConfig`    | `()`                   | `BehaviorConfig`        |         |                                                                              |
-| `0x0602` | `SetBehaviorConfig`    | `BehaviorConfig`       | `()`                    |         |                                                                              |
-| `0x0701` | `GetConnectionType`    | `()`                   | `ConnectionType`        |         | Preferred transport, not the active one.                                     |
-| `0x0702` | `GetConnectionStatus`  | `()`                   | `ConnectionStatus`      |         | Full `ConnectionStatus` snapshot, every BLE profile included.                |
-| `0x0704` | `SwitchBleProfile`     | `u8`                   | `()`                    | `_ble`  | Select a profile.                                                            |
-| `0x0705` | `ClearBleProfile`      | `u8`                   | `()`                    | `_ble`  | Disconnect a profile and forget its bond.                                    |
-| `0x0706` | `DisconnectBleProfile` | `u8`                   | `()`                    | `_ble`  | Disconnect a profile and keep its bond until a new host pairs with it.       |
-| `0x0801` | `GetCurrentLayer`      | `()`                   | `u8`                    |         |                                                                              |
-| `0x0802` | `GetMatrixState`       | `()`                   | `MatrixState`           |         |                                                                              |
-| `0x0803` | `GetBatteryStatus`     | `()`                   | `BatteryStatus`         |         |                                                                              |
-| `0x0804` | `GetPeripheralStatus`  | `u8`                   | `PeripheralStatus`      | `split` |                                                                              |
-| `0x0805` | `GetWpm`               | `()`                   | `u16`                   |         | Latest WPM, sourced from the `WpmUpdate` topic snapshot.                     |
-| `0x0806` | `GetSleepState`        | `()`                   | `SleepState`            |         | Latest sleep state, sourced from the `SleepState` topic snapshot.            |
-| `0x0807` | `GetLedIndicator`      | `()`                   | `LedIndicator`          |         | Latest HID LED bitmap, sourced from the `LedIndicatorChange` topic snapshot. |
+| CMD      | Name                   | Request                   | Response                | Feature | Notes                                                                                               |
+| -------- | ---------------------- | ------------------------- | ----------------------- | ------- | --------------------------------------------------------------------------------------------------- |
+| `0x0001` | `GetVersion`           | `()`                      | `ProtocolVersion`       |         |                                                                                                     |
+| `0x0002` | `GetCapabilities`      | `()`                      | `DeviceCapabilities`    |         |                                                                                                     |
+| `0x0003` | `Reboot`               | `()`                      | `()`                    |         |                                                                                                     |
+| `0x0004` | `BootloaderJump`       | `()`                      | `()`                    |         |                                                                                                     |
+| `0x0005` | `StorageReset`         | `StorageResetMode`        | `()`                    |         |                                                                                                     |
+| `0x0006` | `GetLockStatus`        | `()`                      | `LockStatus`            |         | Pure read of the current lock state — no side effects.                                              |
+| `0x0007` | `UnlockPoll`           | `()`                      | `LockStatus`            |         | Arms/refreshes the unlock attempt and samples the held challenge keys.                              |
+| `0x0008` | `Lock`                 | `()`                      | `()`                    |         | Relock immediately.                                                                                 |
+| `0x0009` | `GetLayout`            | `u32`                     | `LayoutChunk`           |         | Get layout blob chunk. `u32` is the byte offset.                                                    |
+| `0x000A` | `GetDeviceInfo`        | `()`                      | `DeviceInfo`            |         | Identity strings and USB ids; feature gating stays in `GetCapabilities`.                            |
+| `0x0101` | `GetKeyAction`         | `KeyPosition`             | `KeyAction`             |         |                                                                                                     |
+| `0x0102` | `SetKeyAction`         | `SetKeyRequest`           | `()`                    |         |                                                                                                     |
+| `0x0103` | `GetDefaultLayer`      | `()`                      | `u8`                    |         |                                                                                                     |
+| `0x0104` | `SetDefaultLayer`      | `u8`                      | `()`                    |         |                                                                                                     |
+| `0x0105` | `GetEncoderAction`     | `GetEncoderRequest`       | `EncoderAction`         |         |                                                                                                     |
+| `0x0106` | `SetEncoderAction`     | `SetEncoderRequest`       | `()`                    |         |                                                                                                     |
+| `0x0107` | `GetKeymapBulk`        | `GetKeymapBulkRequest`    | `GetKeymapBulkResponse` |         |                                                                                                     |
+| `0x0108` | `SetKeymapBulk`        | `SetKeymapBulkRequest`    | `()`                    |         |                                                                                                     |
+| `0x0201` | `GetMacro`             | `u8`                      | `Macro`                 |         |                                                                                                     |
+| `0x0202` | `SetMacro`             | `SetMacroRequest`         | `()`                    |         |                                                                                                     |
+| `0x0301` | `GetCombo`             | `u8`                      | `Combo`                 |         |                                                                                                     |
+| `0x0302` | `SetCombo`             | `SetComboRequest`         | `()`                    |         |                                                                                                     |
+| `0x0303` | `GetComboBulk`         | `GetComboBulkRequest`     | `GetComboBulkResponse`  |         |                                                                                                     |
+| `0x0304` | `SetComboBulk`         | `SetComboBulkRequest`     | `()`                    |         |                                                                                                     |
+| `0x0401` | `GetMorse`             | `u8`                      | `Morse`                 |         |                                                                                                     |
+| `0x0402` | `SetMorse`             | `SetMorseRequest`         | `()`                    |         |                                                                                                     |
+| `0x0403` | `GetMorseBulk`         | `GetMorseBulkRequest`     | `GetMorseBulkResponse`  |         |                                                                                                     |
+| `0x0404` | `SetMorseBulk`         | `SetMorseBulkRequest`     | `()`                    |         |                                                                                                     |
+| `0x0501` | `GetFork`              | `u8`                      | `Fork`                  |         |                                                                                                     |
+| `0x0502` | `SetFork`              | `SetForkRequest`          | `()`                    |         |                                                                                                     |
+| `0x0601` | `GetBehaviorConfig`    | `()`                      | `BehaviorConfig`        |         |                                                                                                     |
+| `0x0602` | `SetBehaviorConfig`    | `BehaviorConfig`          | `()`                    |         |                                                                                                     |
+| `0x0603` | `GetStickyProfile`     | `u8`                      | `StickyProfile`         |         | Read a sticky profile (`0..max_sticky_profiles`, or `255` for the default profile).                 |
+| `0x0604` | `SetStickyProfile`     | `SetStickyProfileRequest` | `()`                    |         | Write a sticky profile (`0..max_sticky_profiles`, or `255` for the default profile) and persist it. |
+| `0x0605` | `GetKeyGroupPoolUsage` | `()`                      | `u16`                   |         | Entries currently used in the shared key group pool.                                                |
+| `0x0701` | `GetConnectionType`    | `()`                      | `ConnectionType`        |         | Preferred transport, not the active one.                                                            |
+| `0x0702` | `GetConnectionStatus`  | `()`                      | `ConnectionStatus`      |         | Full `ConnectionStatus` snapshot, every BLE profile included.                                       |
+| `0x0704` | `SwitchBleProfile`     | `u8`                      | `()`                    | `_ble`  | Select a profile.                                                                                   |
+| `0x0705` | `ClearBleProfile`      | `u8`                      | `()`                    | `_ble`  | Disconnect a profile and forget its bond.                                                           |
+| `0x0706` | `DisconnectBleProfile` | `u8`                      | `()`                    | `_ble`  | Disconnect a profile and keep its bond until a new host pairs with it.                              |
+| `0x0801` | `GetCurrentLayer`      | `()`                      | `u8`                    |         |                                                                                                     |
+| `0x0802` | `GetMatrixState`       | `()`                      | `MatrixState`           |         |                                                                                                     |
+| `0x0803` | `GetBatteryStatus`     | `()`                      | `BatteryStatus`         |         |                                                                                                     |
+| `0x0804` | `GetPeripheralStatus`  | `u8`                      | `PeripheralStatus`      | `split` |                                                                                                     |
+| `0x0805` | `GetWpm`               | `()`                      | `u16`                   |         | Latest WPM, sourced from the `WpmUpdate` topic snapshot.                                            |
+| `0x0806` | `GetSleepState`        | `()`                      | `SleepState`            |         | Latest sleep state, sourced from the `SleepState` topic snapshot.                                   |
+| `0x0807` | `GetLedIndicator`      | `()`                      | `LedIndicator`          |         | Latest HID LED bitmap, sourced from the `LedIndicatorChange` topic snapshot.                        |
 
 ## Topics
 

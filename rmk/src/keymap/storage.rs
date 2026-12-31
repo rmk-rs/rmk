@@ -2,8 +2,9 @@ use embassy_time::Duration;
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
+use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 
-use super::key_groups::KeyGroupPool;
+use super::key_groups::KeyGroupId;
 use crate::config::BehaviorConfig;
 use crate::config::behavior::{AutoMouseLayer, Combo};
 use crate::keymap::KeymapData;
@@ -45,7 +46,6 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     behavior.morse.prior_idle_time = Duration::from_millis(c.prior_idle_time as u64);
                     behavior.morse.default_profile = c.morse_default_profile;
                     behavior.combo.timeout = Duration::from_millis(c.combo_timeout as u64);
-                    behavior.one_shot.timeout = Duration::from_millis(c.one_shot_timeout as u64);
                     behavior.tap.tap_interval = c.tap_interval;
                     behavior.tap.tap_capslock_interval = c.tap_capslock_interval;
                 }
@@ -77,11 +77,28 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     {
                         let saved = StorageKey::auto_mouse_layer(idx).decode(bytes)?;
                         saved.update(slot);
-                        let mut pool = KeyGroupPool::new(&mut self.key_group_pool);
-                        if !pool.update(&mut self.auto_mouse_deactivate_except[i], &saved.deactivate_except) {
-                            warn!("auto_mouse_layer: key group pool exhausted; deactivate_except ignored");
+                        let slot_idx = KeyGroupId::AutoMouse(i).index();
+                        if !self.key_groups.store(slot_idx, &saved.deactivate_except) {
+                            warn!("auto_mouse_layer: key group pool exhausted; custom deactivate_except items dropped");
                         }
-                        self.auto_mouse_stored[i] = true;
+                        self.key_groups_stored[slot_idx] = true;
+                    }
+                }
+                StorageKey::StickyProfile(idx) => {
+                    #[cfg(feature = "rynk")]
+                    if let Some(slot) = behavior.sticky_key.get_mut(idx) {
+                        let saved = StorageKey::sticky_profile(idx).decode(bytes)?;
+                        slot.update_from(&saved);
+                        let slot_idx = KeyGroupId::Sticky(idx).index();
+                        if !self.key_groups.store(slot_idx, &saved.ignore) {
+                            warn!("sticky_key: key group pool exhausted; stored custom ignore items dropped");
+                        }
+                        self.key_groups_stored[slot_idx] = true;
+                    }
+                    #[cfg(not(feature = "rynk"))]
+                    if idx == STICKY_PROFILE_DEFAULT {
+                        let saved = StorageKey::sticky_profile(idx).decode(bytes)?;
+                        behavior.sticky_key.default_profile.update_from(&saved);
                     }
                 }
                 StorageKey::StorageConfig | StorageKey::ConnectionType | StorageKey::UserData(_) => {}
@@ -145,6 +162,15 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
         {
             let config = AutoMouseLayer::from_config(cfg, cfg.deactivate_except.clone());
             log_err(storage.put(StorageKey::auto_mouse_layer(idx as u8), &config).await);
+        }
+        #[cfg(feature = "rynk")]
+        let sticky_indices = (0..behavior.sticky_key.profiles.len() as u8).chain([STICKY_PROFILE_DEFAULT]);
+        #[cfg(not(feature = "rynk"))]
+        let sticky_indices = [STICKY_PROFILE_DEFAULT];
+        for idx in sticky_indices {
+            let cfg = behavior.sticky_key.profile(idx);
+            let profile = cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default());
+            log_err(storage.put(StorageKey::sticky_profile(idx), &profile).await);
         }
         // Write the whole buffer, so a macro written over the host protocol is reset to its
         // default or cleared.

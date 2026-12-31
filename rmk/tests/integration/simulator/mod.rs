@@ -632,6 +632,7 @@ fn input(pos: KeyboardEventSource) -> String {
         KeyboardEventSource::Virtual(id) => format!("virtual {id}"),
         KeyboardEventSource::KeyCode(keycode) => format!("keycode {keycode:?}"),
         KeyboardEventSource::TempLayer(layer) => format!("temp layer {layer}"),
+        KeyboardEventSource::Sticky(slot) => format!("sticky {slot}"),
     }
 }
 

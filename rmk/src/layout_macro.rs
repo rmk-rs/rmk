@@ -307,47 +307,42 @@ macro_rules! thp {
     };
 }
 
-/// Create a one-shot layer action.
-///
-/// This macro creates a key that activates a layer for the next keypress only.
-/// After the next key is pressed, the layer automatically deactivates.
-///
-/// # Parameters
-/// - `$x`: Layer number (0-255)
-///
-/// # Example
-/// ```ignore
-/// osl!(1)  // Next key will be from layer 1, then return to current layer
-/// osl!(2)  // Next key will be from layer 2, then return to current layer
-/// ```
+/// Create a sticky (one-shot) layer action with the default or indexed sticky profile.
 #[macro_export]
 macro_rules! osl {
     ($x: literal) => {
-        $crate::types::action::KeyAction::Single($crate::types::action::Action::OneShotLayer($x))
+        $crate::types::action::KeyAction::Sticky(
+            $crate::types::action::Action::LayerOn($x),
+            $crate::types::sticky::STICKY_PROFILE_DEFAULT,
+        )
+    };
+    ($x: literal, $p: expr) => {
+        $crate::types::action::KeyAction::Sticky($crate::types::action::Action::LayerOn($x), $p)
     };
 }
 
-/// Create a one-shot modifier action.
-///
-/// This macro creates a key that applies modifiers for the next keypress only.
-/// They automatically deactivate if:
-/// - other key that sends keyboard report is pressed,
-/// - timeout has passed before next key is triggered.
-///
-/// # Parameters
-/// - `$m`: `ModifierCombination` to apply for the next keypress
-///
-/// # Example
-/// ```ignore
-/// // Next key will be shifted
-/// osm!(ModifierCombination::LSHIFT)
-/// // Next key will have both Shift and Ctrl applied
-/// osm!(ModifierCombination::LSHIFT | ModifierCombination::LCTRL)
-/// ```
+/// Create a sticky (one-shot) modifier action with the default or indexed sticky profile.
 #[macro_export]
 macro_rules! osm {
     ($m: expr) => {
-        $crate::types::action::KeyAction::Single($crate::types::action::Action::OneShotModifier($m))
+        $crate::types::action::KeyAction::Sticky(
+            $crate::types::action::Action::Modifier($m),
+            $crate::types::sticky::STICKY_PROFILE_DEFAULT,
+        )
+    };
+    ($m: expr, $p: expr) => {
+        $crate::types::action::KeyAction::Sticky($crate::types::action::Action::Modifier($m), $p)
+    };
+}
+
+/// Create a sticky key action wrapping any [`Action`](rmk_types::action::Action).
+#[macro_export]
+macro_rules! sk {
+    ($a: expr) => {
+        $crate::types::action::KeyAction::Sticky($a, $crate::types::sticky::STICKY_PROFILE_DEFAULT)
+    };
+    ($a: expr, $p: expr) => {
+        $crate::types::action::KeyAction::Sticky($a, $p)
     };
 }
 
@@ -665,7 +660,7 @@ macro_rules! light {
 /// but are commonly used.
 ///
 /// # Available Actions
-/// - GraveEscape: Escape when pressed alone, Grave while a held or one-shot modifier is active
+/// - GraveEscape: Escape when pressed alone, Grave while a held or sticky modifier is active
 /// - Repeat: Repeats the last key pressed
 ///
 /// # Example (internal use only)

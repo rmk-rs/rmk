@@ -22,6 +22,8 @@ use crate::ble::{BleState, BleStatus};
 use crate::combo::Combo;
 use crate::connection::{ConnectionStatus, ConnectionType, UsbState};
 use crate::fork::{Fork, StateBits};
+use crate::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+use crate::key_position::KeyPos;
 use crate::keyboard_macros::{Macro, MacroOp};
 use crate::keycode::{ConsumerKey, HidKeyCode, KeyCode, SpecialKey, SystemControlKey};
 use crate::led_indicator::LedIndicator;
@@ -29,6 +31,7 @@ use crate::modifier::ModifierCombination;
 use crate::morse::{Morse, MorseMode, MorseProfile, TAP};
 use crate::mouse_button::MouseButtons;
 use crate::sleep::SleepState;
+use crate::sticky::{STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyProfile, StickyReleaseConditions};
 
 /// Buffer size used by round-trip / max-size helpers.
 ///
@@ -210,6 +213,7 @@ struct Exemplars {
     capabilities: DeviceCapabilities,
     device_info: DeviceInfo,
     behavior: BehaviorConfig,
+    sticky_profile: StickyProfile,
     connection: ConnectionStatus,
     state_bits: StateBits,
     combo: Combo,
@@ -240,17 +244,20 @@ fn exemplars() -> Exemplars {
         max_morses: 9,
         max_patterns_per_key: 10,
         max_forks: 11,
+        max_sticky_profiles: 12,
+        max_key_group_items: 13,
+        key_group_pool_size: 14,
         storage_enabled: true,
         lighting_enabled: false,
         is_split: true,
-        num_split_peripherals: 12,
+        num_split_peripherals: 15,
         ble_enabled: false,
-        num_ble_profiles: 13,
-        max_connections: 14,
+        num_ble_profiles: 16,
+        max_connections: 17,
         dongle_profile: Some(3),
-        max_payload_size: 15,
-        max_bulk_keys: 16,
-        max_bulk_items: 17,
+        max_payload_size: 18,
+        max_bulk_keys: 19,
+        max_bulk_items: 20,
         bulk_transfer_supported: true,
     };
     // Ascending version/id values; distinct strings so a field swap shows.
@@ -270,12 +277,26 @@ fn exemplars() -> Exemplars {
     // long-varint encoding.
     let behavior = BehaviorConfig {
         combo_timeout_ms: 50,
-        oneshot_timeout_ms: 60,
         tap_interval_ms: 70,
         tap_capslock_interval_ms: 80,
         morse_default_profile: MorseProfile::new(Some(true), Some(MorseMode::HoldOnOtherPress), Some(90), Some(100))
             .with_quick_tap_timeout_ms(Some(110)),
         morse_prior_idle_time_ms: 120,
+    };
+    let sticky_profile = StickyProfile {
+        release_on: StickyReleaseConditions {
+            key: StickyOnKeyReleaseMode::AfterPress,
+            layer_change: true,
+        },
+        ignore: KeyGroup::from_array(
+            BuiltinKeyGroup::MODIFIER | BuiltinKeyGroup::LEFT_HAND,
+            [
+                KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab))),
+                KeyGroupItem::Pos(KeyPos { row: 1, col: 2 }),
+            ],
+        ),
+        wait_timeout_ms: 500,
+        hold_timeout_ms: 250,
     };
     let connection = ConnectionStatus {
         usb: UsbState::Configured,
@@ -347,6 +368,7 @@ fn exemplars() -> Exemplars {
         capabilities,
         device_info,
         behavior,
+        sticky_profile,
         connection,
         state_bits,
         combo,
@@ -426,6 +448,13 @@ fn wire_values_locked() {
             )),
         ),
         ("KeyAction::Morse(3)", encode(&KeyAction::Morse(3))),
+        (
+            "KeyAction::Sticky(Modifier(LAlt),255)",
+            encode(&KeyAction::Sticky(
+                Action::Modifier(ModifierCombination::LALT),
+                crate::sticky::STICKY_PROFILE_DEFAULT,
+            )),
+        ),
         // --- Action: every feature-independent variant tag (positional) ---
         ("Action::No", encode(&Action::No)),
         ("Action::Key(Hid(A))", encode(&Action::Key(KeyCode::Hid(HidKeyCode::A)))),
@@ -449,12 +478,6 @@ fn wire_values_locked() {
         ("Action::TriLayerLower", encode(&Action::TriLayerLower)),
         ("Action::TriLayerUpper", encode(&Action::TriLayerUpper)),
         ("Action::TriggerMacro(7)", encode(&Action::TriggerMacro(7))),
-        ("Action::OneShotLayer(8)", encode(&Action::OneShotLayer(8))),
-        (
-            "Action::OneShotModifier(LAlt)",
-            encode(&Action::OneShotModifier(ModifierCombination::LALT))
-        ),
-        ("Action::OneShotKey(Hid(B))", encode(&Action::OneShotKey(HidKeyCode::B))),
         ("Action::Light(RgbTog)", encode(&Action::Light(LightAction::RgbTog))),
         (
             "Action::KeyboardControl(Bootloader)",
@@ -522,9 +545,23 @@ fn wire_values_locked() {
         ("Macro{[Tap(A),Delay(300),Char(a),Pause]}", encode(&ex.macro_ops)),
         // --- Status / system responses ---
         ("MatrixState{[0x05,0x00,0x20]}", encode(&ex.matrix)),
-        ("DeviceCapabilities{1..17}", encode(&ex.capabilities)),
+        ("DeviceCapabilities{1..20}", encode(&ex.capabilities)),
         ("DeviceInfo{1.2.3,4,5,RMK,..}", encode(&ex.device_info)),
         ("BehaviorConfig{50..120}", encode(&ex.behavior)),
+        ("StickyOnKeyReleaseMode::None", encode(&StickyOnKeyReleaseMode::None)),
+        (
+            "StickyOnKeyReleaseMode::BeforePress",
+            encode(&StickyOnKeyReleaseMode::BeforePress),
+        ),
+        (
+            "StickyOnKeyReleaseMode::AfterPress",
+            encode(&StickyOnKeyReleaseMode::AfterPress),
+        ),
+        (
+            "StickyOnKeyReleaseMode::AfterRelease",
+            encode(&StickyOnKeyReleaseMode::AfterRelease),
+        ),
+        ("StickyProfile{AfterPress,ignore,500,250}", encode(&ex.sticky_profile)),
         (
             "ConnectionStatus{Configured,[Conn,Adv],s=1,Ble}",
             encode(&ex.connection)
@@ -614,6 +651,13 @@ fn wire_values_locked() {
                 config: ex.fork
             })
         ),
+        (
+            "SetStickyProfileRequest{255,sticky_profile}",
+            encode(&SetStickyProfileRequest {
+                index: STICKY_PROFILE_DEFAULT,
+                config: ex.sticky_profile.clone()
+            })
+        ),
     ];
     let view: alloc::vec::Vec<(&str, &[u8])> = entries.iter().map(|(l, b)| (*l, b.as_slice())).collect();
 
@@ -688,7 +732,7 @@ fn wire_frames_locked() {
             encode_frame(Cmd::GetCapabilities, SEQ, &())
         ),
         (
-            "GetCapabilities reply Ok(DeviceCapabilities{1..17})",
+            "GetCapabilities reply Ok(DeviceCapabilities{1..20})",
             encode_frame(
                 Cmd::GetCapabilities,
                 SEQ,
@@ -918,6 +962,41 @@ fn wire_frames_locked() {
         (
             "SetBehaviorConfig reply Ok(())",
             encode_frame(Cmd::SetBehaviorConfig, SEQ, &Ok::<(), RynkError>(())),
+        ),
+        (
+            "GetStickyProfile request 255",
+            encode_frame(Cmd::GetStickyProfile, SEQ, &STICKY_PROFILE_DEFAULT),
+        ),
+        (
+            "GetStickyProfile reply Ok(StickyProfile)",
+            encode_frame(
+                Cmd::GetStickyProfile,
+                SEQ,
+                &Ok::<StickyProfile, RynkError>(ex.sticky_profile.clone()),
+            ),
+        ),
+        (
+            "SetStickyProfile request SetStickyProfileRequest{255,sticky_profile}",
+            encode_frame(
+                Cmd::SetStickyProfile,
+                SEQ,
+                &SetStickyProfileRequest {
+                    index: STICKY_PROFILE_DEFAULT,
+                    config: ex.sticky_profile.clone(),
+                },
+            ),
+        ),
+        (
+            "SetStickyProfile reply Ok(())",
+            encode_frame(Cmd::SetStickyProfile, SEQ, &Ok::<(), RynkError>(())),
+        ),
+        (
+            "GetKeyGroupPoolUsage request ()",
+            encode_frame(Cmd::GetKeyGroupPoolUsage, SEQ, &()),
+        ),
+        (
+            "GetKeyGroupPoolUsage reply Ok(40)",
+            encode_frame(Cmd::GetKeyGroupPoolUsage, SEQ, &Ok::<u16, RynkError>(40)),
         ),
         // Connection (0x07xx).
         (
@@ -1266,6 +1345,8 @@ mod protocol_reference {
              `DeviceCapabilities::max_connections` reports the maximum simultaneous BLE host and dongle connections: 0 without BLE, otherwise `[ble] max_connections` (1 by default). USB and split peripheral links are excluded.\n\n\
              `DeviceCapabilities` also advertises `bulk_transfer_supported` and the paging strides `max_bulk_keys` (worst-case keys per `GetKeymapBulk` page) and `max_bulk_items` (worst-case entries per `GetComboBulk`/`GetMorseBulk` page). A bulk read names a start — for the keymap `(layer, row, col)`, read forward through the flat row-major, layer-major keymap; for combos and morses a slot index — and returns as many consecutive entries as fit in one payload, or fewer at the end. A host pages by advancing its start by the stride; a short page ends the read. A bulk write carries a start plus a list of entries and is packed by encoded size up to `max_payload_size`. A reply that does not fit beside other pipelined requests answers `Busy`; retry once they complete.\n\n\
              `GetLayout` serves the compressed layout blob {ble_chunk} bytes per call: the request is a byte offset and `LayoutChunk` carries `total_len` plus that page's bytes. `GetMacro`/`SetMacro` move one whole macro per call, a `MacroOp` list indexed below `max_macros`; every macro shares one buffer of `macro_space_size` bytes, in the list's postcard encoding plus a length prefix per slot, so a write that no longer fits answers `Invalid`; `macros_writable` is false on a firmware without storage, whose `SetMacro` answers `Unimplemented`.\n\n\
+             `GetStickyProfile`/`SetStickyProfile` read and write one `StickyProfile` by index: `0..max_sticky_profiles` for named profiles (numbered alphabetically as configured), or `255` for the default profile. Each profile's `ignore` group holds up to `max_key_group_items` custom actions or positions (built-in groups don't count toward this limit). `SetStickyProfile` answers `Invalid` if the index is out of range or the shared key-group pool is full, and `Malformed` if `ignore` exceeds `max_key_group_items`.\n\n\
+             Sticky profiles and auto-mouse layers keep their key groups' custom items in one pool of `key_group_pool_size` entries: each custom item takes one entry, and built-in groups take none. `GetKeyGroupPoolUsage` reports how many entries are currently in use, and `key_group_fits` (`Client::key_group_fits` / `RynkClient.key_group_fits` in `rynk-wasm`) checks both `max_key_group_items` and `key_group_pool_size` before writing.\n\n\
              ## Connections\n\n\
              `DeviceCapabilities` lists the BLE profiles a host can address: host profiles `0..num_ble_profiles`, plus the dongle profile at index `dongle_profile` when it is set. The profile commands below answer `Invalid` for any other index.\n\n\
              `GetConnectionStatus` returns every profile at once, and each `ConnectionChange` push carries the same payload. `ble[i]` is profile `i`, so `ble` holds the host profiles, then the dongle profile; without BLE (`ble_enabled` false) its entries stay `Inactive`. `selected` is the profile that carries input when BLE is active. `state` is `Connected` only when the profile has an encrypted link that can carry input. `bonded` reports whether the profile has a paired host, and is false while the selected profile waits to pair a new one. `suspended` reports whether the connected host sent HID suspend.\n\n\

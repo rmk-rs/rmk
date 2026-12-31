@@ -424,6 +424,11 @@ impl HidKeyCode {
         HidKeyCode::MouseUp <= self && self <= HidKeyCode::MouseAccel2
     }
 
+    /// Returns `true` if the keycode is a mouse button keycode (`MouseBtn1..=MouseBtn8`)
+    pub fn is_mouse_button(self) -> bool {
+        HidKeyCode::MouseBtn1 <= self && self <= HidKeyCode::MouseBtn8
+    }
+
     /// Returns the byte with the bit corresponding to the USB HID
     /// modifier bitfield set.
     pub fn to_hid_modifiers(self) -> ModifierCombination {

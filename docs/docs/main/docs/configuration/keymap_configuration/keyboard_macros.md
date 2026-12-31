@@ -18,7 +18,7 @@ Macros come from two places:
 | Text | `{ operation = "text", text = "Hello" }` | `text!("Hello")` | Type ASCII text; modifiers you hold don't change it |
 | Pause for release | `{ operation = "pause_for_release" }` | `MacroOp::PauseForRelease` | Run the steps after it when the macro key is released. Without it, the whole macro runs on press |
 
-`keycode` takes a keycode or a single action such as `WM(A, LCtrl)`, `MO(1)` or `Macro(n)`. Tap-hold and tap-dance keys (`MT`, `LT`, `TH`, `TT`, `TD`) are not accepted.
+`keycode` takes a keycode or a single action such as `WM(A, LCtrl)`, `MO(1)` or `Macro(n)`. Tap-hold, tap-dance, and sticky keys (`MT`, `LT`, `TH`, `TT`, `TD`, `SK`, `OSM`, `OSL`) are not accepted.
 
 ## Limits
 

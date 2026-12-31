@@ -17,6 +17,7 @@ use rmk_types::battery::BatteryStatus;
 use rmk_types::combo::Combo;
 use rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rmk_types::fork::Fork;
+use rmk_types::key_group::{KeyGroup, key_group_fits};
 use rmk_types::keyboard_macros::{Macro, MacroOp};
 use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::Morse;
@@ -25,11 +26,12 @@ use rmk_types::protocol::rynk::{
     GetKeymapBulkRequest, GetKeymapBulkResponse, GetMorseBulkRequest, GetMorseBulkResponse, KeyPosition, LockStatus,
     MatrixState, PeripheralStatus, ProtocolVersion, RynkError, SetComboBulkRequest, SetComboRequest, SetEncoderRequest,
     SetForkRequest, SetKeyRequest, SetKeymapBulkRequest, SetMacroRequest, SetMorseBulkRequest, SetMorseRequest,
-    StorageResetMode, command,
+    SetStickyProfileRequest, StorageResetMode, command,
 };
 #[cfg(feature = "alloc")]
 use rmk_types::protocol::rynk::{RYNK_HEADER_SIZE, max_wire_size};
 use rmk_types::sleep::SleepState;
+use rmk_types::sticky::StickyProfile;
 #[cfg(feature = "alloc")]
 use serde::Serialize;
 
@@ -324,6 +326,35 @@ impl Client {
     /// Write the global behavior config.
     pub async fn set_behavior(&self, config: BehaviorConfig) -> Result<(), RynkHostError> {
         self.request::<command::SetBehaviorConfig>(&config).await
+    }
+
+    /// Read one sticky key profile (`0..max_sticky_profiles` for named profiles,
+    /// `STICKY_PROFILE_DEFAULT` = `255` for the default profile).
+    pub async fn get_sticky_profile(&self, index: u8) -> Result<StickyProfile, RynkHostError> {
+        self.request::<command::GetStickyProfile>(&index).await
+    }
+
+    /// Write one sticky key profile (`0..max_sticky_profiles` or `STICKY_PROFILE_DEFAULT` = `255`).
+    pub async fn set_sticky_profile(&self, index: u8, config: StickyProfile) -> Result<(), RynkHostError> {
+        self.request::<command::SetStickyProfile>(&SetStickyProfileRequest { index, config })
+            .await
+    }
+
+    /// Read how many entries are currently used in the shared key group pool.
+    pub async fn get_key_group_pool_usage(&self) -> Result<u16, RynkHostError> {
+        self.request::<command::GetKeyGroupPoolUsage>(&()).await
+    }
+
+    /// Whether replacing key group `current` with `next` fits this keyboard's key group limits
+    /// (`max_key_group_items` and `key_group_pool_size`) when `used` entries are occupied.
+    pub fn key_group_fits(&self, used: u16, current: &KeyGroup, next: &KeyGroup) -> bool {
+        key_group_fits(
+            self.capabilities.key_group_pool_size,
+            self.capabilities.max_key_group_items,
+            used,
+            current,
+            next,
+        )
     }
 
     /// Read the currently active layer.

@@ -4,8 +4,6 @@ use std::collections::{BTreeMap, HashMap};
 pub struct Behavior {
     pub mouse_key: Option<MouseKey>,
     pub tri_layer: Option<[u8; 3]>,
-    pub one_shot_timeout_ms: Option<u64>,
-    pub one_shot_modifiers: OneShot,
     pub sticky_key: StickyKey,
     pub combos: Option<Combos>,
     pub macros: Option<Macros>,
@@ -91,8 +89,6 @@ pub const DEFAULT_AUTO_MOUSE_LAYER_THRESHOLD: u16 = 1;
 /// Fallback for `max_auto_mouse_layers` when no `keyboard.toml` is loaded.
 pub const DEFAULT_MAX_AUTO_MOUSE_LAYERS: usize = 2;
 
-pub type OneShot = crate::OneShotModifiersConfig;
-
 /// Default waiting timeout after source release, in milliseconds.
 pub const DEFAULT_STICKY_WAIT_TIMEOUT_MS: u16 = 1000;
 
@@ -117,8 +113,7 @@ pub enum StickyOnKeyReleaseMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StickyReleaseConditions {
     pub key: StickyOnKeyReleaseMode,
-    pub layer_enter: bool,
-    pub layer_exit: bool,
+    pub layer_change: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,8 +229,6 @@ impl crate::KeyboardTomlConfig {
         let toml_behavior = self.get_behavior_config()?;
 
         let tri_layer = toml_behavior.tri_layer.map(|t| [t.upper, t.lower, t.adjust]);
-
-        let one_shot_timeout_ms = toml_behavior.one_shot.and_then(|o| o.timeout.map(|t| t.0));
 
         let s = toml_behavior.sticky_key;
         let default_raw = crate::StickyProfile {
@@ -381,7 +374,6 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
-        let mut pool_used = 0usize;
         let mut auto_mouse_layer = Vec::new();
         for a in toml_behavior.auto_mouse_layer.unwrap_or_default() {
             let deactivate_except = match a.deactivate_except {
@@ -390,12 +382,7 @@ impl crate::KeyboardTomlConfig {
                     items: Vec::new(),
                 },
                 Some(raw_items) => {
-                    let group = self.resolve_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?;
-                    // A non-empty group also takes one terminator entry in the shared pool.
-                    if !group.items.is_empty() {
-                        pool_used += group.items.len() + 1;
-                    }
-                    group
+                    self.resolve_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?
                 }
             };
             auto_mouse_layer.push(AutoMouseLayer {
@@ -408,19 +395,10 @@ impl crate::KeyboardTomlConfig {
                 reset_timeout_on_key: a.reset_timeout_on_key,
             });
         }
-        if let Some(pool_size) = self.rmk.key_group_pool_size
-            && pool_used > pool_size
-        {
-            return Err(format!(
-                "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
-            ));
-        }
 
         Ok(Behavior {
             mouse_key: toml_behavior.mouse_key,
             tri_layer,
-            one_shot_timeout_ms,
-            one_shot_modifiers: toml_behavior.one_shot_modifiers,
             sticky_key,
             combos,
             macros,
@@ -472,7 +450,7 @@ impl crate::KeyboardTomlConfig {
         })
     }
 
-    fn resolve_key_group(&self, raw_items: Vec<String>, context: &str) -> Result<KeyGroup, String> {
+    pub(crate) fn resolve_key_group(&self, raw_items: Vec<String>, context: &str) -> Result<KeyGroup, String> {
         let mut builtins = Vec::new();
         let mut items = Vec::new();
         for raw in raw_items {
@@ -530,25 +508,20 @@ fn is_valid_profile_name(name: &str) -> bool {
 fn parse_sticky_release_conditions(entries: &[String], context: &str) -> Result<StickyReleaseConditions, String> {
     let mut cond = StickyReleaseConditions {
         key: StickyOnKeyReleaseMode::None,
-        layer_enter: false,
-        layer_exit: false,
+        layer_change: false,
     };
     for entry in entries {
         let key = match entry.trim() {
             "before_next_press" => Some(StickyOnKeyReleaseMode::BeforePress),
             "after_next_press" => Some(StickyOnKeyReleaseMode::AfterPress),
             "after_next_release" => Some(StickyOnKeyReleaseMode::AfterRelease),
-            "layer_enter" => {
-                cond.layer_enter = true;
-                None
-            }
-            "layer_exit" => {
-                cond.layer_exit = true;
+            "layer_change" => {
+                cond.layer_change = true;
                 None
             }
             other => {
                 return Err(format!(
-                    "keyboard.toml: unknown release condition `{other}` in {context} (expected one of: before_next_press, after_next_press, after_next_release, layer_enter, layer_exit)"
+                    "keyboard.toml: unknown release condition `{other}` in {context} (expected one of: before_next_press, after_next_press, after_next_release, layer_change)"
                 ));
             }
         };
@@ -883,28 +856,13 @@ deactivate_except = []
     }
 
     #[test]
-    fn auto_mouse_layer_rejects_groups_exceeding_the_key_group_pool() {
-        let toml = |pool: usize| {
-            format!(
-                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
-            )
-        };
-        // Two custom items plus the terminator need three entries.
-        let config: KeyboardTomlConfig = toml::from_str(&toml(3)).unwrap();
-        assert!(config.behavior().is_ok());
-        let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
-        let err = config.behavior().err().unwrap();
-        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
-    }
-
-    #[test]
     fn sticky_key_resolves_defaults_inheritance_and_key_group_ignore() {
         let parse = |s| toml::from_str::<KeyboardTomlConfig>(s).unwrap().behavior().unwrap();
         let sticky = parse(
             "[layout]\nrows = 2\ncols = 4\nmap = \"(0,0)\"\n\
              [behavior.sticky_key]\nwait_timeout = \"2s\"\nhold_timeout = \"150ms\"\n\
              release_on = [\"after_next_press\"]\nignore = [\"Modifier\", \"Tab\"]\n\
-             [behavior.sticky_key.profiles.alt_tab]\nrelease_on = [\"before_next_press\", \"layer_exit\"]\n\
+             [behavior.sticky_key.profiles.alt_tab]\nrelease_on = [\"before_next_press\", \"layer_change\"]\n\
              ignore = [\"Tab\", \"WM(Tab, LShift)\", \"(1, 2)\"]\nwait_timeout = \"0ms\"\n\
              [behavior.sticky_key.profiles.inherit]\nhold_timeout = \"0ms\"\n\
              [behavior.sticky_key.profiles.clear_ignore]\nignore = []\n",
@@ -915,13 +873,13 @@ deactivate_except = []
         let def = &sticky.default_profile;
         assert_eq!((def.wait_timeout_ms, def.hold_timeout_ms), (2000, 150));
         assert_eq!(def.release_on.key, StickyOnKeyReleaseMode::AfterPress);
-        assert!(!def.release_on.layer_enter && !def.release_on.layer_exit);
+        assert!(!def.release_on.layer_change);
         assert_eq!(def.ignore.builtins, ["MODIFIER"]);
         assert_eq!(def.ignore.items, [KeyGroupItem::Action("Tab".into())]);
 
         let alt = &sticky.profiles["alt_tab"];
         assert_eq!(alt.release_on.key, StickyOnKeyReleaseMode::BeforePress);
-        assert!(!alt.release_on.layer_enter && alt.release_on.layer_exit);
+        assert!(alt.release_on.layer_change);
         assert_eq!((alt.wait_timeout_ms, alt.hold_timeout_ms), (0, 150));
         assert!(alt.ignore.builtins.is_empty());
         assert_eq!(
@@ -946,8 +904,7 @@ deactivate_except = []
             empty_release,
             StickyReleaseConditions {
                 key: StickyOnKeyReleaseMode::None,
-                layer_enter: false,
-                layer_exit: false,
+                layer_change: false,
             }
         );
 

@@ -229,3 +229,45 @@ fn set_key_on_failing_flash_replies_storage_fault() {
             .await;
     });
 }
+
+#[cfg(feature = "storage")]
+#[test]
+fn sticky_profile_write_survives_restart_unless_flash_rejected_it() {
+    const IGNORE_B: &str = r#"{"release_on":{"key":"AfterRelease","layer_change":true},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":600,"hold_timeout_ms":120}"#;
+    const SET_IGNORE_B: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease","layer_change":true},"ignore":{"builtin":{},"keys":[{"Action":{"Key":{"Hid":"B"}}}]},"wait_timeout_ms":600,"hold_timeout_ms":120}}"#;
+    const SET_NO_IGNORE: &str = r#"{"index":255,"config":{"release_on":{"key":"AfterRelease","layer_change":false},"ignore":{"builtin":{},"keys":[]},"wait_timeout_ms":400,"hold_timeout_ms":250}}"#;
+
+    let lshift = rmk::types::modifier::ModifierCombination::LSHIFT;
+    let keys = || [[[rmk::osm!(lshift), k!(B), k!(C)]]];
+    let lshift = lshift.into_bits();
+    test_block_on(async {
+        let flash = crate::simulator::Flash::new();
+        {
+            let mut keyboard = SimKeyboard::builder(keys()).build_with_flash(flash.clone()).await;
+            keyboard
+                .rynk::<command::SetStickyProfile>(SET_IGNORE_B, RynkReply::Ok("null"))
+                .run()
+                .await;
+            flash.fail_writes(true);
+            keyboard
+                .rynk::<command::SetStickyProfile>(SET_NO_IGNORE, RynkReply::Err(RynkError::StorageFault))
+                .run()
+                .await;
+            flash.fail_writes(false);
+        }
+        let mut keyboard = SimKeyboard::builder(keys()).build_with_flash(flash).await;
+        keyboard
+            .rynk::<command::GetStickyProfile>("255", RynkReply::Ok(IGNORE_B))
+            .tap(0, 0, 10)
+            .expect_keys_with_mods(lshift, [])
+            .tap(0, 1, 10)
+            .expect_keys_with_mods(lshift, [HidKeyCode::B])
+            .expect_keys_with_mods(lshift, [])
+            .tap(0, 2, 10)
+            .expect_keys_with_mods(lshift, [HidKeyCode::C])
+            .expect_keys_with_mods(lshift, [])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}

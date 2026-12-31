@@ -243,6 +243,29 @@ fn morse_write_changes_the_tap() {
     });
 }
 
+#[test]
+fn morse_write_with_a_sticky_key_is_rejected() {
+    test_block_on(async {
+        let mut keyboard = SimKeyboard::builder([[[rmk::td!(0)]]]).build().await;
+        let mut request = dynamic(VialDynamic::DynamicVialMorseSet, 0);
+        request[4..6].copy_from_slice(&to_via_keycode(k!(A)).to_le_bytes());
+        request[12..14].copy_from_slice(&80u16.to_le_bytes());
+        keyboard.echo_with_status(request);
+
+        request[4..6].copy_from_slice(&0x52A2u16.to_le_bytes()); // OSM(LShift)
+        let mut reply = request;
+        reply[0] = 0xFF;
+        keyboard.host_exchange(request, reply);
+        keyboard
+            .delay(150)
+            .tap(0, 0, 20)
+            .expect_keys([HidKeyCode::A])
+            .expect_keys([])
+            .run()
+            .await;
+    });
+}
+
 /// Macro 0 is `tap A`, a pause Vial cannot spell, then `tap B`; macro 1 types `hi`.
 const MACROS: &[&[MacroOp]] = &[
     &[
@@ -623,5 +646,46 @@ fn high_layer_momentary_write_activates_the_requested_layer() {
         request[0] = ViaCommand::DynamicKeymapGetKeyCode as u8;
         keyboard.echo(request);
         keyboard.run().await;
+    });
+}
+
+#[test]
+fn vial_osm_and_one_shot_timeout_update_default_sticky_profile() {
+    test_block_on(async {
+        let mut keyboard = SimKeyboard::builder([[[k!(A), k!(B)]]]).build().await;
+        let osm_lshift = 0x52A2u16; // QK_ONE_SHOT_MOD | MOD_LSFT
+        let mut write = via(ViaCommand::DynamicKeymapSetKeyCode);
+        write[4..6].copy_from_slice(&osm_lshift.to_be_bytes());
+        keyboard.echo(write);
+        let read = via(ViaCommand::DynamicKeymapGetKeyCode);
+        let mut reply = read;
+        reply[4..6].copy_from_slice(&osm_lshift.to_be_bytes());
+        keyboard.host_exchange(read, reply);
+
+        keyboard.set_behavior(SettingKey::OneShotTimeout, 100);
+        let mut get_timeout = vial(VialCommand::GetBehaviorSetting);
+        get_timeout[2..4].copy_from_slice(&(SettingKey::OneShotTimeout as u16).to_le_bytes());
+        let mut timeout_reply = [0xFF; REPORT];
+        timeout_reply[0] = 0;
+        timeout_reply[1..3].copy_from_slice(&100u16.to_le_bytes());
+        keyboard.host_exchange(get_timeout, timeout_reply);
+
+        let lshift = rmk::types::modifier::ModifierCombination::LSHIFT.into_bits();
+        keyboard
+            .tap(0, 0, 10)
+            .expect_keys_with_mods(lshift, [])
+            .tap(0, 1, 10)
+            .expect_keys_with_mods(lshift, [HidKeyCode::B])
+            .expect_keys_with_mods(lshift, [])
+            .expect_keys([])
+            .tap(0, 0, 10)
+            .expect_keys_with_mods(lshift, [])
+            .delay(150)
+            .expect_keys([])
+            .tap(0, 1, 10)
+            .expect_keys([HidKeyCode::B])
+            .expect_keys([])
+            .run()
+            .await;
     });
 }
