@@ -4,6 +4,8 @@ use trouble_host::prelude::*;
 
 use super::GATT_WRITE_BUFFER_SIZE;
 use super::ble_server::{HidConnection, Server};
+#[cfg(feature = "dongle")]
+use super::dongle_event;
 #[cfg(feature = "host")]
 use super::host::{GattWriteResult, HostConnection};
 #[cfg(feature = "passkey_entry")]
@@ -11,8 +13,9 @@ use super::passkey::{PasskeyInputState, next_gatt_event};
 use crate::TOTAL_BLE_PROFILES;
 use crate::ble_stack::profile::ProfileManager;
 use crate::channel::LED_SIGNAL;
-use crate::sleep::{report_activity, request_sleep};
-use crate::state::set_ble_state;
+#[cfg(feature = "dongle")]
+use crate::event::{DongleEvent, SleepStateEvent, StateEvent};
+use crate::state::{set_ble_host_suspended, set_ble_state};
 use crate::storage::schema::ProfileInfo;
 
 /// Stream Events until the connection closes.
@@ -91,6 +94,8 @@ pub(super) async fn gatt_events_task(
             }
             GattConnectionEvent::Gatt { event: gatt_event } => {
                 let mut cccd_updated = false;
+                #[cfg(feature = "dongle")]
+                let mut dongle_cccd_written = false;
                 let result = match &gatt_event {
                     GattEvent::Read(event) => {
                         debug!("Read GATT Event: {:?}", event.handle());
@@ -123,6 +128,12 @@ pub(super) async fn gatt_events_task(
                         });
                         let data = &data_buf[..data_len.min(data_buf.len())];
                         let mut control_point_write = false;
+                        #[cfg(feature = "dongle")]
+                        if profile_id == crate::channel::DONGLE_PROFILE
+                            && Some(event.handle()) == server.dongle_event_service.event.cccd_handle
+                        {
+                            dongle_cccd_written = true;
+                        }
 
                         if event.handle() == output_keyboard.handle {
                             if data_len == 1 {
@@ -175,7 +186,7 @@ pub(super) async fn gatt_events_task(
                             debug!("Write GATT Event to Unknown: {:?}", event.handle());
                         }
 
-                        if control_point_write && profile_id == crate::state::current_profile() {
+                        if control_point_write {
                             info!("Write GATT Event to Control Point: {:?}", event.handle());
                             // Forward an HID Control Point write to sleep management.
                             // HID Class spec opcodes for the HID Control Point characteristic:
@@ -183,8 +194,8 @@ pub(super) async fn gatt_events_task(
                             //   - 1: HID_CTRL_EXIT_SUSPEND
                             if data_len == 1 {
                                 match data[0] {
-                                    0 => request_sleep(),
-                                    1 => report_activity(),
+                                    0 => set_ble_host_suspended(profile_id, true),
+                                    1 => set_ble_host_suspended(profile_id, false),
                                     _ => {}
                                 }
                             }
@@ -211,14 +222,21 @@ pub(super) async fn gatt_events_task(
                 // Update CCCD table after processing the event
                 if cccd_updated {
                     // When macOS wakes up from sleep mode, it won't send EXIT SUSPEND command
-                    // So we need to monitor the sleep state by using CCCD write event
-                    report_activity();
+                    // So we need to monitor the host's suspend by using CCCD write event
+                    set_ble_host_suspended(profile_id, false);
 
                     if let Some(table) = server.get_client_att_table(conn.raw())
                         && let Ok(bytes) = heapless::Vec::from_slice(table.raw())
                     {
                         profile_manager.update_profile_cccd_table(profile_id, &conn.raw().peer_identity(), bytes);
                     }
+                }
+                #[cfg(feature = "dongle")]
+                if dongle_cccd_written {
+                    // The dongle is only notified of changes, so tell it the current state once.
+                    // `accept` subscribed it; before that, the notification would be dropped.
+                    let state = DongleEvent::Sleep(SleepStateEvent::current());
+                    dongle_event::notify(server, conn, &state).await;
                 }
                 match result {
                     Ok(reply) => reply.send().await,

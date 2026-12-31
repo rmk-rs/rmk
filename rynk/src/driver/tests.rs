@@ -12,6 +12,7 @@ use rmk_types::protocol::rynk::{
     GetComboBulkResponse, GetKeymapBulkResponse, GetMorseBulkResponse, PeripheralStatus, ProtocolVersion,
     SetComboBulkRequest, SetKeymapBulkRequest, SetMorseBulkRequest,
 };
+use rmk_types::sleep::SleepState;
 use serde::Serialize;
 use tokio::time::timeout;
 
@@ -451,12 +452,12 @@ async fn concurrent_requests_route_out_of_order_replies() {
     // Both requests hit the wire before any reply (the reader parks until two
     // writes complete), and the replies return out of order: SEQ routing must
     // still deliver each to its caller.
-    let mut replies = reply(Cmd::GetSleepState, 2, true);
+    let mut replies = reply(Cmd::GetSleepState, 2, SleepState::Sleep);
     replies.extend_from_slice(&reply(Cmd::GetWpm, 1, 42u16));
     let (client, mut driver) = raw_session(vec![Step::AwaitWrites(2), Step::Chunk(replies), Step::Hang]);
-    let (wpm, sleeping) = drive(&mut driver, &client, join(client.get_wpm(), client.get_sleep_state())).await;
+    let (wpm, sleep) = drive(&mut driver, &client, join(client.get_wpm(), client.get_sleep_state())).await;
     assert_eq!(wpm.unwrap(), 42);
-    assert!(sleeping.unwrap());
+    assert_eq!(sleep.unwrap(), SleepState::Sleep);
 }
 
 #[tokio::test]

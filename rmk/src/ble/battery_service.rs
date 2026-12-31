@@ -139,7 +139,7 @@ impl BatteryServices {
         for (battery, &id) in self.levels[1..].iter().zip(ids) {
             if let Some(BatteryStatus::Available { level: Some(level), .. }) =
                 crate::state::current_peripheral_battery_status(id)
-                && !SleepStateEvent::current().0
+                && !SleepStateEvent::current().is_sleeping()
                 && let Err(e) = battery.value.to_raw().notify_raw(conn, &[level], false).await
             {
                 error!("Failed to notify initial peripheral {} battery level: {:?}", id, e);
@@ -151,7 +151,7 @@ impl BatteryServices {
             if let Some(slot) = ids.iter().position(|&peripheral_id| peripheral_id == id)
                 && let Some(BatteryStatus::Available { level: Some(level), .. }) =
                     crate::state::current_peripheral_battery_status(id)
-                && !SleepStateEvent::current().0
+                && !SleepStateEvent::current().is_sleeping()
                 && let Err(e) = self.levels[slot + 1]
                     .value
                     .to_raw()
@@ -197,7 +197,7 @@ impl<P: PacketPool> Runnable for BleBatteryServer<'_, '_, '_, P> {
         // learn the level.
         let first_report = async {
             if let Some(BatteryStatusEvent(BatteryStatus::Available { level: Some(level), .. })) = self.sub.try_get()
-                && !SleepStateEvent::current().0
+                && !SleepStateEvent::current().is_sleeping()
                 && self.battery_level.notify_raw(self.conn, &[level], false).await.is_ok()
             {
                 return;
@@ -205,7 +205,7 @@ impl<P: PacketPool> Runnable for BleBatteryServer<'_, '_, '_, P> {
             loop {
                 let state = self.sub.changed().await;
                 if let BatteryStatus::Available { level: Some(level), .. } = state.0
-                    && !SleepStateEvent::current().0
+                    && !SleepStateEvent::current().is_sleeping()
                 {
                     if let Err(e) = self.battery_level.notify_raw(self.conn, &[level], false).await {
                         error!("Failed to notify battery level: {:?}", e);
@@ -228,12 +228,12 @@ impl<P: PacketPool> Runnable for BleBatteryServer<'_, '_, '_, P> {
             let idle = last_key
                 .try_get()
                 .is_none_or(|last_press| (Instant::now().as_secs() as u32).saturating_sub(last_press) >= 60);
-            if idle && !SleepStateEvent::current().0 {
+            if idle && !SleepStateEvent::current().is_sleeping() {
                 let awake_timeout = async {
                     let retry_secs = (2 * u64::from(crate::SPLIT_CENTRAL_SLEEP_TIMEOUT_SECONDS)).max(1800);
                     loop {
                         Timer::after_secs(retry_secs).await;
-                        if !SleepStateEvent::current().0 {
+                        if !SleepStateEvent::current().is_sleeping() {
                             break;
                         }
                     }
@@ -241,7 +241,7 @@ impl<P: PacketPool> Runnable for BleBatteryServer<'_, '_, '_, P> {
                 select(awake_timeout, last_key.changed()).await;
             }
             if let Some(BatteryStatusEvent(BatteryStatus::Available { level: Some(level), .. })) = self.sub.try_get()
-                && !SleepStateEvent::current().0
+                && !SleepStateEvent::current().is_sleeping()
                 && let Err(e) = self.battery_level.notify_raw(self.conn, &[level], false).await
             {
                 error!("Failed to notify battery level: {:?}", e);

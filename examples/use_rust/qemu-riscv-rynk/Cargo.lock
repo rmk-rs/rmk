@@ -1102,6 +1102,7 @@ checksum = "d3f2ad9f15a07f4a0e1677124f9120ce7e83ab7e1ca7186af0ca9da529b62e80"
 name = "rmk"
 version = "0.9.0"
 dependencies = [
+ "bitfield-struct",
  "byteorder",
  "cortex-m",
  "document-features",

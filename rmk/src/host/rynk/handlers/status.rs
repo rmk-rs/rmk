@@ -12,6 +12,7 @@ use rmk_types::protocol::rynk::command::{
     GetBatteryStatus, GetCurrentLayer, GetLedIndicator, GetMatrixState, GetSleepState, GetWpm,
 };
 use rmk_types::protocol::rynk::{MATRIX_BITMAP_SIZE, MatrixState, RynkError};
+use rmk_types::sleep::SleepState;
 
 use super::super::RynkService;
 use super::Handle;
@@ -59,7 +60,7 @@ impl Handle<GetWpm> for RynkService<'_> {
 }
 
 impl Handle<GetSleepState> for RynkService<'_> {
-    async fn handle(&self, _: ()) -> Result<bool, RynkError> {
+    async fn handle(&self, _: ()) -> Result<SleepState, RynkError> {
         Ok(SleepStateEvent::current().0)
     }
 }

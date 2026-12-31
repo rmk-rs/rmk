@@ -106,29 +106,22 @@ impl BatteryProcessor {
         let Some(battery_percent) = self.get_battery_percent(val) else {
             return;
         };
-        match self.battery_status {
+        let charge_state = match self.battery_status {
             // Skip ADC updates while charging
             BatteryStatus::Available {
                 charge_state: ChargeState::Charging,
                 ..
-            } => {}
+            } => return,
             // Not charging: publish if the percentage changed.
-            BatteryStatus::Available { charge_state, level } => {
-                if level != Some(battery_percent) {
-                    self.commit(BatteryStatus::Available {
-                        charge_state,
-                        level: Some(battery_percent),
-                    });
-                }
-            }
+            BatteryStatus::Available { level, .. } if level == Some(battery_percent) => return,
+            BatteryStatus::Available { charge_state, .. } => charge_state,
             // First ADC reading: transition from Unavailable.
-            BatteryStatus::Unavailable => {
-                self.commit(BatteryStatus::Available {
-                    charge_state: ChargeState::Unknown,
-                    level: Some(battery_percent),
-                });
-            }
-        }
+            BatteryStatus::Unavailable => ChargeState::Unknown,
+        };
+        self.commit(BatteryStatus::Available {
+            charge_state,
+            level: Some(battery_percent),
+        });
     }
 
     async fn on_charging_state_event(&mut self, event: ChargingStateEvent) {

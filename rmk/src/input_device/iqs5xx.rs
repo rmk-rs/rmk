@@ -97,9 +97,7 @@ use embedded_hal_async::digital::Wait;
 use embedded_hal_async::i2c::I2c;
 use rmk_macro::input_device;
 
-use crate::event::{
-    Axis, AxisEvent, AxisValType, PointingEvent, TOUCH_MAX_CONTACTS, TouchContact, TouchEvent, TouchpadEvent,
-};
+use crate::event::{PointingEvent, TOUCH_MAX_CONTACTS, TouchContact, TouchEvent, TouchpadEvent};
 use crate::fmt::Debug;
 
 const I2C_ADDR: u8 = 0x74; // default I2C bus address according to §8.2.
@@ -474,15 +472,7 @@ where
                     let dx = i16::from_be_bytes([data[6], data[7]]);
                     let dy = i16::from_be_bytes([data[8], data[9]]);
                     if dx != 0 || dy != 0 {
-                        let rel = |axis, value| AxisEvent {
-                            typ: AxisValType::Rel,
-                            axis,
-                            value,
-                        };
-                        return TouchpadEvent::Pointing(PointingEvent {
-                            device_id: self.pointing_device_id,
-                            axes: [rel(Axis::X, dx), rel(Axis::Y, dy), rel(Axis::Z, 0)],
-                        });
+                        return TouchpadEvent::Pointing(PointingEvent::relative_xy(self.pointing_device_id, dx, dy));
                     }
                 }
                 Err(e) => {

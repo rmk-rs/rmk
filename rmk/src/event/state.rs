@@ -3,6 +3,7 @@
 use postcard::experimental::max_size::MaxSize;
 use rmk_macro::event;
 use rmk_types::led_indicator::LedIndicator;
+use rmk_types::sleep::SleepState;
 use serde::{Deserialize, Serialize};
 
 /// Topmost active layer index (changes to lower layers masked by a higher active layer do not emit updates).
@@ -47,16 +48,17 @@ impl LedIndicatorEvent {
 
 impl_payload_wrapper!(LedIndicatorEvent, LedIndicator);
 
-/// Sleep state changed event
+/// Sleep state changed event. Only the node's one writer publishes it, see the
+/// [`sleep`](crate::sleep) module.
 #[event(state, subs = crate::SLEEP_STATE_EVENT_SUB_SIZE)]
 #[derive(Serialize, Deserialize, Default, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct SleepStateEvent(pub bool);
+pub struct SleepStateEvent(pub SleepState);
 
 impl SleepStateEvent {
-    pub fn new(sleeping: bool) -> Self {
-        Self(sleeping)
+    pub fn new(state: SleepState) -> Self {
+        Self(state)
     }
 }
 
-impl_payload_wrapper!(SleepStateEvent, bool);
+impl_payload_wrapper!(SleepStateEvent, SleepState);
