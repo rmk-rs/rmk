@@ -159,14 +159,16 @@ impl Keyboard<'_> {
     }
 
     /// The key to press or release on its own because a repeating sticky holds its modifiers.
-    pub(super) fn repeated_tap(&self, action: Action, profile: u8, event: KeyboardEvent) -> Option<HidKeyCode> {
+    pub(super) fn repeated_tap(&mut self, action: Action, profile: u8, event: KeyboardEvent) -> Option<HidKeyCode> {
         let Action::KeyWithModifier(key, _) = action else {
             return None;
         };
         let repeats = repeated_key(self.keymap, action, profile).is_some();
-        let mut stickies = self.stickies.slots.iter().flatten();
+        let mut stickies = self.stickies.slots.iter_mut().flatten();
         let alone = if event.pressed {
-            repeats && stickies.any(|s| s.trigger == action && s.profile == profile && s.phase.is_cancellable())
+            let sticky =
+                stickies.find(|s| s.trigger == action && s.profile == profile && s.phase.is_cancellable() && repeats);
+            sticky.map(|s| s.source = event.source).is_some()
         } else {
             // Release what the press sent, even if a host changed `repeat` in between.
             !stickies.any(|s| s.source == event.source && s.phase.is_held())
@@ -318,9 +320,10 @@ impl Keyboard<'_> {
             if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
-            let ignored = repeated_key(self.keymap, sticky.trigger, sticky.profile)
-                .is_some_and(|(key, _)| action == Action::Key(KeyCode::Hid(key)))
-                || self.keymap.matches_sticky_ignore(sticky.profile, action, source);
+            let is_own_tap = source == sticky.source
+                && repeated_key(self.keymap, sticky.trigger, sticky.profile)
+                    .is_some_and(|(key, _)| action == Action::Key(KeyCode::Hid(key)));
+            let ignored = is_own_tap || self.keymap.matches_sticky_ignore(sticky.profile, action, source);
             // A macro may never release its key, so it can't pause the timeout.
             if ignored
                 && let Some(holder) = holder
