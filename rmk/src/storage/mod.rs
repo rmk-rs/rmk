@@ -12,13 +12,15 @@ use postcard::experimental::max_size::MaxSize;
 pub use schema::USER_DATA_MAX_SIZE;
 use schema::{EntryKey, MAX_VALUE_SIZE, SCHEMA_HASH, StorageKey};
 use sequential_storage::Error as SSError;
-use sequential_storage::cache::Cache;
+#[cfg(not(feature = "host"))]
+use sequential_storage::cache::Uncached;
 #[cfg(feature = "host")]
 use sequential_storage::cache::key_pointers::ArrayKeyPointers;
 #[cfg(feature = "host")]
 use sequential_storage::cache::page_pointers::ArrayPagePointers;
 #[cfg(feature = "host")]
 use sequential_storage::cache::page_states::CalculatedPageStates;
+use sequential_storage::cache::{Cache, CacheImpl};
 use sequential_storage::map::{MapConfig, MapStorage, SerializationError};
 
 use crate::boot::reboot_keyboard;
@@ -205,80 +207,28 @@ pub fn async_flash_wrapper<F: NorFlash>(flash: F) -> BlockingAsync<F> {
     embassy_embedded_hal::adapter::BlockingAsync::new(flash)
 }
 
+// Without a host configurator (`vial`/`rynk`), storage holds only a handful of system keys,
+// so skip sequential-storage's 500+ B page/key cache.
+#[cfg(not(feature = "host"))]
+type DefaultCache = Cache<Uncached, Uncached, Uncached, StorageKey>;
+#[cfg(feature = "host")]
+type DefaultCache = Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>;
+
 /// Storage for the firmwares that hold no keymap of their own, a split peripheral and a dongle.
 #[cfg(any(feature = "split", feature = "dongle"))]
 pub async fn new_storage_without_keymap<F: AsyncNorFlash>(
     flash: F,
     storage_config: StorageConfig,
-) -> Storage<F, Uncached> {
-    Storage::<F, Uncached>::new_with_cache(flash, &storage_config).await
+) -> impl crate::core_traits::Runnable {
+    StorageInner::new(flash, &storage_config, Cache::new_uncached).await.0
 }
 
-mod sealed {
-    use sequential_storage::cache::CacheImpl;
-    use sequential_storage::map::Key;
-
-    pub trait StorageCacheImpl {
-        type Cache<K: Key>: CacheImpl<K>;
-        fn new_cache<K: Key>(num_sectors: usize) -> Self::Cache<K>;
-    }
-}
-
-/// Sealed marker trait selecting the `sequential-storage` cache strategy for [`Storage`].
-pub trait StorageCache: sealed::StorageCacheImpl {}
-
-/// Uncached mode for firmwares without a configurable keymap (non-host builds, dongles, and split peripherals).
-pub struct Uncached;
-
-impl sealed::StorageCacheImpl for Uncached {
-    type Cache<K: sequential_storage::map::Key> = Cache<
-        sequential_storage::cache::Uncached,
-        sequential_storage::cache::Uncached,
-        sequential_storage::cache::Uncached,
-        K,
-    >;
-
-    fn new_cache<K: sequential_storage::map::Key>(_num_sectors: usize) -> Self::Cache<K> {
-        Cache::new_uncached()
-    }
-}
-
-impl StorageCache for Uncached {}
-
-/// Page and key pointer cache mode for firmwares with a host configurator (`vial` or `rynk`).
-#[cfg(feature = "host")]
-pub struct Cached;
-
-#[cfg(feature = "host")]
-impl sealed::StorageCacheImpl for Cached {
-    type Cache<K: sequential_storage::map::Key> =
-        Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<K, 32>, K>;
-
-    fn new_cache<K: sequential_storage::map::Key>(num_sectors: usize) -> Self::Cache<K> {
-        Cache::new(
-            CalculatedPageStates::new(num_sectors),
-            ArrayPagePointers::new(),
-            ArrayKeyPointers::new(),
-        )
-    }
-}
-
-#[cfg(feature = "host")]
-impl StorageCache for Cached {}
-
-#[cfg(not(feature = "host"))]
-pub type DefaultStorageCache = Uncached;
-#[cfg(feature = "host")]
-pub type DefaultStorageCache = Cached;
-
-pub struct Storage<F: AsyncNorFlash, C: StorageCache = DefaultStorageCache> {
-    flash: MapStorage<StorageKey, F, C::Cache<StorageKey>>,
+struct StorageInner<F: AsyncNorFlash, C: CacheImpl<StorageKey>> {
+    flash: MapStorage<StorageKey, F, C>,
     buffer: [u8; BUFFER_SIZE],
-    #[cfg(feature = "host")]
-    pub(crate) clear_layout: bool,
 }
 
-impl<F: AsyncNorFlash, C: StorageCache> Storage<F, C> {
+impl<F: AsyncNorFlash, C: CacheImpl<StorageKey>> StorageInner<F, C> {
     async fn fetch<V: serde::de::DeserializeOwned>(&mut self, key: EntryKey<V>) -> Result<Option<V>, ()> {
         self.flash
             .fetch_item::<&[u8]>(&mut self.buffer, &key.0)
@@ -286,33 +236,6 @@ impl<F: AsyncNorFlash, C: StorageCache> Storage<F, C> {
             .map_err(print_storage_error)?
             .map(|bytes| key.decode(bytes).map_err(|_| log_decode_error(key.0)))
             .transpose()
-    }
-
-    #[cfg(feature = "host")]
-    pub(crate) async fn for_each_item(
-        &mut self,
-        mut f: impl FnMut(StorageKey, &[u8]) -> Result<(), postcard::Error>,
-    ) -> Result<(), ()> {
-        let mut key_iterator = self
-            .flash
-            .fetch_all_items(&mut self.buffer)
-            .await
-            .map_err(print_storage_error)?;
-
-        while let Some((key, bytes)) = key_iterator
-            .next::<&[u8]>(&mut self.buffer)
-            .await
-            .map_err(print_storage_error)?
-        {
-            f(key, bytes).map_err(|_| log_decode_error(key))?;
-        }
-
-        Ok(())
-    }
-
-    #[cfg(feature = "host")]
-    pub(crate) async fn erase_all(&mut self) {
-        self.flash.erase_all().await.ok();
     }
 
     async fn put_raw(&mut self, key: StorageKey, bytes: &[u8]) -> Result<(), SSError<F::Error>> {
@@ -337,7 +260,7 @@ impl<F: AsyncNorFlash, C: StorageCache> Storage<F, C> {
         }
     }
 
-    pub(crate) fn put<V: serde::Serialize>(
+    fn put<V: serde::Serialize>(
         &mut self,
         key: EntryKey<V>,
         value: &V,
@@ -345,7 +268,8 @@ impl<F: AsyncNorFlash, C: StorageCache> Storage<F, C> {
         self.put_encoded(key.0, StoredBytes::encode(value))
     }
 
-    async fn new_with_cache(flash: F, storage_config: &StorageConfig) -> Self {
+    /// Initialize flash storage and return `(storage, schema_matched)`.
+    async fn new(flash: F, storage_config: &StorageConfig, make_cache: impl Fn() -> C) -> (Self, bool) {
         assert!(
             storage_config.num_sectors >= 2,
             "Number of used sector for storage must larger than 1"
@@ -379,33 +303,25 @@ impl<F: AsyncNorFlash, C: StorageCache> Storage<F, C> {
             storage_range.start,
         );
 
-        let cache = || C::new_cache(storage_config.num_sectors as usize);
         let mut storage = Self {
-            flash: MapStorage::new(flash, MapConfig::new(storage_range.clone()), cache()),
+            flash: MapStorage::new(flash, MapConfig::new(storage_range.clone()), make_cache()),
             buffer: [0; BUFFER_SIZE],
-            #[cfg(feature = "host")]
-            clear_layout: false,
         };
 
         let stored = storage.fetch(StorageKey::storage_config()).await;
-        if storage_config.clear_storage || !matches!(stored, Ok(Some(schema_hash)) if schema_hash == SCHEMA_HASH) {
+        let schema_matched =
+            !storage_config.clear_storage && matches!(stored, Ok(Some(schema_hash)) if schema_hash == SCHEMA_HASH);
+        if !schema_matched {
             debug!("Clearing storage!");
             // An erase never invalidates the cache the probing `fetch` filled, so rebuild the map
             // with a fresh one. Nothing else is written back: reads now miss and the RAM defaults stand.
             let (mut raw, _) = storage.flash.destroy();
             let _ = raw.erase(storage_range.start, storage_range.end).await;
-            storage.flash = MapStorage::new(raw, MapConfig::new(storage_range), cache());
+            storage.flash = MapStorage::new(raw, MapConfig::new(storage_range), make_cache());
             let _ = storage.put(StorageKey::storage_config(), &SCHEMA_HASH).await;
-            // The erase already handed the compiled-in layout the win: reads miss and the RAM
-            // defaults stand, so there is nothing for `clear_layout` to overwrite.
-        } else {
-            #[cfg(feature = "host")]
-            {
-                storage.clear_layout = storage_config.clear_layout;
-            }
         }
 
-        storage
+        (storage, schema_matched)
     }
 
     async fn run_storage(&mut self) -> ! {
@@ -442,15 +358,91 @@ impl<F: AsyncNorFlash, C: StorageCache> Storage<F, C> {
     }
 }
 
-impl<F: AsyncNorFlash> Storage<F> {
-    pub async fn new(flash: F, storage_config: &StorageConfig) -> Self {
-        Self::new_with_cache(flash, storage_config).await
+impl<F: AsyncNorFlash, C: CacheImpl<StorageKey>> crate::core_traits::Runnable for StorageInner<F, C> {
+    async fn run(&mut self) -> ! {
+        crate::poll_separately(core::pin::pin!(self.run_storage())).await
     }
 }
 
-impl<F: AsyncNorFlash, C: StorageCache> crate::core_traits::Runnable for Storage<F, C> {
+pub struct Storage<F: AsyncNorFlash> {
+    inner: StorageInner<F, DefaultCache>,
+    #[cfg(feature = "host")]
+    pub(crate) clear_layout: bool,
+}
+
+impl<F: AsyncNorFlash> Storage<F> {
+    pub async fn new(flash: F, storage_config: &StorageConfig) -> Self {
+        let make_cache = || {
+            #[cfg(not(feature = "host"))]
+            {
+                Cache::new_uncached()
+            }
+            #[cfg(feature = "host")]
+            {
+                Cache::new(
+                    CalculatedPageStates::new(storage_config.num_sectors as usize),
+                    ArrayPagePointers::new(),
+                    ArrayKeyPointers::new(),
+                )
+            }
+        };
+        let (inner, schema_matched) = StorageInner::new(flash, storage_config, make_cache).await;
+        let _ = schema_matched;
+        Self {
+            inner,
+            // After a full erase reads already miss and compiled-in defaults stand, so nothing
+            // needs to be overwritten by `clear_layout`.
+            #[cfg(feature = "host")]
+            clear_layout: schema_matched && storage_config.clear_layout,
+        }
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) async fn for_each_item(
+        &mut self,
+        mut f: impl FnMut(StorageKey, &[u8]) -> Result<(), postcard::Error>,
+    ) -> Result<(), ()> {
+        let mut key_iterator = self
+            .inner
+            .flash
+            .fetch_all_items(&mut self.inner.buffer)
+            .await
+            .map_err(print_storage_error)?;
+
+        while let Some((key, bytes)) = key_iterator
+            .next::<&[u8]>(&mut self.inner.buffer)
+            .await
+            .map_err(print_storage_error)?
+        {
+            f(key, bytes).map_err(|_| log_decode_error(key))?;
+        }
+
+        Ok(())
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) async fn erase_all(&mut self) {
+        self.inner.flash.erase_all().await.ok();
+    }
+
+    #[cfg(any(test, feature = "host"))]
+    pub(crate) fn put<V: serde::Serialize>(
+        &mut self,
+        key: EntryKey<V>,
+        value: &V,
+    ) -> impl Future<Output = Result<(), SSError<F::Error>>> + use<'_, F, V> {
+        self.inner.put(key, value)
+    }
+
+    #[cfg(test)]
+    async fn fetch<V: serde::de::DeserializeOwned>(&mut self, key: EntryKey<V>) -> Result<Option<V>, ()> {
+        self.inner.fetch(key).await
+    }
+}
+
+impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
     async fn run(&mut self) -> ! {
-        crate::poll_separately(core::pin::pin!(self.run_storage())).await
+        crate::poll_separately(core::pin::pin!(self.inner.run_storage())).await
     }
 }
 
@@ -699,7 +691,7 @@ mod tests {
                 .await
                 .unwrap();
 
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut fresh =
                 MapStorage::<StorageKey, _, _>::new(flash, MapConfig::new(STORAGE_RANGE), Cache::new_uncached());
             let mut buffer = [0u8; BUFFER_SIZE];
@@ -792,7 +784,7 @@ mod tests {
                 .unwrap();
 
             // A reboot into a firmware compiled with the other keymap: the stored edit still wins.
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut storage = new_storage(flash).await;
             let mut data = KeymapData::new([[[b]]]);
             data.read_from_storage(&mut storage, &mut behavior).await.unwrap();
@@ -803,7 +795,7 @@ mod tests {
                 clear_layout: true,
                 ..RuntimeStorageConfig::default()
             };
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut storage = new_storage_configured(flash, &clear_layout).await;
             assert!(storage.clear_layout, "a matching schema arms the layout rewrite");
             KeymapData::new([[[b]]]).write_to_storage(&mut storage, &behavior).await;
@@ -846,7 +838,7 @@ mod tests {
         block_on(async {
             // The first boot writes this firmware's schema, so the second honours `clear_layout`.
             let storage = new_storage(async_flash_wrapper(Part::new())).await;
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut storage = new_storage_configured(flash, &clear_layout).await;
             let mut data = KeymapData::new([[[KeyAction::No]]]);
             let mut b = behavior();
@@ -866,7 +858,7 @@ mod tests {
                 Either::Second(bytes) => bytes,
             };
 
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut storage = new_storage(flash).await;
             let mut data = KeymapData::new([[[KeyAction::No]]]);
             let mut b = behavior();
@@ -1392,35 +1384,45 @@ mod tests {
         });
     }
 
-    #[cfg(feature = "host")]
+    #[cfg(not(feature = "host"))]
     #[test]
-    fn uncached_storage_is_smaller_than_cached() {
-        let uncached = core::mem::size_of::<Storage<TestFlash, Uncached>>();
-        let cached = core::mem::size_of::<Storage<TestFlash>>();
-        assert!(
-            uncached < cached,
-            "expected uncached storage ({uncached} B) to be smaller than cached ({cached} B)"
-        );
+    fn non_host_storage_skips_cache() {
+        use sequential_storage::cache::key_pointers::ArrayKeyPointers;
+        use sequential_storage::cache::page_pointers::ArrayPagePointers;
+        use sequential_storage::cache::page_states::CalculatedPageStates;
+
+        type Cached = StorageInner<
+            TestFlash,
+            Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>,
+        >;
+        assert!(core::mem::size_of::<Storage<TestFlash>>() < core::mem::size_of::<Cached>());
     }
 
     #[cfg(any(feature = "split", feature = "dongle"))]
     #[test]
-    fn storage_without_keymap_round_trips_uncached() {
+    fn storage_without_keymap_skips_cache_and_round_trips() {
+        use crate::core_traits::Runnable;
+
+        crate::test_support::clear_flash_channel();
         block_on(async {
-            let mut storage: Storage<TestFlash, Uncached> = Box::pin(new_storage_without_keymap(
+            let mut storage = Box::pin(new_storage_without_keymap(
                 async_flash_wrapper(Part::new()),
                 RuntimeStorageConfig::default(),
             ))
             .await;
-            assert_eq!(storage.fetch(StorageKey::storage_config()).await, Ok(Some(SCHEMA_HASH)));
-            storage
-                .put(StorageKey::connection_type(), &ConnectionType::Ble)
-                .await
-                .unwrap();
-            assert_eq!(
-                storage.fetch(StorageKey::connection_type()).await,
-                Ok(Some(ConnectionType::Ble))
-            );
+            // Compare against `StorageInner<_, DefaultCache>` (not `Storage`, which adds `clear_layout`).
+            #[cfg(feature = "host")]
+            assert!(core::mem::size_of_val(&storage) < core::mem::size_of::<StorageInner<TestFlash, DefaultCache>>());
+
+            match select(storage.run(), async {
+                store(StorageKey::connection_type(), ConnectionType::Ble).await.unwrap();
+                assert_eq!(read(StorageKey::connection_type()).await, Ok(Some(ConnectionType::Ble)));
+            })
+            .await
+            {
+                Either::First(never) => never,
+                Either::Second(()) => {}
+            }
         });
     }
 
