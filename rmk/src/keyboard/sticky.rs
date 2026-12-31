@@ -3,13 +3,14 @@
 use embassy_time::{Duration, Instant};
 use heapless::Vec;
 use rmk_types::action::Action;
-use rmk_types::keycode::KeyCode;
+use rmk_types::keycode::{HidKeyCode, KeyCode};
 use rmk_types::modifier::ModifierCombination;
 use rmk_types::sticky::StickyOnKeyReleaseMode;
 
 use crate::MAX_ACTIVE_STICKIES;
 use crate::event::{KeyboardEvent, KeyboardEventSource};
 use crate::keyboard::Keyboard;
+use crate::keymap::KeyMap;
 
 enum Phase {
     Held,
@@ -43,7 +44,7 @@ struct StickyEntry {
     source: KeyboardEventSource,
     phase: Phase,
     profile: u8,
-    /// Active layer when this sticky key was armed, for `layer_change` release.
+    /// Active layer when this sticky key was armed, for `layer_exit` release.
     layer: u8,
 }
 
@@ -62,10 +63,10 @@ impl StickyEntry {
         }
     }
 
-    fn is_layer_invalidated(&self, keymap: &crate::keymap::KeyMap, active_layer: u8) -> bool {
+    fn is_layer_exited(&self, keymap: &KeyMap) -> bool {
         self.phase.is_cancellable()
-            && self.layer != active_layer
-            && keymap.sticky_profile(self.profile).release_on.layer_change
+            && keymap.sticky_profile(self.profile).release_on.layer_exit
+            && !keymap.is_layer_on(self.layer)
     }
 }
 
@@ -74,6 +75,8 @@ pub(super) struct StickyState {
     slots: [Option<StickyEntry>; MAX_ACTIVE_STICKIES],
     /// Held keys that a slot's sticky ignored. They pause its timeout.
     ignored_held: Vec<(u8, KeyboardEventSource), 8>,
+    /// Layers that were on at the last check, to notice one turning on.
+    seen_layers: u128,
 }
 
 impl Default for StickyState {
@@ -81,6 +84,7 @@ impl Default for StickyState {
         Self {
             slots: [const { None }; MAX_ACTIVE_STICKIES],
             ignored_held: Vec::new(),
+            seen_layers: 0,
         }
     }
 }
@@ -136,7 +140,7 @@ impl Keyboard<'_> {
         source: KeyboardEventSource,
         profile: u8,
     ) {
-        self.stickies.slots[slot as usize] = Some(StickyEntry {
+        let mut entry = StickyEntry {
             time: self.input_time,
             trigger,
             target,
@@ -144,7 +148,31 @@ impl Keyboard<'_> {
             phase: Phase::Held,
             profile,
             layer: self.keymap.active_layer(),
-        });
+        };
+        // Its key follows the physical key, so only the modifiers wait.
+        if repeated_key(self.keymap, trigger, profile).is_some() {
+            entry.enter_waiting(self.input_time, self.keymap.sticky_profile(profile).wait_timeout_ms);
+        }
+        // Before storing the entry, so a layer it turned on ends the others but not itself.
+        self.release_on_layer_enter();
+        self.stickies.slots[slot as usize] = Some(entry);
+    }
+
+    /// The key to press or release on its own because a repeating sticky holds its modifiers.
+    pub(super) fn repeated_tap(&self, action: Action, profile: u8, event: KeyboardEvent) -> Option<HidKeyCode> {
+        let Action::KeyWithModifier(key, _) = action else {
+            return None;
+        };
+        let repeats = repeated_key(self.keymap, action, profile).is_some();
+        let mut stickies = self.stickies.slots.iter().flatten();
+        let alone = if event.pressed {
+            repeats && stickies.any(|s| s.trigger == action && s.profile == profile && s.phase.is_cancellable())
+        } else {
+            // Release what the press sent, even if a host changed `repeat` in between.
+            !stickies.any(|s| s.source == event.source && s.phase.is_held())
+                && (repeats || self.registered.iter().any(|k| k.source == event.source))
+        };
+        alone.then_some(key)
     }
 
     /// Earliest waiting expiry not blocked by a pending combo, undecided morse key, or paused queue.
@@ -204,21 +232,40 @@ impl Keyboard<'_> {
         !cancel
     }
 
+    /// End `layer_enter` stickies if a layer turned on since the last check; a held one ends on release.
+    fn release_on_layer_enter(&mut self) -> bool {
+        let layers = self.keymap.layers_on();
+        let entered = layers & !self.stickies.seen_layers != 0;
+        self.stickies.seen_layers = layers;
+        let mut release = false;
+        for sticky in self.stickies.slots.iter_mut().flatten() {
+            if !entered || !self.keymap.sticky_profile(sticky.profile).release_on.layer_enter {
+                continue;
+            }
+            if sticky.phase.is_cancellable() {
+                sticky.phase = Phase::Releasing;
+                release = true;
+            } else if matches!(sticky.phase, Phase::Held) {
+                sticky.phase = Phase::HeldConsumed;
+            }
+        }
+        release
+    }
+
     /// Mark waiting stickies expired by `now` (and not blocked) or invalidated by an external
     /// layer change for release; returns whether `release_stickies` needs to run.
     pub(super) fn mark_expired_stickies(&mut self, now: Instant) -> bool {
         if self.stickies.is_empty() {
             return false;
         }
-        let active_layer = self.keymap.active_layer();
-        let mut release = false;
+        let mut release = self.release_on_layer_enter();
         for (slot, sticky) in self.stickies.slots.iter_mut().enumerate() {
             let Some(sticky) = sticky else { continue };
             if (matches!(sticky.phase, Phase::Waiting)
                 && sticky.time <= now
                 && !self.stickies.ignored_held.iter().any(|&(s, _)| s as usize == slot)
                 && !self.held_buffer.blocks_deadline(sticky.time))
-                || sticky.is_layer_invalidated(self.keymap, active_layer)
+                || sticky.is_layer_exited(self.keymap)
             {
                 sticky.phase = Phase::Releasing;
                 release = true;
@@ -271,7 +318,9 @@ impl Keyboard<'_> {
             if holder.is_none() && mode != StickyOnKeyReleaseMode::BeforePress {
                 continue;
             }
-            let ignored = self.keymap.matches_sticky_ignore(sticky.profile, action, source);
+            let ignored = repeated_key(self.keymap, sticky.trigger, sticky.profile)
+                .is_some_and(|(key, _)| action == Action::Key(KeyCode::Hid(key)))
+                || self.keymap.matches_sticky_ignore(sticky.profile, action, source);
             // A macro may never release its key, so it can't pause the timeout.
             if ignored
                 && let Some(holder) = holder
@@ -327,13 +376,13 @@ impl Keyboard<'_> {
         if self.stickies.is_empty() {
             return;
         }
+        self.release_on_layer_enter();
         let before = (
             fixed_modifiers.unwrap_or_else(|| self.resolve_modifiers(pressed)),
             self.report_keycodes(),
         );
         let mut keyboard_report = false;
         while let Some(slot) = {
-            let active_layer = self.keymap.active_layer();
             self.stickies.slots.iter().enumerate().position(|(i, entry)| {
                 entry.as_ref().is_some_and(|s| {
                     matches!(s.phase, Phase::Releasing)
@@ -344,7 +393,7 @@ impl Keyboard<'_> {
                                 | Action::TriLayerLower
                                 | Action::TriLayerUpper
                         ) && !self.keymap.holds_layer(KeyboardEventSource::Sticky(i as u8)))
-                        || s.is_layer_invalidated(self.keymap, active_layer)
+                        || s.is_layer_exited(self.keymap)
                 })
             })
         } {
@@ -364,6 +413,18 @@ impl Keyboard<'_> {
                 self.send_keyboard_report(mods).await;
             }
         }
+    }
+}
+
+/// The key a repeating sticky `WM` taps on each press, and the modifiers it holds in between.
+pub(super) fn repeated_key(keymap: &KeyMap, action: Action, profile: u8) -> Option<(HidKeyCode, ModifierCombination)> {
+    match action {
+        Action::KeyWithModifier(key, mods)
+            if key != HidKeyCode::No && !key.is_modifier() && keymap.sticky_profile(profile).repeat =>
+        {
+            Some((key, mods))
+        }
+        _ => None,
     }
 }
 

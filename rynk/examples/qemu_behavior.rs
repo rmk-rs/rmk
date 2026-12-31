@@ -273,7 +273,8 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
     let changed_sticky = StickyProfile {
         release_on: StickyReleaseConditions {
             key: StickyOnKeyReleaseMode::BeforePress,
-            layer_change: true,
+            layer_enter: true,
+            layer_exit: true,
         },
         ignore: KeyGroup::from_array(
             BuiltinKeyGroup::MODIFIER,
@@ -281,6 +282,7 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
         ),
         wait_timeout_ms: 500,
         hold_timeout_ms: 100,
+        repeat: false,
     };
     assert_eq!(client.get_key_group_pool_usage().await?, 0);
     client

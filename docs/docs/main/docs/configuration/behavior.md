@@ -84,16 +84,26 @@ wait_timeout = "0ms"
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `release_on` | array of strings | `["after_next_release"]` | Events that release a sticky key after source release. Allowed values: `before_next_press`, `after_next_press`, `after_next_release`, `layer_change` (`layer_change` also ends consuming stickies when the active layer differs from the layer where the sticky key was activated, observed on keyboard events and sticky deadlines). An empty list (`[]`) leaves the sticky key active until timeout or cancellation, even if you tap another `OSL`. |
+| `release_on` | array of strings | `["after_next_release"]` | Events that release a sticky key after source release. Allowed values: `before_next_press`, `after_next_press`, `after_next_release`, `layer_enter` (any layer turns on, including the auto mouse layer), `layer_exit` (the layer where you pressed the sticky key turns off; the default layer never does). An empty list (`[]`) leaves the sticky key active until timeout or cancellation, even if you tap another `OSL`. |
 | `ignore` | array of strings | `[]` | Key group whose presses do not consume a waiting sticky key (`wait_timeout` pauses while the key is held and restarts on release) and do not trigger hold detection while the sticky key is held. Accepts built-in groups (e.g. `"Modifier"`, `"Mouse"`, `"LeftHand"`), actions (e.g. `"Tab"`, `"WM(Tab, LShift)"`), or matrix positions (e.g. `"(0, 6)"`), using the same syntax as `[[behavior.auto_mouse_layer]].deactivate_except`. |
 | `wait_timeout` | string | `"1s"` | Maximum time a released sticky key waits for a consumer (`ms` or `s`, up to `65535ms`). Use `"0ms"` to disable timeout. |
 | `hold_timeout` | string | `"250ms"` | Hold duration after which releasing the sticky key ends it immediately instead of waiting (`ms` or `s`, up to `65535ms`). Use `"0ms"` to disable duration checks. |
+| `repeat` | boolean | `false` | For `SK(WM(key, modifiers))`: hold only the modifiers and tap the key on every press, instead of cancelling on the second press. Needs a `release_on` condition or a `wait_timeout` to end it. |
 
 The three next-key release modes are mutually exclusive:
 
 - `after_next_release` (default): keeps the sticky action active until the next non-ignored key is released or another key is pressed, so only one key gets it during fast typing.
 - `after_next_press`: releases the sticky action right after the next non-ignored key is pressed (quick-release mode).
 - `before_next_press`: releases the sticky action before the next non-ignored key is sent (useful for switcher profiles such as `alt_tab`).
+
+Use `repeat` for a one-key window switcher. With this profile, each press of `SK(WM(Tab, LAlt), swap)` sends `Alt+Tab` and `Alt` stays held in between. Pressing another key, or leaving the layer the switcher is on, releases `Alt`; to let other keys use `Alt` too, remove `before_next_press`. Hold `Shift` to go backwards.
+
+```toml
+[behavior.sticky_key.profiles.swap]
+repeat = true
+release_on = ["before_next_press", "layer_exit"]
+wait_timeout = "0ms"
+```
 
 Modifier keys, `LM` and other sticky modifiers don't use up a waiting sticky modifier: after tapping `OSM(LShift)`, holding `LCtrl` and pressing `A` sends `Ctrl+Shift+A`.
 

@@ -19,7 +19,7 @@ use crate::keyboard::caps_word::CapsWordState;
 use crate::keyboard::fork::ActiveFork;
 use crate::keyboard::held_buffer::{HeldBuffer, HeldKey, KeyState};
 use crate::keyboard::mouse::MouseState;
-use crate::keyboard::sticky::StickyState;
+use crate::keyboard::sticky::{StickyState, repeated_key};
 use crate::keymap::KeyMap;
 use crate::sleep::report_activity;
 use crate::{MAX_FORKS, boot};
@@ -519,6 +519,9 @@ impl<'a> Keyboard<'a> {
             KeyAction::No | KeyAction::Transparent => None,
             KeyAction::Single(action) => Some(ResolvedAction::Normal(action, event, key.time)),
             KeyAction::Tap(action) => pressed.then_some(ResolvedAction::Tap(action, event, key.time, key.time)),
+            KeyAction::Sticky(action, profile) if let Some(hid) = self.repeated_tap(action, profile, event) => {
+                Some(ResolvedAction::Normal(Action::Key(KeyCode::Hid(hid)), event, key.time))
+            }
             KeyAction::Sticky(action, profile) => {
                 if self.sticky_edge(action, profile, event, key.time) {
                     Some(ResolvedAction::Sticky(action, profile, event, key.time))
@@ -773,6 +776,18 @@ impl<'a> Keyboard<'a> {
             };
             if is_tap {
                 debug!("TAP action: {:?}, {:?}", action, event);
+            }
+            if let Some((slot, profile)) = sticky
+                && let Some((hid, mods)) = repeated_key(self.keymap, action, profile)
+            {
+                // Hold the modifiers without a report, so the key's report carries both.
+                let held = Action::Modifier(mods);
+                self.execute_action(held, event, input_source).await;
+                self.arm_sticky(slot, action, held, input_source, profile);
+                event.source = input_source;
+                self.process_action(Action::Key(KeyCode::Hid(hid)), event, input_source)
+                    .await;
+                return;
             }
             let resolved = self.process_action(action, event, input_source).await;
             if let Some((slot, profile)) = sticky

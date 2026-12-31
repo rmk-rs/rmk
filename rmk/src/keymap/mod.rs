@@ -791,6 +791,18 @@ impl<'a> KeyMap<'a> {
         idx < inner.num_layer && inner.is_layer_active(idx)
     }
 
+    /// Whether a layer is on, counting the default layer, which never turns off.
+    pub(crate) fn is_layer_on(&self, layer_num: u8) -> bool {
+        self.is_layer_active(layer_num) || layer_num == self.get_default_layer()
+    }
+
+    /// One bit per layer that is on.
+    pub(crate) fn layers_on(&self) -> u128 {
+        (0..self.num_layer() as u8)
+            .rev()
+            .fold(0, |mask, layer| mask << 1 | u128::from(self.is_layer_on(layer)))
+    }
+
     pub(crate) fn num_layer(&self) -> usize {
         self.inner.borrow().num_layer
     }
@@ -861,9 +873,12 @@ impl<'a> KeyMap<'a> {
         Some(profile.to_sticky_profile(inner.key_groups.read(KeyGroupId::Sticky(idx).index())))
     }
 
-    /// `false` when `idx` is out of range or the key group pool is full.
+    /// `false` when `idx` is out of range, the key group pool is full, or a repeating sticky key would never end.
     #[cfg(feature = "rynk")]
     pub(crate) fn set_sticky_profile(&self, idx: u8, profile: &rmk_types::sticky::StickyProfile) -> bool {
+        if profile.repeats_forever() {
+            return false;
+        }
         let mut inner = self.inner.borrow_mut();
         let inner = &mut *inner;
         let Some(slot) = inner.behavior.sticky_key.get_mut(idx) else {

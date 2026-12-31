@@ -207,6 +207,8 @@ pub struct StickyProfile {
     pub wait_timeout_ms: u16,
     /// Hold duration in milliseconds that ends the sticky on source release; `0` disables duration check.
     pub hold_timeout_ms: u16,
+    /// A `WM(key, modifiers)` sticky holds only the modifiers and taps the key on each press.
+    pub repeat: bool,
 }
 
 impl Default for StickyProfile {
@@ -216,6 +218,7 @@ impl Default for StickyProfile {
             ignore: None,
             wait_timeout_ms: DEFAULT_STICKY_WAIT_TIMEOUT_MS,
             hold_timeout_ms: DEFAULT_STICKY_HOLD_TIMEOUT_MS,
+            repeat: false,
         }
     }
 }
@@ -228,6 +231,7 @@ impl StickyProfile {
             ignore,
             wait_timeout_ms: self.wait_timeout_ms,
             hold_timeout_ms: self.hold_timeout_ms,
+            repeat: self.repeat,
         }
     }
 
@@ -236,6 +240,7 @@ impl StickyProfile {
         self.release_on = profile.release_on;
         self.wait_timeout_ms = profile.wait_timeout_ms;
         self.hold_timeout_ms = profile.hold_timeout_ms;
+        self.repeat = profile.repeat;
     }
 }
 

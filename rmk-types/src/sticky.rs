@@ -11,7 +11,7 @@ use crate::key_group::KeyGroup;
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub enum StickyOnKeyReleaseMode {
-    /// Do not end on subsequent input actions (timeout, layer change, or cancel only).
+    /// Do not end on subsequent input actions (timeout, layer enter or exit, or cancel only).
     None,
     /// End before the next non-ignored input action executes.
     BeforePress,
@@ -31,9 +31,10 @@ pub enum StickyOnKeyReleaseMode {
 pub struct StickyReleaseConditions {
     /// Whether and when the next non-ignored input action ends the sticky key.
     pub key: StickyOnKeyReleaseMode,
-    /// End when the active layer differs from the layer where the sticky key was activated
-    /// (observed on keyboard events and sticky deadlines).
-    pub layer_change: bool,
+    /// End when any layer turns on.
+    pub layer_enter: bool,
+    /// End when the layer where the sticky key was activated turns off.
+    pub layer_exit: bool,
 }
 
 /// Owned sticky profile used by host APIs and flash storage.
@@ -48,6 +49,20 @@ pub struct StickyProfile {
     pub wait_timeout_ms: u16,
     /// Hold duration in milliseconds that ends the sticky on source release; `0` disables the check.
     pub hold_timeout_ms: u16,
+    /// A `WM(key, modifiers)` sticky holds only the modifiers and taps the key on each press,
+    /// instead of holding both and cancelling on the second press.
+    pub repeat: bool,
+}
+
+impl StickyProfile {
+    /// Whether a repeating sticky key would never end.
+    pub fn repeats_forever(&self) -> bool {
+        self.repeat
+            && self.wait_timeout_ms == 0
+            && self.release_on.key == StickyOnKeyReleaseMode::None
+            && !self.release_on.layer_enter
+            && !self.release_on.layer_exit
+    }
 }
 
 impl Default for StickyProfile {
@@ -57,6 +72,7 @@ impl Default for StickyProfile {
             ignore: KeyGroup::new(),
             wait_timeout_ms: DEFAULT_STICKY_WAIT_TIMEOUT_MS,
             hold_timeout_ms: DEFAULT_STICKY_HOLD_TIMEOUT_MS,
+            repeat: false,
         }
     }
 }
