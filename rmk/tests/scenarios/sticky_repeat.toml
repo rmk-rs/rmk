@@ -2,8 +2,8 @@
 
 [layout]
 rows = 1
-cols = 8
-map = "(0,0,L) (0,1,L) (0,2,L) (0,3,L) (0,4,R) (0,5,R) (0,6,R) (0,7,R)"
+cols = 10
+map = "(0,0,L) (0,1,L) (0,2,L) (0,3,L) (0,4,R) (0,5,R) (0,6,R) (0,7,R) (0,8,R) (0,9,R)"
 
 [behavior.sticky_key.profiles.swap]
 repeat = true
@@ -21,10 +21,10 @@ release_on = ["before_next_press"]
 wait_timeout = "200ms"
 
 [[keymap.layer]]
-keys = "MO(1) SK(WM(Tab, LAlt), swap) SK(WM(Tab, LAlt), timed) A LShift SK(WM(Tab, LCtrl), swap) OSM(LShift) SK(WM(Tab, LAlt))"
+keys = "MO(1) SK(WM(Tab, LAlt), swap) SK(WM(Tab, LAlt), timed) A LShift SK(WM(Tab, LCtrl), swap) OSM(LShift) SK(WM(Tab, LAlt)) Tab SK(WM(Tab, LAlt), swap)"
 
 [[keymap.layer]]
-keys = "_ _ SK(WM(Tab, LAlt), latch) B _ _ _ _"
+keys = "_ _ SK(WM(Tab, LAlt), latch) B _ _ _ _ _ _"
 
 # Every press sends Tab, and another key releases Alt first.
 [[test]]
@@ -98,6 +98,26 @@ steps = [
   { delay = 300 },
 ]
 expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], []]
+
+# A separate `Tab` key is another key, even though it sends the same code.
+[[test]]
+name = "a_plain_key_with_the_same_code_releases_the_modifier"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 8], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], [], ["Tab"], []]
+
+# The same binding on a second key continues the switcher.
+[[test]]
+name = "the_same_binding_on_another_key_keeps_the_modifier"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 9], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], [], ["A"], []]
 
 # A different repeating key takes over instead of stacking its modifier.
 [[test]]
