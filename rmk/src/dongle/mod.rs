@@ -7,9 +7,10 @@
 //! of its own and never tracks the protocol. Keymaps and storage stay on the
 //! keyboard; the dongle stores only one bond.
 //!
-//! `Dongle::run` runs three tasks concurrently. The BLE runner handles scanning,
-//! `DongleCentral` connects to the keyboard and relays traffic, and the
-//! profile manager saves changes to the keyboard bond.
+//! Three tasks, joined by [`Dongle::run`]:
+//! - `ble_task`: drive the trouble runner and forward advertising reports to `ScanHandler`;
+//! - `DongleCentral::run`: scan for a keyboard, connect, secure, relay, repeat;
+//! - `ProfileManager::run`: persist changes to the keyboard bond.
 
 #[cfg(feature = "rynk")]
 mod router;
