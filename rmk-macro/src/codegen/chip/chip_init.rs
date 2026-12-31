@@ -141,12 +141,14 @@ pub(crate) fn chip_init_default(hardware: &Hardware, peripheral_id: Option<usize
                 },
                 _ => quote! {},
             };
+            let anomaly_init = nrf52840_anomaly_init(chip);
             let icache_init = nrf52_icache_init(chip);
             quote! {
                 use embassy_nrf::interrupt::InterruptExt;
                 let mut config = ::embassy_nrf::config::Config::default();
                 #dcdc_config
                 let p = ::embassy_nrf::init(config);
+                #anomaly_init
                 #icache_init
                 #ble_init
             }
@@ -258,9 +260,11 @@ fn override_chip_config(chip: &ChipModel, item_fn: &ItemFn) -> TokenStream2 {
             let mut p = ::embassy_stm32::init(config);
         }),
         ChipSeries::Nrf52 => {
+            let anomaly_init = nrf52840_anomaly_init(chip);
             let icache_init = nrf52_icache_init(chip);
             initialization_tokens.extend(quote! {
                 let mut p = ::embassy_nrf::init(config);
+                #anomaly_init
                 #icache_init
             });
         }
@@ -273,6 +277,19 @@ fn override_chip_config(chip: &ChipModel, item_fn: &ItemFn) -> TokenStream2 {
     }
 
     initialization_tokens
+}
+
+/// Apply the nRF52840 anomaly workarounds that must run once after reset, before any DMA starts.
+fn nrf52840_anomaly_init(chip: &ChipModel) -> TokenStream2 {
+    if chip.chip == "nrf52840" {
+        quote! {
+            // Anomaly 246: a CPU access to a RAM block that a DMA is accessing can leave System ON idle drawing about
+            // 350 uA more. The workaround adds up to 40 uA while the 16 MHz clock runs.
+            unsafe { (0x4007_AC84 as *mut u32).write_volatile(2) };
+        }
+    } else {
+        quote! {}
+    }
 }
 
 /// Enable the flash instruction cache on the nRF52 chips that have one.
