@@ -32,13 +32,19 @@ ignore = ["LeftHand", "(0, 7)"]
 [[keymap.layer]]
 keys = """
 SK(LAlt, alttab)  Tab               A          MO(1)                 SK(A)                 SK(LShift, layerchange)  LCtrl        B       LM(1, LShift)          TG(1)                E
-No                SK(LM(1, LShift)) MouseBtn1  OSM(LCtrl)            SK(LAlt, left_exempt) MACRO(0)                 OSM(LShift)  OSL(1)  OSM(LAlt, beforepress) OSM(LCtrl | LShift)  No
+No                SK(LM(1, LShift)) MouseBtn1  OSM(LCtrl)            SK(LAlt, left_exempt) MACRO(0)                 OSM(LShift)  OSL(1)  OSM(LAlt, beforepress) OSM(LCtrl | LShift)  OSL(2)
 """
 
 [[keymap.layer]]
 keys = """
 No  No  C  _  No  _   No  _  _  _  _
 _   _   No B  No  No  No  _  _  _  _
+"""
+
+[[keymap.layer]]
+keys = """
+_  _  D  _  _  _  _  _  _  _  _
+_  _  _  _  _  _  _  _  _  _  _
 """
 
 # 1. SK(A) holds a plain keycode until the next key releases.
@@ -397,3 +403,43 @@ steps = [
   { release = [0, 6] },
 ]
 expect = [["LCtrl"], ["LCtrl"], ["LCtrl", "A"], ["LCtrl"], ["LCtrl", "A"], ["LCtrl"], []]
+
+# 24. Tapping another OSL replaces the waiting one, even when the old layer is higher.
+[[test]]
+name = "sticky_layer_replaces_waiting_sticky_layer"
+steps = [
+  { tap = { pos = [1, 10], duration = 10 } }, # OSL(2)
+  { tap = { pos = [1, 7], duration = 10 } },  # OSL(1)
+  { tap = { pos = [0, 2], duration = 10 } },  # Layer 1 C, not layer 2 D
+  { tap = { pos = [0, 2], duration = 10 } },  # Layer 0 A
+]
+expect = [["C"], [], ["A"], []]
+
+# 25. Rolling from one OSL to another keeps only the last one.
+[[test]]
+name = "sticky_layer_rolled_onto_another_keeps_the_last"
+steps = [
+  { press = [1, 10] },                       # OSL(2)
+  { press = [1, 7] },                        # OSL(1) before OSL(2) is released
+  { release = [1, 10] },
+  { release = [1, 7] },
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 1 C, not layer 2 D
+  { tap = { pos = [0, 2], duration = 10 } }, # Layer 0 A
+]
+expect = [["C"], [], ["A"], []]
+
+# 26. Holding an ignored key pauses `wait_timeout`, which restarts when the key is released.
+[[test]]
+name = "sticky_ignored_key_held_pauses_timeout"
+behavior.sticky_key.profiles.alttab.wait_timeout = "100ms"
+steps = [
+  { tap = { pos = [0, 0], duration = 10 } }, # SK(LAlt, alttab)
+  { press = [0, 1] },                        # Hold Tab past the timeout
+  { delay = 300 },
+  { release = [0, 1] },                      # LAlt stays; timeout restarts
+  { delay = 50 },
+  { tap = { pos = [0, 1], duration = 10 } }, # Still LAlt + Tab
+  { delay = 200 },                           # LAlt times out
+  { tap = { pos = [0, 2], duration = 10 } }, # Plain A
+]
+expect = [["LAlt"], ["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], [], ["A"], []]
