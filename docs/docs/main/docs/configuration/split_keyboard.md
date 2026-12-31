@@ -203,7 +203,7 @@ num_split_peripherals = 2
 battery_adc_pin = "P0_02"
 ```
 
-Make sure `KEYBOARD_TOML_PATH` points to this file. If the whole keyboard's matrix has more than 256 keys (`rows * cols`), also declare `[layout]` `rows` and `cols` in the same file.
+Make sure `KEYBOARD_TOML_PATH` points to this file.
 :::
 
 In RMK, split keyboard's matrix are defined with row/col number and their offsets in the whole matrix.

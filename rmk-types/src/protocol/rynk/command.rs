@@ -30,6 +30,7 @@ use crate::led_indicator::LedIndicator;
 use crate::morse::Morse;
 #[cfg(feature = "split")]
 use crate::protocol::rynk::PeripheralStatus;
+use crate::sleep::SleepState;
 
 /// CMD high bit marking a topic (server → host push).
 const RYNK_TOPIC_BIT: u16 = 0x8000;
@@ -333,8 +334,8 @@ endpoints! {
     GetPeripheralStatus = 0x0804: u8 => PeripheralStatus;
     /// Latest WPM, sourced from the `WpmUpdate` topic snapshot.
     GetWpm = 0x0805: () => u16;
-    /// Latest sleep flag, sourced from the `SleepState` topic snapshot.
-    GetSleepState = 0x0806: () => bool;
+    /// Latest sleep state, sourced from the `SleepState` topic snapshot.
+    GetSleepState = 0x0806: () => SleepState;
     /// Latest HID LED bitmap, sourced from the `LedIndicatorChange` topic snapshot.
     GetLedIndicator = 0x0807: () => LedIndicator;
 
@@ -347,7 +348,7 @@ topics! {
     LayerChange = 0x8001: u8;
     WpmUpdate = 0x8002: u16;
     ConnectionChange = 0x8003: ConnectionStatus;
-    SleepState = 0x8004: bool;
+    SleepState = 0x8004: SleepState;
     LedIndicatorChange = 0x8005: LedIndicator;
     BatteryStatusChange = 0x8006: BatteryStatus;
 }

@@ -155,31 +155,18 @@ pub(crate) async fn process_vial<'a>(
             }
         }
         VialCommand::SetBehaviorSetting => {
-            let key = u16::from_le_bytes([report.output_data[2], report.output_data[3]]);
-            match key.into() {
-                SettingKey::None => (),
-                SettingKey::ComboTimeout => {
-                    let combo_timeout = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    let _ = ctx.set_combo_timeout(combo_timeout).await;
-                }
+            let key = LittleEndian::read_u16(&report.output_data[2..4]);
+            let ms = LittleEndian::read_u16(&report.output_data[4..6]);
+            let _ = match key.into() {
+                SettingKey::None => return,
+                SettingKey::ComboTimeout => ctx.set_combo_timeout(ms).await,
                 SettingKey::MorseTimeout => {
-                    let timeout_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    let new_profile = ctx.morse_default_profile().with_hold_timeout_ms(Some(timeout_time));
-                    let _ = ctx.set_morse_default_profile(new_profile).await;
+                    let profile = ctx.morse_default_profile().with_hold_timeout_ms(Some(ms));
+                    ctx.set_morse_default_profile(profile).await
                 }
-                SettingKey::OneShotTimeout => {
-                    let timeout_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    let _ = ctx.set_one_shot_timeout(timeout_time).await;
-                }
-                SettingKey::TapInterval => {
-                    let tap_interval = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    let _ = ctx.set_tap_interval(tap_interval).await;
-                }
-                SettingKey::TapCapslockInterval => {
-                    let tap_capslock_interval = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    let _ = ctx.set_tap_capslock_interval(tap_capslock_interval).await;
-                }
-
+                SettingKey::OneShotTimeout => ctx.set_one_shot_timeout(ms).await,
+                SettingKey::TapInterval => ctx.set_tap_interval(ms).await,
+                SettingKey::TapCapslockInterval => ctx.set_tap_capslock_interval(ms).await,
                 setting @ (SettingKey::PermissiveHold | SettingKey::HoldOnOtherKeyPress) => {
                     let enabled = report.output_data[4] == 1;
                     let requested = if setting == SettingKey::PermissiveHold {
@@ -196,26 +183,20 @@ pub(crate) async fn process_vial<'a>(
                         (false, Some(mode)) if mode == requested => Some(MorseMode::Normal),
                         (false, _) => current,
                     };
-                    let _ = ctx.set_morse_default_profile(profile.with_mode(next)).await;
+                    ctx.set_morse_default_profile(profile.with_mode(next)).await
                 }
                 SettingKey::QuickTapTerm => {
-                    let timeout_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    let new_profile = ctx
-                        .morse_default_profile()
-                        .with_quick_tap_timeout_ms(Some(timeout_time));
-                    let _ = ctx.set_morse_default_profile(new_profile).await;
+                    let profile = ctx.morse_default_profile().with_quick_tap_timeout_ms(Some(ms));
+                    ctx.set_morse_default_profile(profile).await
                 }
                 SettingKey::UnilateralTap => {
                     let new_profile = ctx
                         .morse_default_profile()
                         .with_unilateral_tap(Some(report.output_data[4] == 1));
-                    let _ = ctx.set_morse_default_profile(new_profile).await;
+                    ctx.set_morse_default_profile(new_profile).await
                 }
-                SettingKey::PriorIdleTime => {
-                    let prior_idle_time = u16::from_le_bytes([report.output_data[4], report.output_data[5]]);
-                    let _ = ctx.set_morse_prior_idle_time(prior_idle_time).await;
-                }
-            }
+                SettingKey::PriorIdleTime => ctx.set_morse_prior_idle_time(ms).await,
+            };
         }
         VialCommand::DynamicEntryOp => {
             let vial_dynamic = report.output_data[2].into();

@@ -73,7 +73,11 @@ brew install --cask gcc-arm-embedded
 sudo apt install gcc-arm-none-eabi
 ```
 
-To compile firmware for nRF52 on windows, you may need to install LLVM(Clang) as well. Follow the doc [here](https://rust-lang.github.io/rust-bindgen/requirements.html#windows) to install LLVM(Clang).
+To compile firmware for nRF52, you may need to install LLVM(Clang) as well. For Windows, follow the doc [here](https://rust-lang.github.io/rust-bindgen/requirements.html#windows) to install LLVM(Clang). For Ubuntu/Debian, use the following command:
+
+```
+sudo apt install libclang-dev
+```
 
 ## Create firmware project
 

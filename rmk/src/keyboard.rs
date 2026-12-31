@@ -60,12 +60,29 @@ impl Keyboard<'_> {
     async fn run_keyboard(&mut self) -> ! {
         loop {
             // Wait for the next event, but wake up at the earliest pending deadline.
-            // `with_deadline` polls the subscriber first, so a queued event is handled first.
-            let event = match self.next_deadline() {
-                Some(deadline) => with_deadline(deadline, self.keyboard_event_subscriber.next_message_pure())
-                    .await
-                    .ok(),
-                None => Some(self.keyboard_event_subscriber.next_message_pure().await),
+            let deadline = self.next_deadline();
+            let next = self.keyboard_event_subscriber.next_message_pure();
+            // Key events are polled first, so a disconnect is handled after the keys queued before it.
+            #[cfg(feature = "split")]
+            let next = embassy_futures::select::select(next, crate::state::wait_pending_peripheral_release());
+            // `with_deadline` polls `next` first, so a queued event is handled first.
+            let event = match deadline {
+                Some(deadline) => with_deadline(deadline, next).await.ok(),
+                None => Some(next.await),
+            };
+            #[cfg(feature = "split")]
+            let event = match event {
+                Some(embassy_futures::select::Either::First(event)) => Some(event),
+                Some(embassy_futures::select::Either::Second((id, matrix))) => {
+                    // Publish the release so every subscriber sees it; the next pass processes it.
+                    if let Some((row, col)) = self.keymap.next_pressed_in_peripheral(matrix) {
+                        publish_event(KeyboardEvent::key(row, col, false));
+                    } else {
+                        crate::state::clear_peripheral_pending_release(id);
+                    }
+                    continue;
+                }
+                None => None,
             };
             self.expire_stickies(Instant::now(), event).await;
             if event.is_none() {
@@ -299,7 +316,7 @@ impl<'a> Keyboard<'a> {
             #[cfg(feature = "passkey_entry")]
             self.passkey_entry_state.check_mode_transition();
 
-            #[cfg(feature = "host_lock")]
+            #[cfg(any(feature = "host_lock", feature = "split"))]
             self.keymap.update_matrix_state(&event);
 
             // Report activity for sleep management
@@ -598,7 +615,7 @@ impl<'a> Keyboard<'a> {
         if event.pressed {
             self.on_sticky_press(resolved, input_source, Some(event.source));
         } else {
-            self.stickies.release_consumers(Some(event.source));
+            self.on_sticky_release(event.source);
         }
         self.release_stickies(sent_keyboard_report && event.pressed, None).await;
         resolved

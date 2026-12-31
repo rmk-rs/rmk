@@ -63,7 +63,7 @@ In this example, when both layers 1 (`upper`) and 2 (`lower`) are active, layer 
 
 ## Sticky key
 
-Sticky keys (`SK(action)`, `OSM(modifier)`, and `OSL(layer)`) activate their inner action immediately on press and keep it active after release until a release condition or timeout ends it. Tapping the same sticky key again before using it cancels it; holding it past `hold_timeout`—or pressing a non-ignored key while holding it—turns it into a normal held key that releases when you let go.
+Sticky keys (`SK(action)`, `OSM(modifier)`, and `OSL(layer)`) activate their inner action immediately on press and keep it active after release until a release condition or timeout ends it. Tapping the same sticky key again before using it cancels it, and tapping a different `OSL` replaces an unused one; holding it past `hold_timeout`—or pressing a non-ignored key while holding it—turns it into a normal held key that releases when you let go.
 
 Use `[behavior.sticky_key]` to configure the default sticky profile, and `[behavior.sticky_key.profiles.<name>]` to define named profiles that inherit unset fields from the default:
 
@@ -85,7 +85,7 @@ wait_timeout = "0ms"
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `release_on` | array of strings | `["after_next_release"]` | Events that release a sticky key after source release. Allowed values: `before_next_press`, `after_next_press`, `after_next_release`, `layer_change` (`layer_change` also ends consuming stickies when the active layer differs from the layer where the sticky key was activated, observed on keyboard events and sticky deadlines). An empty list (`[]`) leaves the sticky key active until timeout or cancellation. |
-| `ignore` | array of strings | `[]` | Key group whose presses do not consume a waiting sticky key (refilling `wait_timeout` instead) and do not trigger hold detection while the sticky key is held. Accepts built-in groups (e.g. `"Modifier"`, `"Mouse"`, `"LeftHand"`), actions (e.g. `"Tab"`, `"WM(Tab, LShift)"`), or matrix positions (e.g. `"(0, 6)"`), using the same syntax as `[[behavior.auto_mouse_layer]].deactivate_except`. |
+| `ignore` | array of strings | `[]` | Key group whose presses do not consume a waiting sticky key (`wait_timeout` pauses while the key is held and restarts on release) and do not trigger hold detection while the sticky key is held. Accepts built-in groups (e.g. `"Modifier"`, `"Mouse"`, `"LeftHand"`), actions (e.g. `"Tab"`, `"WM(Tab, LShift)"`), or matrix positions (e.g. `"(0, 6)"`), using the same syntax as `[[behavior.auto_mouse_layer]].deactivate_except`. |
 | `wait_timeout` | string | `"1s"` | Maximum time a released sticky key waits for a consumer (`ms` or `s`, up to `65535ms`). Use `"0ms"` to disable timeout. |
 | `hold_timeout` | string | `"250ms"` | Hold duration after which releasing the sticky key ends it immediately instead of waiting (`ms` or `s`, up to `65535ms`). Use `"0ms"` to disable duration checks. |
 
