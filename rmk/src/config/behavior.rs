@@ -220,7 +220,7 @@ impl Default for StickyProfile {
     }
 }
 
-#[cfg(feature = "rynk")]
+#[cfg(any(feature = "rynk", all(feature = "host", feature = "storage")))]
 impl StickyProfile {
     pub(crate) fn to_sticky_profile(self, ignore: KeyGroup) -> rmk_types::sticky::StickyProfile {
         rmk_types::sticky::StickyProfile {

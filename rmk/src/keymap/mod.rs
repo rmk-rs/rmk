@@ -517,7 +517,11 @@ impl<'a> KeyMap<'a> {
             for idx in core::iter::once(STICKY_PROFILE_DEFAULT).chain(0..crate::MAX_STICKY_PROFILES as u8) {
                 let slot = KeyGroupId::Sticky(idx).index();
                 if !data.key_groups_stored[slot] {
-                    let group = behavior.sticky_key.profile(idx).ignore.unwrap_or(KeyGroup::empty());
+                    let group = behavior
+                        .sticky_key
+                        .get(idx)
+                        .and_then(|p| p.ignore)
+                        .unwrap_or(KeyGroup::empty());
                     if !key_groups.store(slot, group) {
                         warn!("Key group pool exhausted; custom key group items dropped");
                     }

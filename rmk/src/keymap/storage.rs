@@ -2,7 +2,6 @@ use embassy_time::Duration;
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
 use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
-#[cfg(feature = "rynk")]
 use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 
 use super::key_groups::KeyGroupId;
@@ -47,10 +46,6 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                     behavior.morse.prior_idle_time = Duration::from_millis(c.prior_idle_time as u64);
                     behavior.morse.default_profile = c.morse_default_profile;
                     behavior.combo.timeout = Duration::from_millis(c.combo_timeout as u64);
-                    #[cfg(feature = "vial")]
-                    {
-                        behavior.sticky_key.default_profile.wait_timeout_ms = c.one_shot_timeout;
-                    }
                     behavior.tap.tap_interval = c.tap_interval;
                     behavior.tap.tap_capslock_interval = c.tap_capslock_interval;
                 }
@@ -89,8 +84,8 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                         self.key_groups_stored[slot_idx] = true;
                     }
                 }
-                #[cfg(feature = "rynk")]
                 StorageKey::StickyProfile(idx) => {
+                    #[cfg(feature = "rynk")]
                     if let Some(slot) = behavior.sticky_key.get_mut(idx) {
                         let saved = StorageKey::sticky_profile(idx).decode(bytes)?;
                         slot.update_from(&saved);
@@ -99,6 +94,11 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
                             warn!("sticky_key: key group pool exhausted; stored custom ignore items dropped");
                         }
                         self.key_groups_stored[slot_idx] = true;
+                    }
+                    #[cfg(not(feature = "rynk"))]
+                    if idx == STICKY_PROFILE_DEFAULT {
+                        let saved = StorageKey::sticky_profile(idx).decode(bytes)?;
+                        behavior.sticky_key.default_profile.update_from(&saved);
                     }
                 }
                 StorageKey::StorageConfig | StorageKey::ConnectionType | StorageKey::UserData(_) => {}
@@ -164,7 +164,10 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             log_err(storage.put(StorageKey::auto_mouse_layer(idx as u8), &config).await);
         }
         #[cfg(feature = "rynk")]
-        for idx in (0..behavior.sticky_key.profiles.len() as u8).chain([STICKY_PROFILE_DEFAULT]) {
+        let sticky_indices = (0..behavior.sticky_key.profiles.len() as u8).chain([STICKY_PROFILE_DEFAULT]);
+        #[cfg(not(feature = "rynk"))]
+        let sticky_indices = [STICKY_PROFILE_DEFAULT];
+        for idx in sticky_indices {
             let cfg = behavior.sticky_key.profile(idx);
             let profile = cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default());
             log_err(storage.put(StorageKey::sticky_profile(idx), &profile).await);

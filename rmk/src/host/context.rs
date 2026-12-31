@@ -10,6 +10,8 @@ use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
+#[cfg(all(feature = "vial", feature = "storage"))]
+use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 #[cfg(feature = "rynk")]
 use rmk_types::sticky::StickyProfile;
 
@@ -226,7 +228,11 @@ impl<'a> KeyboardContext<'a> {
     pub async fn set_one_shot_timeout(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_one_shot_timeout(ms);
         #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
+        {
+            let cfg = self.keymap.sticky_profile(STICKY_PROFILE_DEFAULT);
+            let profile = cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default());
+            store(StorageKey::sticky_profile(STICKY_PROFILE_DEFAULT), profile).await?;
+        }
         Ok(())
     }
 
