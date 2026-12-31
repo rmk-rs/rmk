@@ -234,7 +234,7 @@ where
 {
     async fn run(&mut self) -> ! {
         let controller = self.controller.take().expect("BleTransport::run called twice");
-        rng::init(&controller).await;
+        poll_separately(pin!(rng::init(&controller))).await;
 
         let mut resources = HostResources::new();
         let stack = build_ble_stack(controller, &mut resources, self.address);
@@ -318,8 +318,9 @@ async fn run_ble_keyboard<
     }
 
     // Restore the persisted state from storage
-    restore_preferred_connection().await;
-    let profile_manager: ProfileManager<TOTAL_BLE_PROFILES> = ProfileManager::new().await;
+    poll_separately(pin!(restore_preferred_connection())).await;
+    let mut profile_manager: ProfileManager<TOTAL_BLE_PROFILES> = ProfileManager::empty();
+    poll_separately(pin!(profile_manager.restore())).await;
 
     let mut peripheral = stack.peripheral();
     let runner = stack.runner();
@@ -558,12 +559,15 @@ async fn run_ble_keyboard<
 
     let mut ble_led_reader = BleLedReader;
     join5(
-        ble_task(runner, &event_handler),
-        connection_loop,
+        poll_separately(pin!(ble_task(runner, &event_handler))),
+        poll_separately(pin!(connection_loop)),
         // Apply pending measurements before workers answer GATT requests in the same poll.
-        select(server.batteries.update_values(server.table()), select_slice(workers)),
+        poll_separately(pin!(select(
+            server.batteries.update_values(server.table()),
+            select_slice(workers)
+        ))),
         run_led_reader(&mut ble_led_reader, ConnectionType::Ble),
-        profile_manager.run(),
+        poll_separately(pin!(profile_manager.run())),
     )
     .await;
     unreachable!("BleTransport sub-tasks must run forever")

@@ -101,6 +101,7 @@ impl Server<'_> {
     /// Kept separate from [`Self::new_keyboard`] so `new_keyboard` can tail-return
     /// `Self::new_with_config` without moving the multi-KiB `Server` through `?`/`Ok(...)`
     /// on the BLE task stack.
+    #[inline(never)]
     pub(super) fn configure(&self, device: &DeviceConfig<'_>) {
         let info = &self.device_config_service;
         let pnp_id = PnPID {
