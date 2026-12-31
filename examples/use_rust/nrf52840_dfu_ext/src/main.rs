@@ -48,6 +48,8 @@ async fn main(_spawner: Spawner) {
     embassy_nrf::interrupt::CLOCK_POWER.set_priority(embassy_nrf::interrupt::Priority::P2);
     config.debug = embassy_nrf::config::Debug::NotConfigured;
     let p = embassy_nrf::init(config);
+    // Anomaly 246: avoid about 350 uA of extra System ON idle current after a CPU and DMA access to one RAM block.
+    unsafe { (0x4007_AC84 as *mut u32).write_volatile(2) };
     embassy_nrf::pac::CLOCK.tasks_hfclkstart().write_value(1);
     while embassy_nrf::pac::CLOCK.events_hfclkstarted().read() != 1 {}
 
