@@ -78,6 +78,7 @@ name = "writes_need_an_unlock_when_the_write_tier_is_gated"
 steps = [
   { rynk = { cmd = "SetKeyAction", payload = { position = { layer = 0, row = 0, col = 0 }, action = { Single = { Key = { Hid = "B" } } } }, error = "Locked" } },
   { rynk = { cmd = "SetStickyProfile", payload = { index = 255, config = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 500, hold_timeout_ms = 250 } }, error = "Locked" } },
+  { rynk = { cmd = "SetAutoMouseLayer", payload = { index = 0, config = { target_layer = 0, timeout_ms = 500, threshold = 1, deactivate_on_key = false, deactivate_except = { builtin = {}, keys = [] }, reset_timeout_on_key = false } }, error = "Locked" } },
   { rynk = { cmd = "GetStickyProfile", payload = 255, reply = { release_on = { key = "AfterRelease", layer_change = false }, ignore = { builtin = {}, keys = [] }, wait_timeout_ms = 1000, hold_timeout_ms = 250 } } },
   { tap = { pos = [0, 0], duration = 10 } },
   { press = [0, 1] },

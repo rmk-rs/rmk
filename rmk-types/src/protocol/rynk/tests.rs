@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::action::{Action, EncoderAction, KeyAction, KeyboardAction, LightAction};
+use crate::auto_mouse_layer::AutoMouseLayer;
 use crate::battery::{BatteryStatus, ChargeState};
 use crate::ble::{BleState, BleStatus};
 use crate::combo::Combo;
@@ -214,6 +215,7 @@ struct Exemplars {
     device_info: DeviceInfo,
     behavior: BehaviorConfig,
     sticky_profile: StickyProfile,
+    auto_mouse_layer: AutoMouseLayer,
     connection: ConnectionStatus,
     state_bits: StateBits,
     combo: Combo,
@@ -247,17 +249,18 @@ fn exemplars() -> Exemplars {
         max_sticky_profiles: 12,
         max_key_group_items: 13,
         key_group_pool_size: 14,
+        num_auto_mouse_layers: 15,
         storage_enabled: true,
         lighting_enabled: false,
         is_split: true,
-        num_split_peripherals: 15,
+        num_split_peripherals: 16,
         ble_enabled: false,
-        num_ble_profiles: 16,
-        max_connections: 17,
+        num_ble_profiles: 17,
+        max_connections: 18,
         dongle_profile: Some(3),
-        max_payload_size: 18,
-        max_bulk_keys: 19,
-        max_bulk_items: 20,
+        max_payload_size: 19,
+        max_bulk_keys: 20,
+        max_bulk_items: 21,
         bulk_transfer_supported: true,
     };
     // Ascending version/id values; distinct strings so a field swap shows.
@@ -297,6 +300,15 @@ fn exemplars() -> Exemplars {
         ),
         wait_timeout_ms: 500,
         hold_timeout_ms: 250,
+    };
+    let auto_mouse_layer = AutoMouseLayer {
+        device_id: Some(1),
+        target_layer: 2,
+        timeout_ms: 600,
+        threshold: 3,
+        deactivate_on_key: true,
+        deactivate_except: KeyGroup::from_array(BuiltinKeyGroup::MOUSE, [KeyGroupItem::Pos(KeyPos { row: 4, col: 5 })]),
+        reset_timeout_on_key: false,
     };
     let connection = ConnectionStatus {
         usb: UsbState::Configured,
@@ -369,6 +381,7 @@ fn exemplars() -> Exemplars {
         device_info,
         behavior,
         sticky_profile,
+        auto_mouse_layer,
         connection,
         state_bits,
         combo,
@@ -545,7 +558,7 @@ fn wire_values_locked() {
         ("Macro{[Tap(A),Delay(300),Char(a),Pause]}", encode(&ex.macro_ops)),
         // --- Status / system responses ---
         ("MatrixState{[0x05,0x00,0x20]}", encode(&ex.matrix)),
-        ("DeviceCapabilities{1..20}", encode(&ex.capabilities)),
+        ("DeviceCapabilities{1..21}", encode(&ex.capabilities)),
         ("DeviceInfo{1.2.3,4,5,RMK,..}", encode(&ex.device_info)),
         ("BehaviorConfig{50..120}", encode(&ex.behavior)),
         ("StickyOnKeyReleaseMode::None", encode(&StickyOnKeyReleaseMode::None)),
@@ -562,6 +575,7 @@ fn wire_values_locked() {
             encode(&StickyOnKeyReleaseMode::AfterRelease),
         ),
         ("StickyProfile{AfterPress,ignore,500,250}", encode(&ex.sticky_profile)),
+        ("AutoMouseLayer{1,2,600,3,except}", encode(&ex.auto_mouse_layer)),
         (
             "ConnectionStatus{Configured,[Conn,Adv],s=1,Ble}",
             encode(&ex.connection)
@@ -658,6 +672,13 @@ fn wire_values_locked() {
                 config: ex.sticky_profile.clone()
             })
         ),
+        (
+            "SetAutoMouseLayerRequest{1,auto_mouse_layer}",
+            encode(&SetAutoMouseLayerRequest {
+                index: 1,
+                config: ex.auto_mouse_layer.clone()
+            })
+        ),
     ];
     let view: alloc::vec::Vec<(&str, &[u8])> = entries.iter().map(|(l, b)| (*l, b.as_slice())).collect();
 
@@ -732,7 +753,7 @@ fn wire_frames_locked() {
             encode_frame(Cmd::GetCapabilities, SEQ, &())
         ),
         (
-            "GetCapabilities reply Ok(DeviceCapabilities{1..20})",
+            "GetCapabilities reply Ok(DeviceCapabilities{1..21})",
             encode_frame(
                 Cmd::GetCapabilities,
                 SEQ,
@@ -997,6 +1018,33 @@ fn wire_frames_locked() {
         (
             "GetKeyGroupPoolUsage reply Ok(40)",
             encode_frame(Cmd::GetKeyGroupPoolUsage, SEQ, &Ok::<u16, RynkError>(40)),
+        ),
+        (
+            "GetAutoMouseLayer request 1",
+            encode_frame(Cmd::GetAutoMouseLayer, SEQ, &1u8),
+        ),
+        (
+            "GetAutoMouseLayer reply Ok(AutoMouseLayer)",
+            encode_frame(
+                Cmd::GetAutoMouseLayer,
+                SEQ,
+                &Ok::<AutoMouseLayer, RynkError>(ex.auto_mouse_layer.clone()),
+            ),
+        ),
+        (
+            "SetAutoMouseLayer request SetAutoMouseLayerRequest{1,auto_mouse_layer}",
+            encode_frame(
+                Cmd::SetAutoMouseLayer,
+                SEQ,
+                &SetAutoMouseLayerRequest {
+                    index: 1,
+                    config: ex.auto_mouse_layer.clone(),
+                },
+            ),
+        ),
+        (
+            "SetAutoMouseLayer reply Ok(())",
+            encode_frame(Cmd::SetAutoMouseLayer, SEQ, &Ok::<(), RynkError>(())),
         ),
         // Connection (0x07xx).
         (
@@ -1347,6 +1395,7 @@ mod protocol_reference {
              `GetLayout` serves the compressed layout blob {ble_chunk} bytes per call: the request is a byte offset and `LayoutChunk` carries `total_len` plus that page's bytes. `GetMacro`/`SetMacro` move one whole macro per call, a `MacroOp` list indexed below `max_macros`; every macro shares one buffer of `macro_space_size` bytes, in the list's postcard encoding plus a length prefix per slot, so a write that no longer fits answers `Invalid`; `macros_writable` is false on a firmware without storage, whose `SetMacro` answers `Unimplemented`.\n\n\
              `GetStickyProfile`/`SetStickyProfile` read and write one `StickyProfile` by index: `0..max_sticky_profiles` for named profiles (numbered alphabetically as configured), or `255` for the default profile. Each profile's `ignore` group holds up to `max_key_group_items` custom actions or positions (built-in groups don't count toward this limit). `SetStickyProfile` answers `Invalid` if the index is out of range or the shared key-group pool is full, and `Malformed` if `ignore` exceeds `max_key_group_items`.\n\n\
              Sticky profiles and auto-mouse layers keep their key groups' custom items in one pool of `key_group_pool_size` entries: each custom item takes one entry, and built-in groups take none. `GetKeyGroupPoolUsage` reports how many entries are currently in use, and `key_group_fits` (`Client::key_group_fits` / `RynkClient.key_group_fits` in `rynk-wasm`) checks both `max_key_group_items` and `key_group_pool_size` before writing.\n\n\
+             `GetAutoMouseLayer`/`SetAutoMouseLayer` read and write one `AutoMouseLayer` by index, below `num_auto_mouse_layers`: the entries the firmware was configured with, which a host can edit but not add to. Its `deactivate_except` group follows the same limits as `ignore`. `SetAutoMouseLayer` also answers `Invalid` if `target_layer` is not below `num_layers`, or `timeout_ms` or `threshold` is 0.\n\n\
              ## Connections\n\n\
              `DeviceCapabilities` lists the BLE profiles a host can address: host profiles `0..num_ble_profiles`, plus the dongle profile at index `dongle_profile` when it is set. The profile commands below answer `Invalid` for any other index.\n\n\
              `GetConnectionStatus` returns every profile at once, and each `ConnectionChange` push carries the same payload. `ble[i]` is profile `i`, so `ble` holds the host profiles, then the dongle profile; without BLE (`ble_enabled` false) its entries stay `Inactive`. `selected` is the profile that carries input when BLE is active. `state` is `Connected` only when the profile has an encrypted link that can carry input. `bonded` reports whether the profile has a paired host, and is false while the selected profile waits to pair a new one. `suspended` reports whether the connected host sent HID suspend.\n\n\
