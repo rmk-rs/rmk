@@ -50,6 +50,12 @@ pub struct DeviceCapabilities {
     pub max_morses: u8,
     pub max_patterns_per_key: u8,
     pub max_forks: u8,
+    /// Named sticky profile slots, not counting the default profile at index 255.
+    pub max_sticky_profiles: u8,
+    /// Maximum custom items in one [`KeyGroup`](crate::key_group::KeyGroup).
+    pub max_key_group_items: u8,
+    /// Entries in the shared key group pool (one entry per custom item; built-in groups take none).
+    pub key_group_pool_size: u16,
 
     // -- Feature flags --
     pub storage_enabled: bool,
@@ -134,7 +140,6 @@ pub enum StorageResetMode {
 #[cfg_attr(feature = "wasm", derive(tsify::Tsify))]
 pub struct BehaviorConfig {
     pub combo_timeout_ms: u16,
-    pub oneshot_timeout_ms: u16,
     pub tap_interval_ms: u16,
     pub tap_capslock_interval_ms: u16,
     /// Default profile for morse/tap-hold keys; per-key profiles override it.
@@ -167,6 +172,9 @@ mod tests {
             max_morses: 8,
             max_patterns_per_key: 8,
             max_forks: 4,
+            max_sticky_profiles: 4,
+            max_key_group_items: 16,
+            key_group_pool_size: 85,
             storage_enabled: true,
             lighting_enabled: false,
             is_split: false,
@@ -193,6 +201,9 @@ mod tests {
             max_morses: 0,
             max_patterns_per_key: 0,
             max_forks: 0,
+            max_sticky_profiles: 0,
+            max_key_group_items: 0,
+            key_group_pool_size: 0,
             storage_enabled: false,
             lighting_enabled: false,
             is_split: false,
@@ -267,7 +278,6 @@ mod tests {
     fn round_trip_behavior_config() {
         round_trip(&BehaviorConfig {
             combo_timeout_ms: 50,
-            oneshot_timeout_ms: 500,
             tap_interval_ms: 200,
             tap_capslock_interval_ms: 20,
             morse_default_profile: MorseProfile::new(
@@ -285,7 +295,6 @@ mod tests {
         // the reserved high bits reach the 10-byte varint `MaxSize` counts.
         let cfg = BehaviorConfig {
             combo_timeout_ms: u16::MAX,
-            oneshot_timeout_ms: u16::MAX,
             tap_interval_ms: u16::MAX,
             tap_capslock_interval_ms: u16::MAX,
             morse_default_profile: MorseProfile::from(u64::MAX),

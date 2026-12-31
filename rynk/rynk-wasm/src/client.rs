@@ -15,6 +15,7 @@ use rynk::rmk_types::battery::BatteryStatus;
 use rynk::rmk_types::combo::Combo;
 use rynk::rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rynk::rmk_types::fork::Fork;
+use rynk::rmk_types::key_group::KeyGroup;
 use rynk::rmk_types::keyboard_macros::{Macro, MacroOp};
 use rynk::rmk_types::led_indicator::LedIndicator;
 use rynk::rmk_types::morse::Morse;
@@ -24,6 +25,7 @@ use rynk::rmk_types::protocol::rynk::{
     SetMorseBulkRequest, StorageResetMode,
 };
 use rynk::rmk_types::sleep::SleepState;
+use rynk::rmk_types::sticky::StickyProfile;
 use rynk::{Client, Driver, LayoutInfo, RynkDevice, RynkHostError, TopicEvent};
 use tsify::Ts;
 use wasm_bindgen::prelude::*;
@@ -110,6 +112,12 @@ impl RynkClient {
             Err(_) => usize::MAX,
         })
     }
+
+    /// Whether replacing key group `current` with `next` fits this keyboard's key group limits
+    /// (`max_key_group_items` and `key_group_pool_size`) when `used` entries are occupied.
+    pub fn key_group_fits(&self, used: u16, current: Ts<KeyGroup>, next: Ts<KeyGroup>) -> Result<bool, JsError> {
+        Ok(self.client.key_group_fits(used, &current.to_rust()?, &next.to_rust()?))
+    }
 }
 
 /// Convert `Ts<T>` and `Vec<Ts<T>>` when forwarding WASM calls to the native client.
@@ -177,6 +185,9 @@ endpoints! {
     // behavior
     get_behavior() -> Ts<BehaviorConfig>,
     set_behavior(config: Ts<BehaviorConfig>) -> (),
+    get_sticky_profile(index: u8) -> Ts<StickyProfile>,
+    set_sticky_profile(index: u8, config: Ts<StickyProfile>) -> (),
+    get_key_group_pool_usage() -> u16,
     // status
     get_current_layer() -> u8,
     get_matrix_state() -> Ts<MatrixState>,

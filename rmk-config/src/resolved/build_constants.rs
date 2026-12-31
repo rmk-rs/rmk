@@ -318,6 +318,52 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
+        // The firmware packs every compiled-in key group's custom items into the shared pool at
+        // boot (one entry per custom item; built-in groups take none). With Rynk that includes the
+        // default sticky profile and defined named profiles; free slots start empty.
+        let entries = |items: &Option<Vec<String>>, context: &str| -> Result<Option<usize>, String> {
+            items
+                .as_deref()
+                .map(|items| Ok(self.resolve_key_group(items.to_vec(), context)?.items.len()))
+                .transpose()
+        };
+        let mut auto_mouse_entries = 0;
+        let mut sticky_entries = 0;
+        if let Some(b) = &self.behavior {
+            for a in b.auto_mouse_layer.iter().flatten() {
+                auto_mouse_entries +=
+                    entries(&a.deactivate_except, "[[behavior.auto_mouse_layer]].deactivate_except")?.unwrap_or(0);
+            }
+            if active_features.contains(&"rynk") {
+                let s = &b.sticky_key;
+                let default = entries(&s.ignore, "[behavior.sticky_key].ignore")?.unwrap_or(0);
+                sticky_entries = default;
+                for (name, p) in &s.profiles {
+                    // A defined named profile without `ignore` inherits the default profile's.
+                    let context = format!("[behavior.sticky_key.profiles.{name}].ignore");
+                    sticky_entries += entries(&p.ignore, &context)?.unwrap_or(default);
+                }
+            }
+        }
+        let compiled_entries = auto_mouse_entries + sticky_entries;
+        let key_group_pool_size = match rmk.key_group_pool_size {
+            Some(size) if size < compiled_entries => {
+                return Err(format!(
+                    "keyboard.toml: compiled-in key groups need {compiled_entries} key group pool entries, exceeding [rmk] key_group_pool_size ({size})"
+                ));
+            }
+            Some(size) => size,
+            None => {
+                let auto_mouse_budget = max_auto_mouse_layers * rmk.max_key_group_items;
+                let sticky_budget = if active_features.contains(&"rynk") {
+                    sticky_entries + 32.max(rmk.max_key_group_items)
+                } else {
+                    0
+                };
+                auto_mouse_budget + sticky_budget
+            }
+        };
+
         // Host capability fields are u8/u16 on the wire; check the values no deserializer bound
         // covers (max_morses and num_split_peripherals can also be auto-raised past 255).
         validate_u8_capability("max_morses", rmk.max_morses)?;
@@ -326,6 +372,7 @@ impl crate::KeyboardTomlConfig {
         validate_u8_capability("max_connections", num_host_links)?;
         validate_u8_capability("max_macros", rmk.max_macros)?;
         validate_u16_capability("macro_space_size", rmk.macro_space_size)?;
+        validate_u16_capability("key_group_pool_size", key_group_pool_size)?;
         validate_u16_capability("rynk_buffer_size", rmk.rynk_buffer_size)?;
         Ok(BuildConstants {
             max_custom_message_size: rmk.max_custom_message_size,
@@ -359,9 +406,7 @@ impl crate::KeyboardTomlConfig {
             max_sticky_profiles,
             max_active_stickies: rmk.max_active_stickies,
             max_key_group_items: rmk.max_key_group_items,
-            key_group_pool_size: rmk
-                .key_group_pool_size
-                .unwrap_or(max_auto_mouse_layers * (rmk.max_key_group_items + 1)),
+            key_group_pool_size,
             rynk_buffer_size: rmk.rynk_buffer_size,
             dongle_pairing_window_secs: rmk.dongle_pairing_window_secs,
             events,
@@ -885,5 +930,80 @@ mod tests {
         assert_eq!(parse("[rmk]\nmax_active_stickies = 255\n").rmk.max_active_stickies, 255);
         assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 0\n").is_err());
         assert!(toml::from_str::<crate::KeyboardTomlConfig>("[rmk]\nmax_active_stickies = 256\n").is_err());
+    }
+
+    #[test]
+    fn key_group_pool_fits_the_compiled_groups() {
+        let pool = |toml: &str, features: &[&str]| {
+            let mut config = parse(toml);
+            config.auto_calculate_parameters();
+            config.build_constants(features).map(|c| c.key_group_pool_size)
+        };
+        // Without Rynk, the default covers auto-mouse entries (16 custom items each, no terminators).
+        assert_eq!(pool("", &["vial"]), Ok(0));
+        assert_eq!(
+            pool("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n", &["vial"]),
+            Ok(16)
+        );
+        // Rynk adds 32 entries of runtime headroom on top of compiled-in sticky ignores.
+        assert_eq!(pool("", &["rynk"]), Ok(32));
+        assert_eq!(
+            pool("[[behavior.auto_mouse_layer]]\ntarget_layer = 1\n", &["rynk"]),
+            Ok(16 + 32)
+        );
+        assert_eq!(pool("[rmk]\nmax_key_group_items = 32\n", &["rynk"]), Ok(32));
+
+        // Compiled-in sticky ignores count the default profile and defined named profiles;
+        // free slots start as `StickyProfile::default()` with empty `ignore`.
+        let default_tab = "[behavior.sticky_key]\nignore = [\"Tab\"]\n";
+        assert_eq!(pool(default_tab, &["rynk"]), Ok(1 + 32));
+        assert_eq!(pool(default_tab, &["vial"]), Ok(0));
+        assert_eq!(
+            pool(&format!("[rmk]\nmax_sticky_profiles = 3\n{default_tab}"), &["rynk"]),
+            Ok(1 + 32)
+        );
+        // A defined named profile without `ignore` inherits the default profile's.
+        let named = format!(
+            "{default_tab}[behavior.sticky_key.profiles.a]\nignore = [\"A\", \"B\"]\n[behavior.sticky_key.profiles.b]\n"
+        );
+        assert_eq!(pool(&named, &["rynk"]), Ok(1 + 2 + 1 + 32));
+
+        // An explicit size is kept if the compiled-in groups fit it (including 0 to opt out of headroom).
+        assert_eq!(pool("[rmk]\nkey_group_pool_size = 0\n", &["rynk"]), Ok(0));
+        let auto_mouse =
+            "[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\"]\n";
+        assert_eq!(
+            pool(
+                &format!("[rmk]\nkey_group_pool_size = 2\n{auto_mouse}{default_tab}"),
+                &["rynk"]
+            ),
+            Ok(2)
+        );
+        assert_eq!(
+            pool(
+                &format!("[rmk]\nkey_group_pool_size = 1\n{auto_mouse}{default_tab}"),
+                &["vial"]
+            ),
+            Ok(1)
+        );
+        let err = pool(
+            &format!("[rmk]\nkey_group_pool_size = 1\n{auto_mouse}{default_tab}"),
+            &["rynk"],
+        )
+        .unwrap_err();
+        assert!(err.contains("need 2 key group pool entries"), "unexpected error: {err}");
+        let err = pool(&format!("[rmk]\nkey_group_pool_size = 0\n{auto_mouse}"), &["vial"]).unwrap_err();
+        assert!(err.contains("key_group_pool_size (0)"), "unexpected error: {err}");
+
+        // Invalid `ignore` entries in a named sticky profile report that profile's name.
+        let err = pool(
+            "[layout]\nrows = 2\ncols = 2\n[behavior.sticky_key.profiles.bad]\nignore = [\"(9, 9)\"]\n",
+            &["rynk"],
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("[behavior.sticky_key.profiles.bad].ignore"),
+            "unexpected error: {err}"
+        );
     }
 }

@@ -1335,7 +1335,7 @@ fn layer_activation_supports_layers_above_32() {
 fn sticky_layer_change_supports_layers_above_32() {
     block_on(async {
         let mut behavior = BehaviorConfig::default();
-        behavior.sticky_key.default_profile.release_on.set_layer_change(true);
+        behavior.sticky_key.default_profile.release_on.layer_change = true;
         let behavior_config: &'static mut BehaviorConfig = Box::leak(Box::new(behavior));
         let per_key_config: &'static PositionalConfig<1, 2> = Box::leak(Box::new(PositionalConfig::default()));
         let mut layers = [[[KeyAction::No; 2]; 1]; 35];

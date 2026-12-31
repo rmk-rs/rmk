@@ -374,7 +374,6 @@ impl crate::KeyboardTomlConfig {
             ));
         }
 
-        let mut pool_used = 0usize;
         let mut auto_mouse_layer = Vec::new();
         for a in toml_behavior.auto_mouse_layer.unwrap_or_default() {
             let deactivate_except = match a.deactivate_except {
@@ -383,12 +382,7 @@ impl crate::KeyboardTomlConfig {
                     items: Vec::new(),
                 },
                 Some(raw_items) => {
-                    let group = self.resolve_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?;
-                    // A non-empty group also takes one terminator entry in the shared pool.
-                    if !group.items.is_empty() {
-                        pool_used += group.items.len() + 1;
-                    }
-                    group
+                    self.resolve_key_group(raw_items, "[[behavior.auto_mouse_layer]].deactivate_except")?
                 }
             };
             auto_mouse_layer.push(AutoMouseLayer {
@@ -400,13 +394,6 @@ impl crate::KeyboardTomlConfig {
                 deactivate_except,
                 reset_timeout_on_key: a.reset_timeout_on_key,
             });
-        }
-        if let Some(pool_size) = self.rmk.key_group_pool_size
-            && pool_used > pool_size
-        {
-            return Err(format!(
-                "keyboard.toml: [[behavior.auto_mouse_layer]].deactivate_except lists need {pool_used} key group pool entries (custom items plus one per non-empty list), exceeding [rmk] key_group_pool_size ({pool_size})"
-            ));
         }
 
         Ok(Behavior {
@@ -463,7 +450,7 @@ impl crate::KeyboardTomlConfig {
         })
     }
 
-    fn resolve_key_group(&self, raw_items: Vec<String>, context: &str) -> Result<KeyGroup, String> {
+    pub(crate) fn resolve_key_group(&self, raw_items: Vec<String>, context: &str) -> Result<KeyGroup, String> {
         let mut builtins = Vec::new();
         let mut items = Vec::new();
         for raw in raw_items {
@@ -866,21 +853,6 @@ deactivate_except = []
             .err()
             .unwrap();
         assert!(err.contains("outside the 2x2 matrix"), "unexpected error: {err}");
-    }
-
-    #[test]
-    fn auto_mouse_layer_rejects_groups_exceeding_the_key_group_pool() {
-        let toml = |pool: usize| {
-            format!(
-                "[rmk]\nkey_group_pool_size = {pool}\n[keymap]\nlayers = 2\n[[behavior.auto_mouse_layer]]\ntarget_layer = 1\ndeactivate_except = [\"Mouse\", \"LCtrl\", \"LShift\"]\n"
-            )
-        };
-        // Two custom items plus the terminator need three entries.
-        let config: KeyboardTomlConfig = toml::from_str(&toml(3)).unwrap();
-        assert!(config.behavior().is_ok());
-        let config: KeyboardTomlConfig = toml::from_str(&toml(2)).unwrap();
-        let err = config.behavior().err().unwrap();
-        assert!(err.contains("key_group_pool_size (2)"), "unexpected error: {err}");
     }
 
     #[test]
