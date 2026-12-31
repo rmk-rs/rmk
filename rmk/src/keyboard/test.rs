@@ -1437,6 +1437,7 @@ fn disconnect_before_run_keyboard_still_releases_held_keys() {
     set_peripheral_connected(0, true);
     publish_event(KeyboardEvent::key(1, 8, true)); // I
     set_peripheral_connected(0, false);
+    set_peripheral_connected(0, true); // A reconnect must not cancel the release.
 
     let mut release = None;
     block_on(select(keyboard.run_keyboard(), async {
