@@ -25,11 +25,7 @@ impl Handle<GetCombo> for RynkService<'_> {
 
 impl Handle<SetCombo> for RynkService<'_> {
     async fn handle(&self, r: SetComboRequest) -> Result<(), RynkError> {
-        match self.ctx.set_combo(r.index, r.config).await {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(RynkError::Invalid),
-            Err(()) => Err(RynkError::StorageFault),
-        }
+        super::slot_write_result(self.ctx.set_combo(r.index, r.config).await)
     }
 }
 

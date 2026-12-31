@@ -35,11 +35,7 @@ impl Handle<GetStickyProfile> for RynkService<'_> {
 
 impl Handle<SetStickyProfile> for RynkService<'_> {
     async fn handle(&self, r: SetStickyProfileRequest) -> Result<(), RynkError> {
-        match self.ctx.set_sticky_profile(r.index, r.config).await {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(RynkError::Invalid),
-            Err(()) => Err(RynkError::StorageFault),
-        }
+        super::slot_write_result(self.ctx.set_sticky_profile(r.index, r.config).await)
     }
 }
 

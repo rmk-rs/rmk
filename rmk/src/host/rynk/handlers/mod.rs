@@ -15,6 +15,14 @@ mod morse;
 mod status;
 mod system;
 
+fn slot_write_result(result: Result<bool, ()>) -> Result<(), RynkError> {
+    match result {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(RynkError::Invalid),
+        Err(()) => Err(RynkError::StorageFault),
+    }
+}
+
 /// Fixed-size endpoints: a request → response function. [`serve`] adds the
 /// decode → handle → encode wire glue.
 pub(super) trait Handle<E: Endpoint> {

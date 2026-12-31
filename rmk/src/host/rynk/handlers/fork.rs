@@ -15,10 +15,6 @@ impl Handle<GetFork> for RynkService<'_> {
 
 impl Handle<SetFork> for RynkService<'_> {
     async fn handle(&self, r: SetForkRequest) -> Result<(), RynkError> {
-        match self.ctx.set_fork(r.index, r.config).await {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(RynkError::Invalid),
-            Err(()) => Err(RynkError::StorageFault),
-        }
+        super::slot_write_result(self.ctx.set_fork(r.index, r.config).await)
     }
 }
