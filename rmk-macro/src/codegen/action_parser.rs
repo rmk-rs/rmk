@@ -486,14 +486,14 @@ pub(crate) fn parse_key(key: String, profiles: &ActionProfiles) -> TokenStream2 
             let layer = parse_numeric_arg(&keys[0], "layer");
             quote! { ::rmk::types::action::Action::LayerOn(#layer) }
         } else {
-            if keys[0].eq_ignore_ascii_case("no") {
+            // Canonicalize bare single modifiers so `SK(LShift)` produces `Action::Modifier`, matching `OSM(LShift)`.
+            let resolved = resolve_alias(&keys[0]);
+            if resolved.eq_ignore_ascii_case("no") {
                 panic!(
                     "\n\u{274c} keyboard.toml: `{}` cannot be wrapped inside sticky action `{key}`",
                     keys[0]
                 );
             }
-            // Canonicalize bare single modifiers so `SK(LShift)` produces `Action::Modifier`, matching `OSM(LShift)`.
-            let resolved = resolve_alias(&keys[0]);
             if let Some((_, set)) = MODIFIERS.iter().find(|(name, _)| *name == resolved) {
                 let mut modifiers = ModifierCombinationMacro::default();
                 set(&mut modifiers);

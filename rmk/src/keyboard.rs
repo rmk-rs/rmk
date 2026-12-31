@@ -67,7 +67,7 @@ impl Keyboard<'_> {
                     .ok(),
                 None => Some(self.keyboard_event_subscriber.next_message_pure().await),
             };
-            self.expire_stickies(Instant::now()).await;
+            self.expire_stickies(Instant::now(), event).await;
             if event.is_none() {
                 #[cfg(feature = "_ble")]
                 self.fire_user_hold().await;
@@ -236,7 +236,7 @@ impl<'a> Keyboard<'a> {
 
     /// Process an input source's press or release.
     pub async fn process_inner(&mut self, event: KeyboardEvent) {
-        self.expire_stickies(Instant::now()).await;
+        self.expire_stickies(Instant::now(), Some(event)).await;
         self.process_queued(Some(event)).await;
     }
 
@@ -968,7 +968,9 @@ impl<'a> Keyboard<'a> {
                     let modifiers = ModifierCombination::new().with_left_shift(shift);
                     let action = Action::Key(KeyCode::Hid(key));
                     self.input_time = now;
-                    if self.on_sticky_press(action, KeyboardEventSource::Macro, None) {
+                    while self.stickies.release_consumers(None)
+                        || self.on_sticky_press(action, KeyboardEventSource::Macro, None)
+                    {
                         self.release_stickies(false, Some(modifiers)).await;
                     }
                     for pressed in [true, false] {

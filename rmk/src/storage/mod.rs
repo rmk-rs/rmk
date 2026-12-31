@@ -843,7 +843,7 @@ mod tests {
             StorageKey::user_data(11).0,
             #[cfg(feature = "host")]
             StorageKey::auto_mouse_layer(12).0,
-            #[cfg(feature = "rynk")]
+            #[cfg(feature = "host")]
             StorageKey::sticky_profile(13).0,
         ];
         let mut buffer = [0u8; 64];
@@ -1327,5 +1327,81 @@ mod tests {
             assert_eq!(dropped_custom, 1);
             assert_eq!(keymap.key_group_pool_usage(), crate::KEY_GROUP_POOL_SIZE as u16);
         });
+    }
+
+    #[cfg(feature = "vial")]
+    #[test]
+    fn vial_one_shot_timeout_persists_in_default_sticky_profile() {
+        use rmk_types::action::{Action, KeyAction};
+        use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
+        use rmk_types::keycode::{HidKeyCode, KeyCode};
+        use rmk_types::sticky::{STICKY_PROFILE_DEFAULT, StickyOnKeyReleaseMode, StickyReleaseConditions};
+
+        use crate::config::{BehaviorConfig, PositionalConfig};
+        use crate::event::KeyboardEventSource;
+        use crate::host::context::KeyboardContext;
+        use crate::keymap::{KeyMap, KeymapData};
+
+        static TAB: KeyGroup = KeyGroup::from_array(
+            BuiltinKeyGroup::MODIFIER,
+            [KeyGroupItem::Action(Action::Key(KeyCode::Hid(HidKeyCode::Tab)))],
+        );
+        let default_release = StickyReleaseConditions {
+            key: StickyOnKeyReleaseMode::AfterPress,
+            layer_change: true,
+        };
+        let compiled = || {
+            let mut behavior = BehaviorConfig::default();
+            behavior.sticky_key.default_profile = crate::config::StickyProfile {
+                release_on: default_release,
+                ignore: Some(&TAB),
+                wait_timeout_ms: 4000,
+                hold_timeout_ms: 200,
+            };
+            behavior
+        };
+        let part = Part::new();
+        let positional = PositionalConfig::default();
+
+        with_storage_task(part.clone(), async {
+            let mut data = KeymapData::new([[[KeyAction::No]]]);
+            let mut behavior = compiled();
+            let keymap = KeyMap::new(&mut data, &mut behavior, &positional).await;
+            let ctx = KeyboardContext::new(&keymap);
+            ctx.set_one_shot_timeout(1234).await.unwrap();
+            ctx.set_combo_timeout(333).await.unwrap();
+        });
+
+        for (clear_layout, expected_timeout) in [(false, 1234), (true, 4000), (false, 4000)] {
+            block_on(async {
+                let config = RuntimeStorageConfig {
+                    clear_layout,
+                    ..RuntimeStorageConfig::default()
+                };
+                let mut storage = new_storage_configured(async_flash_wrapper(part.clone()), &config).await;
+                let mut data = KeymapData::new([[[KeyAction::No]]]);
+                let mut behavior = compiled();
+                let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
+                assert_eq!(keymap.one_shot_timeout(), expected_timeout);
+                let stored = storage
+                    .fetch(StorageKey::sticky_profile(STICKY_PROFILE_DEFAULT))
+                    .await
+                    .unwrap()
+                    .expect("default sticky profile should be stored");
+                assert_eq!(stored.wait_timeout_ms, expected_timeout);
+                assert_eq!(stored.release_on, default_release);
+                assert_eq!(stored.hold_timeout_ms, 200);
+                assert_eq!(
+                    keymap.sticky_profile(STICKY_PROFILE_DEFAULT).release_on,
+                    default_release
+                );
+                assert_eq!(keymap.sticky_profile(STICKY_PROFILE_DEFAULT).hold_timeout_ms, 200);
+                assert!(keymap.matches_sticky_ignore(
+                    STICKY_PROFILE_DEFAULT,
+                    Action::Key(KeyCode::Hid(HidKeyCode::Tab)),
+                    KeyboardEventSource::key_pos(0, 0),
+                ));
+            });
+        }
     }
 }
