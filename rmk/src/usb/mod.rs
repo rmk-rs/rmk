@@ -49,6 +49,22 @@ use vial as host_usb;
 
 pub(crate) static USB_REMOTE_WAKEUP: Signal<RawMutex, ()> = Signal::new();
 
+/// Ask the device task to wake the host if `report` carries input. Releases must not wake it.
+fn request_remote_wakeup(report: &Report) {
+    let has_input = match report {
+        // `leds` is the lock state, so a release can carry it too.
+        Report::KeyboardReport(r) => r.modifier != 0 || r.keycodes != [0; 6],
+        Report::MouseReport(r) => *r != Default::default(),
+        Report::MediaKeyboardReport(r) => r.usage_id != 0,
+        Report::SystemControlReport(r) => r.usage_id != 0,
+        #[cfg(feature = "steno")]
+        Report::StenoReport(r) => r.keys != [0; 8],
+    };
+    if has_input {
+        USB_REMOTE_WAKEUP.signal(());
+    }
+}
+
 // Set while the host has selected the boot protocol (BIOS, UEFI, some KVMs).
 // Such a host reads only the boot keyboard interface, never the composite one.
 static BOOT_MODE: AtomicBool = AtomicBool::new(false);
@@ -105,7 +121,7 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
                 UsbState::Configured => (),
                 UsbState::Suspended => {
                     // Some controllers don't report a disabled endpoint during suspend.
-                    USB_REMOTE_WAKEUP.signal(());
+                    request_remote_wakeup(&report);
                     continue;
                 }
                 // A transport change can queue releases after the endpoints have shut down.
@@ -119,7 +135,7 @@ impl<'d, D: Driver<'d>> UsbKeyboardWriter<'_, 'd, D> {
                 if let HidError::UsbEndpointError(EndpointError::Disabled) = e
                     && matches!(current_usb_state(), UsbState::Configured | UsbState::Suspended)
                 {
-                    USB_REMOTE_WAKEUP.signal(());
+                    request_remote_wakeup(&report);
                     embassy_time::Timer::after_millis(500).await;
                     if let Err(e) = self.write_report(&report).await {
                         error!("Failed to send report after wakeup: {:?}", e);
@@ -505,6 +521,8 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
 
         let usb_device_task = async {
             loop {
+                // Input during a resume must not wake the host from its next suspend.
+                USB_REMOTE_WAKEUP.reset();
                 device.run_until_suspend().await;
                 match select(device.wait_resume(), USB_REMOTE_WAKEUP.wait()).await {
                     Either::First(_) => continue,
@@ -809,9 +827,48 @@ mod tests {
     use embassy_usb::Handler;
     use embassy_usb::class::hid::device::RequestHandler;
     use rmk_types::connection::UsbState;
+    use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
-    use super::{HidProtocolMode, OutResponse, ReportId, UsbDeviceHandler, UsbRequestHandler};
+    use super::{
+        HidProtocolMode, KeyboardReport, OutResponse, Report, ReportId, USB_REMOTE_WAKEUP, UsbDeviceHandler,
+        UsbRequestHandler, request_remote_wakeup,
+    };
+    use crate::hid::MouseReport;
     use crate::state::{current_usb_state, set_usb_state};
+
+    #[test]
+    fn only_input_requests_a_remote_wakeup() {
+        let keyboard = |modifier, leds| {
+            Report::KeyboardReport(KeyboardReport {
+                modifier,
+                leds,
+                ..Default::default()
+            })
+        };
+        let mouse = |x| {
+            Report::MouseReport(MouseReport {
+                x,
+                ..Default::default()
+            })
+        };
+        let media = |usage_id| Report::MediaKeyboardReport(MediaKeyboardReport { usage_id });
+        let system = |usage_id| Report::SystemControlReport(SystemControlReport { usage_id });
+
+        for (report, wakes) in [
+            (keyboard(0, 2), false),
+            (keyboard(2, 0), true),
+            (mouse(0), false),
+            (mouse(1), true),
+            (media(0), false),
+            (media(1), true),
+            (system(0), false),
+            (system(1), true),
+        ] {
+            USB_REMOTE_WAKEUP.reset();
+            request_remote_wakeup(&report);
+            assert_eq!(USB_REMOTE_WAKEUP.signaled(), wakes, "{report:?}");
+        }
+    }
 
     /// A BIOS or KVM switch selects the boot protocol before it will use the
     /// keyboard; rejecting the switch strands a host that trusts the boot
