@@ -1,0 +1,18 @@
+[build]
+target = "riscv32imac-unknown-none-elf"
+
+[target.riscv32imac-unknown-none-elf]
+runner = "probe-rs run --chip CH582"
+
+[env]
+KEYBOARD_TOML_PATH = { value = "keyboard.toml", relative = true }
+# Fit Trouble Host and RMK within CH582's 32 KiB SRAM.
+# 128 B is the smallest MTU that accommodates SMP's 65-byte P-256 public key.
+TROUBLE_HOST_DEFAULT_PACKET_POOL_SIZE = "4"
+TROUBLE_HOST_DEFAULT_PACKET_POOL_MTU = "128"
+TROUBLE_HOST_CONNECTION_EVENT_QUEUE_SIZE = "1"
+TROUBLE_HOST_L2CAP_RX_QUEUE_SIZE = "1"
+TROUBLE_HOST_L2CAP_TX_QUEUE_SIZE = "1"
+TROUBLE_HOST_PREPARE_WRITE_BUFFER_SIZE = "64"
+# 5 CCCDs in RMK's default BLE HID server require 4 + 6*5 = 34 bytes.
+TROUBLE_HOST_CLIENT_ATT_TABLE_SIZE = "36"

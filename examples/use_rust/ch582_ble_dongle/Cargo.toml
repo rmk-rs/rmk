@@ -1,0 +1,92 @@
+[package]
+name = "rmk-ch582-ble-dongle"
+version = "0.1.0"
+authors = ["Haobo Gu <haobogu@outlook.com>"]
+description = "USB + BLE Dongle firmware for WCH CH582 written in Rust"
+repository = "https://github.com/rmk-rs/rmk"
+readme = "README.md"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "rmk-ch582-ble-dongle"
+test = false
+bench = false
+
+[features]
+default = []
+# Relay Vial reports over USB + BLE GATT (uses bidirectional EP1-EP3 on CH582).
+vial = ["rmk/vial"]
+
+[dependencies]
+rmk = { path = "../../../rmk", default-features = false, features = ["_ble", "dongle"] }
+
+# Combined `HaoboGu/wchble` `wch-ble-all` (latest #137 zero-buf HCI write + #138 CentralRunner).
+wchble = { git = "https://github.com/HaoboGu/wchble", rev = "66cca246a2e4d68957318f48d64e1dd0f2f54935", features = [
+    "ch583",
+    "controller",
+    "small-ram-highcode",
+    "ll-packet-128",
+] }
+p256-min = { git = "https://github.com/HaoboGu/wchble", rev = "66cca246a2e4d68957318f48d64e1dd0f2f54935", default-features = false, features = [
+    "embassy-crypto",
+] }
+# Standalone PAC + runtime until `ch5xx-hal/build.rs` stops reading `../ch5xx-data`.
+ch5xx-metapac = { git = "https://github.com/ch32-rs/ch5xx-metapac", rev = "3b9fb5a", features = [
+    "ch582",
+    "pac",
+    "rt",
+    "memory-x",
+] }
+qingke = { version = "0.8.4", features = [
+    "v4a",
+    "critical-section-impl",
+    "unsafe-trust-wch-atomics",
+] }
+qingke-rt = { version = "0.8.4", features = ["v4a", "highcode"] }
+
+critical-section = "1.2"
+embassy-crypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-time = { version = "0.5", default-features = false, features = ["tick-hz-1_000_000"] }
+embassy-time-driver = "0.2"
+embassy-usb-driver = "0.3"
+embedded-hal = "1.0"
+embedded-storage = "0.3"
+panic-halt = "1.0"
+portable-atomic = { version = "1.11", features = ["critical-section"] }
+static_cell = "2"
+
+[profile.dev]
+codegen-units = 1
+debug = true
+opt-level = "s"
+overflow-checks = false
+lto = false
+
+[profile.release]
+codegen-units = 1
+debug = true
+opt-level = "z"
+overflow-checks = false
+lto = "fat"
+
+[profile.release.package.p256-min]
+opt-level = 3
+
+# Keep the Embassy patch in sync with rmk/Cargo.toml; patches only apply in the root workspace.
+[patch.crates-io]
+embassy-embedded-hal = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-futures      = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-sync         = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-time         = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-time-driver  = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-usb          = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+embassy-usb-driver   = { git = "https://github.com/embassy-rs/embassy", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a" }
+
+# Combined `HaoboGu/embassy` `wch-ble-all` (`embassy-rs/embassy#7924` + `#7923`).
+[patch."https://github.com/embassy-rs/embassy.git"]
+embassy-crypto = { git = "https://github.com/HaoboGu/embassy", rev = "225efd0ddfd13f4e88172252d5c7abb63499b74c" }
+
+# Combined `HaoboGu/trouble` `wch-ble-all` (`embassy-rs/trouble#766` + `HaoboGu/trouble#7` + `#8`).
+[patch."https://github.com/embassy-rs/trouble"]
+trouble-host = { git = "https://github.com/HaoboGu/trouble", rev = "c759816a928e7e7ed7c59cf94d9f26a043693703" }

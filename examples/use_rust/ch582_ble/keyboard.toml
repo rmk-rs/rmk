@@ -1,0 +1,38 @@
+# Compile-time capacity tuning for CH582's 32 KiB SRAM.
+# Raise combo/fork/morse/macro capacities here if your keymap uses them.
+[rmk]
+num_ble_profiles = 1
+report_channel_size = 4
+flash_channel_size = 1
+max_combos = 0
+max_forks = 0
+max_morses = 0
+max_morse_profiles = 0
+max_patterns_per_key = 4
+max_macros = 0
+macro_space_size = 0
+max_active_stickies = 1
+
+[event.keyboard]
+channel_size = 8
+pubs = 2
+subs = 2
+
+[event.action]
+channel_size = 1
+pubs = 1
+subs = 0
+
+[event.modifier]
+channel_size = 1
+pubs = 1
+subs = 0
+
+[event.active_layer]
+subs = 0
+
+[event.wpm]
+subs = 0
+
+[event.led_indicator]
+subs = 0
