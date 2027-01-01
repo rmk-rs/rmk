@@ -46,7 +46,9 @@ On boot, RMK might erase the stored data according to the change of the current 
 | What changed | What's erased |
 | --- | --- |
 | The RMK version, commit, or Cargo features | Everything, BLE pairings included |
-| `macro_space_size`, `max_combo_keys`, or `max_patterns_per_key` | Everything, BLE pairings included |
+| With Vial or Rynk enabled, a change to `macro_space_size`, `max_combo_keys`, `max_patterns_per_key`, or `max_key_group_items` | Everything, BLE pairings included |
 | Anything else, your keymap included | Nothing |
+
+When a limit triggers a full erase, `clear_layout` cannot preserve BLE pairings. Changing only `key_group_pool_size` adjusts the shared RAM pool and does not trigger an erase.
 
 Editing the keymap in `keyboard.toml` or in Rust does **not** by itself replace what is stored: the stored keymap wins on boot, so edits made over Vial or Rynk survive a reflash. To hand the win back to the firmware, set `clear_layout = true` in the `[storage]` section of `keyboard.toml` (or the same field of `StorageConfig`), flash once, then set it back to `false`. It rewrites the keymap, encoders, behaviors, combos, forks, morses and macros from the firmware and keeps the BLE pairings; `clear_storage = true` erases everything, pairings included.
