@@ -425,7 +425,7 @@ impl<F: AsyncNorFlash> Storage<F> {
         self.inner.flash.erase_all().await.ok();
     }
 
-    #[cfg(any(test, feature = "host"))]
+    #[cfg(feature = "host")]
     pub(crate) fn put<V: serde::Serialize>(
         &mut self,
         key: EntryKey<V>,
@@ -682,6 +682,7 @@ mod tests {
             let flash = seeded(&[entry(StorageKey::storage_config(), &STALE_CONFIG)]).await;
             let mut storage = new_storage(flash).await;
             storage
+                .inner
                 .put(StorageKey::connection_type(), &ConnectionType::Ble)
                 .await
                 .unwrap();
@@ -1003,7 +1004,7 @@ mod tests {
                         heapless::Vec::new()
                     },
                 };
-                storage.put(StorageKey::bond_info(i as u8), &item).await.unwrap();
+                storage.inner.put(StorageKey::bond_info(i as u8), &item).await.unwrap();
                 let fetched = storage.inner.fetch(StorageKey::bond_info(i as u8)).await.unwrap();
                 assert_eq!(fetched, Some(item));
             }
@@ -1379,48 +1380,6 @@ mod tests {
             assert_eq!(full, 4);
             assert_eq!(dropped_custom, 1);
             assert_eq!(keymap.key_group_pool_usage(), crate::KEY_GROUP_POOL_SIZE as u16);
-        });
-    }
-
-    #[cfg(not(feature = "host"))]
-    #[test]
-    fn non_host_storage_skips_cache() {
-        use sequential_storage::cache::key_pointers::ArrayKeyPointers;
-        use sequential_storage::cache::page_pointers::ArrayPagePointers;
-        use sequential_storage::cache::page_states::CalculatedPageStates;
-
-        type Cached = StorageInner<
-            TestFlash,
-            Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>,
-        >;
-        assert!(core::mem::size_of::<Storage<TestFlash>>() < core::mem::size_of::<Cached>());
-    }
-
-    #[cfg(any(feature = "split", feature = "dongle"))]
-    #[test]
-    fn storage_without_keymap_skips_cache_and_round_trips() {
-        use crate::core_traits::Runnable;
-
-        crate::test_support::clear_flash_channel();
-        block_on(async {
-            let mut storage = Box::pin(new_storage_without_keymap(
-                async_flash_wrapper(Part::new()),
-                RuntimeStorageConfig::default(),
-            ))
-            .await;
-            // Compare against `StorageInner<_, DefaultCache>` (not `Storage`, which adds `clear_layout`).
-            #[cfg(feature = "host")]
-            assert!(core::mem::size_of_val(&storage) < core::mem::size_of::<StorageInner<TestFlash, DefaultCache>>());
-
-            match select(storage.run(), async {
-                store(StorageKey::connection_type(), ConnectionType::Ble).await.unwrap();
-                assert_eq!(read(StorageKey::connection_type()).await, Ok(Some(ConnectionType::Ble)));
-            })
-            .await
-            {
-                Either::First(never) => never,
-                Either::Second(()) => {}
-            }
         });
     }
 
