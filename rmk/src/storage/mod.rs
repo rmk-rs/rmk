@@ -12,10 +12,15 @@ use postcard::experimental::max_size::MaxSize;
 pub use schema::USER_DATA_MAX_SIZE;
 use schema::{EntryKey, MAX_VALUE_SIZE, SCHEMA_HASH, StorageKey};
 use sequential_storage::Error as SSError;
-use sequential_storage::cache::Cache;
+#[cfg(not(feature = "host"))]
+use sequential_storage::cache::Uncached;
+#[cfg(feature = "host")]
 use sequential_storage::cache::key_pointers::ArrayKeyPointers;
+#[cfg(feature = "host")]
 use sequential_storage::cache::page_pointers::ArrayPagePointers;
+#[cfg(feature = "host")]
 use sequential_storage::cache::page_states::CalculatedPageStates;
+use sequential_storage::cache::{Cache, CacheImpl};
 use sequential_storage::map::{MapConfig, MapStorage, SerializationError};
 
 use crate::boot::reboot_keyboard;
@@ -202,24 +207,28 @@ pub fn async_flash_wrapper<F: NorFlash>(flash: F) -> BlockingAsync<F> {
     embassy_embedded_hal::adapter::BlockingAsync::new(flash)
 }
 
+// Without a host configurator (`vial`/`rynk`), storage holds only a handful of system keys,
+// so skip sequential-storage's 500+ B page/key cache.
+#[cfg(not(feature = "host"))]
+type DefaultCache = Cache<Uncached, Uncached, Uncached, StorageKey>;
+#[cfg(feature = "host")]
+type DefaultCache = Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>;
+
 /// Storage for the firmwares that hold no keymap of their own, a split peripheral and a dongle.
 #[cfg(any(feature = "split", feature = "dongle"))]
-pub async fn new_storage_without_keymap<F: AsyncNorFlash>(flash: F, storage_config: StorageConfig) -> Storage<F> {
-    Storage::new(flash, &storage_config).await
+pub async fn new_storage_without_keymap<F: AsyncNorFlash>(
+    flash: F,
+    storage_config: StorageConfig,
+) -> impl crate::core_traits::Runnable {
+    StorageInner::new(flash, &storage_config, Cache::new_uncached).await.0
 }
 
-pub struct Storage<F: AsyncNorFlash> {
-    flash: MapStorage<
-        StorageKey,
-        F,
-        Cache<CalculatedPageStates, ArrayPagePointers<32>, ArrayKeyPointers<StorageKey, 32>, StorageKey>,
-    >,
+struct StorageInner<F: AsyncNorFlash, C: CacheImpl<StorageKey>> {
+    flash: MapStorage<StorageKey, F, C>,
     buffer: [u8; BUFFER_SIZE],
-    #[cfg(feature = "host")]
-    pub(crate) clear_layout: bool,
 }
 
-impl<F: AsyncNorFlash> Storage<F> {
+impl<F: AsyncNorFlash, C: CacheImpl<StorageKey>> StorageInner<F, C> {
     async fn fetch<V: serde::de::DeserializeOwned>(&mut self, key: EntryKey<V>) -> Result<Option<V>, ()> {
         self.flash
             .fetch_item::<&[u8]>(&mut self.buffer, &key.0)
@@ -227,33 +236,6 @@ impl<F: AsyncNorFlash> Storage<F> {
             .map_err(print_storage_error)?
             .map(|bytes| key.decode(bytes).map_err(|_| log_decode_error(key.0)))
             .transpose()
-    }
-
-    #[cfg(feature = "host")]
-    pub(crate) async fn for_each_item(
-        &mut self,
-        mut f: impl FnMut(StorageKey, &[u8]) -> Result<(), postcard::Error>,
-    ) -> Result<(), ()> {
-        let mut key_iterator = self
-            .flash
-            .fetch_all_items(&mut self.buffer)
-            .await
-            .map_err(print_storage_error)?;
-
-        while let Some((key, bytes)) = key_iterator
-            .next::<&[u8]>(&mut self.buffer)
-            .await
-            .map_err(print_storage_error)?
-        {
-            f(key, bytes).map_err(|_| log_decode_error(key))?;
-        }
-
-        Ok(())
-    }
-
-    #[cfg(feature = "host")]
-    pub(crate) async fn erase_all(&mut self) {
-        self.flash.erase_all().await.ok();
     }
 
     async fn put_raw(&mut self, key: StorageKey, bytes: &[u8]) -> Result<(), SSError<F::Error>> {
@@ -278,15 +260,16 @@ impl<F: AsyncNorFlash> Storage<F> {
         }
     }
 
-    pub(crate) fn put<V: serde::Serialize>(
+    fn put<V: serde::Serialize>(
         &mut self,
         key: EntryKey<V>,
         value: &V,
-    ) -> impl Future<Output = Result<(), SSError<F::Error>>> + use<'_, F, V> {
+    ) -> impl Future<Output = Result<(), SSError<F::Error>>> + use<'_, F, C, V> {
         self.put_encoded(key.0, StoredBytes::encode(value))
     }
 
-    pub async fn new(flash: F, storage_config: &StorageConfig) -> Self {
+    /// Initialize flash storage and return `(storage, schema_matched)`.
+    async fn new(flash: F, storage_config: &StorageConfig, make_cache: impl Fn() -> C) -> (Self, bool) {
         assert!(
             storage_config.num_sectors >= 2,
             "Number of used sector for storage must larger than 1"
@@ -320,44 +303,28 @@ impl<F: AsyncNorFlash> Storage<F> {
             storage_range.start,
         );
 
-        let cache = || {
-            Cache::new(
-                CalculatedPageStates::new(storage_config.num_sectors as usize),
-                ArrayPagePointers::new(),
-                ArrayKeyPointers::new(),
-            )
-        };
         let mut storage = Self {
-            flash: MapStorage::new(flash, MapConfig::new(storage_range.clone()), cache()),
+            flash: MapStorage::new(flash, MapConfig::new(storage_range.clone()), make_cache()),
             buffer: [0; BUFFER_SIZE],
-            #[cfg(feature = "host")]
-            clear_layout: false,
         };
 
         let stored = storage.fetch(StorageKey::storage_config()).await;
-        if storage_config.clear_storage || !matches!(stored, Ok(Some(schema_hash)) if schema_hash == SCHEMA_HASH) {
+        let schema_matched =
+            !storage_config.clear_storage && matches!(stored, Ok(Some(schema_hash)) if schema_hash == SCHEMA_HASH);
+        if !schema_matched {
             debug!("Clearing storage!");
             // An erase never invalidates the cache the probing `fetch` filled, so rebuild the map
             // with a fresh one. Nothing else is written back: reads now miss and the RAM defaults stand.
             let (mut raw, _) = storage.flash.destroy();
             let _ = raw.erase(storage_range.start, storage_range.end).await;
-            storage.flash = MapStorage::new(raw, MapConfig::new(storage_range), cache());
+            storage.flash = MapStorage::new(raw, MapConfig::new(storage_range), make_cache());
             let _ = storage.put(StorageKey::storage_config(), &SCHEMA_HASH).await;
-            // The erase already handed the compiled-in layout the win: reads miss and the RAM
-            // defaults stand, so there is nothing for `clear_layout` to overwrite.
-        } else {
-            #[cfg(feature = "host")]
-            {
-                storage.clear_layout = storage_config.clear_layout;
-            }
         }
 
-        storage
+        (storage, schema_matched)
     }
-}
 
-impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
-    async fn run(&mut self) -> ! {
+    async fn run_storage(&mut self) -> ! {
         loop {
             let (message, reply_id) = FLASH_CHANNEL.receive().await;
             let result = match message {
@@ -388,6 +355,88 @@ impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
                 REPLY.signal((id, result));
             }
         }
+    }
+}
+
+impl<F: AsyncNorFlash, C: CacheImpl<StorageKey>> crate::core_traits::Runnable for StorageInner<F, C> {
+    async fn run(&mut self) -> ! {
+        crate::poll_separately(core::pin::pin!(self.run_storage())).await
+    }
+}
+
+pub struct Storage<F: AsyncNorFlash> {
+    inner: StorageInner<F, DefaultCache>,
+    #[cfg(feature = "host")]
+    pub(crate) clear_layout: bool,
+}
+
+impl<F: AsyncNorFlash> Storage<F> {
+    pub async fn new(flash: F, storage_config: &StorageConfig) -> Self {
+        let make_cache = || {
+            #[cfg(not(feature = "host"))]
+            {
+                Cache::new_uncached()
+            }
+            #[cfg(feature = "host")]
+            {
+                Cache::new(
+                    CalculatedPageStates::new(storage_config.num_sectors as usize),
+                    ArrayPagePointers::new(),
+                    ArrayKeyPointers::new(),
+                )
+            }
+        };
+        let (inner, schema_matched) = StorageInner::new(flash, storage_config, make_cache).await;
+        let _ = schema_matched;
+        Self {
+            inner,
+            // After a full erase reads already miss and compiled-in defaults stand, so nothing
+            // needs to be overwritten by `clear_layout`.
+            #[cfg(feature = "host")]
+            clear_layout: schema_matched && storage_config.clear_layout,
+        }
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) async fn for_each_item(
+        &mut self,
+        mut f: impl FnMut(StorageKey, &[u8]) -> Result<(), postcard::Error>,
+    ) -> Result<(), ()> {
+        let mut key_iterator = self
+            .inner
+            .flash
+            .fetch_all_items(&mut self.inner.buffer)
+            .await
+            .map_err(print_storage_error)?;
+
+        while let Some((key, bytes)) = key_iterator
+            .next::<&[u8]>(&mut self.inner.buffer)
+            .await
+            .map_err(print_storage_error)?
+        {
+            f(key, bytes).map_err(|_| log_decode_error(key))?;
+        }
+
+        Ok(())
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) async fn erase_all(&mut self) {
+        self.inner.flash.erase_all().await.ok();
+    }
+
+    pub(crate) fn put<V: serde::Serialize>(
+        &mut self,
+        key: EntryKey<V>,
+        value: &V,
+    ) -> impl Future<Output = Result<(), SSError<F::Error>>> + use<'_, F, V> {
+        self.inner.put(key, value)
+    }
+}
+
+impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
+    fn run(&mut self) -> impl Future<Output = !> {
+        self.inner.run()
     }
 }
 
@@ -636,7 +685,7 @@ mod tests {
                 .await
                 .unwrap();
 
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut fresh =
                 MapStorage::<StorageKey, _, _>::new(flash, MapConfig::new(STORAGE_RANGE), Cache::new_uncached());
             let mut buffer = [0u8; BUFFER_SIZE];
@@ -664,9 +713,12 @@ mod tests {
             let mut storage = new_storage(flash).await;
 
             // The mismatch wiped the layout items; the config item was rewritten for this firmware.
-            assert_eq!(storage.fetch(StorageKey::default_layer()).await, Ok(None));
-            assert_eq!(storage.fetch(StorageKey::layout_option()).await, Ok(None));
-            assert_eq!(storage.fetch(StorageKey::storage_config()).await, Ok(Some(SCHEMA_HASH)));
+            assert_eq!(storage.inner.fetch(StorageKey::default_layer()).await, Ok(None));
+            assert_eq!(storage.inner.fetch(StorageKey::layout_option()).await, Ok(None));
+            assert_eq!(
+                storage.inner.fetch(StorageKey::storage_config()).await,
+                Ok(Some(SCHEMA_HASH))
+            );
         });
     }
 
@@ -681,7 +733,7 @@ mod tests {
             ])
             .await;
             let mut storage = new_storage(flash).await;
-            assert_eq!(storage.fetch(StorageKey::connection_type()).await, Ok(None));
+            assert_eq!(storage.inner.fetch(StorageKey::connection_type()).await, Ok(None));
         });
     }
 
@@ -729,7 +781,7 @@ mod tests {
                 .unwrap();
 
             // A reboot into a firmware compiled with the other keymap: the stored edit still wins.
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut storage = new_storage(flash).await;
             let mut data = KeymapData::new([[[b]]]);
             data.read_from_storage(&mut storage, &mut behavior).await.unwrap();
@@ -740,7 +792,7 @@ mod tests {
                 clear_layout: true,
                 ..RuntimeStorageConfig::default()
             };
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut storage = new_storage_configured(flash, &clear_layout).await;
             assert!(storage.clear_layout, "a matching schema arms the layout rewrite");
             KeymapData::new([[[b]]]).write_to_storage(&mut storage, &behavior).await;
@@ -749,7 +801,7 @@ mod tests {
             data.read_from_storage(&mut storage, &mut behavior).await.unwrap();
             assert_eq!(data.keymap[0][0][0], b);
             assert_eq!(
-                storage.fetch(StorageKey::connection_type()).await,
+                storage.inner.fetch(StorageKey::connection_type()).await,
                 Ok(Some(ConnectionType::Ble))
             );
         });
@@ -783,7 +835,7 @@ mod tests {
         block_on(async {
             // The first boot writes this firmware's schema, so the second honours `clear_layout`.
             let storage = new_storage(async_flash_wrapper(Part::new())).await;
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut storage = new_storage_configured(flash, &clear_layout).await;
             let mut data = KeymapData::new([[[KeyAction::No]]]);
             let mut b = behavior();
@@ -803,7 +855,7 @@ mod tests {
                 Either::Second(bytes) => bytes,
             };
 
-            let (flash, _) = storage.flash.destroy();
+            let (flash, _) = storage.inner.flash.destroy();
             let mut storage = new_storage(flash).await;
             let mut data = KeymapData::new([[[KeyAction::No]]]);
             let mut b = behavior();
@@ -951,7 +1003,7 @@ mod tests {
                     },
                 };
                 storage.put(StorageKey::bond_info(i as u8), &item).await.unwrap();
-                let fetched = storage.fetch(StorageKey::bond_info(i as u8)).await.unwrap();
+                let fetched = storage.inner.fetch(StorageKey::bond_info(i as u8)).await.unwrap();
                 assert_eq!(fetched, Some(item));
             }
         });
@@ -986,7 +1038,7 @@ mod tests {
         block_on(async {
             let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
             storage.put(StorageKey::auto_mouse_layer(0), &stored).await.unwrap();
-            let fetched = storage.fetch(StorageKey::auto_mouse_layer(0)).await.unwrap();
+            let fetched = storage.inner.fetch(StorageKey::auto_mouse_layer(0)).await.unwrap();
             assert_eq!(fetched, Some(stored));
         });
     }
@@ -1384,6 +1436,7 @@ mod tests {
                 let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
                 assert_eq!(keymap.one_shot_timeout(), expected_timeout);
                 let stored = storage
+                    .inner
                     .fetch(StorageKey::sticky_profile(STICKY_PROFILE_DEFAULT))
                     .await
                     .unwrap()
