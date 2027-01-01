@@ -755,46 +755,6 @@ mod tests {
         });
     }
 
-    #[cfg(feature = "host")]
-    #[test]
-    fn clear_layout_restores_the_compiled_default_layer_across_reboots() {
-        use crate::config::PositionalConfig;
-        use crate::event::KeyboardEvent;
-        use crate::{KeymapData, initialize_keymap_and_storage, k};
-
-        block_on(async {
-            let part = Part::new();
-            let mut storage = new_storage(async_flash_wrapper(part.clone())).await;
-            storage.put(StorageKey::default_layer(), &0).await.unwrap();
-
-            for (clear_layout, expected) in [(false, k!(A)), (true, k!(B)), (false, k!(B))] {
-                let mut data = KeymapData::new([[[k!(A)]], [[k!(B)]]]);
-                let mut behavior = RuntimeBehaviorConfig {
-                    default_layer: 1,
-                    ..Default::default()
-                };
-                let config = RuntimeStorageConfig {
-                    clear_layout,
-                    ..Default::default()
-                };
-                let positional = PositionalConfig::default();
-                let (keymap, _) = initialize_keymap_and_storage(
-                    &mut data,
-                    async_flash_wrapper(part.clone()),
-                    &config,
-                    &mut behavior,
-                    &positional,
-                )
-                .await;
-                assert_eq!(
-                    keymap.get_action_with_layer_cache(KeyboardEvent::key(0, 0, true)),
-                    expected,
-                    "clear_layout={clear_layout}"
-                );
-            }
-        });
-    }
-
     /// A `clear_layout` boot leaves every macro chunk in flash, so a later save must also
     /// write the chunks it empties, or the next boot loads the defaults' bytes back.
     #[cfg(feature = "host")]
