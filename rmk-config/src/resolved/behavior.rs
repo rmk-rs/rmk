@@ -145,6 +145,7 @@ pub struct Combos {
     pub combos: Vec<Combo>,
     pub timeout_ms: Option<u64>,
     pub prior_idle_time_ms: Option<u64>,
+    pub keep_on_release: bool,
 }
 
 pub struct Combo {
@@ -271,6 +272,7 @@ impl crate::KeyboardTomlConfig {
                 .collect(),
             timeout_ms: c.timeout.map(|t| t.0),
             prior_idle_time_ms: c.prior_idle_time.map(|t| t.0),
+            keep_on_release: c.keep_on_release,
         });
 
         let macros = toml_behavior.macros.map(|m| Macros {

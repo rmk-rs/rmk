@@ -172,6 +172,7 @@ fn expand_combos(combos: &Option<Combos>, profiles: &ActionProfiles) -> proc_mac
                 ::core::option::Option::Some(::embassy_time::Duration::from_millis(#millis));
         }
     });
+    let keep_on_release = combos.keep_on_release;
     let combos_def = combos.combos.iter().map(|combo| {
         let actions = combo
             .actions
@@ -188,6 +189,7 @@ fn expand_combos(combos: &Option<Combos>, profiles: &ActionProfiles) -> proc_mac
     quote! {
         #timeout
         #prior_idle_time
+        behavior_config.combo.keep_on_release = #keep_on_release;
         for (slot, combo) in behavior_config.combo.combos.iter_mut().zip([#(#combos_def),*]) {
             *slot = ::core::option::Option::Some(combo);
         }
