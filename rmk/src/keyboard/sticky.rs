@@ -44,7 +44,7 @@ struct StickyEntry {
     source: KeyboardEventSource,
     phase: Phase,
     profile: u8,
-    /// Active layer when this sticky key was armed, for `layer_exit` release.
+    /// Layer the key is bound on, for `layer_exit` release.
     layer: u8,
 }
 
@@ -140,6 +140,13 @@ impl Keyboard<'_> {
         source: KeyboardEventSource,
         profile: u8,
     ) {
+        // A one-shot layer that this press used up is already off.
+        let bound_layer = self.keymap.pressed_layer(source);
+        let layer = if self.keymap.is_layer_on(bound_layer) {
+            bound_layer
+        } else {
+            self.keymap.active_layer()
+        };
         let mut entry = StickyEntry {
             time: self.input_time,
             trigger,
@@ -147,7 +154,7 @@ impl Keyboard<'_> {
             source,
             phase: Phase::Held,
             profile,
-            layer: self.keymap.active_layer(),
+            layer,
         };
         // Its key follows the physical key, so only the modifiers wait.
         if repeated_key(self.keymap, trigger, profile).is_some() {
@@ -332,12 +339,13 @@ impl Keyboard<'_> {
                 let _ = self.stickies.ignored_held.push((slot as u8, holder));
             }
             // Modifiers combine with a waiting sticky modifier instead of using it up. In `AfterRelease`
-            // mode another sticky modifier is chained instead, so both end together.
+            // mode another sticky modifier is chained instead, so both end together, unless this one repeats.
             let joins = waiting
                 && holds_modifier(action)
                 && holds_modifier(sticky.target)
                 && !(mode == StickyOnKeyReleaseMode::AfterRelease
-                    && matches!(holder, Some(KeyboardEventSource::Sticky(_))));
+                    && matches!(holder, Some(KeyboardEventSource::Sticky(_)))
+                    && repeated_key(self.keymap, sticky.trigger, sticky.profile).is_none());
             match (holder, waiting, ignored || joins, mode) {
                 (None, true, false, StickyOnKeyReleaseMode::BeforePress)
                 | (Some(_), true, false, StickyOnKeyReleaseMode::AfterPress) => {

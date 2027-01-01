@@ -784,6 +784,13 @@ impl<'a> Keyboard<'a> {
                 let held = Action::Modifier(mods);
                 self.execute_action(held, event, input_source).await;
                 self.arm_sticky(slot, action, held, input_source, profile);
+                // Mouse, media and system keys don't send a keyboard report.
+                if hid.is_mouse_key()
+                    || hid.process_as_consumer().is_some()
+                    || hid.process_as_system_control().is_some()
+                {
+                    self.send_keyboard_report_with_resolved_modifiers(true).await;
+                }
                 event.source = input_source;
                 self.process_action(Action::Key(KeyCode::Hid(hid)), event, input_source)
                     .await;

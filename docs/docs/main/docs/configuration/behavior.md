@@ -84,10 +84,10 @@ wait_timeout = "0ms"
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `release_on` | array of strings | `["after_next_release"]` | Events that release a sticky key after source release. Allowed values: `before_next_press`, `after_next_press`, `after_next_release`, `layer_enter` (any layer turns on, including the auto mouse layer), `layer_exit` (the layer where you pressed the sticky key turns off; the default layer never does). An empty list (`[]`) leaves the sticky key active until timeout or cancellation, even if you tap another `OSL`. |
+| `release_on` | array of strings | `["after_next_release"]` | Events that release a sticky key after source release. Allowed values: `before_next_press`, `after_next_press`, `after_next_release`, `layer_enter` (any layer turns on, including the auto mouse layer), `layer_exit` (the layer the sticky key is bound on turns off; the default layer never does). An empty list (`[]`) leaves the sticky key active until timeout or cancellation, even if you tap another `OSL`. |
 | `ignore` | array of strings | `[]` | Key group whose presses do not consume a waiting sticky key (`wait_timeout` pauses while the key is held and restarts on release) and do not trigger hold detection while the sticky key is held. Accepts built-in groups (e.g. `"Modifier"`, `"Mouse"`, `"LeftHand"`), actions (e.g. `"Tab"`, `"WM(Tab, LShift)"`), or matrix positions (e.g. `"(0, 6)"`), using the same syntax as `[[behavior.auto_mouse_layer]].deactivate_except`. |
 | `wait_timeout` | string | `"1s"` | Maximum time a released sticky key waits for a consumer (`ms` or `s`, up to `65535ms`). Use `"0ms"` to disable timeout. |
-| `hold_timeout` | string | `"250ms"` | Hold duration after which releasing the sticky key ends it immediately instead of waiting (`ms` or `s`, up to `65535ms`). Use `"0ms"` to disable duration checks. |
+| `hold_timeout` | string | `"250ms"` | Hold duration after which releasing the sticky key ends it immediately instead of waiting (`ms` or `s`, up to `65535ms`). Use `"0ms"` to disable duration checks. Has no effect with `repeat`. |
 | `repeat` | boolean | `false` | For `SK(WM(key, modifiers))`: hold only the modifiers and tap the key on every press, instead of cancelling on the second press. Needs a `release_on` condition or a `wait_timeout` to end it. |
 
 The three next-key release modes are mutually exclusive:
@@ -104,6 +104,8 @@ repeat = true
 release_on = ["before_next_press", "layer_exit"]
 wait_timeout = "0ms"
 ```
+
+To end the switcher when you release a momentary layer, bind it on that layer. A `_` there uses the binding from a lower layer, so releasing the momentary layer doesn't end it. A one-shot layer (`OSL`) turns off after one key, so a switcher bound on it ends after one tap.
 
 Modifier keys, `LM` and other sticky modifiers don't use up a waiting sticky modifier: after tapping `OSM(LShift)`, holding `LCtrl` and pressing `A` sends `Ctrl+Shift+A`.
 
