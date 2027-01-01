@@ -13,12 +13,13 @@
 use embassy_futures::select::{Either, select};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::pipe::Pipe;
-use rmk::config::{BehaviorConfig, PositionalConfig, RmkConfig};
+use rmk::config::{AutoMouseLayerConfig, BehaviorConfig, PositionalConfig, RmkConfig};
 use rmk::core_traits::Runnable;
 use rmk::event::{ActiveLayerEvent, publish_event};
 use rmk::host::HostService as RynkService;
 use rmk::keymap::{KeyMap, KeymapData};
 use rmk_types::action::{Action, KeyAction};
+use rmk_types::auto_mouse_layer::AutoMouseLayer;
 use rmk_types::combo::Combo;
 use rmk_types::constants::RYNK_BUFFER_SIZE;
 use rmk_types::key_group::{BuiltinKeyGroup, KeyGroup, KeyGroupItem};
@@ -73,6 +74,7 @@ async fn client_against_run_session() {
     let _guard = EVENTS.lock().await;
     // Firmware side.
     let mut behavior = BehaviorConfig::default();
+    behavior.auto_mouse_layer.push(AutoMouseLayerConfig::default()).unwrap();
     let positional: PositionalConfig<2, 2> = PositionalConfig::default();
     let mut data: KeymapData<2, 2, 2, 0> = KeymapData::new([[[KeyAction::No; 2]; 2]; 2]);
     let mut storage = rmk::storage::Storage::new(
@@ -236,6 +238,22 @@ async fn client_against_run_session() {
             assert_eq!(client.get_key_group_pool_usage().await.unwrap(), 1);
             assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await.unwrap(), sticky);
         }
+
+        // Auto mouse layer round-trip; its custom items use the same pool.
+        assert_eq!(caps.num_auto_mouse_layers, 1);
+        let auto_mouse = AutoMouseLayer {
+            device_id: Some(1),
+            target_layer: 1,
+            timeout_ms: 70_000,
+            threshold: 4,
+            deactivate_on_key: true,
+            deactivate_except: sticky.ignore.clone(),
+            reset_timeout_on_key: true,
+        };
+        client.set_auto_mouse_layer(0, auto_mouse.clone()).await.unwrap();
+        assert_eq!(client.get_auto_mouse_layer(0).await.unwrap(), auto_mouse);
+        assert_eq!(client.get_key_group_pool_usage().await.unwrap(), 2);
+        assert_eq!(client.get_sticky_profile(STICKY_PROFILE_DEFAULT).await.unwrap(), sticky);
 
         let _ = client.get_wpm().await.unwrap();
         let _ = client.get_sleep_state().await.unwrap();

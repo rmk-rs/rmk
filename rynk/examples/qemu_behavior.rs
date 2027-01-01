@@ -304,6 +304,12 @@ async fn script(client: &Client) -> Result<(), Box<dyn std::error::Error>> {
         client.get_sticky_profile(250).await,
         RynkError::Invalid,
     );
+    assert_eq!(caps.num_auto_mouse_layers, 0);
+    expect_rejected(
+        "get_auto_mouse_layer without configured entries",
+        client.get_auto_mouse_layer(0).await,
+        RynkError::Invalid,
+    );
     let mut oversized_ignore = KeyGroup::new();
     for col in 0..=caps.max_key_group_items {
         oversized_ignore

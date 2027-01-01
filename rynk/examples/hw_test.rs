@@ -416,6 +416,33 @@ async fn run_all(client: &Client, over_ble: bool) -> Result<(), Box<dyn std::err
         }
         other => report(&mut fails, "get sticky default", other),
     }
+    if caps.num_auto_mouse_layers > 0 {
+        match client.get_auto_mouse_layer(0).await {
+            Ok(orig) => {
+                info!("  ✓ {:<22} {orig:?}", "get auto mouse 0");
+                let mut changed = orig.clone();
+                changed.timeout_ms = orig.timeout_ms.saturating_add(10);
+                ack(
+                    &mut fails,
+                    "set auto mouse 0 (mutate)",
+                    client.set_auto_mouse_layer(0, changed.clone()).await,
+                );
+                verify(
+                    &mut fails,
+                    "auto mouse 0",
+                    &changed,
+                    client.get_auto_mouse_layer(0).await,
+                );
+                ack(
+                    &mut fails,
+                    "restore auto mouse 0",
+                    client.set_auto_mouse_layer(0, orig.clone()).await,
+                );
+                verify(&mut fails, "auto mouse 0", &orig, client.get_auto_mouse_layer(0).await);
+            }
+            other => report(&mut fails, "get auto mouse 0", other),
+        }
+    }
 
     info!("── status ──");
     report(&mut fails, "get_current_layer", client.get_current_layer().await);

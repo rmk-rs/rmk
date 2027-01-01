@@ -1,0 +1,64 @@
+# Auto mouse layer endpoints. The simulator has no pointing device, so these cases
+# cover the wire; the processor's own tests cover live edits changing the layer.
+features = ["rynk"]
+
+[layout]
+rows = 1
+cols = 2
+map = """
+(0,0)  (0,1)
+"""
+
+[[keymap.layer]]
+keys = "A  B"
+
+[[keymap.layer]]
+keys = "C  D"
+
+[[keymap.layer]]
+keys = "E  F"
+
+[[behavior.auto_mouse_layer]]
+target_layer = 1
+
+[[behavior.auto_mouse_layer]]
+device_id = 1
+target_layer = 2
+timeout = "600ms"
+threshold = 3
+deactivate_on_key = true
+deactivate_except = ["Mouse", "B"]
+
+[[test]]
+name = "auto_mouse_layer_read_returns_what_was_written"
+steps = [
+  { rynk = { cmd = "GetAutoMouseLayer", payload = 0, reply = { target_layer = 1, timeout_ms = 500, threshold = 1, deactivate_on_key = false, deactivate_except = { builtin = { mouse = true }, keys = [] }, reset_timeout_on_key = false } } },
+  { rynk = { cmd = "GetAutoMouseLayer", payload = 1, reply = { device_id = 1, target_layer = 2, timeout_ms = 600, threshold = 3, deactivate_on_key = true, deactivate_except = { builtin = { mouse = true }, keys = [{ Action = { Key = { Hid = "B" } } }] }, reset_timeout_on_key = false } } },
+  { rynk = { cmd = "SetAutoMouseLayer", payload = { index = 0, config = { device_id = 0, target_layer = 2, timeout_ms = 1200, threshold = 4, deactivate_on_key = true, deactivate_except = { builtin = { modifier = true, left_hand = true }, keys = [{ Action = { Key = { Hid = "A" } } }, { Pos = { row = 0, col = 1 } }] }, reset_timeout_on_key = true } } } },
+  { rynk = { cmd = "GetAutoMouseLayer", payload = 0, reply = { device_id = 0, target_layer = 2, timeout_ms = 1200, threshold = 4, deactivate_on_key = true, deactivate_except = { builtin = { modifier = true, left_hand = true }, keys = [{ Action = { Key = { Hid = "A" } } }, { Pos = { row = 0, col = 1 } }] }, reset_timeout_on_key = true } } },
+  # Writing entry 0 must leave entry 1 and its key group intact.
+  { rynk = { cmd = "GetAutoMouseLayer", payload = 1, reply = { device_id = 1, target_layer = 2, timeout_ms = 600, threshold = 3, deactivate_on_key = true, deactivate_except = { builtin = { mouse = true }, keys = [{ Action = { Key = { Hid = "B" } } }] }, reset_timeout_on_key = false } } },
+]
+
+# Custom `deactivate_except` items share the key group pool with sticky profiles.
+[[test]]
+name = "auto_mouse_layer_items_count_toward_key_group_pool_usage"
+steps = [
+  { rynk = { cmd = "GetKeyGroupPoolUsage", reply = 1 } },
+  { rynk = { cmd = "SetAutoMouseLayer", payload = { index = 0, config = { device_id = 0, target_layer = 2, timeout_ms = 1200, threshold = 4, deactivate_on_key = true, deactivate_except = { builtin = { modifier = true, left_hand = true }, keys = [{ Action = { Key = { Hid = "A" } } }, { Pos = { row = 0, col = 1 } }] }, reset_timeout_on_key = true } } } },
+  { rynk = { cmd = "GetKeyGroupPoolUsage", reply = 3 } },
+  { rynk = { cmd = "SetAutoMouseLayer", payload = { index = 1, config = { target_layer = 1, timeout_ms = 500, threshold = 1, deactivate_on_key = false, deactivate_except = { builtin = { mouse = true }, keys = [] }, reset_timeout_on_key = false } } } },
+  { rynk = { cmd = "GetKeyGroupPoolUsage", reply = 2 } },
+]
+
+# Only configured entries exist, and a write has the limits `keyboard.toml` has.
+[[test]]
+name = "invalid_auto_mouse_layer_writes_change_nothing"
+steps = [
+  { rynk = { cmd = "GetAutoMouseLayer", payload = 2, error = "Invalid" } },
+  { rynk = { cmd = "SetAutoMouseLayer", payload = { index = 2, config = { target_layer = 1, timeout_ms = 500, threshold = 1, deactivate_on_key = false, deactivate_except = { builtin = { mouse = true }, keys = [] }, reset_timeout_on_key = false } }, error = "Invalid" } },
+  { rynk = { cmd = "SetAutoMouseLayer", payload = { index = 0, config = { target_layer = 3, timeout_ms = 500, threshold = 1, deactivate_on_key = false, deactivate_except = { builtin = { mouse = true }, keys = [] }, reset_timeout_on_key = false } }, error = "Invalid" } },
+  { rynk = { cmd = "SetAutoMouseLayer", payload = { index = 0, config = { target_layer = 1, timeout_ms = 0, threshold = 1, deactivate_on_key = false, deactivate_except = { builtin = { mouse = true }, keys = [] }, reset_timeout_on_key = false } }, error = "Invalid" } },
+  { rynk = { cmd = "SetAutoMouseLayer", payload = { index = 0, config = { target_layer = 1, timeout_ms = 500, threshold = 0, deactivate_on_key = false, deactivate_except = { builtin = { mouse = true }, keys = [] }, reset_timeout_on_key = false } }, error = "Invalid" } },
+  { rynk = { cmd = "GetAutoMouseLayer", payload = 0, reply = { target_layer = 1, timeout_ms = 500, threshold = 1, deactivate_on_key = false, deactivate_except = { builtin = { mouse = true }, keys = [] }, reset_timeout_on_key = false } } },
+]

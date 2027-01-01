@@ -15,11 +15,13 @@ ClearBleProfile request 1                                                       
 ConnectionChange topic ConnectionStatus{Configured,[Conn,Adv],s=1,Ble}          03 03 80 05 02 02 01 01 01 02 01 03 01 01 00
 DisconnectBleProfile reply Ok(())                                               04 06 07 01 01 00
 DisconnectBleProfile request 1                                                  05 06 07 01 01 00
+GetAutoMouseLayer reply Ok(AutoMouseLayer)                                      04 06 06 01 0d 01 01 02 d8 04 03 01 40 01 01 04 05 01 00
+GetAutoMouseLayer request 1                                                     05 06 06 01 01 00
 GetBatteryStatus reply Ok(Available{Discharging,85})                            04 03 08 01 05 01 01 01 55 00
 GetBatteryStatus request ()                                                     04 03 08 01 00
 GetBehaviorConfig reply Ok(BehaviorConfig{50..120})                             04 01 06 01 0c 32 46 50 da 80 a6 86 e8 8d 08 78 00
 GetBehaviorConfig request ()                                                    04 01 06 01 00
-GetCapabilities reply Ok(DeviceCapabilities{1..20})                             02 02 02 01 11 01 02 03 04 05 06 07 08 01 09 0a 0b 0c 0d 0e 01 03 01 0f 09 10 11 01 03 12 13 14 01 00
+GetCapabilities reply Ok(DeviceCapabilities{1..21})                             02 02 02 01 12 01 02 03 04 05 06 07 08 01 09 0a 0b 0c 0d 0e 0f 01 03 01 10 09 11 12 01 03 13 14 15 01 00
 GetCapabilities request ()                                                      02 02 02 01 00
 GetCombo reply Ok(Combo{[Single(A)],Morse(1),L2})                               04 01 03 01 04 01 02 01 06 04 05 01 01 02 00
 GetCombo request 3                                                              05 01 03 01 03 00
@@ -69,6 +71,8 @@ Lock reply Ok(())                                                               
 Lock request ()                                                                 02 08 02 01 00
 Reboot reply Ok(())                                                             02 03 02 01 01 00
 Reboot request ()                                                               02 03 02 01 00
+SetAutoMouseLayer reply Ok(())                                                  04 07 06 01 01 00
+SetAutoMouseLayer request SetAutoMouseLayerRequest{1,auto_mouse_layer}          11 07 06 01 01 01 01 02 d8 04 03 01 40 01 01 04 05 01 00
 SetBehaviorConfig reply Ok(())                                                  04 02 06 01 01 00
 SetBehaviorConfig request BehaviorConfig{50..120}                               0f 02 06 01 32 46 50 da 80 a6 86 e8 8d 08 78 00
 SetCombo reply Ok(())                                                           04 02 03 01 01 00
