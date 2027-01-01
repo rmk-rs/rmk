@@ -433,16 +433,11 @@ impl<F: AsyncNorFlash> Storage<F> {
     ) -> impl Future<Output = Result<(), SSError<F::Error>>> + use<'_, F, V> {
         self.inner.put(key, value)
     }
-
-    #[cfg(test)]
-    async fn fetch<V: serde::de::DeserializeOwned>(&mut self, key: EntryKey<V>) -> Result<Option<V>, ()> {
-        self.inner.fetch(key).await
-    }
 }
 
 impl<F: AsyncNorFlash> crate::core_traits::Runnable for Storage<F> {
-    async fn run(&mut self) -> ! {
-        crate::poll_separately(core::pin::pin!(self.inner.run_storage())).await
+    fn run(&mut self) -> impl Future<Output = !> {
+        self.inner.run()
     }
 }
 
@@ -719,9 +714,12 @@ mod tests {
             let mut storage = new_storage(flash).await;
 
             // The mismatch wiped the layout items; the config item was rewritten for this firmware.
-            assert_eq!(storage.fetch(StorageKey::default_layer()).await, Ok(None));
-            assert_eq!(storage.fetch(StorageKey::layout_option()).await, Ok(None));
-            assert_eq!(storage.fetch(StorageKey::storage_config()).await, Ok(Some(SCHEMA_HASH)));
+            assert_eq!(storage.inner.fetch(StorageKey::default_layer()).await, Ok(None));
+            assert_eq!(storage.inner.fetch(StorageKey::layout_option()).await, Ok(None));
+            assert_eq!(
+                storage.inner.fetch(StorageKey::storage_config()).await,
+                Ok(Some(SCHEMA_HASH))
+            );
         });
     }
 
@@ -736,7 +734,7 @@ mod tests {
             ])
             .await;
             let mut storage = new_storage(flash).await;
-            assert_eq!(storage.fetch(StorageKey::connection_type()).await, Ok(None));
+            assert_eq!(storage.inner.fetch(StorageKey::connection_type()).await, Ok(None));
         });
     }
 
@@ -804,7 +802,7 @@ mod tests {
             data.read_from_storage(&mut storage, &mut behavior).await.unwrap();
             assert_eq!(data.keymap[0][0][0], b);
             assert_eq!(
-                storage.fetch(StorageKey::connection_type()).await,
+                storage.inner.fetch(StorageKey::connection_type()).await,
                 Ok(Some(ConnectionType::Ble))
             );
         });
@@ -1006,7 +1004,7 @@ mod tests {
                     },
                 };
                 storage.put(StorageKey::bond_info(i as u8), &item).await.unwrap();
-                let fetched = storage.fetch(StorageKey::bond_info(i as u8)).await.unwrap();
+                let fetched = storage.inner.fetch(StorageKey::bond_info(i as u8)).await.unwrap();
                 assert_eq!(fetched, Some(item));
             }
         });
@@ -1041,7 +1039,7 @@ mod tests {
         block_on(async {
             let mut storage = new_storage(async_flash_wrapper(Part::new())).await;
             storage.put(StorageKey::auto_mouse_layer(0), &stored).await.unwrap();
-            let fetched = storage.fetch(StorageKey::auto_mouse_layer(0)).await.unwrap();
+            let fetched = storage.inner.fetch(StorageKey::auto_mouse_layer(0)).await.unwrap();
             assert_eq!(fetched, Some(stored));
         });
     }
@@ -1481,6 +1479,7 @@ mod tests {
                 let keymap = KeyMap::new_from_storage(&mut data, Some(&mut storage), &mut behavior, &positional).await;
                 assert_eq!(keymap.one_shot_timeout(), expected_timeout);
                 let stored = storage
+                    .inner
                     .fetch(StorageKey::sticky_profile(STICKY_PROFILE_DEFAULT))
                     .await
                     .unwrap()
