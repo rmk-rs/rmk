@@ -425,7 +425,6 @@ impl<F: AsyncNorFlash> Storage<F> {
         self.inner.flash.erase_all().await.ok();
     }
 
-    #[cfg(feature = "host")]
     pub(crate) fn put<V: serde::Serialize>(
         &mut self,
         key: EntryKey<V>,
@@ -682,7 +681,6 @@ mod tests {
             let flash = seeded(&[entry(StorageKey::storage_config(), &STALE_CONFIG)]).await;
             let mut storage = new_storage(flash).await;
             storage
-                .inner
                 .put(StorageKey::connection_type(), &ConnectionType::Ble)
                 .await
                 .unwrap();
@@ -1004,7 +1002,7 @@ mod tests {
                         heapless::Vec::new()
                     },
                 };
-                storage.inner.put(StorageKey::bond_info(i as u8), &item).await.unwrap();
+                storage.put(StorageKey::bond_info(i as u8), &item).await.unwrap();
                 let fetched = storage.inner.fetch(StorageKey::bond_info(i as u8)).await.unwrap();
                 assert_eq!(fetched, Some(item));
             }
