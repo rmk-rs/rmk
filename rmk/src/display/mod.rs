@@ -125,11 +125,9 @@ pub struct RenderContext {
     pub modifiers: ModifierCombination,
     /// Number of matrix keys currently held down.
     pub held_keys: u16,
-    /// Whether a key is currently held down.
-    pub key_pressed: bool,
     /// Latched true when a key press event arrives, cleared after each render.
     ///
-    /// Use this instead of `key_pressed` for detecting new presses in renderers —
+    /// Use this instead of `held_keys` for detecting new presses in renderers —
     /// it persists even if the key was released before the next render ran.
     pub key_press_latch: bool,
 }
@@ -156,7 +154,6 @@ impl Default for RenderContext {
             dongle_state: DongleState::default(),
             modifiers: ModifierCombination::new(),
             held_keys: 0,
-            key_pressed: false,
             key_press_latch: false,
         }
     }
@@ -370,7 +367,6 @@ where
                 self.ctx.held_keys.saturating_sub(1)
             };
         }
-        self.ctx.key_pressed = self.ctx.held_keys != 0 || event.pressed;
         self.ctx.key_press_latch |= event.pressed;
         self.render().await;
     }
@@ -546,24 +542,20 @@ mod tests {
     }
 
     #[test]
-    fn key_pressed_stays_true_until_the_last_key_is_released() {
+    fn held_keys_stays_nonzero_until_the_last_key_is_released() {
         block_on(async {
             let mut processor = DisplayProcessor::new(NoDisplay);
             processor.on_keyboard_event(KeyboardEvent::key(2, 2, true)).await;
             assert_eq!(processor.ctx.held_keys, 1);
-            assert!(processor.ctx.key_pressed);
 
             processor.on_keyboard_event(KeyboardEvent::key(0, 1, true)).await;
             assert_eq!(processor.ctx.held_keys, 2);
-            assert!(processor.ctx.key_pressed);
 
             processor.on_keyboard_event(KeyboardEvent::key(0, 1, false)).await;
             assert_eq!(processor.ctx.held_keys, 1);
-            assert!(processor.ctx.key_pressed);
 
             processor.on_keyboard_event(KeyboardEvent::key(2, 2, false)).await;
             assert_eq!(processor.ctx.held_keys, 0);
-            assert!(!processor.ctx.key_pressed);
         });
     }
 
