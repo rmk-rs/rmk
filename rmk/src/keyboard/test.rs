@@ -1332,10 +1332,11 @@ fn layer_activation_supports_layers_above_32() {
 }
 
 #[test]
-fn sticky_layer_change_supports_layers_above_32() {
+fn sticky_layer_enter_and_exit_support_layers_above_32() {
     block_on(async {
         let mut behavior = BehaviorConfig::default();
-        behavior.sticky_key.default_profile.release_on.layer_change = true;
+        behavior.sticky_key.default_profile.release_on.layer_enter = true;
+        behavior.sticky_key.default_profile.release_on.layer_exit = true;
         let behavior_config: &'static mut BehaviorConfig = Box::leak(Box::new(behavior));
         let per_key_config: &'static PositionalConfig<1, 2> = Box::leak(Box::new(PositionalConfig::default()));
         let mut layers = [[[KeyAction::No; 2]; 1]; 35];
@@ -1346,7 +1347,7 @@ fn sticky_layer_change_supports_layers_above_32() {
                 rmk_types::sticky::STICKY_PROFILE_DEFAULT,
             ),
         ];
-        layers[33][0] = [KeyAction::Transparent, KeyAction::Transparent];
+        layers[33][0] = [KeyAction::Transparent, layers[0][0][1]];
         let data = Box::leak(Box::new(crate::keymap::KeymapData::new(layers)));
         let keymap = Box::leak(Box::new(KeyMap::new(data, behavior_config, per_key_config).await));
         let mut kb = Keyboard::new(keymap);

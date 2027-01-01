@@ -1,0 +1,151 @@
+# Sticky `WM` keys with `repeat = true`: the modifiers stay held and every press taps the key.
+
+[layout]
+rows = 1
+cols = 10
+map = "(0,0,L) (0,1,L) (0,2,L) (0,3,L) (0,4,R) (0,5,R) (0,6,R) (0,7,R) (0,8,R) (0,9,R)"
+
+[behavior.sticky_key.profiles.swap]
+repeat = true
+release_on = ["before_next_press", "layer_exit"]
+wait_timeout = "0ms"
+
+[behavior.sticky_key.profiles.latch]
+repeat = true
+release_on = ["layer_exit"]
+wait_timeout = "0ms"
+
+[behavior.sticky_key.profiles.timed]
+repeat = true
+release_on = ["before_next_press"]
+wait_timeout = "200ms"
+
+[[keymap.layer]]
+keys = "MO(1) SK(WM(Tab, LAlt), swap) SK(WM(Tab, LAlt), timed) A LShift SK(WM(Tab, LCtrl), swap) OSM(LShift) SK(WM(Tab, LAlt)) Tab SK(WM(Tab, LAlt), swap)"
+
+[[keymap.layer]]
+keys = "_ SK(WM(Tab, LAlt), swap) SK(WM(Tab, LAlt), latch) B _ _ _ _ _ _"
+
+# Every press sends Tab, and another key releases Alt first.
+[[test]]
+name = "taps_the_key_on_every_press_until_another_key"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { delay = 3000 },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], [], ["A"], []]
+
+# Leaving the momentary layer it is bound on releases Alt at once.
+[[test]]
+name = "leaving_its_layer_releases_the_modifier"
+steps = [
+  { press = [0, 0] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { release = [0, 0] },
+  { delay = 100 },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], []]
+
+# With only `layer_exit`, other keys keep Alt until the layer turns off.
+[[test]]
+name = "other_keys_keep_the_modifier_until_its_layer_exits"
+steps = [
+  { press = [0, 0] },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { release = [0, 0] },
+  { delay = 100 },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "B"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], []]
+
+# Shift reverses the direction without ending the switcher.
+[[test]]
+name = "held_shift_applies_to_the_repeated_key"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { press = [0, 4] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { release = [0, 4] },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], ["LShift", "LAlt"], ["LShift", "LAlt", "Tab"], ["LShift", "LAlt"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], [], ["A"], []]
+
+# A sticky Shift joins the first report and is used up by that one Tab.
+[[test]]
+name = "sticky_shift_applies_to_the_first_tap_only"
+steps = [
+  { tap = { pos = [0, 6], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LShift"], ["LShift", "LAlt", "Tab"], ["LShift", "LAlt"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], [], ["A"], []]
+
+# Each press restarts the timeout, and holding the key pauses it.
+[[test]]
+name = "each_press_restarts_the_timeout"
+steps = [
+  { tap = { pos = [0, 2], duration = 10 } },
+  { delay = 150 },
+  { tap = { pos = [0, 2], duration = 400 } },
+  { delay = 150 },
+  { tap = { pos = [0, 2], duration = 10 } },
+  { delay = 300 },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], []]
+
+# A separate `Tab` key is another key, even though it sends the same code.
+[[test]]
+name = "a_plain_key_with_the_same_code_releases_the_modifier"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 8], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], [], ["Tab"], []]
+
+# The same binding on a second key continues the switcher.
+[[test]]
+name = "the_same_binding_on_another_key_keeps_the_modifier"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 9], duration = 10 } },
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], [], ["A"], []]
+
+# A different repeating key takes over instead of stacking its modifier.
+[[test]]
+name = "another_repeating_key_replaces_the_modifier"
+steps = [
+  { tap = { pos = [0, 1], duration = 10 } },
+  { tap = { pos = [0, 5], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], ["LAlt"], [], ["LCtrl", "Tab"], ["LCtrl"], [], ["A"], []]
+
+# Rolling into another key releases Alt but keeps Tab down until its own release.
+[[test]]
+name = "rolling_into_another_key_releases_the_modifier"
+steps = [
+  { press = [0, 1] },
+  { press = [0, 3] },
+  { release = [0, 1] },
+  { release = [0, 3] },
+]
+expect = [["LAlt", "Tab"], ["Tab"], ["Tab", "A"], ["A"], []]
+
+# Control: without `repeat`, both keys stay held and a second tap cancels them.
+[[test]]
+name = "without_repeat_a_second_tap_cancels"
+steps = [
+  { tap = { pos = [0, 7], duration = 10 } },
+  { tap = { pos = [0, 7], duration = 10 } },
+  { tap = { pos = [0, 3], duration = 10 } },
+]
+expect = [["LAlt", "Tab"], [], ["A"], []]

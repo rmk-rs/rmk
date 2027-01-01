@@ -198,7 +198,8 @@ async fn client_against_run_session() {
         let sticky = StickyProfile {
             release_on: StickyReleaseConditions {
                 key: StickyOnKeyReleaseMode::BeforePress,
-                layer_change: true,
+                layer_enter: true,
+                layer_exit: true,
             },
             ignore: KeyGroup::from_array(
                 BuiltinKeyGroup::MODIFIER,
@@ -206,6 +207,7 @@ async fn client_against_run_session() {
             ),
             wait_timeout_ms: 450,
             hold_timeout_ms: 120,
+            repeat: false,
         };
         assert!(client.key_group_fits(0, &KeyGroup::new(), &sticky.ignore));
         client
@@ -218,7 +220,8 @@ async fn client_against_run_session() {
             let named_sticky = StickyProfile {
                 release_on: StickyReleaseConditions {
                     key: StickyOnKeyReleaseMode::AfterPress,
-                    layer_change: false,
+                    layer_enter: false,
+                    layer_exit: false,
                 },
                 ignore: KeyGroup::from_array(
                     BuiltinKeyGroup::LEFT_HAND,
@@ -226,6 +229,7 @@ async fn client_against_run_session() {
                 ),
                 wait_timeout_ms: 300,
                 hold_timeout_ms: 0,
+                repeat: false,
             };
             client.set_sticky_profile(0, named_sticky.clone()).await.unwrap();
             assert_eq!(client.get_key_group_pool_usage().await.unwrap(), 2);

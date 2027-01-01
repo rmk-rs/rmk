@@ -856,13 +856,37 @@ deactivate_except = []
     }
 
     #[test]
+    fn sticky_repeat_needs_something_to_end_it() {
+        let resolve = |profile: &str| {
+            toml::from_str::<KeyboardTomlConfig>(&format!(
+                "[layout]\nrows = 1\ncols = 1\nmap = \"(0,0)\"\n[behavior.sticky_key.profiles.swap]\n{profile}"
+            ))
+            .unwrap()
+            .behavior()
+            .map(|b| b.sticky_key.profiles["swap"].repeat)
+        };
+        let endless = "wait_timeout = \"0ms\"\nrelease_on = []\n";
+        assert_eq!(resolve(endless), Ok(false));
+        assert!(
+            resolve(&format!("repeat = true\n{endless}"))
+                .unwrap_err()
+                .contains("nothing ends the sticky key")
+        );
+        assert_eq!(resolve("repeat = true\nrelease_on = []\n"), Ok(true));
+        for event in ["before_next_press", "layer_enter", "layer_exit"] {
+            let profile = format!("repeat = true\nwait_timeout = \"0ms\"\nrelease_on = [\"{event}\"]\n");
+            assert_eq!(resolve(&profile), Ok(true), "{event}");
+        }
+    }
+
+    #[test]
     fn sticky_key_resolves_defaults_inheritance_and_key_group_ignore() {
         let parse = |s| toml::from_str::<KeyboardTomlConfig>(s).unwrap().behavior().unwrap();
         let sticky = parse(
             "[layout]\nrows = 2\ncols = 4\nmap = \"(0,0)\"\n\
              [behavior.sticky_key]\nwait_timeout = \"2s\"\nhold_timeout = \"150ms\"\n\
              release_on = [\"after_next_press\"]\nignore = [\"Modifier\", \"Tab\"]\n\
-             [behavior.sticky_key.profiles.alt_tab]\nrelease_on = [\"before_next_press\", \"layer_change\"]\n\
+             [behavior.sticky_key.profiles.alt_tab]\nrelease_on = [\"before_next_press\", \"layer_exit\"]\n\
              ignore = [\"Tab\", \"WM(Tab, LShift)\", \"(1, 2)\"]\nwait_timeout = \"0ms\"\n\
              [behavior.sticky_key.profiles.inherit]\nhold_timeout = \"0ms\"\n\
              [behavior.sticky_key.profiles.clear_ignore]\nignore = []\n",
@@ -873,13 +897,13 @@ deactivate_except = []
         let def = &sticky.default_profile;
         assert_eq!((def.wait_timeout_ms, def.hold_timeout_ms), (2000, 150));
         assert_eq!(def.release_on.key, StickyOnKeyReleaseMode::AfterPress);
-        assert!(!def.release_on.layer_change);
+        assert!(!def.release_on.layer_enter && !def.release_on.layer_exit);
         assert_eq!(def.ignore.builtins, ["MODIFIER"]);
         assert_eq!(def.ignore.items, [KeyGroupItem::Action("Tab".into())]);
 
         let alt = &sticky.profiles["alt_tab"];
         assert_eq!(alt.release_on.key, StickyOnKeyReleaseMode::BeforePress);
-        assert!(alt.release_on.layer_change);
+        assert!(alt.release_on.layer_exit && !alt.release_on.layer_enter);
         assert_eq!((alt.wait_timeout_ms, alt.hold_timeout_ms), (0, 150));
         assert!(alt.ignore.builtins.is_empty());
         assert_eq!(
@@ -904,7 +928,8 @@ deactivate_except = []
             empty_release,
             StickyReleaseConditions {
                 key: StickyOnKeyReleaseMode::None,
-                layer_change: false,
+                layer_enter: false,
+                layer_exit: false,
             }
         );
 

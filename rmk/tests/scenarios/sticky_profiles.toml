@@ -21,7 +21,7 @@ wait_timeout = "5s"
 ignore = ["Tab"]
 
 [behavior.sticky_key.profiles.layerchange]
-release_on = ["after_next_press", "layer_change"]
+release_on = ["after_next_press", "layer_enter", "layer_exit"]
 
 [behavior.sticky_key.profiles.beforepress]
 release_on = ["before_next_press"]
@@ -37,7 +37,7 @@ No                SK(LM(1, LShift)) MouseBtn1  OSM(LCtrl)            SK(LAlt, le
 
 [[keymap.layer]]
 keys = """
-No  No  C  _  No  _   No  _  _  _  _
+No  No  C  _  No  SK(LShift, layerchange)  No  _  _  _  _
 _   _   No B  No  No  No  _  _  _  _
 """
 
@@ -189,9 +189,9 @@ expect = [
   [],
 ]
 
-# 10. Switching to another layer (including via OSL) releases a waiting `layer_change` sticky.
+# 10. Entering a layer (including via OSL) releases a waiting `layer_enter` sticky.
 [[test]]
-name = "sticky_layer_change_on_enter_releases_waiting_sticky"
+name = "sticky_layer_enter_releases_waiting_sticky"
 steps = [
   { tap = { pos = [0, 5], duration = 10 } }, # SK(LShift, layerchange) waiting on layer 0
   { tap = { pos = [1, 7], duration = 10 } }, # OSL(1) switches to layer 1 -> releases LShift, keeps OSL(1)
@@ -199,9 +199,9 @@ steps = [
 ]
 expect = [["LShift"], [], ["C"], []]
 
-# 11. Leaving the layer where a `layer_change` sticky was activated releases it.
+# 11. Leaving the layer a `layer_exit` sticky is bound on releases it.
 [[test]]
-name = "sticky_layer_change_on_exit_releases_waiting_sticky"
+name = "sticky_layer_exit_releases_waiting_sticky"
 behavior.sticky_key.profiles.layerchange.ignore = ["C"]
 steps = [
   { press = [0, 3] },                        # MO(1) -> enter layer 1
@@ -212,10 +212,10 @@ steps = [
 ]
 expect = [["LShift"], ["LShift", "C"], ["LShift"], [], ["A"], []]
 
-# Regression: a `layer_change` sticky that consumes an `after_next_press` OSL must not count the
-# OSL release as a layer change; otherwise LShift ends on its own release and A is not shifted.
+# Regression: a `layer_exit` sticky that consumes an `after_next_press` OSL must not count the
+# OSL release as leaving its layer; otherwise LShift ends on its own release and A is not shifted.
 [[test]]
-name = "sticky_layer_change_survives_consuming_osl"
+name = "sticky_layer_exit_survives_consuming_osl"
 behavior.sticky_key.release_on = ["after_next_press"]
 steps = [
   { tap = { pos = [1, 7], duration = 10 } }, # OSL(1)

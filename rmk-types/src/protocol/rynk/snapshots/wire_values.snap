@@ -87,7 +87,7 @@ SetForkRequest{2,fork}                           02 02 01 00 04 00 05 02 01 02 0
 SetKeyRequest{{0,5,13},Morse(7)}                 00 05 0d 05 07
 SetMacroRequest{2,macro}                         02 04 00 01 00 04 03 ac 02 04 61 05
 SetMorseRequest{0,morse}                         00 00 01 02 01 00 04
-SetStickyProfileRequest{255,sticky_profile}      ff 02 01 90 01 02 00 01 00 2b 01 01 02 f4 03 fa 01
+SetStickyProfileRequest{255,sticky_profile}      ff 02 01 01 90 01 02 00 01 00 2b 01 01 02 f4 03 fa 01 00
 SleepState::Active                               00
 SleepState::Dormant                              03
 SleepState::Idle                                 01
@@ -97,7 +97,7 @@ StickyOnKeyReleaseMode::AfterPress               02
 StickyOnKeyReleaseMode::AfterRelease             03
 StickyOnKeyReleaseMode::BeforePress              01
 StickyOnKeyReleaseMode::None                     00
-StickyProfile{AfterPress,ignore,500,250}         02 01 90 01 02 00 01 00 2b 01 01 02 f4 03 fa 01
+StickyProfile{AfterPress,ignore,500,250}         02 01 01 90 01 02 00 01 00 2b 01 01 02 f4 03 fa 01 00
 StorageResetMode::Full                           00
 StorageResetMode::LayoutOnly                     01
 UsbState::Configured                             02
