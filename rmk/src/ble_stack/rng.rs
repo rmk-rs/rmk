@@ -8,6 +8,13 @@ use core::cell::RefCell;
 use bt_hci::cmd::le::LeRand;
 use bt_hci::controller::ControllerCmdSync;
 // Link the selected software crypto drivers.
+#[cfg(any(
+    test,
+    feature = "_nrf_ble",
+    feature = "_esp_ble",
+    feature = "pico_w_ble",
+    feature = "sf32lb52x_ble"
+))]
 use embassy_crypto_rustcrypto as _;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -33,7 +40,7 @@ pub(crate) async fn init<C: ControllerCmdSync<LeRand>>(_controller: &C) {
     seed(bytes);
 }
 
-/// nRF: the SoftDevice Controller owns the chip's RNG and runs `LE Rand` directly.
+/// nRF and other HCI controllers: seed from the controller's `LE Rand` command.
 #[cfg(not(any(feature = "_esp_ble", feature = "pico_w_ble")))]
 pub(crate) async fn init<C: trouble_host::Controller + ControllerCmdSync<LeRand>>(controller: &C) {
     let mut bytes = [0; 32];
