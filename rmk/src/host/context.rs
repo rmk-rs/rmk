@@ -2,11 +2,8 @@
 
 use embassy_time::Duration;
 use rmk_types::action::{EncoderAction, KeyAction};
-use rmk_types::battery::BatteryStatus;
 use rmk_types::combo::Combo as ComboConfig;
-use rmk_types::connection::{ConnectionStatus, ConnectionType};
 use rmk_types::fork::Fork;
-use rmk_types::led_indicator::LedIndicator;
 use rmk_types::morse::{Morse, MorseProfile};
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::BehaviorConfig;
@@ -16,7 +13,7 @@ use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 use rmk_types::sticky::StickyProfile;
 
 use crate::config::behavior::{AutoMouseLayer, Combo};
-use crate::event::{BatteryStatusEvent, KeyboardEventSource, LedIndicatorEvent, StateEvent};
+use crate::event::KeyboardEventSource;
 use crate::keymap::KeyMap;
 #[cfg(feature = "storage")]
 use crate::storage::schema::StorageKey;
@@ -294,18 +291,6 @@ impl<'a> KeyboardContext<'a> {
         crate::storage::reset().await;
     }
 
-    pub fn led_indicator(&self) -> LedIndicator {
-        LedIndicatorEvent::current().0
-    }
-
-    pub fn connection_status(&self) -> ConnectionStatus {
-        crate::state::current_connection_status()
-    }
-
-    pub fn battery_status(&self) -> BatteryStatus {
-        BatteryStatusEvent::current().0
-    }
-
     pub fn active_layer(&self) -> u8 {
         self.keymap.active_layer()
     }
@@ -319,12 +304,6 @@ impl<'a> KeyboardContext<'a> {
         #[cfg(feature = "storage")]
         store(StorageKey::default_layer(), layer).await?;
         Ok(())
-    }
-
-    /// Tiebreaker connection currently chosen as preferred — independent
-    /// of which transport is actively routable.
-    pub fn preferred_connection(&self) -> ConnectionType {
-        crate::state::current_connection_status().preferred
     }
 
     pub fn get_fork(&self, idx: u8) -> Option<Fork> {

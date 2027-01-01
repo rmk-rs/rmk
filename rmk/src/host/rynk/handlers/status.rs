@@ -16,7 +16,7 @@ use rmk_types::sleep::SleepState;
 
 use super::super::RynkService;
 use super::Handle;
-use crate::event::{SleepStateEvent, StateEvent, WpmEvent};
+use crate::event::{BatteryStatusEvent, LedIndicatorEvent, SleepStateEvent, StateEvent, WpmEvent};
 
 impl Handle<GetCurrentLayer> for RynkService<'_> {
     async fn handle(&self, _: ()) -> Result<u8, RynkError> {
@@ -40,7 +40,7 @@ impl Handle<GetMatrixState> for RynkService<'_> {
 
 impl Handle<GetBatteryStatus> for RynkService<'_> {
     async fn handle(&self, _: ()) -> Result<BatteryStatus, RynkError> {
-        Ok(self.ctx.battery_status())
+        Ok(BatteryStatusEvent::current().0)
     }
 }
 
@@ -67,6 +67,6 @@ impl Handle<GetSleepState> for RynkService<'_> {
 
 impl Handle<GetLedIndicator> for RynkService<'_> {
     async fn handle(&self, _: ()) -> Result<LedIndicator, RynkError> {
-        Ok(self.ctx.led_indicator())
+        Ok(LedIndicatorEvent::current().0)
     }
 }

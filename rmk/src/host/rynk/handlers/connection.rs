@@ -9,9 +9,11 @@ use rmk_types::protocol::rynk::command::{GetConnectionStatus, GetConnectionType}
 use super::super::RynkService;
 use super::Handle;
 
+/// Tiebreaker connection currently chosen as preferred — independent
+/// of which transport is actively routable.
 impl Handle<GetConnectionType> for RynkService<'_> {
     async fn handle(&self, _: ()) -> Result<ConnectionType, RynkError> {
-        Ok(self.ctx.preferred_connection())
+        Ok(crate::state::current_connection_status().preferred)
     }
 }
 
@@ -19,7 +21,7 @@ impl Handle<GetConnectionType> for RynkService<'_> {
 /// topic pushes, so a host can recover a missed push.
 impl Handle<GetConnectionStatus> for RynkService<'_> {
     async fn handle(&self, _: ()) -> Result<ConnectionStatus, RynkError> {
-        Ok(self.ctx.connection_status())
+        Ok(crate::state::current_connection_status())
     }
 }
 
