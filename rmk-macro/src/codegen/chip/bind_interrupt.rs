@@ -348,11 +348,13 @@ pub(crate) fn bind_interrupt_default(
             }
         }
         rmk_config::resolved::hardware::ChipSeries::Rp2040 => {
-            let usb_info = communication
-                .get_usb_info()
-                .expect("no usb info for the chip");
-            let interrupt_name = format_ident!("{}", usb_info.interrupt_name);
-            let peripheral_name = format_ident!("{}", usb_info.peripheral_name);
+            let usb_interrupt = communication.get_usb_info().map(|usb| {
+                let interrupt = format_ident!("{}", usb.interrupt_name);
+                let peripheral = format_ident!("{}", usb.peripheral_name);
+                quote! {
+                    #interrupt => ::embassy_rp::usb::InterruptHandler<::embassy_rp::peripherals::#peripheral>;
+                }
+            });
             let builtin_channels = if communication.ble_enabled() {
                 CYW43_DMA_CHANNELS
             } else {
@@ -378,7 +380,7 @@ pub(crate) fn bind_interrupt_default(
             quote! {
                 use ::embassy_rp::bind_interrupts;
                 bind_interrupts!(struct Irqs {
-                    #interrupt_name => ::embassy_rp::usb::InterruptHandler<::embassy_rp::peripherals::#peripheral_name>;
+                    #usb_interrupt
                     #dma_irq_0
                     #pio0_irq_0
                     #gpio_interrupts
@@ -515,6 +517,26 @@ pub(crate) fn expand_gpio_interrupts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pico_w_without_usb_keeps_the_radio_interrupts() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../examples/use_config/pi_pico_w_ble/keyboard.toml");
+        let mut hardware = rmk_config::KeyboardTomlConfig::new_from_toml_path(&path)
+            .hardware()
+            .unwrap();
+        hardware.communication = rmk_config::resolved::hardware::CommunicationConfig::Ble(
+            hardware.communication.get_ble_config().unwrap(),
+        );
+        let module = syn::parse_quote!(
+            mod keyboard {}
+        );
+        let interrupts =
+            bind_interrupt_default(&hardware, &module, None, &TokenStream2::new()).to_string();
+        assert!(!interrupts.contains("USBCTRL_IRQ"));
+        assert!(interrupts.contains("PIO0_IRQ_0"));
+        assert!(interrupts.contains("DMA_IRQ_0"));
+    }
 
     #[test]
     fn nrf_usb_codegen_has_no_ble_dependencies() {
