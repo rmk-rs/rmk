@@ -981,12 +981,16 @@ impl<'a> KeyMap<'a> {
         f(&inner.behavior.fork.forks)
     }
 
-    pub(crate) fn with_forks_mut<R>(&self, f: impl FnOnce(&mut [Fork]) -> R) -> R {
+    pub(crate) fn set_fork(&self, idx: usize, fork: Fork) -> bool {
         if crate::MAX_FORKS == 0 {
-            return f(&mut []);
+            return false;
         }
         let mut inner = self.inner.borrow_mut();
-        f(&mut inner.behavior.fork.forks)
+        let Some(slot) = inner.behavior.fork.forks.get_mut(idx) else {
+            return false;
+        };
+        *slot = fork;
+        true
     }
 
     pub(crate) fn with_combos<R>(&self, f: impl FnOnce(&[Option<Combo>; crate::MAX_COMBOS]) -> R) -> R {
