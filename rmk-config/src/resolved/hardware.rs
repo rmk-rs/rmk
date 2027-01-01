@@ -141,7 +141,10 @@ impl crate::KeyboardTomlConfig {
         let output = match &board {
             BoardConfig::UniBody(_) => self.output.clone().unwrap_or_default(),
             BoardConfig::Split(_) if self.output.is_some() => {
-                return Err("Use [[split.output]] to define outputs for split in your keyboard.toml!".to_string());
+                return Err(
+                    "For split keyboards, use [[split.central.output]] or [[split.peripheral.output]] instead of [[output]]"
+                        .into(),
+                );
             }
             BoardConfig::Split(split) => split.central.output.clone().unwrap_or_default(),
         };
