@@ -194,6 +194,7 @@ The `ctx` argument passed to `render` carries a snapshot of the current keyboard
 | `caps_lock`       | `bool`                | Caps Lock indicator state                                                  |
 | `num_lock`        | `bool`                | Num Lock indicator state                                                   |
 | `modifiers`       | `ModifierCombination` | Active modifier keys (Shift, Ctrl, Alt, GUI)                               |
+| `held_keys`       | `u16`                 | Number of matrix keys currently held down                                  |
 | `key_pressed`     | `bool`                | Whether a key is currently held down                                       |
 | `key_press_latch` | `bool`                | True if a key was pressed since the last render; cleared after each render |
 | `sleeping`        | `bool`                | Whether the keyboard is in sleep mode                                      |
