@@ -263,7 +263,7 @@ nrf52832_ble = ["nrf52832", "_nrf_ble"]
 nrf52811_ble = ["nrf52811", "_nrf_ble"]
 ## Enable feature if you want to use nRF52810 with BLE.
 nrf52810_ble = ["nrf52810", "_nrf_ble"]
-_nrf_ble = ["_nrf", "_ble", "dep:embassy-crypto-rustcrypto", "dep:p256-cortex-m4", "dep:zeroize"]
+_nrf_ble = ["_nrf", "_ble", "dep:embassy-crypto-rustcrypto", "dep:rand_chacha", "dep:p256-cortex-m4", "dep:zeroize"]
 
 ## Enable feature if you want to use ESP32C3 with BLE.
 esp32c3_ble = ["esp32c3", "_esp_ble"]
@@ -275,10 +275,10 @@ esp32h2_ble = ["esp32h2", "_esp_ble"]
 esp32s3_ble = ["esp32s3", "_esp_ble"]
 ## Enable feature if you want to use ESP32-S31 with BLE and high-speed USB.
 esp32s31_ble = ["esp32s31", "_esp_ble"]
-_esp_ble = ["_esp", "_ble", "dep:embassy-crypto-rustcrypto", "embassy-crypto-rustcrypto/embassy-crypto-p256-ecdh"]
+_esp_ble = ["_esp", "_ble", "dep:embassy-crypto-rustcrypto", "embassy-crypto-rustcrypto/embassy-crypto-p256-ecdh", "dep:rand_chacha"]
 
 ## Enable feature if you want to use RP2040W with BLE.
-pico_w_ble = ["_ble", "_no_subrating", "dep:embassy-rp", "dep:embassy-crypto-rustcrypto", "embassy-crypto-rustcrypto/embassy-crypto-p256-ecdh"]
+pico_w_ble = ["_ble", "_no_subrating", "dep:embassy-rp", "dep:embassy-crypto-rustcrypto", "embassy-crypto-rustcrypto/embassy-crypto-p256-ecdh", "dep:rand_chacha"]
 
 ## Enable feature if you want to use SF32LB52x with BLE.
 sf32lb52x_ble = ["_ble", "dep:embassy-crypto-rustcrypto", "embassy-crypto-rustcrypto/embassy-crypto-p256-ecdh"]
@@ -287,7 +287,7 @@ sf32lb52x_ble = ["_ble", "dep:embassy-crypto-rustcrypto", "embassy-crypto-rustcr
 passkey_entry = ["_ble", "rmk-types/passkey_entry"]
 
 ## Enable feature if you want to use trouble BLE stack
-_ble = ["dep:trouble-host", "dep:bt-hci", "dep:embassy-crypto", "dep:rand_chacha", "storage", "rmk-types/_ble"]
+_ble = ["dep:trouble-host", "dep:bt-hci", "dep:embassy-crypto", "storage", "rmk-types/_ble"]
 
 ## Enable extended HCI advertising, scanning and connecting. Disabled by default.
 ## Requires controller support; nRF SDC needs its `central` and `peripheral` features.
@@ -384,6 +384,7 @@ zeroize = { version = "1", default-features = false, optional = true }
 
 [dev-dependencies]
 embassy-crypto-rustcrypto = { git = "https://github.com/embassy-rs/embassy.git", rev = "88d43b66b800d6d5e7483214b35f866c0870f41a", features = ["embassy-crypto-aes128-ecb", "embassy-crypto-aes128-cmac", "embassy-crypto-p256-ecdh"] }
+rand_chacha = { version = "0.10", default-features = false }
 critical-section = { version = "1.2", features = ["std"] }
 embedded-hal-mock = { version = "0.11.1", features = ["embedded-hal-async"] }
 # A hack for enabling 'std' feature in testing, ref: https://github.com/rust-lang/cargo/issues/2911
