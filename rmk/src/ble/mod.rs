@@ -1,4 +1,4 @@
-use core::cell::{Cell, RefCell, RefMut};
+use core::cell::{Cell, RefCell};
 use core::pin::{Pin, pin};
 
 #[cfg(feature = "subrating")]
@@ -324,53 +324,159 @@ async fn run_ble_keyboard<
     poll_separately(pin!(restore_preferred_connection())).await;
     let mut profile_manager: ProfileManager<TOTAL_BLE_PROFILES> = ProfileManager::empty();
     poll_separately(pin!(profile_manager.restore())).await;
-    let profile_manager = &profile_manager;
 
     let runner = stack.runner();
-    let ctx = &LinkContext {
-        stack,
-        server,
-        address,
-        product_name,
-        profile_manager,
-        battery_config,
-        peripheral: Mutex::new(stack.peripheral()),
-        connections: RefCell::new(LinearMap::new()),
-        // Start of the current advertising period; `None` while asleep until input.
-        adv_start: Cell::new(Some(Instant::now())),
-        adv_wake: Signal::new(),
-    };
+    let peripheral = Mutex::<NoopRawMutex, _>::new(stack.peripheral());
+    // Keep host and dongle handles until their sessions finish.
+    let connections = RefCell::new(LinearMap::<u8, Connection<'_, DefaultPacketPool>, NUM_HOST_LINKS>::new());
+    // How long a profile keeps advertising before it sleeps, and how much of
+    // that is fast when a host should connect soon: a bonded host reconnecting,
+    // or a new host pairing with a profile that waits for one.
+    const ADV_PERIOD: Duration = Duration::from_secs(300);
+    const FAST_ADV: Duration = Duration::from_secs(30);
+    // Start of the current advertising period; `None` while asleep until input.
+    let adv_start = Cell::new(Some(Instant::now()));
+    // Restarts advertising after the selected profile or its link changed.
+    let adv_wake = Signal::<NoopRawMutex, ()>::new();
 
-    // Each link slot claims the advertiser while idle and serves its connection in place, so
-    // advertising and serving share the same RAM on both single- and multi-link builds.
-    let mut slots = array_from_fn::<_, NUM_HOST_LINKS>(|slot| async move {
-        let mut wait_usb = slot == 0;
+    // Each slot connects a host, then serves it. One idle slot at a time advertises.
+    let mut slots = array_from_fn::<_, NUM_HOST_LINKS>(|_| async {
+        // Let USB detection run before the first advertisement.
+        Timer::after_millis(10).await;
         loop {
-            let (gatt_conn, profile_id) = {
-                let mut peripheral = ctx.peripheral.lock().await;
-                let accept = ctx.accept_connection(&mut peripheral, core::mem::take(&mut wait_usb));
-                poll_separately(pin!(accept)).await
+            // One attempt to connect a host. Its own future, so it shares RAM with the session.
+            let connect = async {
+                let mut peripheral = peripheral.lock().await;
+                adv_wake.reset();
+                let profile_id = crate::state::current_profile();
+                if connections.borrow().contains_key(&profile_id) {
+                    adv_wake.wait().await;
+                    return None;
+                }
+                let Some(start) = adv_start.get() else {
+                    // Advertising timed out: wait for the user to come back.
+                    let active = wait_for_sleep_state(|state| state == SleepState::Active);
+                    if let Either::Second(()) = select(adv_wake.wait(), active).await {
+                        adv_start.set(Some(Instant::now()));
+                    }
+                    return None;
+                };
+
+                let name = server.profile_name(profile_id);
+                let local_address = cfg!(feature = "ext_adv")
+                    .then(|| BdAddr::new(crate::ble_stack::profile::profile_address(address, profile_id)));
+                let bond = profile_manager.bond_info(profile_id);
+                let fast_until = start + FAST_ADV;
+                let adv = match &bond {
+                    #[cfg(feature = "dongle")]
+                    Some(bond) if profile_id == DONGLE_PROFILE => Adv::Directed(bond.info.identity.addr),
+                    #[cfg(feature = "dongle")]
+                    None if profile_id == DONGLE_PROFILE => Adv::DongleSeeking,
+                    bond => Adv::Host {
+                        name: name.first().map_or(product_name, |name| name.as_str()),
+                        fast: (bond.is_some() || profile_manager.is_pairing(profile_id)) && Instant::now() < fast_until,
+                    },
+                };
+                // Fast advertising stops early, so it restarts at the slow interval.
+                let stop = match adv {
+                    Adv::Host { fast: true, .. } => fast_until,
+                    _ => start + ADV_PERIOD,
+                };
+                set_stack_bond(stack, bond.as_ref().map(|bond| bond.info.clone()));
+                set_ble_state(profile_id, BleState::Advertising);
+                let connection = advertise(
+                    &mut peripheral,
+                    &server.server,
+                    adv,
+                    local_address,
+                    stop.saturating_duration_since(Instant::now()),
+                );
+                let gatt_conn = match select(adv_wake.wait(), connection).await {
+                    Either::First(()) => return None,
+                    Either::Second(Ok(gatt_conn)) => gatt_conn,
+                    Either::Second(Err(BleHostError::BleHost(Error::Timeout))) => {
+                        // After fast advertising, the period continues.
+                        if Instant::now() >= start + ADV_PERIOD {
+                            profile_manager.set_pairing(None);
+                            adv_start.set(None);
+                            set_ble_state(profile_id, BleState::Inactive);
+                        }
+                        return None;
+                    }
+                    Either::Second(Err(e)) => {
+                        set_ble_state(profile_id, BleState::Inactive);
+                        error!("Advertise error: {:?}", e);
+                        Timer::after_millis(200).await;
+                        return None;
+                    }
+                };
+
+                let conn = gatt_conn.raw();
+                let peer = conn.peer_identity();
+                let own_host = bond
+                    .as_ref()
+                    .is_some_and(|bond| bond.info.identity.match_identity(&peer));
+                // A replaced advertisement can still deliver a late connection.
+                #[cfg(feature = "ext_adv")]
+                if conn.local_address() != local_address {
+                    warn!("[ble] late connection belongs to another profile");
+                    disconnect(&gatt_conn).await;
+                    return None;
+                }
+                #[cfg(feature = "dongle")]
+                if profile_id == DONGLE_PROFILE && bond.is_some() && !own_host {
+                    warn!("[ble] peer does not match its dongle profile");
+                    disconnect(&gatt_conn).await;
+                    return None;
+                }
+                // Without `ext_adv` every profile shares one address, so a host bonded to another
+                // profile reconnects here on its own.
+                #[cfg(not(feature = "ext_adv"))]
+                if !own_host && profile_manager.is_bonded(&peer) {
+                    warn!("[ble] peer is bonded to another profile");
+                    disconnect(&gatt_conn).await;
+                    return None;
+                }
+                if let Err(e) = conn.set_bondable(true) {
+                    error!("Set bondable error: {:?}", e);
+                    return None;
+                }
+                if let Some(bond) = bond {
+                    if own_host {
+                        match ClientAttTableView::try_from_raw(&bond.cccd_table) {
+                            Ok(view) => server.set_client_att_table(conn, &view),
+                            Err(e) => warn!("Invalid stored CCCD table: {:?}", e),
+                        }
+                    } else if let Err(e) = stack.remove_bond_information(bond.info.identity) {
+                        warn!("Remove previous peer from BLE stack: {:?}", e);
+                    }
+                }
+                let _ = connections.borrow_mut().insert(profile_id, conn.clone());
+                Some((gatt_conn, profile_id))
+            };
+            let Some((gatt_conn, profile_id)) = poll_separately(pin!(connect)).await else {
+                continue;
             };
             let session = serve_keyboard_connection(
-                ctx.server,
+                server,
                 &gatt_conn,
-                ctx.stack,
+                stack,
                 profile_id,
-                ctx.profile_manager,
-                ctx.battery_config,
+                &profile_manager,
+                battery_config,
                 #[cfg(feature = "host")]
                 host_service,
             );
             poll_separately(pin!(session)).await;
             drop(gatt_conn);
-            ctx.connections().remove(&profile_id);
-            if profile_id == crate::state::current_profile()
-                && crate::state::current_ble_status().state == BleState::Connected
-            {
-                ctx.adv_start.set(Some(Instant::now()));
+            connections.borrow_mut().remove(&profile_id);
+            if profile_id == crate::state::current_profile() {
+                if crate::state::current_ble_status().state == BleState::Connected {
+                    adv_start.set(Some(Instant::now()));
+                }
+                adv_wake.signal(());
             }
             set_ble_state(profile_id, BleState::Inactive);
-            ctx.adv_wake.signal(());
         }
     });
     // Pinned in place: `pin!` would build the array in a poll-frame temporary and copy it.
@@ -383,6 +489,7 @@ async fn run_ble_keyboard<
         loop {
             let action = BLE_PROFILE_CHANNEL.receive().await;
             let profile_id = crate::state::current_profile();
+            let connections = connections.borrow();
             let last_host = crate::NUM_BLE_PROFILES.saturating_sub(1) as u8;
             let target = match action {
                 Switch(target) | Disconnect(target) => target,
@@ -391,16 +498,15 @@ async fn run_ble_keyboard<
                 Next => 0,
                 Previous => profile_id.checked_sub(1).unwrap_or(last_host),
             };
-            let conns = ctx.connections();
             if matches!(action, Disconnect(_) | ClearBond(_)) {
                 if target == profile_id {
                     // The selected profile waits for a new host.
                     profile_manager.set_pairing(Some(target));
                     set_ble_state(target, BleState::Inactive);
                     report_activity();
-                    ctx.adv_start.set(Some(Instant::now()));
+                    adv_start.set(Some(Instant::now()));
                 }
-                if let Some(conn) = conns.get(&target) {
+                if let Some(conn) = connections.get(&target) {
                     conn.disconnect();
                 }
                 if matches!(action, ClearBond(_)) {
@@ -413,24 +519,24 @@ async fn run_ble_keyboard<
                 // End re-pairing before a switch leaves this profile's status behind.
                 profile_manager.set_pairing(None);
                 report_activity();
-                ctx.adv_start.set(Some(Instant::now()));
+                adv_start.set(Some(Instant::now()));
                 // Keep a paired link unless the target profile needs its slot.
-                let keep_connected = (conns.contains_key(&target) || conns.len() < NUM_HOST_LINKS)
-                    && conns.get(&profile_id).is_some_and(|conn| {
+                let keep_connected = (connections.contains_key(&target) || connections.len() < NUM_HOST_LINKS)
+                    && connections.get(&profile_id).is_some_and(|conn| {
                         conn.security_level().is_ok_and(|level| level.encrypted())
                             && profile_manager
                                 .bond_info(profile_id)
-                                .is_some_and(|b| b.info.identity.match_identity(&conn.peer_identity()))
+                                .is_some_and(|bond| bond.info.identity.match_identity(&conn.peer_identity()))
                     });
                 if !keep_connected {
                     set_ble_state(profile_id, BleState::Inactive);
-                    if let Some(conn) = conns.get(&profile_id) {
+                    if let Some(conn) = connections.get(&profile_id) {
                         conn.disconnect();
                     }
                 }
                 profile_manager.switch_profile(target);
             }
-            ctx.adv_wake.signal(());
+            adv_wake.signal(());
         }
     };
 
@@ -453,160 +559,6 @@ async fn run_ble_keyboard<
     )
     .await;
     unreachable!("BleTransport sub-tasks must run forever")
-}
-
-struct LinkContext<'a, 's, C: Controller> {
-    stack: &'a Stack<'s, C, DefaultPacketPool>,
-    server: &'a Server<'static>,
-    address: [u8; 6],
-    product_name: &'static str,
-    profile_manager: &'a ProfileManager<TOTAL_BLE_PROFILES>,
-    battery_config: &'a BleBatteryConfig,
-    peripheral: Mutex<NoopRawMutex, Peripheral<'a, C, DefaultPacketPool>>,
-    connections: RefCell<LinearMap<u8, Connection<'a, DefaultPacketPool>, NUM_HOST_LINKS>>,
-    adv_start: Cell<Option<Instant>>,
-    adv_wake: Signal<crate::RawMutex, ()>,
-}
-
-impl<'a, C: Controller> LinkContext<'a, '_, C> {
-    fn connections(&self) -> RefMut<'_, LinearMap<u8, Connection<'a, DefaultPacketPool>, NUM_HOST_LINKS>> {
-        self.connections.borrow_mut()
-    }
-
-    async fn accept_connection(
-        &self,
-        peripheral: &mut Peripheral<'a, C, DefaultPacketPool>,
-        wait_usb: bool,
-    ) -> (GattConnection<'a, 'a, DefaultPacketPool>, u8)
-    where
-        C: ExtAdvCmds,
-    {
-        // How long a profile keeps advertising before it sleeps, and how much of
-        // that is fast when a host should connect soon.
-        const ADV_PERIOD: Duration = Duration::from_secs(300);
-        const FAST_ADV: Duration = Duration::from_secs(30);
-        if wait_usb {
-            // Let USB detection run before the first advertisement.
-            Timer::after_millis(10).await;
-        }
-
-        loop {
-            self.adv_wake.reset();
-            let profile_id = crate::state::current_profile();
-            let name = self.server.profile_name(profile_id);
-            let local_address = cfg!(feature = "ext_adv")
-                .then(|| BdAddr::new(crate::ble_stack::profile::profile_address(self.address, profile_id)));
-            let bond = self.profile_manager.bond_info(profile_id);
-
-            let advertise_and_connect = async {
-                if self.connections().contains_key(&profile_id) {
-                    return core::future::pending().await;
-                }
-                let start = match self.adv_start.get() {
-                    Some(start) => start,
-                    None => {
-                        wait_for_sleep_state(|state| state == SleepState::Active).await;
-                        let now = Instant::now();
-                        self.adv_start.set(Some(now));
-                        now
-                    }
-                };
-                let fast_until = start + FAST_ADV;
-                let adv = match &bond {
-                    #[cfg(feature = "dongle")]
-                    Some(bond) if profile_id == DONGLE_PROFILE => Adv::Directed(bond.info.identity.addr),
-                    #[cfg(feature = "dongle")]
-                    None if profile_id == DONGLE_PROFILE => Adv::DongleSeeking,
-                    bond => Adv::Host {
-                        name: name.first().map_or(self.product_name, |n| n.as_str()),
-                        fast: (bond.is_some() || self.profile_manager.is_pairing(profile_id))
-                            && Instant::now() < fast_until,
-                    },
-                };
-                // Fast advertising stops early, so it restarts at the slow interval.
-                let stop = match adv {
-                    Adv::Host { fast: true, .. } => fast_until,
-                    _ => start + ADV_PERIOD,
-                };
-                set_stack_bond(self.stack, bond.as_ref().map(|b| b.info.clone()));
-                set_ble_state(profile_id, BleState::Advertising);
-                advertise(
-                    peripheral,
-                    &self.server.server,
-                    adv,
-                    local_address,
-                    stop.saturating_duration_since(Instant::now()),
-                )
-                .await
-            };
-
-            // Cancel advertising before accepting a stale link after a profile change;
-            // `slots` runs before `profile_actions`, so queued wake input still wins.
-            let gatt_conn = match select(self.adv_wake.wait(), advertise_and_connect).await {
-                Either::First(()) => continue,
-                Either::Second(Ok(gatt_conn)) => gatt_conn,
-                // Only fast advertising ended; the advertising period continues.
-                Either::Second(Err(BleHostError::BleHost(Error::Timeout)))
-                    if self.adv_start.get().is_some_and(|s| Instant::now() < s + ADV_PERIOD) =>
-                {
-                    continue;
-                }
-                Either::Second(Err(BleHostError::BleHost(Error::Timeout))) => {
-                    self.profile_manager.set_pairing(None);
-                    self.adv_start.set(None);
-                    set_ble_state(profile_id, BleState::Inactive);
-                    continue;
-                }
-                Either::Second(Err(e)) => {
-                    set_ble_state(profile_id, BleState::Inactive);
-                    error!("Advertise error: {:?}", e);
-                    Timer::after_millis(200).await;
-                    continue;
-                }
-            };
-
-            let conn = gatt_conn.raw();
-            let peer = conn.peer_identity();
-            let own_host = bond.as_ref().is_some_and(|b| b.info.identity.match_identity(&peer));
-            // A replaced advertisement can still deliver a late connection.
-            #[cfg(feature = "ext_adv")]
-            if conn.local_address() != local_address {
-                warn!("[ble] late connection belongs to another profile");
-                disconnect(&gatt_conn).await;
-                continue;
-            }
-            #[cfg(feature = "dongle")]
-            if profile_id == DONGLE_PROFILE && bond.is_some() && !own_host {
-                warn!("[ble] peer does not match its dongle profile");
-                disconnect(&gatt_conn).await;
-                continue;
-            }
-            // Without `ext_adv` every profile shares one address, so a host bonded to another
-            // profile reconnects here on its own.
-            #[cfg(not(feature = "ext_adv"))]
-            if !own_host && self.profile_manager.is_bonded(&peer) {
-                warn!("[ble] peer is bonded to another profile");
-                disconnect(&gatt_conn).await;
-                continue;
-            }
-            if let Err(e) = conn.set_bondable(true) {
-                error!("Set bondable error: {:?}", e);
-                continue;
-            }
-            if let Some(bond) = bond {
-                if own_host {
-                    match ClientAttTableView::try_from_raw(&bond.cccd_table) {
-                        Ok(view) => self.server.set_client_att_table(conn, &view),
-                        Err(e) => warn!("Invalid stored CCCD table: {:?}", e),
-                    }
-                } else if let Err(e) = self.stack.remove_bond_information(bond.info.identity) {
-                    warn!("Remove previous peer from BLE stack: {:?}", e);
-                }
-            }
-            let _ = self.connections().insert(profile_id, conn.clone());
-            return (gatt_conn, profile_id);
-        }
-    }
 }
 
 /// Drop the link and wait for it to actually go down.
