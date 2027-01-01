@@ -334,12 +334,12 @@ impl<'a> KeyboardContext<'a> {
     /// Replace the fork at `idx` with `fork` and persist.
     /// `Ok(false)` when `idx` is out of range (no slot written).
     pub async fn set_fork(&self, idx: u8, fork: Fork) -> Result<bool, ()> {
-        if !self.keymap.set_fork(idx as usize, fork) {
-            return Ok(false);
-        }
+        let valid = self.keymap.set_fork(idx as usize, fork);
         #[cfg(feature = "storage")]
-        store(StorageKey::fork(idx), fork).await?;
-        Ok(true)
+        if valid {
+            store(StorageKey::fork(idx), fork).await?;
+        }
+        Ok(valid)
     }
 
     #[cfg(feature = "host_lock")]
