@@ -157,20 +157,25 @@ pub mod layout_macro;
 #[doc(hidden)]
 pub mod test_support;
 
-/// Await `future` through a poll that is never inlined, so its temporaries live in their
+/// Wrap `future` so its `poll` is never inlined, keeping its temporaries in their
 /// own stack frame instead of the caller's, which stays on the stack under every later poll.
-pub(crate) fn poll_separately<F: core::future::Future>(
-    mut future: core::pin::Pin<&mut F>,
-) -> impl core::future::Future<Output = F::Output> {
-    #[inline(never)]
-    fn poll<F: core::future::Future>(
-        future: core::pin::Pin<&mut F>,
-        cx: &mut core::task::Context<'_>,
-    ) -> core::task::Poll<F::Output> {
-        future.poll(cx)
+///
+/// Accepts both owned futures (no outer coroutine frame or `pin!`) and `Pin<&mut F>`.
+#[inline(always)]
+pub(crate) fn poll_separately<F: core::future::Future>(future: F) -> impl core::future::Future<Output = F::Output> {
+    struct SeparatePoll<F>(F);
+
+    impl<F: core::future::Future> core::future::Future for SeparatePoll<F> {
+        type Output = F::Output;
+
+        #[inline(never)]
+        fn poll(self: core::pin::Pin<&mut Self>, cx: &mut core::task::Context<'_>) -> core::task::Poll<Self::Output> {
+            // SAFETY: `self.0` is structurally pinned (`SeparatePoll` has no `Drop` or manual `Unpin`).
+            unsafe { self.map_unchecked_mut(|s| &mut s.0) }.poll(cx)
+        }
     }
 
-    core::future::poll_fn(move |cx| poll(future.as_mut(), cx))
+    SeparatePoll(future)
 }
 
 pub async fn initialize_keymap<
