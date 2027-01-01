@@ -54,6 +54,7 @@ mod router {
 }
 use core::cell::Cell;
 use core::ops::ControlFlow;
+use core::pin::pin;
 
 use bt_hci::cmd::le::{LeRand, LeReadLocalSupportedFeatures, LeSetPhy};
 use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
@@ -89,7 +90,7 @@ use crate::event::{
 use crate::hid::{CompositeReportType, KeyboardReport, MOUSE_REPORT_SIZE, MouseReport, Report};
 use crate::state::{current_usb_state, send_hid_report};
 use crate::storage::schema::ProfileInfo;
-use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex};
+use crate::{DONGLE_PAIRING_WINDOW_SECS, RawMutex, poll_separately};
 
 /// The dongle relays exactly one keyboard.
 const DONGLE_CONNECTIONS_MAX: usize = 1;
@@ -226,14 +227,14 @@ where
 {
     async fn run(&mut self) -> ! {
         let controller = self.controller.take().expect("Dongle::run called twice");
-        crate::ble_stack::rng::init(&controller).await;
+        poll_separately(pin!(crate::ble_stack::rng::init(&controller))).await;
         let mut resources = DongleBleResources::new();
         let stack = trouble_host::new(controller, &mut resources)
             .set_random_address(Address::random(self.address))
             .build();
         let stack = &stack;
         let scan = ScanHandler::new();
-        let profile_manager = ProfileManager::new().await;
+        let profile_manager = poll_separately(pin!(ProfileManager::new())).await;
         set_stack_bond(stack, profile_manager.bond_info(KEYBOARD_PROFILE).map(|bond| bond.info));
         let mut central = DongleCentral {
             stack,
@@ -243,9 +244,9 @@ where
         };
 
         join3(
-            crate::ble_stack::ble_task(stack.runner(), &scan),
-            central.run(),
-            profile_manager.run(),
+            poll_separately(pin!(crate::ble_stack::ble_task(stack.runner(), &scan))),
+            poll_separately(pin!(central.run())),
+            poll_separately(pin!(profile_manager.run())),
         )
         .await;
         unreachable!("Dongle sub-tasks must run forever")
@@ -379,7 +380,7 @@ where
     /// One connection from start to end: secure it, relay over it, and release
     /// everything still held on the host when it drops.
     async fn run_connection(&mut self, conn: Connection<'b, DefaultPacketPool>, peer: Peer) {
-        if !self.secure_connection(&conn, peer).await {
+        if !poll_separately(pin!(self.secure_connection(&conn, peer))).await {
             info!("[dongle] securing failed");
         } else if let Ok(client) = Client::new(self.stack, &conn).await {
             // The client task receives notifications and the watcher drains connection
