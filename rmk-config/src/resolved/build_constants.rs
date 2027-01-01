@@ -87,24 +87,6 @@ pub struct Passkey {
 }
 
 impl crate::KeyboardTomlConfig {
-    /// PointingDevices on the busiest board: a binary carries one board's devices.
-    fn pointing_device_count(&self) -> usize {
-        fn count(input_device: Option<&crate::InputDeviceConfig>) -> usize {
-            input_device
-                .map(|d| d.pmw3610.as_ref().map_or(0, |v| v.len()) + d.pmw33xx.as_ref().map_or(0, |v| v.len()))
-                .unwrap_or(0)
-        }
-        let boards = self.split.iter().flat_map(|split| {
-            core::iter::once(split.central.input_device.as_ref())
-                .chain(split.peripheral.iter().map(|p| p.input_device.as_ref()))
-        });
-        core::iter::once(self.input_device.as_ref())
-            .chain(boards)
-            .map(count)
-            .max()
-            .unwrap_or(0)
-    }
-
     /// Build compile-time constants from the configuration.
     ///
     /// `active_features` contains feature names enabled on the
@@ -193,27 +175,33 @@ impl crate::KeyboardTomlConfig {
             }
         }
 
-        // Each PointingDevice subscribes to the sleep state. Devices built by
-        // hand in Rust are declared under `[event.sleep_state]` instead.
-        event_config.sleep_state.subs += self.pointing_device_count();
+        let split_inputs = self
+            .split
+            .iter()
+            .flat_map(|split| core::iter::once(&split.central).chain(&split.peripheral))
+            .filter_map(|board| board.input_device.as_ref());
+        let pmw_count = |input: &crate::InputDeviceConfig| {
+            input.pmw3610.as_ref().map_or(0, Vec::len) + input.pmw33xx.as_ref().map_or(0, Vec::len)
+        };
+
+        // Each PointingDevice subscribes to sleep state. A binary only needs room for
+        // the busiest board. Hand-built devices are declared under `[event.sleep_state]`.
+        event_config.sleep_state.subs += self
+            .input_device
+            .iter()
+            .chain(split_inputs.clone())
+            .map(pmw_count)
+            .max()
+            .unwrap_or(0);
 
         // The central runs a PointingEvent processor for each configured joystick
         // or pointing sensor across the keyboard.
         let unibody = self.input_device.as_ref().filter(|_| self.split.is_none());
-        let split_boards = self
-            .split
-            .iter()
-            .flat_map(|split| core::iter::once(&split.central).chain(&split.peripheral));
-        event_config.pointing.subs += unibody
-            .into_iter()
-            .chain(split_boards.filter_map(|board| board.input_device.as_ref()))
-            .map(|input| {
-                input.joystick.as_ref().map_or(0, Vec::len)
-                    + input.pmw3610.as_ref().map_or(0, Vec::len)
-                    + input.pmw33xx.as_ref().map_or(0, Vec::len)
-                    + input.iqs5xx.as_ref().map_or(0, Vec::len)
-            })
-            .sum::<usize>();
+        for input in unibody.into_iter().chain(split_inputs) {
+            event_config.pointing.subs += pmw_count(input)
+                + input.joystick.as_ref().map_or(0, Vec::len)
+                + input.iqs5xx.as_ref().map_or(0, Vec::len);
+        }
 
         // Each split peripheral runs a PeripheralManager on the central (plus a
         // BLE sleep-param task when `_ble` is enabled).
