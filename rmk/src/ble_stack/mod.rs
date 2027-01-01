@@ -11,6 +11,15 @@ use bt_hci::cmd::le::{
 use bt_hci::cmd::le::{LeReadLocalSupportedFeatures, LeReadPhy, LeSetPhy};
 use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
 use bt_hci::param::{Error as HciError, PhyKind};
+// Link the selected software crypto drivers.
+#[cfg(any(
+    test,
+    feature = "_nrf_ble",
+    feature = "_esp_ble",
+    feature = "pico_w_ble",
+    feature = "sf32lb52x_ble"
+))]
+use embassy_crypto_rustcrypto as _;
 use embassy_sync::signal::Signal;
 use embassy_time::Timer;
 use trouble_host::prelude::*;
@@ -19,7 +28,13 @@ pub(crate) mod adv;
 #[cfg(all(feature = "_nrf_ble", target_arch = "arm", target_os = "none"))]
 mod p256;
 pub(crate) mod profile;
+#[cfg(any(test, feature = "_nrf_ble", feature = "_esp_ble", feature = "pico_w_ble"))]
 pub(crate) mod rng;
+#[cfg(not(any(test, feature = "_nrf_ble", feature = "_esp_ble", feature = "pico_w_ble")))]
+pub(crate) mod rng {
+    /// External `_ble` targets supply and seed their own `embassy_crypto::rng_impl!`.
+    pub(crate) async fn init<C>(_controller: &C) {}
+}
 #[cfg(any(feature = "split", feature = "dongle"))]
 pub(crate) mod scan;
 
