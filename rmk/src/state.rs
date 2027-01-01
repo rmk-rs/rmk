@@ -1,6 +1,7 @@
 use core::cell::RefCell;
 use core::future::{Future, poll_fn};
 use core::pin::pin;
+use core::sync::atomic::{AtomicU8, Ordering};
 use core::task::Poll;
 
 use embassy_sync::blocking_mutex::Mutex;
@@ -22,7 +23,7 @@ use crate::RawMutex;
 #[cfg(feature = "split")]
 use crate::event::{BatteryStatusEvent, PeripheralBatteryEvent, PeripheralConnectedEvent};
 use crate::event::{ConnectionStatusChangeEvent, LedIndicatorEvent, publish_event};
-use crate::hid::{HidReaderTrait, Report};
+use crate::hid::Report;
 
 /// Timestamp of the last key action, the value is the number of seconds since the boot.
 #[cfg(feature = "_ble")]
@@ -121,16 +122,24 @@ pub(crate) fn update_status(f: impl FnOnce(&mut ConnectionStatus)) {
 }
 
 pub fn set_usb_state(s: UsbState) {
+    if matches!(s, UsbState::Disabled | UsbState::Enabled) {
+        USB_LEDS.store(0, Ordering::Relaxed);
+    }
     update_status(|c| c.usb = s);
+    publish_host_leds();
 }
 
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
+    if state != BleState::Connected {
+        BLE_LEDS[profile as usize].store(0, Ordering::Relaxed);
+    }
     update_status(|c| {
         let profile = &mut c.ble[profile as usize];
         profile.state = state;
         // A host that connects or encrypts the link again is awake.
         profile.suspended = false;
     });
+    publish_host_leds();
 }
 
 /// Record HID suspend (`true`) or resume (`false`) from the host on `profile`.
@@ -149,12 +158,14 @@ pub(crate) fn set_ble_bonded(profile: u8, bonded: bool) {
 
 pub(crate) fn select_ble_profile(profile: u8) {
     update_status(|c| c.selected = profile);
+    publish_host_leds();
 }
 
 /// Persistence is the caller's responsibility: `storage::store` the new
 /// `ConnectionType`.
 pub(crate) fn set_preferred_connection(t: ConnectionType) {
     update_status(|c| c.preferred = t);
+    publish_host_leds();
 }
 
 /// Flip preferred transport (USB <-> BLE) and return the new preference.
@@ -169,6 +180,7 @@ pub(crate) fn toggle_preferred_connection() -> ConnectionType {
         };
         new = c.preferred;
     });
+    publish_host_leds();
     new
 }
 
@@ -215,30 +227,30 @@ pub(crate) fn try_send_hid_report(report: Report) {
     }
 }
 
-/// Drain LED indicator OUT reports from `reader` and republish them as
-/// [`LedIndicatorEvent`]s whenever `kind` is the active output transport.
-pub(crate) fn set_host_led_indicator(kind: ConnectionType, indicator: LedIndicator) {
-    if active_transport() == Some(kind) {
-        publish_event(LedIndicatorEvent::new(indicator));
-    }
+// Hosts only send lock LEDs when they change. Keep the last report for each live host.
+static USB_LEDS: AtomicU8 = AtomicU8::new(0);
+static BLE_LEDS: [AtomicU8; crate::TOTAL_BLE_PROFILES] = [const { AtomicU8::new(0) }; crate::TOTAL_BLE_PROFILES];
+
+fn publish_host_leds() {
+    let bits = CONNECTION_STATUS.lock(|c| {
+        let c = c.borrow();
+        match c.decide_active() {
+            Some(ConnectionType::Usb) => USB_LEDS.load(Ordering::Relaxed),
+            Some(ConnectionType::Ble) => BLE_LEDS[c.selected as usize].load(Ordering::Relaxed),
+            None => 0,
+        }
+    });
+    publish_event(LedIndicatorEvent::new(LedIndicator::from_bits(bits)));
 }
 
-pub(crate) async fn run_led_reader<R: HidReaderTrait<ReportType = LedIndicator>>(
-    reader: &mut R,
-    kind: ConnectionType,
-) -> ! {
-    loop {
-        match reader.read_report().await {
-            Ok(led_indicator) => {
-                info!("Got led indicator");
-                set_host_led_indicator(kind, led_indicator);
-            }
-            Err(e) => {
-                debug!("Read HID LED indicator error: {:?}", e);
-                embassy_time::Timer::after_millis(1000).await;
-            }
-        }
-    }
+pub(crate) fn set_ble_led_indicator(profile: u8, indicator: LedIndicator) {
+    BLE_LEDS[profile as usize].store(indicator.into_bits(), Ordering::Relaxed);
+    publish_host_leds();
+}
+
+pub(crate) fn set_usb_led_indicator(indicator: LedIndicator) {
+    USB_LEDS.store(indicator.into_bits(), Ordering::Relaxed);
+    publish_host_leds();
 }
 
 /// Latest status of one split peripheral. Kept here so host services can read it at any
@@ -670,5 +682,38 @@ mod tests {
         ));
 
         assert_eq!(USB_REPORT_CHANNEL.len(), crate::REPORT_CHANNEL_SIZE);
+    }
+
+    #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
+    #[test]
+    fn lock_leds_follow_live_profiles_and_usb_enumeration() {
+        use rmk_types::led_indicator::LedIndicator;
+
+        use super::{set_ble_led_indicator, set_usb_led_indicator};
+        use crate::event::{LedIndicatorEvent, StateEvent};
+
+        let _guard = state_test_lock().lock().unwrap();
+        reset_state();
+        set_usb_state(UsbState::Configured);
+        set_usb_led_indicator(LedIndicator::CAPS_LOCK);
+        set_ble_state(0, BleState::Connected);
+        set_ble_led_indicator(0, LedIndicator::NUM_LOCK);
+        set_ble_state(1, BleState::Connected);
+        set_ble_led_indicator(1, LedIndicator::SCROLL_LOCK);
+        set_usb_state(UsbState::Suspended);
+        set_preferred_connection(ConnectionType::Ble);
+        select_ble_profile(1);
+        assert_eq!(LedIndicatorEvent::current().0, LedIndicator::SCROLL_LOCK);
+        select_ble_profile(0);
+        assert_eq!(LedIndicatorEvent::current().0, LedIndicator::NUM_LOCK);
+
+        set_ble_state(0, BleState::Inactive);
+        assert_eq!(LedIndicatorEvent::current().0, LedIndicator::CAPS_LOCK);
+        set_ble_state(0, BleState::Connected);
+        assert_eq!(LedIndicatorEvent::current().0, LedIndicator::default());
+        set_usb_state(UsbState::Enabled);
+        set_usb_state(UsbState::Configured);
+        set_preferred_connection(ConnectionType::Usb);
+        assert_eq!(LedIndicatorEvent::current().0, LedIndicator::default());
     }
 }

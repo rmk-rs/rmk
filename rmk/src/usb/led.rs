@@ -12,6 +12,21 @@ impl<'a, 'd, D: Driver<'d>> UsbLedReader<'a, 'd, D> {
     pub(crate) fn new(hid_reader: &'a mut HidReader<'d, D, 1>) -> Self {
         Self { hid_reader }
     }
+
+    pub(crate) async fn run(&mut self) -> ! {
+        loop {
+            match self.read_report().await {
+                Ok(led_indicator) => {
+                    info!("Got led indicator");
+                    crate::state::set_usb_led_indicator(led_indicator);
+                }
+                Err(e) => {
+                    debug!("Read HID LED indicator error: {:?}", e);
+                    embassy_time::Timer::after_millis(1000).await;
+                }
+            }
+        }
+    }
 }
 
 impl<'d, D: Driver<'d>> HidReaderTrait for UsbLedReader<'_, 'd, D> {

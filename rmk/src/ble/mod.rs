@@ -6,7 +6,7 @@ use bt_hci::cmd::le::{LeRand, LeReadLocalSupportedFeatures, LeReadPhy, LeSetPhy}
 use bt_hci::controller::{ControllerCmdAsync, ControllerCmdSync};
 #[cfg(feature = "split")]
 use embassy_futures::join::join3;
-use embassy_futures::join::{join, join4, join5};
+use embassy_futures::join::{join, join4};
 use embassy_futures::select::{Either, Either3, select, select_slice, select3};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::channel::Channel;
@@ -22,7 +22,6 @@ use crate::ble::ble_server::{HidConnection, Server};
 use crate::ble::gatt::gatt_events_task;
 #[cfg(feature = "host")]
 use crate::ble::host::{HOST_WRITE_BUFFER_SIZE, HostConnection};
-use crate::ble::led::BleLedReader;
 #[cfg(not(feature = "split"))]
 use crate::ble_stack::NoopHandler;
 use crate::ble_stack::adv::{Adv, advertise};
@@ -31,7 +30,7 @@ pub use crate::ble_stack::{CentralCmds, ExtAdvCmds};
 use crate::ble_stack::{array_from_fn, ble_task, rng, update_ble_phy, update_conn_params};
 #[cfg(feature = "dongle")]
 use crate::channel::DONGLE_PROFILE;
-use crate::channel::{BLE_PROFILE_CHANNEL, BLE_REPORT_CHANNEL, LED_SIGNAL};
+use crate::channel::{BLE_PROFILE_CHANNEL, BLE_REPORT_CHANNEL};
 use crate::config::{BleBatteryConfig, DeviceConfig, RmkConfig};
 use crate::core_traits::Runnable;
 use crate::hid::Report;
@@ -40,7 +39,7 @@ use crate::sleep::{report_activity, wait_for_sleep_state};
 use crate::split::PeripheralMatrixConfig;
 #[cfg(feature = "split")]
 use crate::split::ble::central::{run_peripheral_sessions, scan_and_connect_peripherals};
-use crate::state::{run_led_reader, set_ble_state, wait_for_connection_status};
+use crate::state::{set_ble_state, wait_for_connection_status};
 use crate::{TOTAL_BLE_PROFILES, poll_separately};
 
 mod battery_service;
@@ -53,7 +52,6 @@ mod fake_hci;
 mod gatt;
 #[cfg(feature = "host")]
 pub(crate) mod host;
-pub(crate) mod led;
 pub mod passkey;
 
 #[cfg(all(feature = "subrating", feature = "_no_subrating"))]
@@ -556,8 +554,7 @@ async fn run_ble_keyboard<
     #[cfg(not(feature = "split"))]
     let event_handler = NoopHandler;
 
-    let mut ble_led_reader = BleLedReader;
-    join5(
+    join4(
         poll_separately(pin!(ble_task(runner, &event_handler))),
         poll_separately(pin!(connection_loop)),
         // Apply pending measurements before workers answer GATT requests in the same poll.
@@ -565,7 +562,6 @@ async fn run_ble_keyboard<
             server.batteries.update_values(server.table()),
             select_slice(workers)
         ))),
-        run_led_reader(&mut ble_led_reader, ConnectionType::Ble),
         poll_separately(pin!(profile_manager.run())),
     )
     .await;
@@ -631,7 +627,6 @@ async fn serve_keyboard_connection<
     let hid = &HidConnection {
         service: &server.hid_service,
         conn,
-        leds: Default::default(),
     };
     let mut ble_battery_server = battery_config.enabled.then(|| BleBatteryServer::new(server, conn));
 
@@ -664,8 +659,6 @@ async fn serve_keyboard_connection<
     let writer_task = async {
         loop {
             wait_for_connection_status(|s| s.selected == profile_id).await;
-            // The host sends lock LEDs only when they change. Restore its state on selection.
-            LED_SIGNAL.signal(hid.leds.get());
             // One wait spans every report of this selection, so a report costs no subscriber.
             let mut deselected = pin!(wait_for_connection_status(|s| s.selected != profile_id));
             while let Either::Second(report) = select(deselected.as_mut(), BLE_REPORT_CHANNEL.receive()).await {

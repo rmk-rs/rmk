@@ -1,11 +1,9 @@
-use core::cell::Cell;
 use core::fmt::Write as _;
 
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 #[cfg(all(feature = "dongle", feature = "custom_message"))]
 use postcard::experimental::max_size::MaxSize;
 use rmk_types::ble::BLE_ADV_NAME_MAX_LEN;
-use rmk_types::led_indicator::LedIndicator;
 #[cfg(feature = "rynk")]
 use rmk_types::protocol::rynk::{
     RYNK_BLE_CHUNK_SIZE, RYNK_HID_REPORT_SIZE, RYNK_INPUT_CHAR_UUID, RYNK_OUTPUT_CHAR_UUID, RYNK_SERVICE_UUID,
@@ -271,7 +269,6 @@ pub(crate) struct HidService {
 pub(super) struct HidConnection<'stack, 'server, 'conn> {
     pub(super) service: &'conn HidService,
     pub(super) conn: &'conn GattConnection<'stack, 'server, DefaultPacketPool>,
-    pub(super) leds: Cell<LedIndicator>,
 }
 
 impl HidConnection<'_, '_, '_> {

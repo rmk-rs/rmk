@@ -12,10 +12,9 @@ use super::host::{GattWriteResult, HostConnection};
 use super::passkey::{PasskeyInputState, next_gatt_event};
 use crate::TOTAL_BLE_PROFILES;
 use crate::ble_stack::profile::ProfileManager;
-use crate::channel::LED_SIGNAL;
 #[cfg(feature = "dongle")]
 use crate::event::{DongleEvent, SleepStateEvent, StateEvent};
-use crate::state::{set_ble_host_suspended, set_ble_state};
+use crate::state::{set_ble_host_suspended, set_ble_led_indicator, set_ble_state};
 use crate::storage::schema::ProfileInfo;
 
 /// Stream Events until the connection closes.
@@ -136,13 +135,10 @@ pub(super) async fn gatt_events_task(
                         }
 
                         if event.handle() == output_keyboard.handle {
-                            if data_len == 1 {
+                            if data_len == 1 && encrypted {
                                 let led_indicator = LedIndicator::from_bits(data[0]);
                                 debug!("Got keyboard state: {:?}", led_indicator);
-                                hid.leds.set(led_indicator);
-                                if profile_id == crate::state::current_profile() {
-                                    LED_SIGNAL.signal(led_indicator);
-                                }
+                                set_ble_led_indicator(profile_id, led_indicator);
                             } else {
                                 warn!("Wrong keyboard state data: {:?}", data);
                             }

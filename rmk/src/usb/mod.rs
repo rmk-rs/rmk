@@ -11,7 +11,7 @@ use embassy_usb::control::OutResponse;
 use embassy_usb::driver::{Driver, EndpointError};
 use embassy_usb::{Builder, Handler, UsbDevice};
 use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
-use rmk_types::connection::{ConnectionType, UsbState};
+use rmk_types::connection::UsbState;
 use rmk_types::led_indicator::LedIndicator;
 use static_cell::StaticCell;
 use usbd_hid::descriptor::AsInputReport;
@@ -26,7 +26,7 @@ use crate::hid::StenoReport;
 use crate::hid::{
     CompositeReport, CompositeReportType, HidError, HidWriterTrait, KeyboardReport, MOUSE_REPORT_SIZE, Report,
 };
-use crate::state::{current_usb_state, run_led_reader, set_host_led_indicator, set_usb_state};
+use crate::state::{current_usb_state, set_usb_led_indicator, set_usb_state};
 
 #[cfg(feature = "_dfu")]
 pub(crate) mod dfu;
@@ -546,7 +546,7 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
             let writer_task = writer.run_writer();
 
             let mut led_reader = UsbLedReader::new(keyboard_reader);
-            let led_task = run_led_reader(&mut led_reader, ConnectionType::Usb);
+            let led_task = led_reader.run();
 
             #[cfg(feature = "host")]
             let host_task = host_usb::run_host_usb(host_reader, host_writer, *session);
@@ -695,7 +695,7 @@ pub(crate) struct UsbRequestHandler;
 impl RequestHandler for UsbRequestHandler {
     fn set_report(&mut self, id: ReportId, data: &[u8]) -> OutResponse {
         if let (ReportId::Out(0), [bits]) = (id, data) {
-            set_host_led_indicator(ConnectionType::Usb, LedIndicator::from_bits(*bits));
+            set_usb_led_indicator(LedIndicator::from_bits(*bits));
             OutResponse::Accepted
         } else {
             OutResponse::Rejected
@@ -829,12 +829,12 @@ mod tests {
 
     use embassy_usb::Handler;
     use embassy_usb::class::hid::device::RequestHandler;
-    use rmk_types::connection::UsbState;
+    use rmk_types::connection::{ConnectionType, UsbState};
     use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
     use super::{
-        ConnectionType, HidProtocolMode, KeyboardReport, OutResponse, Report, ReportId, USB_REMOTE_WAKEUP,
-        USB_REPORT_CHANNEL, UsbDeviceHandler, UsbRequestHandler, request_remote_wakeup,
+        HidProtocolMode, KeyboardReport, OutResponse, Report, ReportId, USB_REMOTE_WAKEUP, USB_REPORT_CHANNEL,
+        UsbDeviceHandler, UsbRequestHandler, request_remote_wakeup,
     };
     use crate::channel::clear_and_release_report_channel;
     use crate::hid::MouseReport;
