@@ -37,7 +37,7 @@ No                SK(LM(1, LShift)) MouseBtn1  OSM(LCtrl)            SK(LAlt, le
 
 [[keymap.layer]]
 keys = """
-No  No  C  _  No  _   No  _  _  _  _
+No  No  C  _  No  SK(LShift, layerchange)  No  _  _  _  _
 _   _   No B  No  No  No  _  _  _  _
 """
 
@@ -199,7 +199,7 @@ steps = [
 ]
 expect = [["LShift"], [], ["C"], []]
 
-# 11. Leaving the layer where a `layer_exit` sticky was activated releases it.
+# 11. Leaving the layer a `layer_exit` sticky is bound on releases it.
 [[test]]
 name = "sticky_layer_exit_releases_waiting_sticky"
 behavior.sticky_key.profiles.layerchange.ignore = ["C"]

@@ -24,7 +24,7 @@ wait_timeout = "200ms"
 keys = "MO(1) SK(WM(Tab, LAlt), swap) SK(WM(Tab, LAlt), timed) A LShift SK(WM(Tab, LCtrl), swap) OSM(LShift) SK(WM(Tab, LAlt)) Tab SK(WM(Tab, LAlt), swap)"
 
 [[keymap.layer]]
-keys = "_ _ SK(WM(Tab, LAlt), latch) B _ _ _ _ _ _"
+keys = "_ SK(WM(Tab, LAlt), swap) SK(WM(Tab, LAlt), latch) B _ _ _ _ _ _"
 
 # Every press sends Tab, and another key releases Alt first.
 [[test]]
@@ -37,7 +37,7 @@ steps = [
 ]
 expect = [["LAlt", "Tab"], ["LAlt"], ["LAlt", "Tab"], ["LAlt"], [], ["A"], []]
 
-# Leaving the momentary layer it was pressed on releases Alt at once.
+# Leaving the momentary layer it is bound on releases Alt at once.
 [[test]]
 name = "leaving_its_layer_releases_the_modifier"
 steps = [

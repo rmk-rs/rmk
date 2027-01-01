@@ -1,5 +1,5 @@
 # Sticky keys that end on `layer_enter` (any layer turns on) or `layer_exit` (the layer they
-# were pressed on turns off).
+# are bound on turns off).
 
 [layout]
 rows = 1
@@ -18,7 +18,7 @@ wait_timeout = "0ms"
 keys = "MO(1) MO(2) OSM(LCtrl, enter) A OSM(LAlt, exit) TO(1) TO(2) OSL(1, enter) SK(LM(1, LShift), enter)"
 
 [[keymap.layer]]
-keys = "_ _ _ B _ _ _ _ _"
+keys = "_ _ _ B OSM(LAlt, exit) _ _ _ _"
 
 [[keymap.layer]]
 keys = "_ _ _ C _ _ _ _ _"
