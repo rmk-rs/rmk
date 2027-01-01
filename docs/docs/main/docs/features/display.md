@@ -194,7 +194,7 @@ The `ctx` argument passed to `render` carries a snapshot of the current keyboard
 | `caps_lock`       | `bool`                | Caps Lock indicator state                                                  |
 | `num_lock`        | `bool`                | Num Lock indicator state                                                   |
 | `modifiers`       | `ModifierCombination` | Active modifier keys (Shift, Ctrl, Alt, GUI)                               |
-| `key_pressed`     | `bool`                | Whether a key is currently held down                                       |
+| `held_keys`       | `u16`                 | Number of matrix keys currently held down                                  |
 | `key_press_latch` | `bool`                | True if a key was pressed since the last render; cleared after each render |
 | `sleeping`        | `bool`                | Whether the keyboard is in sleep mode                                      |
 | `battery`         | `BatteryStatusEvent`  | Battery charge level and state                                             |
@@ -209,8 +209,8 @@ Feature-gated fields (require the corresponding RMK feature to be enabled):
 | `peripheral_batteries`  | `split`         | Per-peripheral battery state array                      |
 | `dongle_state`          | `dongle`         | The dongle's link to its keyboard (`DongleState`)       |
 
-::: tip `key_press_latch` vs `key_pressed`
-Use `key_press_latch` when you want to react to a new key press — it stays `true` even if the key was released before the render ran. Use `key_pressed` to reflect the real-time held state (e.g. to display a held-key animation).
+::: tip `key_press_latch` vs `held_keys`
+Use `key_press_latch` when you want to react to a new key press — it stays `true` even if the key was released before the render ran. Use `held_keys` (e.g. `ctx.held_keys > 0`) to reflect the real-time held state (such as displaying a held-key animation).
 :::
 
 ## Custom Display Drivers

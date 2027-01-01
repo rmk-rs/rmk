@@ -36,7 +36,7 @@ impl DisplayRenderer<BinaryColor> for SimpleStatsRenderer {
 
         let line3 = if ctx.sleeping {
             "Sleeping"
-        } else if ctx.key_pressed {
+        } else if ctx.held_keys > 0 {
             "Key pressed"
         } else {
             "Ready"

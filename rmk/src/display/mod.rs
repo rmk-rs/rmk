@@ -123,11 +123,11 @@ pub struct RenderContext {
     pub dongle_state: DongleState,
     /// Currently active modifier keys (Shift, Ctrl, Alt, GUI).
     pub modifiers: ModifierCombination,
-    /// Whether a key is currently held down.
-    pub key_pressed: bool,
+    /// Number of matrix keys currently held down.
+    pub held_keys: u16,
     /// Latched true when a key press event arrives, cleared after each render.
     ///
-    /// Use this instead of `key_pressed` for detecting new presses in renderers —
+    /// Use this instead of `held_keys` for detecting new presses in renderers —
     /// it persists even if the key was released before the next render ran.
     pub key_press_latch: bool,
 }
@@ -153,7 +153,7 @@ impl Default for RenderContext {
             #[cfg(feature = "dongle")]
             dongle_state: DongleState::default(),
             modifiers: ModifierCombination::new(),
-            key_pressed: false,
+            held_keys: 0,
             key_press_latch: false,
         }
     }
@@ -360,10 +360,14 @@ where
         if matches!(event.source, KeyboardEventSource::TempLayer(_)) {
             return;
         }
-        self.ctx.key_pressed = event.pressed;
-        if event.pressed {
-            self.ctx.key_press_latch = true;
+        if matches!(event.source, KeyboardEventSource::Key(_)) {
+            self.ctx.held_keys = if event.pressed {
+                self.ctx.held_keys.saturating_add(1)
+            } else {
+                self.ctx.held_keys.saturating_sub(1)
+            };
         }
+        self.ctx.key_press_latch |= event.pressed;
         self.render().await;
     }
 
@@ -535,6 +539,24 @@ mod tests {
         async fn render<D: DrawTarget<Color = BinaryColor>>(&mut self, ctx: &RenderContext, _display: &mut D) {
             self.0.borrow_mut().push(ctx.sleeping);
         }
+    }
+
+    #[test]
+    fn held_keys_stays_nonzero_until_the_last_key_is_released() {
+        block_on(async {
+            let mut processor = DisplayProcessor::new(NoDisplay);
+            processor.on_keyboard_event(KeyboardEvent::key(2, 2, true)).await;
+            assert_eq!(processor.ctx.held_keys, 1);
+
+            processor.on_keyboard_event(KeyboardEvent::key(0, 1, true)).await;
+            assert_eq!(processor.ctx.held_keys, 2);
+
+            processor.on_keyboard_event(KeyboardEvent::key(0, 1, false)).await;
+            assert_eq!(processor.ctx.held_keys, 1);
+
+            processor.on_keyboard_event(KeyboardEvent::key(2, 2, false)).await;
+            assert_eq!(processor.ctx.held_keys, 0);
+        });
     }
 
     #[test]
