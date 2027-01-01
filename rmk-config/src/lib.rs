@@ -1037,6 +1037,7 @@ pub(crate) struct StickyKeyConfig {
     pub ignore: Option<Vec<String>>,
     pub wait_timeout: Option<DurationMillis>,
     pub hold_timeout: Option<DurationMillis>,
+    pub repeat: Option<bool>,
     pub profiles: BTreeMap<String, StickyProfile>,
 }
 
@@ -1049,6 +1050,7 @@ pub(crate) struct StickyProfile {
     pub ignore: Option<Vec<String>>,
     pub wait_timeout: Option<DurationMillis>,
     pub hold_timeout: Option<DurationMillis>,
+    pub repeat: Option<bool>,
 }
 
 /// Configurations for combos

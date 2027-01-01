@@ -113,7 +113,8 @@ pub enum StickyOnKeyReleaseMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StickyReleaseConditions {
     pub key: StickyOnKeyReleaseMode,
-    pub layer_change: bool,
+    pub layer_enter: bool,
+    pub layer_exit: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,6 +123,7 @@ pub struct StickyProfile {
     pub ignore: KeyGroup,
     pub wait_timeout_ms: u16,
     pub hold_timeout_ms: u16,
+    pub repeat: bool,
 }
 
 impl Default for StickyProfile {
@@ -131,6 +133,7 @@ impl Default for StickyProfile {
             ignore: KeyGroup::default(),
             wait_timeout_ms: DEFAULT_STICKY_WAIT_TIMEOUT_MS,
             hold_timeout_ms: DEFAULT_STICKY_HOLD_TIMEOUT_MS,
+            repeat: false,
         }
     }
 }
@@ -236,6 +239,7 @@ impl crate::KeyboardTomlConfig {
             ignore: s.ignore,
             wait_timeout: s.wait_timeout,
             hold_timeout: s.hold_timeout,
+            repeat: s.repeat,
         };
         let default_profile =
             self.resolve_sticky_profile(default_raw, &StickyProfile::default(), "[behavior.sticky_key]")?;
@@ -434,7 +438,7 @@ impl crate::KeyboardTomlConfig {
         base: &StickyProfile,
         context: &str,
     ) -> Result<StickyProfile, String> {
-        Ok(StickyProfile {
+        let profile = StickyProfile {
             release_on: match raw.release_on {
                 Some(entries) => parse_sticky_release_conditions(&entries, &format!("{context}.release_on"))?,
                 None => base.release_on,
@@ -447,7 +451,20 @@ impl crate::KeyboardTomlConfig {
                 .unwrap_or(base.wait_timeout_ms),
             hold_timeout_ms: resolve_sticky_duration(raw.hold_timeout, &format!("{context}.hold_timeout"))?
                 .unwrap_or(base.hold_timeout_ms),
-        })
+            repeat: raw.repeat.unwrap_or(base.repeat),
+        };
+        let release_on = profile.release_on;
+        if profile.repeat
+            && profile.wait_timeout_ms == 0
+            && release_on.key == StickyOnKeyReleaseMode::None
+            && !release_on.layer_enter
+            && !release_on.layer_exit
+        {
+            return Err(format!(
+                "keyboard.toml: {context} sets `repeat = true` but nothing ends the sticky key. Add a `release_on` condition or a `wait_timeout`"
+            ));
+        }
+        Ok(profile)
     }
 
     pub(crate) fn resolve_key_group(&self, raw_items: Vec<String>, context: &str) -> Result<KeyGroup, String> {
@@ -508,20 +525,25 @@ fn is_valid_profile_name(name: &str) -> bool {
 fn parse_sticky_release_conditions(entries: &[String], context: &str) -> Result<StickyReleaseConditions, String> {
     let mut cond = StickyReleaseConditions {
         key: StickyOnKeyReleaseMode::None,
-        layer_change: false,
+        layer_enter: false,
+        layer_exit: false,
     };
     for entry in entries {
         let key = match entry.trim() {
             "before_next_press" => Some(StickyOnKeyReleaseMode::BeforePress),
             "after_next_press" => Some(StickyOnKeyReleaseMode::AfterPress),
             "after_next_release" => Some(StickyOnKeyReleaseMode::AfterRelease),
-            "layer_change" => {
-                cond.layer_change = true;
+            "layer_enter" => {
+                cond.layer_enter = true;
+                None
+            }
+            "layer_exit" => {
+                cond.layer_exit = true;
                 None
             }
             other => {
                 return Err(format!(
-                    "keyboard.toml: unknown release condition `{other}` in {context} (expected one of: before_next_press, after_next_press, after_next_release, layer_change)"
+                    "keyboard.toml: unknown release condition `{other}` in {context} (expected one of: before_next_press, after_next_press, after_next_release, layer_enter, layer_exit)"
                 ));
             }
         };
