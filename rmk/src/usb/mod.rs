@@ -519,50 +519,53 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
             session,
         } = self;
 
-        let usb_device_task = async {
-            loop {
-                device.run_until_suspend().await;
-                // Input from before this suspend must not wake the host from it.
-                USB_REMOTE_WAKEUP.reset();
-                match select(device.wait_resume(), USB_REMOTE_WAKEUP.wait()).await {
-                    Either::First(_) => continue,
-                    Either::Second(_) => {
-                        info!("USB remote wakeup requested");
-                        if let Err(e) = device.remote_wakeup().await {
-                            warn!("Remote wakeup failed: {:?}", e);
+        crate::poll_separately(core::pin::pin!(async {
+            let usb_device_task = async {
+                loop {
+                    device.run_until_suspend().await;
+                    // Input from before this suspend must not wake the host from it.
+                    USB_REMOTE_WAKEUP.reset();
+                    match select(device.wait_resume(), USB_REMOTE_WAKEUP.wait()).await {
+                        Either::First(_) => continue,
+                        Either::Second(_) => {
+                            info!("USB remote wakeup requested");
+                            if let Err(e) = device.remote_wakeup().await {
+                                warn!("Remote wakeup failed: {:?}", e);
+                            }
                         }
                     }
                 }
-            }
-        };
+            };
 
-        let mut writer = UsbKeyboardWriter {
-            keyboard_writer,
-            other_writer,
-            #[cfg(feature = "steno")]
-            steno_writer,
-        };
-        let writer_task = writer.run_writer();
+            let mut writer = UsbKeyboardWriter {
+                keyboard_writer,
+                other_writer,
+                #[cfg(feature = "steno")]
+                steno_writer,
+            };
+            let writer_task = writer.run_writer();
 
-        let mut led_reader = UsbLedReader::new(keyboard_reader);
-        let led_task = run_led_reader(&mut led_reader, ConnectionType::Usb);
+            let mut led_reader = UsbLedReader::new(keyboard_reader);
+            let led_task = run_led_reader(&mut led_reader, ConnectionType::Usb);
 
-        #[cfg(feature = "host")]
-        let host_task = host_usb::run_host_usb(host_reader, host_writer, *session);
-        #[cfg(not(feature = "host"))]
-        let host_task = {
-            // No host interface was built, so no host session runs.
-            let _ = session;
-            core::future::pending::<()>()
-        };
+            #[cfg(feature = "host")]
+            let host_task = host_usb::run_host_usb(host_reader, host_writer, *session);
+            #[cfg(not(feature = "host"))]
+            let host_task = {
+                // No host interface was built, so no host session runs.
+                let _ = session;
+                core::future::pending::<()>()
+            };
 
-        #[cfg(feature = "usb_log")]
-        let logger_task = run_usb_logger(logger.take().expect("UsbTransport::run called twice"));
-        #[cfg(not(feature = "usb_log"))]
-        let logger_task = core::future::pending::<()>();
+            #[cfg(feature = "usb_log")]
+            let logger_task = run_usb_logger(logger.take().expect("UsbTransport::run called twice"));
+            #[cfg(not(feature = "usb_log"))]
+            let logger_task = core::future::pending::<()>();
 
-        join5(usb_device_task, writer_task, led_task, host_task, logger_task).await;
-        unreachable!("UsbTransport sub-tasks must run forever");
+            join5(usb_device_task, writer_task, led_task, host_task, logger_task).await;
+            unreachable!("UsbTransport sub-tasks must run forever");
+        }))
+        .await
     }
 }
 
