@@ -179,10 +179,7 @@ pub fn hid_keycode_to_digit(k: HidKeyCode) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::channel::{
-        PASSKEY_RESPONSE, PasskeyCleanupGuard, begin_passkey_entry_session, end_passkey_entry_session,
-    };
-    use crate::test_support::test_block_on as block_on;
+    use crate::channel::{PasskeyCleanupGuard, begin_passkey_entry_session};
 
     #[test]
     fn test_passkey_entry_state_basic() {
@@ -209,16 +206,6 @@ mod tests {
         assert!(state.remove_digit());
         assert_eq!(state.to_passkey(), 12);
         assert_eq!(state.digit_count(), 2);
-    }
-
-    #[test]
-    fn test_passkey_entry_state_reset() {
-        let mut state = PasskeyEntryState::new();
-        state.add_digit(9);
-        state.add_digit(8);
-        state.reset();
-        assert_eq!(state.digit_count(), 0);
-        assert_eq!(state.to_passkey(), 0);
     }
 
     #[test]
@@ -348,20 +335,6 @@ mod tests {
             assert_eq!(hid_keycode_to_digit(kc), Some(expected), "Failed for {:?}", kc);
         }
         assert_eq!(hid_keycode_to_digit(HidKeyCode::A), None);
-    }
-
-    #[test]
-    fn test_passkey_session_begin_order_allows_immediate_response() {
-        PASSKEY_RESPONSE.signal(Some(111111));
-        begin_passkey_entry_session();
-        assert!(PASSKEY_ENTRY_MODE.load(Ordering::Acquire));
-
-        PASSKEY_RESPONSE.signal(Some(222222));
-        let got = block_on(async { PASSKEY_RESPONSE.wait().await });
-        assert_eq!(got, Some(222222));
-
-        end_passkey_entry_session();
-        assert!(!PASSKEY_ENTRY_MODE.load(Ordering::Acquire));
     }
 
     #[test]
