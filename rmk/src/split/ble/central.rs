@@ -161,7 +161,8 @@ pub(crate) async fn scan_and_connect_peripherals<'a, C: Controller + CentralCmds
                         let addr = addr.into_inner();
                         info!("Scanned new peripheral {:?}", addr);
                         *slot = SlotState::Disconnected(addr);
-                        store_unchecked(StorageKey::peer_address(id), &PeerAddress::new(id, true, addr)).await;
+                        let write = store_unchecked(StorageKey::peer_address(id), &PeerAddress::new(id, true, addr));
+                        write.await;
                     }
                     _ => {}
                 }

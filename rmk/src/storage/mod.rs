@@ -183,9 +183,10 @@ pub(crate) fn reset() -> impl Future<Output = ()> {
 ///
 /// `Err` when `bytes` is longer than [`USER_DATA_MAX_SIZE`].
 pub async fn store_user_data(slot: u8, bytes: &[u8]) -> Result<(), heapless::CapacityError> {
-    let data = heapless::Vec::from_slice(bytes)?;
-    let write = store_unchecked(StorageKey::user_data(slot), &data);
-    drop(data);
+    let write = {
+        let data = heapless::Vec::from_slice(bytes)?;
+        store_unchecked(StorageKey::user_data(slot), &data)
+    };
     write.await;
     Ok(())
 }
