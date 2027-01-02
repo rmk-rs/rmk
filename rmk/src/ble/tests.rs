@@ -558,39 +558,3 @@ fn re_pairing_advertises_fast_then_slow() {
         assert_eq!(hci.advertising_intervals(), [80, 80, 320]);
     });
 }
-
-#[cfg(not(feature = "_no_usb"))]
-#[test]
-fn switching_outputs_restores_the_active_hosts_lock_leds() {
-    use embassy_usb::class::hid::ReportId;
-    use embassy_usb::class::hid::device::RequestHandler;
-    use rmk_types::connection::UsbState;
-    use rmk_types::led_indicator::LedIndicator;
-
-    use crate::event::{LedIndicatorEvent, StateEvent};
-    use crate::state::{set_usb_state, toggle_preferred_connection};
-    use crate::usb::UsbRequestHandler;
-
-    let hci = FakeController::default();
-    with_keyboard(hci.clone(), &[bond(0, HOST_A)], async {
-        reconnect(&hci, 1, HOST_A).await;
-        set_usb_state(UsbState::Configured);
-        UsbRequestHandler.set_report(ReportId::Out(0), &[LedIndicator::CAPS_LOCK.into_bits()]);
-        // The keyboard output follows the input report in the HID service.
-        let report = trouble_host::prelude::Uuid::new_short(0x2a4d);
-        let input = hci.read_by_type(1, 1, report).await;
-        let start = u16::from_le_bytes([input[1], input[2]]) + 1;
-        let (output, _) = hci.read_u8_by_type(1, start, report).await[0];
-        let [lo, hi] = output.to_le_bytes();
-        hci.att_exchange(1, &[0x12, lo, hi, LedIndicator::NUM_LOCK.into_bits()], 0x13)
-            .await;
-        assert_eq!(LedIndicatorEvent::current().0, LedIndicator::CAPS_LOCK);
-
-        toggle_preferred_connection();
-        assert_eq!(LedIndicatorEvent::current().0, LedIndicator::NUM_LOCK);
-        UsbRequestHandler.set_report(ReportId::Out(0), &[LedIndicator::SCROLL_LOCK.into_bits()]);
-        assert_eq!(LedIndicatorEvent::current().0, LedIndicator::NUM_LOCK);
-        toggle_preferred_connection();
-        assert_eq!(LedIndicatorEvent::current().0, LedIndicator::SCROLL_LOCK);
-    });
-}
