@@ -115,7 +115,7 @@ pub(crate) fn sync_connection_status(status: ConnectionStatus) {
 }
 
 /// Read-modify-write the local connection status and run the active-output cascade.
-fn update_status(f: &mut dyn FnMut(&mut ConnectionStatus)) {
+pub(crate) fn update_connection_status(f: &mut dyn FnMut(&mut ConnectionStatus)) {
     let Some((prev_active, prev_selected, new)) = CONNECTION_STATUS.lock(|c| {
         let mut c = c.borrow_mut();
         let prev = c.clone();
@@ -167,19 +167,13 @@ fn update_status(f: &mut dyn FnMut(&mut ConnectionStatus)) {
     crate::sleep::host_changed();
 }
 
-/// Test-only: replace the local connection status and run the full cascade.
-#[cfg(any(test, feature = "std"))]
-pub(crate) fn set_test_connection_status(status: ConnectionStatus) {
-    update_status(&mut |c| *c = status.clone());
-}
-
 pub fn set_usb_state(s: UsbState) {
-    update_status(&mut |c| c.usb = s);
+    update_connection_status(&mut |c| c.usb = s);
 }
 
 #[cfg(feature = "_ble")]
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
-    update_status(&mut |c| {
+    update_connection_status(&mut |c| {
         let profile = &mut c.ble[profile as usize];
         profile.state = state;
         // A host that connects or encrypts the link again is awake.
@@ -191,24 +185,24 @@ pub(crate) fn set_ble_state(profile: u8, state: BleState) {
 /// A suspend is ignored unless the profile is `Connected`.
 #[cfg(feature = "_ble")]
 pub(crate) fn set_ble_host_suspended(profile: u8, suspended: bool) {
-    update_status(&mut |c| {
+    update_connection_status(&mut |c| {
         let profile = &mut c.ble[profile as usize];
         profile.suspended = suspended && profile.state == BleState::Connected;
     });
 }
 
 pub(crate) fn set_ble_bonded(profile: u8, bonded: bool) {
-    update_status(&mut |c| c.ble[profile as usize].bonded = bonded);
+    update_connection_status(&mut |c| c.ble[profile as usize].bonded = bonded);
 }
 
 pub(crate) fn select_ble_profile(profile: u8) {
-    update_status(&mut |c| c.selected = profile);
+    update_connection_status(&mut |c| c.selected = profile);
 }
 
 /// Persistence is the caller's responsibility: `storage::store` the new
 /// `ConnectionType`.
 pub(crate) fn set_preferred_connection(t: ConnectionType) {
-    update_status(&mut |c| c.preferred = t);
+    update_connection_status(&mut |c| c.preferred = t);
 }
 
 /// Flip preferred transport (USB <-> BLE) and return the new preference.
@@ -216,7 +210,7 @@ pub(crate) fn set_preferred_connection(t: ConnectionType) {
 #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
 pub(crate) fn toggle_preferred_connection() -> ConnectionType {
     let mut new = ConnectionType::Usb;
-    update_status(&mut |c| {
+    update_connection_status(&mut |c| {
         c.preferred = match c.preferred {
             ConnectionType::Usb => ConnectionType::Ble,
             ConnectionType::Ble => ConnectionType::Usb,
