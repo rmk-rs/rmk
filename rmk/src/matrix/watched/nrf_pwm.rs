@@ -2,16 +2,19 @@
 //! samples them and the CPU sleeps. More keys are polled.
 //!
 //! Every cycle of `matrix_scan_interval_us` (rounded up to ticks of 30.5 µs), RTC2 starts a PWM sequence that pulses
-//! the pressed keys' output pins one after another, one PWM period of 8 µs each. A PPI group per output pin routes
-//! the input edges of its period:
+//! the pressed keys' output pins one after another, one PWM period of 8 µs each. A PPI group per key routes the input
+//! edges of its period:
 //!
 //! - Each pressed key has a counter. The edge of its own pulse clears it and the end of the sequence counts it, so
 //!   it only reaches 2 when a pulse finds the key's input pin LOW or already HIGH.
-//! - One more counter counts every edge on the pressed keys' input pins. A cycle has one edge per pressed key, so
-//!   another edge is another key that closed on those pins.
+//! - An edge on a pressed key's input pin in the period of a key that isn't on it is another key that closed. It
+//!   counts one more counter, which wakes the CPU at once. Such edges can't be counted against the expected ones: two
+//!   input pins that rise together trigger the same task at once, which counts them as one.
 //!
 //! Every other output pin stays HIGH, so a key that closes on any other input pin raises it and wakes the CPU
 //! through GPIO.
+//!
+//! The PPI routes are set up once. A watch only chooses the pins of its keys.
 //!
 //! The driver takes RTC2, PWM0, TIMER1 to TIMER4, [`PPI_CHANNELS`] PPI channels, 3 PPI groups and 3 GPIOTE
 //! channels.
@@ -37,6 +40,7 @@ use embassy_nrf::{Peri, pac, peripherals};
 use embassy_sync::waitqueue::AtomicWaker;
 use embassy_time::Timer;
 use futures::future::Either;
+use heapless::Vec;
 use rmk_types::key_position::KeyPos;
 
 use super::{KeyStates, WatchedMatrixDriver, WatcherFull};
@@ -44,26 +48,25 @@ use crate::MATRIX_SCAN_INTERVAL_US;
 
 /// The most keys the hardware watches together: one counter each.
 pub const MAX_KEYS: usize = 3;
-/// PPI channels the driver takes. Three keys on three output and three input pins use them all.
+/// PPI channels the driver takes: four for the cycle and three per key.
 pub const PPI_CHANNELS: usize = 13;
 
 /// The counters of the pressed keys.
 const KEY_COUNTERS: [TimerRegs; MAX_KEYS] = [pac::TIMER1, pac::TIMER2, pac::TIMER3];
-/// Counts the edges of a cycle on the pressed keys' input pins.
-const EDGE_COUNTER: TimerRegs = pac::TIMER4;
+/// Counts the edges that no pressed key makes.
+const STRAY_COUNTER: TimerRegs = pac::TIMER4;
 /// A key counter is cleared by the key's edge and counted once a cycle.
 const MISSED_EDGE: u32 = 2;
 
 /// The PWM counts at 1 MHz.
 const PWM_PRESCALER: Prescaler = Prescaler::Div16;
-/// A period of 8 µs per output pin.
+/// A period of 8 µs per key.
 const PWM_TOP: u16 = 8;
 /// The output pin is LOW for the first 6 µs of its period, letting the input pins discharge, and HIGH for the last 2 µs.
 const PWM_PULSE: u16 = 6;
 /// A compare the counter never reaches: LOW for the whole period.
 const PWM_IDLE: u16 = PWM_TOP;
-/// A period per pulsed output pin, then one in which every pin idles: a stopped PWM holds the levels of its last
-/// period.
+/// A period per pressed key, then one in which every pin idles: a stopped PWM holds the levels of its last period.
 const SEQUENCE_LEN: usize = 4 * (MAX_KEYS + 1);
 /// A PWM period with a margin for the sequence's start, in iterations of `asm::delay`: these take at least 3 CPU
 /// cycles each, so at least 10 µs at 64 MHz.
@@ -105,10 +108,8 @@ impl GpioteChannel {
 pub struct PwmMatrixDriver<const ROW: usize, const COL: usize> {
     rows: [PwmInputPin; ROW],
     cols: [PwmOutputPin; COL],
-    ppi: [PpiChannel; PPI_CHANNELS],
-    groups: [PpiGroup; MAX_KEYS],
-    gpiote: [GpioteChannel; MAX_KEYS],
-    /// The PWM sequence: a period per pulsed output pin and an idle one, a compare per PWM channel.
+    routes: Routes,
+    /// The PWM sequence: a period per pressed key and an idle one, a compare per PWM channel.
     sequence: [u16; SEQUENCE_LEN],
 }
 
@@ -157,11 +158,12 @@ impl<const ROW: usize, const COL: usize> PwmMatrixDriver<ROW, COL> {
         pwm.dma().seq(0).refresh().write_value(pac::pwm::regs::Refresh(0));
         pwm.dma().seq(0).enddelay().write_value(pac::pwm::regs::Enddelay(0));
         pwm.shorts().write(|w| w.set_seqend0_stop(true));
-        for timer in KEY_COUNTERS.into_iter().chain([EDGE_COUNTER]) {
+        for timer in KEY_COUNTERS.into_iter().chain([STRAY_COUNTER]) {
             timer.mode().write(|w| w.set_mode(TimerMode::LowPowerCounter));
             timer.cc(0).write_value(MISSED_EDGE);
-            timer.intenset().write(|w| w.set_compare(0, true));
         }
+        STRAY_COUNTER.cc(0).write_value(1);
+        STRAY_COUNTER.intenset().write(|w| w.set_compare(0, true));
         // MPSL owns priorities 0 and 1: these only wake the matrix task.
         typelevel::TIMER1::set_priority(Priority::P3);
         typelevel::TIMER2::set_priority(Priority::P3);
@@ -170,18 +172,16 @@ impl<const ROW: usize, const COL: usize> PwmMatrixDriver<ROW, COL> {
         Self {
             rows,
             cols,
-            ppi,
-            groups,
-            gpiote,
+            routes: Routes::new(ppi, groups, gpiote),
             sequence: [PWM_IDLE; SEQUENCE_LEN],
         }
     }
 
     /// Wait until an input pin that isn't `pulsed` goes HIGH. The pulsed input pins rise every cycle.
-    async fn wait_for_unpulsed_high(rows: &mut [PwmInputPin; ROW], pulsed: &[u8]) {
+    async fn wait_for_unpulsed_high(rows: &mut [PwmInputPin; ROW], pulsed: &[KeyPos]) {
         let mut row = 0;
         select_array(rows.each_mut().map(|row_pin| {
-            let is_pulsed = pulsed.contains(&row);
+            let is_pulsed = pulsed.iter().any(|key| key.row == row);
             row += 1;
             if is_pulsed {
                 Either::Left(pending())
@@ -217,11 +217,11 @@ impl<const ROW: usize, const COL: usize> WatchedMatrixDriver<ROW, COL> for PwmMa
     async fn watch(&mut self, keys: &KeyStates<ROW, COL>) -> Result<(), WatcherFull> {
         // Only a key that reads pressed is pulsed. Any other key that closes, including a releasing key that bounces
         // back, makes an edge the pulsed keys don't account for, or raises an input pin none of them is on.
-        let mut pulsed = Pulsed::new();
+        let mut pulsed: Vec<KeyPos, MAX_KEYS> = Vec::new();
         let mut debounce_left: Option<u16> = None;
         for (pos, key) in keys.needing_watch() {
             if key.active() {
-                pulsed.add(pos)?;
+                pulsed.push(pos).map_err(|_| WatcherFull)?;
             }
             if let Some(left) = key.debounce_left() {
                 debounce_left = Some(debounce_left.map_or(left, |least| least.min(left)));
@@ -232,25 +232,17 @@ impl<const ROW: usize, const COL: usize> WatchedMatrixDriver<ROW, COL> for PwmMa
             None => Either::Right(pending()),
         };
         for (col, col_pin) in self.cols.iter_mut().enumerate() {
-            if !pulsed.cols().contains(&(col as u8)) {
+            if !pulsed.iter().any(|key| key.col == col as u8) {
                 col_pin.set_high();
             }
         }
-        if pulsed.keys().is_empty() {
+        if pulsed.is_empty() {
             select(Self::wait_for_unpulsed_high(&mut self.rows, &[]), debounce_end).await;
             return Ok(());
         }
 
         // The guard stops the hardware in reverse order of its start, and gives the pins back to GPIO.
-        let _watch = Watch::start(
-            &pulsed,
-            &self.rows,
-            &self.cols,
-            &self.ppi,
-            &self.groups,
-            &self.gpiote,
-            &mut self.sequence,
-        );
+        let _watch = Watch::start(&pulsed, &self.rows, &self.cols, &self.routes, &mut self.sequence);
         let woke = poll_fn(|cx| {
             WAKER.register(cx.waker());
             if WOKE.load(Ordering::Relaxed) {
@@ -261,7 +253,7 @@ impl<const ROW: usize, const COL: usize> WatchedMatrixDriver<ROW, COL> for PwmMa
         });
         select3(
             woke,
-            Self::wait_for_unpulsed_high(&mut self.rows, pulsed.rows()),
+            Self::wait_for_unpulsed_high(&mut self.rows, &pulsed),
             debounce_end,
         )
         .await;
@@ -269,209 +261,176 @@ impl<const ROW: usize, const COL: usize> WatchedMatrixDriver<ROW, COL> for PwmMa
     }
 }
 
-/// The keys of a watch that read pressed, with the output and input pins they are on.
-struct Pulsed {
-    keys: [KeyPos; MAX_KEYS],
-    cols: [u8; MAX_KEYS],
-    rows: [u8; MAX_KEYS],
-    key_count: usize,
-    col_count: usize,
-    row_count: usize,
+/// The PPI routes of a cycle, which are the same for every watch. The `n`th pressed key has the `n`th period of the
+/// sequence, and the `n`th counter and group.
+struct Routes {
+    gpiote: [GpioteChannel; MAX_KEYS],
+    groups: [PpiGroup; MAX_KEYS],
+    /// The channel in each key's group that clears the key's counter.
+    key_edges: [usize; MAX_KEYS],
+    /// The channels each key's group always has.
+    keys: [u32; MAX_KEYS],
+    /// The channel that counts the edges of each GPIOTE channel as strays.
+    strays: [u32; MAX_KEYS],
+    /// The channels that are on during the whole watch.
+    always: u32,
 }
 
-impl Pulsed {
-    fn new() -> Self {
-        Self {
-            keys: [KeyPos { row: 0, col: 0 }; MAX_KEYS],
-            cols: [0; MAX_KEYS],
-            rows: [0; MAX_KEYS],
-            key_count: 0,
-            col_count: 0,
-            row_count: 0,
-        }
-    }
-
-    fn add(&mut self, pos: KeyPos) -> Result<(), WatcherFull> {
-        if self.key_count == MAX_KEYS {
-            return Err(WatcherFull);
-        }
-        self.keys[self.key_count] = pos;
-        self.key_count += 1;
-        if !self.cols().contains(&pos.col) {
-            self.cols[self.col_count] = pos.col;
-            self.col_count += 1;
-        }
-        if !self.rows().contains(&pos.row) {
-            self.rows[self.row_count] = pos.row;
-            self.row_count += 1;
-        }
-        Ok(())
-    }
-
-    fn keys(&self) -> &[KeyPos] {
-        &self.keys[..self.key_count]
-    }
-
-    fn cols(&self) -> &[u8] {
-        &self.cols[..self.col_count]
-    }
-
-    fn rows(&self) -> &[u8] {
-        &self.rows[..self.row_count]
-    }
-}
-
-/// A running watch. Dropping it stops the hardware and gives the pins back to GPIO.
-#[must_use]
-struct Watch<'a> {
-    /// Every PPI channel the watch routed.
-    channels: u32,
-    gpiote: &'a [GpioteChannel],
-}
-
-impl<'a> Watch<'a> {
-    #[allow(clippy::too_many_arguments)]
-    fn start<const ROW: usize, const COL: usize>(
-        pulsed: &Pulsed,
-        rows: &[PwmInputPin; ROW],
-        cols: &[PwmOutputPin; COL],
-        ppi: &[PpiChannel; PPI_CHANNELS],
-        groups: &[PpiGroup; MAX_KEYS],
-        gpiote: &'a [GpioteChannel; MAX_KEYS],
-        sequence: &mut [u16; SEQUENCE_LEN],
-    ) -> Self {
-        let (pwm, ppi_regs, gpiote_regs) = (pac::PWM0, pac::PPI, pac::GPIOTE);
-        let (keys, pulsed_cols, pulsed_rows) = (pulsed.keys(), pulsed.cols(), pulsed.rows());
-        let gpiote = &gpiote[..pulsed_rows.len()];
-
-        // One PWM period per pulsed output pin, in which only that pin's PWM channel pulses, and an idle period.
-        sequence.fill(PWM_IDLE);
-        for (step, &col) in pulsed_cols.iter().enumerate() {
-            sequence[4 * step + step] = PWM_PULSE;
-            pwm.psel().out(step).write(|w| {
-                let pin = cols[col as usize].id;
-                w.set_pin(pin % 32);
-                w.set_port(pin >= 32);
-                w.set_connect(pac::shared::vals::Connect::Connected);
-            });
-        }
-        pwm.dma().seq(0).ptr().write_value(sequence.as_ptr() as u32);
-        pwm.dma()
-            .seq(0)
-            .maxcnt()
-            .write(|w| w.set_maxcnt(4 * (pulsed_cols.len() as u16 + 1)));
-        pwm.enable().write(|w| w.set_enable(true));
-
-        for (channel, &row) in gpiote.iter().zip(pulsed_rows) {
-            gpiote_regs.config(channel.0 as usize).write(|w| {
-                let pin = rows[row as usize].id;
-                w.set_mode(GpioteMode::Event);
-                w.set_psel(pin % 32);
-                w.set_port(pin >= 32);
-                w.set_polarity(Polarity::LoToHi);
-            });
-            gpiote_regs.events_in(channel.0 as usize).write_value(0);
-        }
-        // The edge of the key at `pos`, on the GPIOTE channel of its input pin.
-        let edge = |pos: &KeyPos| {
-            let index = pulsed_rows.iter().position(|row| *row == pos.row).unwrap_or(0);
-            address(gpiote_regs.events_in(gpiote[index].0 as usize))
-        };
-
-        // Every key counter starts at 1, so the first pulse without an edge already counts it to `MISSED_EDGE`.
-        for timer in &KEY_COUNTERS[..keys.len()] {
-            timer.tasks_clear().write_value(1);
-            timer.tasks_start().write_value(1);
-            timer.tasks_count().write_value(1);
-        }
-        // Every counter's interrupt is enabled below, so the event of a counter this watch doesn't use must go
-        // too: one left by an earlier watch with more keys would end this watch at once.
-        for timer in KEY_COUNTERS {
-            timer.events_compare(0).write_value(0);
-        }
-        EDGE_COUNTER.cc(0).write_value(keys.len() as u32 + 1);
-        EDGE_COUNTER.tasks_clear().write_value(1);
-        EDGE_COUNTER.tasks_start().write_value(1);
-        EDGE_COUNTER.events_compare(0).write_value(0);
-
-        let mut used = 0;
-        let mut link = |event: u32, task: u32, fork: u32| {
-            let channel = ppi[used].0 as usize;
-            used += 1;
+impl Routes {
+    fn new(ppi: [PpiChannel; PPI_CHANNELS], groups: [PpiGroup; MAX_KEYS], gpiote: [GpioteChannel; MAX_KEYS]) -> Self {
+        let (pwm, ppi_regs) = (pac::PWM0, pac::PPI);
+        let link = |channel: &PpiChannel, event: u32, task: u32, fork: u32| {
+            let channel = channel.0 as usize;
             ppi_regs.ch(channel).eep().write_value(event);
             ppi_regs.ch(channel).tep().write_value(task);
             ppi_regs.fork(channel).tep().write_value(fork);
             1u32 << channel
         };
         let cycle = address(pac::RTC2.events_tick());
-        let period_end = address(pwm.events_pwmperiodend());
         let sequence_end = address(pwm.events_stopped());
-        let grouped = pulsed_cols.len() > 1;
-        let group_task = |group: usize, enable: bool| {
-            let tasks = ppi_regs.tasks_chg(groups[group].0 as usize);
-            address(if enable { tasks.en() } else { tasks.dis() })
-        };
+        let group_tasks = |key: usize| ppi_regs.tasks_chg(groups[key].0 as usize);
+        let count = |key: usize| address(KEY_COUNTERS[key].tasks_count());
 
-        // Each cycle starts the sequence, a new edge count and the first output pin's group.
-        let mut always = link(cycle, address(pwm.tasks_dma().seq(0).start()), 0);
-        always |= link(
-            cycle,
-            address(EDGE_COUNTER.tasks_clear()),
-            if grouped { group_task(0, true) } else { 0 },
-        );
-        for row in 0..pulsed_rows.len() {
-            always |= link(
-                address(gpiote_regs.events_in(gpiote[row].0 as usize)),
-                address(EDGE_COUNTER.tasks_count()),
-                0,
-            );
-        }
+        // Each cycle starts the sequence and turns on the first key's group.
+        let mut always = link(&ppi[0], cycle, address(pwm.tasks_dma().seq(0).start()), 0);
+        always |= link(&ppi[1], cycle, address(group_tasks(0).en()), 0);
         // The end of the sequence counts every key: one that got its edge goes back to 1.
-        for pair in KEY_COUNTERS[..keys.len()].chunks(2) {
-            always |= link(
-                sequence_end,
-                address(pair[0].tasks_count()),
-                pair.get(1).map_or(0, |timer| address(timer.tasks_count())),
-            );
+        always |= link(&ppi[2], sequence_end, count(0), count(1));
+        always |= link(&ppi[3], sequence_end, count(2), 0);
+        let mut key_edges = [0; MAX_KEYS];
+        let mut keys = [0; MAX_KEYS];
+        let mut strays = [0; MAX_KEYS];
+        for (key, ppi) in ppi[4..].as_chunks::<3>().0.iter().enumerate() {
+            let edge = address(pac::GPIOTE.events_in(gpiote[key].0 as usize));
+            // During a key's period its edge clears its counter, and the end of the period hands over to the next
+            // key's group. A channel in both groups stays on.
+            let next = if key + 1 < MAX_KEYS {
+                address(group_tasks(key + 1).en())
+            } else {
+                0
+            };
+            keys[key] = link(&ppi[0], edge, address(KEY_COUNTERS[key].tasks_clear()), 0)
+                | link(
+                    &ppi[1],
+                    address(pwm.events_pwmperiodend()),
+                    address(group_tasks(key).dis()),
+                    next,
+                );
+            key_edges[key] = ppi[0].0 as usize;
+            strays[key] = link(&ppi[2], edge, address(STRAY_COUNTER.tasks_count()), 0);
         }
-        // During an output pin's period, the edges of its keys clear their counters, and the end of the period
-        // hands over to the next output pin's group.
-        let mut all_groups = 0;
-        for (step, &col) in pulsed_cols.iter().enumerate() {
-            let mut group = 0;
-            for (key, timer) in keys.iter().zip(KEY_COUNTERS) {
-                if key.col == col {
-                    group |= link(edge(key), address(timer.tasks_clear()), 0);
+        Self {
+            gpiote,
+            groups,
+            key_edges,
+            keys,
+            strays,
+            always,
+        }
+    }
+
+    /// The channels that the groups turn on and off.
+    fn grouped(&self) -> u32 {
+        self.keys
+            .iter()
+            .chain(&self.strays)
+            .fold(0, |all, channels| all | channels)
+    }
+}
+
+/// A running watch. Dropping it stops the hardware and gives the pins back to GPIO.
+#[must_use]
+struct Watch<'a> {
+    routes: &'a Routes,
+}
+
+impl<'a> Watch<'a> {
+    fn start<const ROW: usize, const COL: usize>(
+        keys: &[KeyPos],
+        rows: &[PwmInputPin; ROW],
+        cols: &[PwmOutputPin; COL],
+        routes: &'a Routes,
+        sequence: &mut [u16; SEQUENCE_LEN],
+    ) -> Self {
+        let (pwm, ppi_regs, gpiote_regs) = (pac::PWM0, pac::PPI, pac::GPIOTE);
+
+        sequence.fill(PWM_IDLE);
+        let mut groups = routes.keys;
+        for (index, key) in keys.iter().enumerate() {
+            // A pin takes only one PWM or GPIOTE channel: that of the first key on it.
+            let out = keys.iter().position(|other| other.col == key.col).unwrap_or(index);
+            if out == index {
+                pwm.psel().out(out).write(|w| {
+                    let pin = cols[key.col as usize].id;
+                    w.set_pin(pin % 32);
+                    w.set_port(pin >= 32);
+                    w.set_connect(pac::shared::vals::Connect::Connected);
+                });
+            }
+            sequence[4 * index + out] = PWM_PULSE;
+
+            let input = keys.iter().position(|other| other.row == key.row).unwrap_or(index);
+            let channel = routes.gpiote[input].0 as usize;
+            if input == index {
+                gpiote_regs.config(channel).write(|w| {
+                    let pin = rows[key.row as usize].id;
+                    w.set_mode(GpioteMode::Event);
+                    w.set_psel(pin % 32);
+                    w.set_port(pin >= 32);
+                    w.set_polarity(Polarity::LoToHi);
+                });
+            }
+            ppi_regs
+                .ch(routes.key_edges[index])
+                .eep()
+                .write_value(address(gpiote_regs.events_in(channel)));
+            // In the periods of the other output pins, an edge on this key's input pin is a stray.
+            for (group, other) in groups.iter_mut().zip(keys) {
+                if !keys.contains(&KeyPos {
+                    row: key.row,
+                    col: other.col,
+                }) {
+                    *group |= routes.strays[input];
                 }
             }
-            if !grouped {
-                always |= group;
-                break;
-            }
-            group |= if step + 1 < pulsed_cols.len() {
-                link(period_end, group_task(step + 1, true), group_task(step, false))
-            } else {
-                link(period_end, group_task(step, false), 0)
-            };
-            ppi_regs
-                .chg(groups[step].0 as usize)
-                .write_value(pac::ppi::regs::Chg(group));
-            all_groups |= group;
+
+            // The counter starts at 1, so the first pulse without an edge already counts it to `MISSED_EDGE`.
+            let timer = KEY_COUNTERS[index];
+            timer.tasks_clear().write_value(1);
+            timer.tasks_start().write_value(1);
+            timer.tasks_count().write_value(1);
+            timer.events_compare(0).write_value(0);
+            timer.intenset().write(|w| w.set_compare(0, true));
         }
+        // A counter counts even when it isn't started.
+        for timer in &KEY_COUNTERS[keys.len()..] {
+            timer.intenclr().write(|w| w.set_compare(0, true));
+        }
+        for (group, channels) in routes.groups.iter().zip(groups) {
+            ppi_regs
+                .chg(group.0 as usize)
+                .write_value(pac::ppi::regs::Chg(channels));
+        }
+        STRAY_COUNTER.tasks_clear().write_value(1);
+        STRAY_COUNTER.tasks_start().write_value(1);
+        STRAY_COUNTER.events_compare(0).write_value(0);
+        pwm.dma().seq(0).ptr().write_value(sequence.as_ptr() as u32);
+        pwm.dma()
+            .seq(0)
+            .maxcnt()
+            .write(|w| w.set_maxcnt(4 * (keys.len() as u16 + 1)));
+        pwm.enable().write(|w| w.set_enable(true));
 
         // Read an event back, so the cleared events have reached the timers before the NVIC drops the pending
         // interrupts.
-        let _ = EDGE_COUNTER.events_compare(0).read();
+        let _ = STRAY_COUNTER.events_compare(0).read();
         WOKE.store(false, Ordering::Relaxed);
         unpend_and_enable_interrupts();
-        ppi_regs.chenclr().write_value(pac::ppi::regs::Chen(all_groups));
+        ppi_regs.chenclr().write_value(pac::ppi::regs::Chen(routes.grouped()));
         pac::RTC2.evtenset().write(|w| w.set_tick(true));
-        ppi_regs.chenset().write_value(pac::ppi::regs::Chen(always));
+        ppi_regs.chenset().write_value(pac::ppi::regs::Chen(routes.always));
         // The first pulses come at the next tick, up to a cycle after the CPU's scan.
-        Self {
-            channels: always | all_groups,
-            gpiote,
-        }
+        Self { routes }
     }
 }
 
@@ -479,11 +438,13 @@ impl Drop for Watch<'_> {
     fn drop(&mut self) {
         let (pwm, ppi_regs) = (pac::PWM0, pac::PPI);
         // From here on no tick starts a sequence.
-        ppi_regs.chenclr().write_value(pac::ppi::regs::Chen(self.channels));
+        ppi_regs
+            .chenclr()
+            .write_value(pac::ppi::regs::Chen(self.routes.always | self.routes.grouped()));
         pwm.tasks_stop().write_value(1);
         pac::RTC2.evtenclr().write(|w| w.set_tick(true));
         disable_interrupts();
-        for timer in KEY_COUNTERS.into_iter().chain([EDGE_COUNTER]) {
+        for timer in KEY_COUNTERS.into_iter().chain([STRAY_COUNTER]) {
             // Not STOP: a timer that is only stopped keeps drawing current (nRF52840 anomaly 78).
             timer.tasks_shutdown().write_value(1);
         }
@@ -495,7 +456,7 @@ impl Drop for Watch<'_> {
                 .out(out)
                 .write(|w| w.set_connect(pac::shared::vals::Connect::Disconnected));
         }
-        for channel in self.gpiote {
+        for channel in &self.routes.gpiote {
             pac::GPIOTE
                 .config(channel.0 as usize)
                 .write(|w| w.set_mode(GpioteMode::Disabled));
