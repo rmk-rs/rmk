@@ -110,6 +110,11 @@ impl<const SLOTS: usize, const CAP: usize> KeyGroupPool<SLOTS, CAP> {
         false
     }
 
+    #[cfg(feature = "rynk")]
+    pub(crate) fn read_parts(&self, idx: usize) -> (BuiltinKeyGroup, &[KeyGroupItem]) {
+        (self.handles[idx].builtin, self.slice(idx))
+    }
+
     pub(crate) fn read(&self, idx: usize) -> KeyGroup {
         let mut keys = heapless::Vec::new();
         let _ = keys.extend_from_slice(self.slice(idx));

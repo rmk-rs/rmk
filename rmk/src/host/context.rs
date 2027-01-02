@@ -171,8 +171,16 @@ impl<'a> KeyboardContext<'a> {
     }
 
     #[cfg(feature = "rynk")]
-    pub fn get_sticky_profile(&self, idx: u8) -> Option<StickyProfile> {
-        self.keymap.get_sticky_profile(idx)
+    pub fn with_sticky_profile<R>(
+        &self,
+        idx: u8,
+        f: impl FnOnce(
+            crate::config::behavior::StickyProfile,
+            rmk_types::key_group::BuiltinKeyGroup,
+            &[rmk_types::key_group::KeyGroupItem],
+        ) -> R,
+    ) -> Option<R> {
+        self.keymap.with_sticky_profile(idx, f)
     }
 
     /// Replace sticky profile `idx` (`STICKY_PROFILE_DEFAULT` for the default one) and persist.

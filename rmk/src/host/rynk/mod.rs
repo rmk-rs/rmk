@@ -121,7 +121,7 @@ impl<'a> RynkService<'a> {
 
             Cmd::GetBehaviorConfig => serve::<command::GetBehaviorConfig, _>(self, msg).await,
             Cmd::SetBehaviorConfig => serve::<command::SetBehaviorConfig, _>(self, msg).await,
-            Cmd::GetStickyProfile => serve::<command::GetStickyProfile, _>(self, msg).await,
+            Cmd::GetStickyProfile => serve_bulk::<command::GetStickyProfile, _>(self, msg).await,
             Cmd::SetStickyProfile => serve::<command::SetStickyProfile, _>(self, msg).await,
             Cmd::GetKeyGroupPoolUsage => serve::<command::GetKeyGroupPoolUsage, _>(self, msg).await,
 
