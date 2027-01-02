@@ -22,8 +22,6 @@ use crate::ble_stack::{CUSTOM_TO_DONGLE_UUID, CUSTOM_TO_KEYBOARD_UUID};
 #[cfg(feature = "dongle")]
 use crate::ble_stack::{DONGLE_EVENT_CHAR_UUID, DONGLE_EVENT_SERVICE_UUID};
 use crate::config::DeviceConfig;
-#[cfg(feature = "dongle")]
-use crate::event::DONGLE_EVENT_MAX;
 #[cfg(feature = "rynk")]
 use crate::hid::RynkHidReport;
 #[cfg(feature = "vial")]
@@ -161,23 +159,23 @@ impl Server<'_> {
 }
 
 /// One postcard-encoded [`crate::event::DongleEvent`] per notification.
+/// Notify-only characteristics use `notify_raw(..., false)` and need no stored value buffer.
 #[cfg(feature = "dongle")]
 #[gatt_service(uuid = DONGLE_EVENT_SERVICE_UUID)]
 pub(crate) struct DongleEventService {
     #[characteristic(uuid = DONGLE_EVENT_CHAR_UUID, notify, permissions(encrypted))]
-    pub(crate) event: heapless::Vec<u8, DONGLE_EVENT_MAX>,
+    pub(crate) event: [u8; 0],
     #[cfg(feature = "custom_message")]
     #[characteristic(uuid = CUSTOM_TO_DONGLE_UUID, notify, permissions(encrypted))]
-    pub(crate) custom_to_dongle: heapless::Vec<u8, { crate::custom_message::CustomMessage::POSTCARD_MAX_SIZE }>,
+    pub(crate) custom_to_dongle: [u8; 0],
     #[cfg(feature = "custom_message")]
     #[characteristic(uuid = CUSTOM_TO_KEYBOARD_UUID, write_without_response, permissions(encrypted))]
     pub(crate) custom_to_keyboard: heapless::Vec<u8, { crate::custom_message::CustomMessage::POSTCARD_MAX_SIZE }>,
 }
 
 /// Rynk-over-GATT transport. The host writes request chunks to `output_data`;
-/// the firmware replies via `input_data` notify. Variable-length values use
-/// `heapless::Vec` so each notify only spends MTU − 3 bytes for the bytes it
-/// actually carries (a fixed `[u8; N]` would always send N).
+/// the firmware replies via `input_data` notify (`notify_raw` with `store = false`,
+/// so `input_data` needs no backing value buffer).
 ///
 /// `gatt_events_task` feeds `output_data` writes to the connection's Rynk pipe.
 #[cfg(feature = "rynk")]
@@ -185,8 +183,8 @@ pub(crate) struct DongleEventService {
 pub(crate) struct RynkGattService {
     // ATT enforces encryption; the event loop still filters the data path.
     #[descriptor(uuid = "2908", read, value = [0u8, 1u8])]
-    #[characteristic(uuid = RYNK_INPUT_CHAR_UUID, read, notify, permissions(encrypted))]
-    pub(crate) input_data: heapless::Vec<u8, RYNK_BLE_CHUNK_SIZE>,
+    #[characteristic(uuid = RYNK_INPUT_CHAR_UUID, notify, permissions(encrypted))]
+    pub(crate) input_data: [u8; 0],
     #[characteristic(uuid = RYNK_OUTPUT_CHAR_UUID, read, write, write_without_response, permissions(encrypted))]
     pub(crate) output_data: heapless::Vec<u8, RYNK_BLE_CHUNK_SIZE>,
 }
