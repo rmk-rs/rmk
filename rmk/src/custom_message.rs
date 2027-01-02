@@ -5,9 +5,11 @@ use postcard::experimental::max_size::MaxSize;
 use rmk_macro::event;
 use serde::{Deserialize, Serialize};
 
-use crate::event::publish_event;
+#[cfg(any(feature = "_ble", feature = "split"))]
+use crate::event::EventSubscriber;
 #[cfg(feature = "_ble")]
-use crate::event::{EventSubscriber, SubscribableEvent};
+use crate::event::SubscribableEvent;
+use crate::event::publish_event;
 
 /// Target receiver of a custom message.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, MaxSize)]
@@ -25,6 +27,7 @@ pub enum CustomMessageTarget {
     subs = crate::CUSTOM_MESSAGE_EVENT_SUB_SIZE
 )]
 #[derive(Serialize, Deserialize, Clone, Debug, MaxSize)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct CustomMessage {
     pub data: heapless::Vec<u8, { crate::MAX_CUSTOM_MESSAGE_SIZE }>,
     pub target: CustomMessageTarget,
@@ -55,6 +58,20 @@ pub(crate) struct CustomMessageOut(pub(crate) CustomMessage);
 /// Queue `message` on every link this board has.
 pub fn send(message: CustomMessage) {
     publish_event(CustomMessageOut(message));
+}
+
+/// The next outgoing message for `target`, skipping those for other targets.
+#[cfg(all(feature = "split", not(feature = "_ble")))]
+pub(crate) async fn next_for(
+    sub: &mut impl EventSubscriber<Event = CustomMessageOut>,
+    target: CustomMessageTarget,
+) -> CustomMessage {
+    loop {
+        let message = sub.next_event().await.0;
+        if message.target == target {
+            return message;
+        }
+    }
 }
 
 // Forward and write out the custom message.

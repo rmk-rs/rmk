@@ -109,7 +109,7 @@ pub(crate) enum SplitMessage {
     /// Custom message, in either direction. BLE links have characteristics for these.
     // Last, so that enabling it does not renumber the firmware update messages.
     #[cfg(all(feature = "custom_message", not(feature = "_ble")))]
-    Custom(#[cfg_attr(feature = "defmt", defmt(Debug2Format))] crate::custom_message::CustomMessage),
+    Custom(crate::custom_message::CustomMessage),
 }
 
 // -----------------------------------------------------------------------
