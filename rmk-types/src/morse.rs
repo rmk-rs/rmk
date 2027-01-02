@@ -479,15 +479,13 @@ impl Morse {
     }
 
     pub fn try_predict_final_action(&self, pattern_start: MorsePattern) -> Option<Action> {
-        if !self.actions.contains_key(&pattern_start) {
-            return None;
-        }
+        let action = self.get(pattern_start)?;
         for (pattern, _) in self.actions.iter() {
             if *pattern != pattern_start && pattern.starts_with(pattern_start) {
                 return None;
             }
         }
-        self.actions.get(&pattern_start).copied()
+        Some(action)
     }
 
     pub fn can_fire_early(&self, pattern: MorsePattern) -> bool {
