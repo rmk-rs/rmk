@@ -29,12 +29,12 @@ impl<P: StatefulOutputPin> BatteryLedProcessor<P> {
             BatteryStatus::Available {
                 charge_state: ChargeState::Charging,
                 ..
-            } => self.pin.activate(),
+            } => self.pin.set_active(true),
             BatteryStatus::Available { level: Some(level), .. } if level < 10 => {
                 // Battery low, blinking the LED
                 self.pin.toggle();
             }
-            _ => self.pin.deactivate(),
+            _ => self.pin.set_active(false),
         }
     }
 }
