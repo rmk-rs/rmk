@@ -175,7 +175,8 @@ fn truncate_str(s: &str) -> &str {
     while !s.is_char_boundary(end) {
         end -= 1;
     }
-    &s[..end]
+    // Avoid panicking `&s[..end]`, which pulls `slice_error_fail_rt` and Unicode tables into Flash.
+    s.get(..end).unwrap_or("")
 }
 
 #[cfg(test)]
