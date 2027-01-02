@@ -93,7 +93,7 @@ impl<'a> RynkService<'a> {
             Cmd::GetLockStatus => serve::<command::GetLockStatus, _>(locker, msg).await,
             Cmd::UnlockPoll => serve::<command::UnlockPoll, _>(locker, msg).await,
             Cmd::Lock => serve::<command::Lock, _>(locker, msg).await,
-            Cmd::GetDeviceInfo => serve::<command::GetDeviceInfo, _>(self, msg).await,
+            Cmd::GetDeviceInfo => serve_bulk::<command::GetDeviceInfo, _>(self, msg).await,
 
             Cmd::GetKeyAction => serve::<command::GetKeyAction, _>(self, msg).await,
             Cmd::SetKeyAction => serve::<command::SetKeyAction, _>(self, msg).await,
