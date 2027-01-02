@@ -526,6 +526,7 @@ impl Morse {
 // Custom serde module for LinearMap
 mod morse_actions_serde {
     use serde::de::Error;
+    use serde::ser::SerializeSeq;
     use serde::{Deserializer, Serializer};
 
     use super::*;
@@ -534,9 +535,11 @@ mod morse_actions_serde {
     where
         S: Serializer,
     {
-        // Convert to Vec for serialization
-        let vec: heapless::Vec<(u16, Action), MORSE_SIZE> = map.iter().map(|(k, v)| (k.to_u16(), *v)).collect();
-        vec.serialize(serializer)
+        let mut seq = serializer.serialize_seq(Some(map.len()))?;
+        for (k, v) in map.iter() {
+            seq.serialize_element(&(k.to_u16(), *v))?;
+        }
+        seq.end()
     }
 
     pub fn deserialize<'de, D>(deserializer: D) -> Result<LinearMap<MorsePattern, Action, MORSE_SIZE>, D::Error>
@@ -547,10 +550,10 @@ mod morse_actions_serde {
 
         use serde::de::{SeqAccess, Visitor};
 
-        struct VecVisitor;
+        struct ActionsVisitor;
 
-        impl<'de> Visitor<'de> for VecVisitor {
-            type Value = heapless::Vec<(u16, Action), MORSE_SIZE>;
+        impl<'de> Visitor<'de> for ActionsVisitor {
+            type Value = LinearMap<MorsePattern, Action, MORSE_SIZE>;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
                 write!(formatter, "a sequence of (u16, Action) tuples")
@@ -560,25 +563,24 @@ mod morse_actions_serde {
             where
                 A: SeqAccess<'de>,
             {
-                let mut vec = heapless::Vec::new();
-                while let Some(elem) = seq.next_element::<(u16, Action)>()? {
-                    vec.push(elem)
-                        .map_err(|_| serde::de::Error::custom("Vec capacity exceeded"))?;
+                let mut map = LinearMap::new();
+                let mut count = 0usize;
+                while let Some((pattern, action)) = seq.next_element::<(u16, Action)>()? {
+                    if count >= MORSE_SIZE {
+                        return Err(A::Error::custom("Morse actions capacity exceeded"));
+                    }
+                    if pattern == 0 {
+                        return Err(A::Error::custom("MorsePattern 0 is invalid; the empty pattern is 0b1"));
+                    }
+                    map.insert(MorsePattern::from_u16(pattern), action)
+                        .map_err(|_| A::Error::custom("Failed to insert into LinearMap"))?;
+                    count += 1;
                 }
-                Ok(vec)
+                Ok(map)
             }
         }
 
-        let vec = deserializer.deserialize_seq(VecVisitor)?;
-        let mut map = LinearMap::new();
-        for (pattern, action) in vec {
-            if pattern == 0 {
-                return Err(D::Error::custom("MorsePattern 0 is invalid; the empty pattern is 0b1"));
-            }
-            map.insert(MorsePattern::from_u16(pattern), action)
-                .map_err(|_| D::Error::custom("Failed to insert into LinearMap"))?;
-        }
-        Ok(map)
+        deserializer.deserialize_seq(ActionsVisitor)
     }
 }
 
@@ -845,5 +847,20 @@ mod tests {
 
         assert_eq!(actions.len(), 1);
         assert_eq!(actions[0], (0b11u16, Action::No));
+    }
+
+    #[test]
+    fn morse_deserialize_rejects_invalid_pattern_and_overflow() {
+        let mut buf = [0u8; 256];
+        let invalid = (MorseProfile::const_default(), [(0u16, Action::No)].as_slice());
+        let bytes = postcard::to_slice(&invalid, &mut buf).unwrap();
+        assert!(postcard::from_bytes::<Morse>(bytes).is_err());
+
+        let too_many = (
+            MorseProfile::const_default(),
+            [(0b10u16, Action::No); MORSE_SIZE + 1].as_slice(),
+        );
+        let bytes = postcard::to_slice(&too_many, &mut buf).unwrap();
+        assert!(postcard::from_bytes::<Morse>(bytes).is_err());
     }
 }
