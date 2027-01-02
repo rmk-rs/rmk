@@ -211,13 +211,14 @@ impl<
                     }
                 }
             }
+            // Let the other tasks take the events before the watch is set up. The executor first polls the task that
+            // was woken last, which is this one after a single yield.
+            for _ in 0..2 {
+                embassy_futures::yield_now().await;
+            }
             if self.driver.watch(&self.keys).await.is_err() {
                 // Poll the keys the hardware can't watch.
                 Timer::after_micros(MATRIX_SCAN_INTERVAL_US.into()).await;
-            } else {
-                // A watch that is over at its first poll (a spurious level on an input pin) must still let the
-                // other tasks run, or the events above wait in their channel.
-                embassy_futures::yield_now().await;
             }
             // Count whole milliseconds and carry the rest, so wakes less than 1 ms apart still add up.
             let ms = counted_at.elapsed().as_millis();
