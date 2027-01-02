@@ -959,6 +959,12 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow_mut().behavior.morse.prior_idle_time = time;
     }
 
+    #[cfg(feature = "host")]
+    pub(crate) fn with_morses<R>(&self, f: impl FnOnce(&[Morse]) -> R) -> R {
+        let inner = self.inner.borrow();
+        f(&inner.behavior.morse.morses)
+    }
+
     pub(crate) fn get_morse(&self, idx: usize) -> Option<Ref<'_, Morse>> {
         if idx >= crate::MAX_MORSES {
             return None;

@@ -144,9 +144,10 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
         }
         // Write empty slots too, so a combo added over the host protocol is cleared.
+        static EMPTY_COMBO: ComboConfig = ComboConfig::empty();
         for (idx, combo) in behavior.combo.combos.iter().enumerate() {
-            let config = combo.as_ref().map_or_else(ComboConfig::empty, |Combo(c)| c.clone());
-            log_err(storage.put(StorageKey::combo(idx as u8), &config).await);
+            let config = combo.as_ref().map_or(&EMPTY_COMBO, |Combo(c)| c);
+            log_err(storage.put(StorageKey::combo(idx as u8), config).await);
         }
         for (idx, fork) in behavior.fork.forks.iter().take(crate::MAX_FORKS).enumerate() {
             log_err(storage.put(StorageKey::fork(idx as u8), fork).await);

@@ -107,11 +107,11 @@ impl<'a> RynkService<'a> {
             Cmd::GetMacro => serve::<command::GetMacro, _>(self, msg).await,
             Cmd::SetMacro => serve::<command::SetMacro, _>(self, msg).await,
 
-            Cmd::GetCombo => serve::<command::GetCombo, _>(self, msg).await,
+            Cmd::GetCombo => serve_bulk::<command::GetCombo, _>(self, msg).await,
             Cmd::SetCombo => serve::<command::SetCombo, _>(self, msg).await,
             Cmd::GetComboBulk => serve_bulk::<command::GetComboBulk, _>(self, msg).await,
             Cmd::SetComboBulk => serve_bulk::<command::SetComboBulk, _>(self, msg).await,
-            Cmd::GetMorse => serve::<command::GetMorse, _>(self, msg).await,
+            Cmd::GetMorse => serve_bulk::<command::GetMorse, _>(self, msg).await,
             Cmd::SetMorse => serve::<command::SetMorse, _>(self, msg).await,
             Cmd::GetMorseBulk => serve_bulk::<command::GetMorseBulk, _>(self, msg).await,
             Cmd::SetMorseBulk => serve_bulk::<command::SetMorseBulk, _>(self, msg).await,

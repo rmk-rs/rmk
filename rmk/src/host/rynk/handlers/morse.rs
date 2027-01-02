@@ -8,9 +8,13 @@ use super::super::RynkService;
 use super::bulk::{bulk_page, take_bulk, take_element};
 use super::{Handle, HandleBulk};
 
-impl Handle<GetMorse> for RynkService<'_> {
-    async fn handle(&self, idx: u8) -> Result<Morse, RynkError> {
-        self.ctx.get_morse(idx).ok_or(RynkError::Invalid)
+impl HandleBulk<GetMorse> for RynkService<'_> {
+    async fn handle_bulk(&self, msg: &mut RynkMessage<'_>) -> Result<(), RynkError> {
+        let idx = msg.decode_request::<u8>()?;
+        self.ctx.with_morses(|morses| {
+            let morse = morses.get(idx as usize).ok_or(RynkError::Invalid)?;
+            msg.encode_response(morse)
+        })
     }
 }
 
@@ -30,8 +34,10 @@ impl HandleBulk<GetMorseBulk> for RynkService<'_> {
     async fn handle_bulk(&self, msg: &mut RynkMessage<'_>) -> Result<(), RynkError> {
         let req = msg.decode_request::<GetMorseBulkRequest>()?;
         let cap = bulk_item_capacity(msg.capacity());
-        let page = bulk_page(req.start_index as usize, cap, self.ctx.morses_len())?;
-        msg.encode_bulk(page.map(|idx| self.ctx.get_morse(idx as u8).unwrap_or_default()))
+        self.ctx.with_morses(|morses| {
+            let page = bulk_page(req.start_index as usize, cap, morses.len())?;
+            msg.encode_bulk(page.map(|idx| &morses[idx]))
+        })
     }
 }
 

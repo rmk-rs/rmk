@@ -46,7 +46,7 @@ impl Combo {
     }
 
     /// Get an empty combo.
-    pub fn empty() -> Self {
+    pub const fn empty() -> Self {
         Self {
             actions: Vec::new(),
             output: KeyAction::No,

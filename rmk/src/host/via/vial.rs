@@ -195,19 +195,21 @@ pub(crate) async fn process_vial<'a>(
                     report.input_data[0] = 0; // Index 0 is the return code, 0 means success
 
                     let morse_idx = report.output_data[3];
-                    if let Some(morse) = ctx.get_morse(morse_idx) {
-                        // Pack morse data into report
-                        let patterns = [TAP, HOLD, DOUBLE_TAP, HOLD_AFTER_TAP];
-                        let (slots, _) = report.input_data[1..9].as_chunks_mut::<2>();
-                        for (pattern, slot) in patterns.into_iter().zip(slots) {
-                            let action = morse.get(pattern).map_or(KeyAction::No, KeyAction::Single);
-                            *slot = to_via_keycode(action).to_le_bytes();
+                    ctx.with_morses(|morses| {
+                        if let Some(morse) = morses.get(morse_idx as usize) {
+                            // Pack morse data into report
+                            let patterns = [TAP, HOLD, DOUBLE_TAP, HOLD_AFTER_TAP];
+                            let (slots, _) = report.input_data[1..9].as_chunks_mut::<2>();
+                            for (pattern, slot) in patterns.into_iter().zip(slots) {
+                                let action = morse.get(pattern).map_or(KeyAction::No, KeyAction::Single);
+                                *slot = to_via_keycode(action).to_le_bytes();
+                            }
+                            let timeout_ms = morse.profile.hold_timeout_ms().unwrap_or(250);
+                            LittleEndian::write_u16(&mut report.input_data[9..11], timeout_ms);
+                        } else {
+                            report.input_data[1..11].fill(0);
                         }
-                        let timeout_ms = morse.profile.hold_timeout_ms().unwrap_or(250);
-                        LittleEndian::write_u16(&mut report.input_data[9..11], timeout_ms);
-                    } else {
-                        report.input_data[1..11].fill(0);
-                    }
+                    });
                 }
                 VialDynamic::DynamicVialMorseSet => {
                     debug!("DynamicEntryOp - DynamicVialMorseSet");
