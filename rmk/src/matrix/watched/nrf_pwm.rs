@@ -1,9 +1,9 @@
 //! nRF52840 [`WatchedMatrixDriver`] for col2row matrices: while up to [`MAX_KEYS`] keys read pressed, hardware
 //! samples them and the CPU sleeps. More keys are polled.
 //!
-//! Every cycle of `matrix_scan_interval_us` (at least 122 µs), RTC2 starts a PWM sequence that pulses the pressed
-//! keys' output pins one after another, one PWM period of 8 µs each. A PPI group per output pin routes the input
-//! edges of its period:
+//! Every cycle of `matrix_scan_interval_us` (rounded up to ticks of 30.5 µs), RTC2 starts a PWM sequence that pulses
+//! the pressed keys' output pins one after another, one PWM period of 8 µs each. A PPI group per output pin routes
+//! the input edges of its period:
 //!
 //! - Each pressed key has a counter. The edge of its own pulse clears it and the end of the sequence counts it, so
 //!   it only reaches 2 when a pulse finds the key's input pin LOW or already HIGH.
@@ -32,7 +32,7 @@ use embassy_nrf::pac::pwm::vals::{Load, Prescaler};
 use embassy_nrf::pac::timer::Timer as TimerRegs;
 use embassy_nrf::pac::timer::vals::Mode as TimerMode;
 use embassy_nrf::ppi::{ConfigurableChannel, Group};
-use embassy_nrf::rtc::{self, CompareChannel, Rtc};
+use embassy_nrf::rtc::Rtc;
 use embassy_nrf::{Peri, pac, peripherals};
 use embassy_sync::waitqueue::AtomicWaker;
 use embassy_time::Timer;
@@ -69,6 +69,12 @@ const SEQUENCE_LEN: usize = 4 * (MAX_KEYS + 1);
 /// cycles each, so at least 10 µs at 64 MHz.
 const PWM_PERIOD_DELAY: u32 = 10 * 64 / 3 + 1;
 
+/// The scan interval in RTC2 ticks of 30.5 µs. Two ticks fit the longest sequence, 32 µs.
+const CYCLE_TICKS: u32 = {
+    let ticks = (MATRIX_SCAN_INTERVAL_US as u64 * 32_768).div_ceil(1_000_000) as u32;
+    if ticks < 2 { 2 } else { ticks }
+};
+
 /// A PPI channel the driver routes by number.
 pub struct PpiChannel(u8);
 
@@ -99,7 +105,6 @@ impl GpioteChannel {
 pub struct PwmMatrixDriver<const ROW: usize, const COL: usize> {
     rows: [PwmInputPin; ROW],
     cols: [PwmOutputPin; COL],
-    clock: Clock,
     ppi: [PpiChannel; PPI_CHANNELS],
     groups: [PpiGroup; MAX_KEYS],
     gpiote: [GpioteChannel; MAX_KEYS],
@@ -133,10 +138,17 @@ impl<const ROW: usize, const COL: usize> PwmMatrixDriver<ROW, COL> {
     {
         const {
             core::assert!(
-                Clock::CYCLE_TICKS < 1 << 24,
-                "the PWM matrix's cycle must fit RTC2's 24-bit compares"
+                CYCLE_TICKS <= 1 << 12,
+                "the PWM matrix's cycle must fit RTC2's prescaler"
             );
         }
+        // RTC2 never stops, because that takes up to 46 µs, which a key change would have to wait for. Its tick event is
+        // on only during a watch.
+        // `let else` avoids pulling in `core::fmt`.
+        let Ok(mut rtc) = Rtc::new(rtc, CYCLE_TICKS - 1) else {
+            unreachable!()
+        };
+        rtc.enable();
         let pwm = pac::PWM0;
         pwm.prescaler().write(|w| w.set_prescaler(PWM_PRESCALER));
         pwm.countertop().write(|w| w.set_countertop(PWM_TOP));
@@ -158,7 +170,6 @@ impl<const ROW: usize, const COL: usize> PwmMatrixDriver<ROW, COL> {
         Self {
             rows,
             cols,
-            clock: Clock::new(rtc),
             ppi,
             groups,
             gpiote,
@@ -231,9 +242,7 @@ impl<const ROW: usize, const COL: usize> WatchedMatrixDriver<ROW, COL> for PwmMa
         }
 
         // The guard stops the hardware in reverse order of its start, and gives the pins back to GPIO.
-        let stopped = self.clock.stopped();
         let _watch = Watch::start(
-            stopped,
             &pulsed,
             &self.rows,
             &self.cols,
@@ -315,7 +324,6 @@ impl Pulsed {
 /// A running watch. Dropping it stops the hardware and gives the pins back to GPIO.
 #[must_use]
 struct Watch<'a> {
-    rtc: &'a mut Rtc<'static>,
     /// Every PPI channel the watch routed.
     channels: u32,
     /// PWM periods in the sequence.
@@ -326,7 +334,6 @@ struct Watch<'a> {
 impl<'a> Watch<'a> {
     #[allow(clippy::too_many_arguments)]
     fn start<const ROW: usize, const COL: usize>(
-        stopped: Stopped<'a>,
         pulsed: &Pulsed,
         rows: &[PwmInputPin; ROW],
         cols: &[PwmOutputPin; COL],
@@ -398,7 +405,7 @@ impl<'a> Watch<'a> {
             ppi_regs.fork(channel).tep().write_value(fork);
             1u32 << channel
         };
-        let cycle = address(pac::RTC2.events_compare(0));
+        let cycle = address(pac::RTC2.events_tick());
         let period_end = address(pwm.events_pwmperiodend());
         let sequence_end = address(pwm.events_stopped());
         let grouped = pulsed_cols.len() > 1;
@@ -408,11 +415,7 @@ impl<'a> Watch<'a> {
         };
 
         // Each cycle starts the sequence, a new edge count and the first output pin's group.
-        let mut always = link(
-            cycle,
-            address(pwm.tasks_dma().seq(0).start()),
-            address(pac::RTC2.tasks_clear()),
-        );
+        let mut always = link(cycle, address(pwm.tasks_dma().seq(0).start()), 0);
         always |= link(
             cycle,
             address(EDGE_COUNTER.tasks_clear()),
@@ -464,10 +467,10 @@ impl<'a> Watch<'a> {
         WOKE.store(false, Ordering::Relaxed);
         unpend_and_enable_interrupts();
         ppi_regs.chenclr().write_value(pac::ppi::regs::Chen(all_groups));
+        pac::RTC2.evtenset().write(|w| w.set_tick(true));
         ppi_regs.chenset().write_value(pac::ppi::regs::Chen(always));
-        // The first pulses come at the end of the cycle, about a cycle after the CPU's scan.
+        // The first pulses come at the next tick, up to a cycle after the CPU's scan.
         Self {
-            rtc: stopped.start(),
             channels: always | all_groups,
             periods: pulsed_cols.len() as u32 + 1,
             gpiote,
@@ -478,11 +481,10 @@ impl<'a> Watch<'a> {
 impl Drop for Watch<'_> {
     fn drop(&mut self) {
         let (pwm, ppi_regs) = (pac::PWM0, pac::PPI);
-        // Disabling the channels first stops the loop, so a doubled COMPARE event can't start a sequence.
+        // From here on no tick starts a sequence.
         ppi_regs.chenclr().write_value(pac::ppi::regs::Chen(self.channels));
+        pac::RTC2.evtenclr().write(|w| w.set_tick(true));
         disable_interrupts();
-        self.rtc.disable();
-        self.rtc.clear();
         for timer in KEY_COUNTERS.into_iter().chain([EDGE_COUNTER]) {
             // Not STOP: a timer that is only stopped keeps drawing current (nRF52840 anomaly 78).
             timer.tasks_shutdown().write_value(1);
@@ -506,55 +508,6 @@ impl Drop for Watch<'_> {
 /// The address PPI knows an event or task register by.
 fn address<T: Copy, A: Access>(reg: Reg<T, A>) -> u32 {
     reg.as_ptr() as u32
-}
-
-/// RTC2, the cycle clock: CC0 starts the PWM sequence and clears RTC2 through PPI. A CPU access to a running RTC
-/// can fire a COMPARE event twice (nRF52840 anomaly 179), so the compare is set once in [`Clock::new`] and a watch
-/// only starts a [`Stopped`] clock.
-struct Clock(Rtc<'static>);
-
-impl Clock {
-    /// The scan interval in ticks of 30.5 µs, rounded down.
-    const INTERVAL_TICKS: u32 = (MATRIX_SCAN_INTERVAL_US as u64 * 32_768 / 1_000_000) as u32;
-    /// The compare is written at a count of 0, and a compare written as the count or the count + 1 may not fire.
-    const MIN_CYCLE_TICKS: u32 = 4;
-    /// The interval, raised to the minimum of 122 µs: a shorter scan interval is watched at that rate.
-    const CYCLE_TICKS: u32 = if Self::INTERVAL_TICKS < Self::MIN_CYCLE_TICKS {
-        Self::MIN_CYCLE_TICKS
-    } else {
-        Self::INTERVAL_TICKS
-    };
-    /// A CLEAR from PPI lands one tick late, so the cycle lasts `CYCLE_TICKS`.
-    const SEQUENCE_START: u32 = Self::CYCLE_TICKS - 1;
-    /// STOP, CLEAR and START take effect up to ~46 µs late: 62 µs at 64 MHz.
-    const TASK_DELAY_CYCLES: u32 = 62 * 64;
-
-    fn new(rtc: Peri<'static, peripherals::RTC2>) -> Self {
-        // Prescaler 0 always fits; `let else` avoids pulling in `core::fmt`.
-        let Ok(mut rtc) = Rtc::new(rtc, 0) else { unreachable!() };
-        // `PwmMatrixDriver::new` checks that it fits.
-        let _ = rtc.set_compare(CompareChannel::_0, Self::SEQUENCE_START);
-        // PPI takes CC0's event; no interrupt is needed.
-        rtc.enable_event(rtc::Interrupt::Compare0);
-        Self(rtc)
-    }
-
-    /// Wait until the STOP of the last watch has taken effect.
-    fn stopped(&mut self) -> Stopped<'_> {
-        cortex_m::asm::delay(Self::TASK_DELAY_CYCLES);
-        Stopped(&mut self.0)
-    }
-}
-
-/// RTC2 stopped at a count of 0.
-#[must_use]
-struct Stopped<'a>(&'a mut Rtc<'static>);
-
-impl<'a> Stopped<'a> {
-    fn start(self) -> &'a mut Rtc<'static> {
-        self.0.enable();
-        self.0
-    }
 }
 
 fn unpend_and_enable_interrupts() {

@@ -39,7 +39,7 @@ row_pins = ["P0_02", "P0_03"]
 col_pins = ["P0_04", "P0_05"]
 ```
 
-While keys are held, RTC2 starts a PWM sequence every scan interval. The sequence pulses the output pin of each held key in turn, and counters check that every pulse reaches the key's input pin. The hardware samples no faster than every 122 µs, so a shorter `matrix_scan_interval_us` (the default is 100 µs) is raised to that.
+While keys are held, RTC2 starts a PWM sequence every scan interval. The sequence pulses the output pin of each held key in turn, and counters check that every pulse reaches the key's input pin. `matrix_scan_interval_us` is rounded up to a multiple of 30.5 µs, and to at least 61 µs: the default of 100 µs becomes 122 µs.
 
 Both debouncers are supported, and `debounce_time` must be at least 1 ms. The matrix uses RTC2, PWM0 and TIMER1 to TIMER4, and by default PPI channels 0 to 12, PPI channel groups 0 to 2 and GPIOTE channels 0 to 2. Nothing else in RMK uses them. PWM and the timers need the high-frequency clock, which runs for part of every scan interval while keys are held.
 
