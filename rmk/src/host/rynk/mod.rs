@@ -143,7 +143,7 @@ impl<'a> RynkService<'a> {
             Cmd::GetSleepState => serve::<command::GetSleepState, _>(self, msg).await,
             Cmd::GetLedIndicator => serve::<command::GetLedIndicator, _>(self, msg).await,
 
-            Cmd::GetLayout => serve::<command::GetLayout, _>(self, msg).await,
+            Cmd::GetLayout => serve_bulk::<command::GetLayout, _>(self, msg).await,
 
             _ => Err(RynkError::UnknownCmd),
         };
