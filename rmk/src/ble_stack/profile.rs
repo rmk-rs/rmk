@@ -5,13 +5,11 @@ use core::cell::Cell;
 use embassy_futures::select::{Either, select, select_array};
 use embassy_sync::signal::Signal;
 use embassy_sync::watch::Watch;
-use rmk_types::connection::ConnectionType;
 use trouble_host::BondInformation;
 use trouble_host::prelude::*;
 
-use crate::channel::{BLE_REPORT_CHANNEL, LED_SIGNAL};
-use crate::event::{LedIndicatorEvent, publish_event};
-use crate::state::{active_transport, current_profile, select_ble_profile, set_ble_bonded};
+use crate::channel::BLE_REPORT_CHANNEL;
+use crate::state::{current_profile, select_ble_profile, set_ble_bonded};
 use crate::storage::schema::{CCCD_TABLE_SIZE, ProfileInfo, StorageKey};
 use crate::storage::{read, store};
 
@@ -207,14 +205,9 @@ impl<const PROFILES: usize> ProfileManager<PROFILES> {
 
     /// Apply a selected profile outside the cancellable action wait.
     pub(crate) fn switch_profile(&self, profile: u8) {
-        let usb_was_active = active_transport() == Some(ConnectionType::Usb);
         select_ble_profile(profile);
-        // Reports and lock LEDs of the previous host must not reach the new one.
+        // Reports of the previous host must not reach the new one.
         BLE_REPORT_CHANNEL.clear();
-        LED_SIGNAL.reset();
-        if !usb_was_active || active_transport() != Some(ConnectionType::Usb) {
-            publish_event(LedIndicatorEvent::new(Default::default()));
-        }
         self.updated_active_profile.signal(());
         info!("Switched to BLE profile: {}", profile);
     }

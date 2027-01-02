@@ -11,12 +11,11 @@ use embassy_usb::control::OutResponse;
 use embassy_usb::driver::{Driver, EndpointError};
 use embassy_usb::{Builder, Handler, UsbDevice};
 use rmk_types::DEVICE_INFO_STRING_MAX_LEN;
-use rmk_types::connection::{ConnectionType, UsbState};
+use rmk_types::connection::UsbState;
 use rmk_types::led_indicator::LedIndicator;
 use static_cell::StaticCell;
 use usbd_hid::descriptor::AsInputReport;
 
-use self::led::UsbLedReader;
 use crate::RawMutex;
 use crate::channel::USB_REPORT_CHANNEL;
 use crate::config::DeviceConfig;
@@ -26,13 +25,12 @@ use crate::hid::StenoReport;
 use crate::hid::{
     CompositeReport, CompositeReportType, HidError, HidWriterTrait, KeyboardReport, MOUSE_REPORT_SIZE, Report,
 };
-use crate::state::{current_usb_state, run_led_reader, set_host_led_indicator, set_usb_state};
+use crate::state::{current_usb_state, set_usb_led_indicator, set_usb_state};
 
 #[cfg(feature = "_dfu")]
 pub(crate) mod dfu;
 #[cfg(feature = "dongle")]
 pub(crate) mod dfu_detach;
-mod led;
 // The Rynk vendor interface serves the keyboard's Rynk session and the dongle's router.
 #[cfg(feature = "rynk")]
 pub(crate) mod rynk;
@@ -545,8 +543,22 @@ impl<D: Driver<'static>, S: HostSession> Runnable for UsbTransport<'_, D, S> {
             };
             let writer_task = writer.run_writer();
 
-            let mut led_reader = UsbLedReader::new(keyboard_reader);
-            let led_task = run_led_reader(&mut led_reader, ConnectionType::Usb);
+            let led_task = async {
+                let mut buf = [0u8; 1];
+                loop {
+                    keyboard_reader.ready().await;
+                    match keyboard_reader.read(&mut buf).await {
+                        Ok(_) => {
+                            info!("Got led indicator");
+                            set_usb_led_indicator(LedIndicator::from_bits(buf[0]));
+                        }
+                        Err(e) => {
+                            debug!("Read HID LED indicator error: {:?}", e);
+                            embassy_time::Timer::after_millis(1000).await;
+                        }
+                    }
+                }
+            };
 
             #[cfg(feature = "host")]
             let host_task = host_usb::run_host_usb(host_reader, host_writer, *session);
@@ -695,7 +707,7 @@ pub(crate) struct UsbRequestHandler;
 impl RequestHandler for UsbRequestHandler {
     fn set_report(&mut self, id: ReportId, data: &[u8]) -> OutResponse {
         if let (ReportId::Out(0), [bits]) = (id, data) {
-            set_host_led_indicator(ConnectionType::Usb, LedIndicator::from_bits(*bits));
+            set_usb_led_indicator(LedIndicator::from_bits(*bits));
             OutResponse::Accepted
         } else {
             OutResponse::Rejected
@@ -829,12 +841,12 @@ mod tests {
 
     use embassy_usb::Handler;
     use embassy_usb::class::hid::device::RequestHandler;
-    use rmk_types::connection::UsbState;
+    use rmk_types::connection::{ConnectionType, UsbState};
     use usbd_hid::descriptor::{MediaKeyboardReport, SystemControlReport};
 
     use super::{
-        ConnectionType, HidProtocolMode, KeyboardReport, OutResponse, Report, ReportId, USB_REMOTE_WAKEUP,
-        USB_REPORT_CHANNEL, UsbDeviceHandler, UsbRequestHandler, request_remote_wakeup,
+        HidProtocolMode, KeyboardReport, OutResponse, Report, ReportId, USB_REMOTE_WAKEUP, USB_REPORT_CHANNEL,
+        UsbDeviceHandler, UsbRequestHandler, request_remote_wakeup,
     };
     use crate::channel::clear_and_release_report_channel;
     use crate::hid::MouseReport;

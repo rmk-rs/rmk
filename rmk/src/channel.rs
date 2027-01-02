@@ -8,17 +8,11 @@ use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 pub use embassy_sync::{blocking_mutex, channel, pubsub, zerocopy_channel};
 use rmk_types::connection::ConnectionType;
-#[cfg(feature = "_ble")]
-use rmk_types::led_indicator::LedIndicator;
 
 use crate::hid::Report;
 use crate::{REPORT_CHANNEL_SIZE, RawMutex};
 
 pub(crate) type ReportChannel = Channel<RawMutex, Report, REPORT_CHANNEL_SIZE>;
-
-/// Signal for LED indicator, used in BLE keyboards only since BLE receiving is not async
-#[cfg(feature = "_ble")]
-pub(crate) static LED_SIGNAL: Signal<RawMutex, LedIndicator> = Signal::new();
 
 /// Drained by the USB HID writer task. Routed through `crate::state::send_hid_report`
 /// from the keyboard task and ad-hoc producers (e.g. steno chord output).
