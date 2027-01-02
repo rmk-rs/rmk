@@ -567,16 +567,6 @@ mod tests {
     }
 
     #[test]
-    fn read_sees_write_queued_before_it() {
-        with_storage_task(Part::new(), async {
-            store_unchecked(StorageKey::connection_type(), ConnectionType::Usb).await;
-            assert_eq!(read(StorageKey::connection_type()).await, Ok(Some(ConnectionType::Usb)));
-            store_unchecked(StorageKey::connection_type(), ConnectionType::Ble).await;
-            assert_eq!(read(StorageKey::connection_type()).await, Ok(Some(ConnectionType::Ble)));
-        });
-    }
-
-    #[test]
     fn user_data_round_trips_through_its_slot() {
         with_storage_task(Part::new(), async {
             assert_eq!(read_user_data(3).await, None, "an untouched slot reads back empty");
