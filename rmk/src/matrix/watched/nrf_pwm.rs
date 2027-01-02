@@ -326,8 +326,6 @@ impl Pulsed {
 struct Watch<'a> {
     /// Every PPI channel the watch routed.
     channels: u32,
-    /// PWM periods in the sequence.
-    periods: u32,
     gpiote: &'a [GpioteChannel],
 }
 
@@ -472,7 +470,6 @@ impl<'a> Watch<'a> {
         // The first pulses come at the next tick, up to a cycle after the CPU's scan.
         Self {
             channels: always | all_groups,
-            periods: pulsed_cols.len() as u32 + 1,
             gpiote,
         }
     }
@@ -483,14 +480,15 @@ impl Drop for Watch<'_> {
         let (pwm, ppi_regs) = (pac::PWM0, pac::PPI);
         // From here on no tick starts a sequence.
         ppi_regs.chenclr().write_value(pac::ppi::regs::Chen(self.channels));
+        pwm.tasks_stop().write_value(1);
         pac::RTC2.evtenclr().write(|w| w.set_tick(true));
         disable_interrupts();
         for timer in KEY_COUNTERS.into_iter().chain([EDGE_COUNTER]) {
             // Not STOP: a timer that is only stopped keeps drawing current (nRF52840 anomaly 78).
             timer.tasks_shutdown().write_value(1);
         }
-        // Let a running sequence finish, then give the output pins back to GPIO.
-        cortex_m::asm::delay(self.periods * PWM_PERIOD_DELAY);
+        // A running sequence stops at the end of its period. Then give the output pins back to GPIO.
+        cortex_m::asm::delay(PWM_PERIOD_DELAY);
         pwm.enable().write(|w| w.set_enable(false));
         for out in 0..4 {
             pwm.psel()
