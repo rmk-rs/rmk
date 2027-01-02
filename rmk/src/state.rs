@@ -1,6 +1,7 @@
 use core::cell::RefCell;
 use core::future::{Future, poll_fn};
 use core::pin::pin;
+#[cfg(any(feature = "_ble", not(feature = "_no_usb")))]
 use core::sync::atomic::{AtomicU8, Ordering};
 use core::task::Poll;
 
@@ -11,18 +12,20 @@ use embassy_sync::waitqueue::WakerRegistration;
 use embassy_sync::watch::Watch;
 #[cfg(feature = "split")]
 use rmk_types::battery::BatteryStatus;
-use rmk_types::ble::BleState;
 #[cfg(feature = "_ble")]
-use rmk_types::ble::BleStatus;
+use rmk_types::ble::{BleState, BleStatus};
 use rmk_types::connection::{ConnectionStatus, ConnectionType, UsbState};
+#[cfg(any(feature = "_ble", not(feature = "_no_usb")))]
 use rmk_types::led_indicator::LedIndicator;
 #[cfg(all(feature = "split", feature = "rynk"))]
 use rmk_types::protocol::rynk::PeripheralStatus;
 
 use crate::RawMutex;
+#[cfg(any(feature = "_ble", not(feature = "_no_usb")))]
+use crate::event::LedIndicatorEvent;
 #[cfg(feature = "split")]
 use crate::event::{BatteryStatusEvent, PeripheralBatteryEvent, PeripheralConnectedEvent};
-use crate::event::{ConnectionStatusChangeEvent, LedIndicatorEvent, publish_event};
+use crate::event::{ConnectionStatusChangeEvent, publish_event};
 use crate::hid::Report;
 
 /// Timestamp of the last key action, the value is the number of seconds since the boot.
@@ -122,6 +125,7 @@ pub(crate) fn update_status(f: impl FnOnce(&mut ConnectionStatus)) {
 }
 
 pub fn set_usb_state(s: UsbState) {
+    #[cfg(not(feature = "_no_usb"))]
     if matches!(s, UsbState::Disabled | UsbState::Enabled) {
         USB_LEDS.store(0, Ordering::Relaxed);
     }
@@ -129,9 +133,12 @@ pub fn set_usb_state(s: UsbState) {
     publish_host_leds();
 }
 
+#[cfg(feature = "_ble")]
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
-    if state != BleState::Connected {
-        BLE_LEDS[profile as usize].store(0, Ordering::Relaxed);
+    if state != BleState::Connected
+        && let Some(leds) = BLE_LEDS.get(profile as usize)
+    {
+        leds.store(0, Ordering::Relaxed);
     }
     update_status(|c| {
         let profile = &mut c.ble[profile as usize];
@@ -228,26 +235,39 @@ pub(crate) fn try_send_hid_report(report: Report) {
 }
 
 // Hosts only send lock LEDs when they change. Keep the last report for each live host.
+#[cfg(not(feature = "_no_usb"))]
 static USB_LEDS: AtomicU8 = AtomicU8::new(0);
+#[cfg(feature = "_ble")]
 static BLE_LEDS: [AtomicU8; crate::TOTAL_BLE_PROFILES] = [const { AtomicU8::new(0) }; crate::TOTAL_BLE_PROFILES];
 
 fn publish_host_leds() {
-    let bits = CONNECTION_STATUS.lock(|c| {
-        let c = c.borrow();
-        match c.decide_active() {
-            Some(ConnectionType::Usb) => USB_LEDS.load(Ordering::Relaxed),
-            Some(ConnectionType::Ble) => BLE_LEDS[c.selected as usize].load(Ordering::Relaxed),
-            None => 0,
-        }
-    });
-    publish_event(LedIndicatorEvent::new(LedIndicator::from_bits(bits)));
+    #[cfg(any(feature = "_ble", not(feature = "_no_usb")))]
+    {
+        let bits = CONNECTION_STATUS.lock(|c| {
+            let c = c.borrow();
+            match c.decide_active() {
+                #[cfg(not(feature = "_no_usb"))]
+                Some(ConnectionType::Usb) => USB_LEDS.load(Ordering::Relaxed),
+                #[cfg(feature = "_ble")]
+                Some(ConnectionType::Ble) => BLE_LEDS
+                    .get(c.selected as usize)
+                    .map_or(0, |leds| leds.load(Ordering::Relaxed)),
+                _ => 0,
+            }
+        });
+        publish_event(LedIndicatorEvent::new(LedIndicator::from_bits(bits)));
+    }
 }
 
+#[cfg(feature = "_ble")]
 pub(crate) fn set_ble_led_indicator(profile: u8, indicator: LedIndicator) {
-    BLE_LEDS[profile as usize].store(indicator.into_bits(), Ordering::Relaxed);
+    if let Some(leds) = BLE_LEDS.get(profile as usize) {
+        leds.store(indicator.into_bits(), Ordering::Relaxed);
+    }
     publish_host_leds();
 }
 
+#[cfg(not(feature = "_no_usb"))]
 pub(crate) fn set_usb_led_indicator(indicator: LedIndicator) {
     USB_LEDS.store(indicator.into_bits(), Ordering::Relaxed);
     publish_host_leds();
