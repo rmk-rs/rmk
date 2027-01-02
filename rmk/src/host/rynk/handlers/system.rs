@@ -4,13 +4,14 @@ use rmk_types::protocol::rynk::command::{
     BootloaderJump, GetCapabilities, GetDeviceInfo, GetLockStatus, GetVersion, Lock, Reboot, StorageReset, UnlockPoll,
 };
 use rmk_types::protocol::rynk::{
-    DeviceCapabilities, DeviceInfo, FirmwareVersion, LockStatus, MAX_BULK_ITEMS, MAX_BULK_KEYS, ProtocolVersion,
-    RYNK_MAX_PAYLOAD_SIZE, RynkError, StorageResetMode,
+    DeviceCapabilities, FirmwareVersion, LockStatus, MAX_BULK_ITEMS, MAX_BULK_KEYS, ProtocolVersion,
+    RYNK_MAX_PAYLOAD_SIZE, RynkError, RynkMessage, StorageResetMode,
 };
 use rmk_types::{DEVICE_INFO_STRING_MAX_LEN, constants};
+use serde::Serialize;
 
 use super::super::RynkService;
-use super::Handle;
+use super::{Handle, HandleBulk};
 use crate::host::lock::HostLock;
 
 /// The `rmk` crate version baked into the firmware, so hosts can key
@@ -140,27 +141,98 @@ impl Handle<Lock> for HostLock<'_> {
     }
 }
 
-impl Handle<GetDeviceInfo> for RynkService<'_> {
-    async fn handle(&self, _: ()) -> Result<DeviceInfo, RynkError> {
-        Ok(DeviceInfo {
+/// Borrowed wire-equivalent of [`rmk_types::protocol::rynk::DeviceInfo`] so
+/// `GetDeviceInfo` encodes straight from `DeviceConfig` without materializing
+/// three `heapless::String<32>` buffers on the stack.
+#[derive(Serialize)]
+struct DeviceInfoRef<'a> {
+    rmk_version: FirmwareVersion,
+    vendor_id: u16,
+    product_id: u16,
+    manufacturer: &'a str,
+    product_name: &'a str,
+    serial_number: &'a str,
+}
+
+impl HandleBulk<GetDeviceInfo> for RynkService<'_> {
+    async fn handle_bulk(&self, msg: &mut RynkMessage<'_>) -> Result<(), RynkError> {
+        msg.decode_request::<()>()?;
+        msg.encode_response(&DeviceInfoRef {
             rmk_version: RMK_VERSION,
             vendor_id: self.device.vid,
             product_id: self.device.pid,
-            manufacturer: truncated(self.device.manufacturer),
-            product_name: truncated(self.device.product_name),
-            serial_number: self.device.serial_number.clone(),
+            manufacturer: truncate_str(self.device.manufacturer),
+            product_name: truncate_str(self.device.product_name),
+            serial_number: self.device.serial_number.as_str(),
         })
     }
 }
 
-/// Copy `s` into the bounded wire string; over-long input is cut at the last
-/// whole char that fits, so multi-byte content can never panic or split.
-fn truncated(s: &str) -> heapless::String<DEVICE_INFO_STRING_MAX_LEN> {
-    let mut out = heapless::String::new();
-    for c in s.chars() {
-        if out.push(c).is_err() {
-            break;
-        }
+/// Slice `s` to the bounded wire string length; over-long input is cut at the
+/// last whole char that fits, so multi-byte content can never panic or split.
+fn truncate_str(s: &str) -> &str {
+    let mut end = s.len().min(DEVICE_INFO_STRING_MAX_LEN);
+    while !s.is_char_boundary(end) {
+        end -= 1;
     }
-    out
+    // Avoid panicking `&s[..end]`, which pulls `slice_error_fail_rt` and Unicode tables into Flash.
+    s.get(..end).unwrap_or("")
+}
+
+#[cfg(test)]
+mod tests {
+    use rmk_types::protocol::rynk::DeviceInfo;
+
+    use super::*;
+
+    #[test]
+    fn device_info_ref_matches_device_info_wire_bytes() {
+        let manufacturer = "RMK";
+        let product_name = "🦀🦀🦀🦀🦀🦀🦀🦀extra";
+        let serial_number = heapless::String::try_from("rynk:0001").unwrap();
+
+        let mut m = heapless::String::new();
+        for c in manufacturer.chars() {
+            if m.push(c).is_err() {
+                break;
+            }
+        }
+        let mut p = heapless::String::new();
+        for c in product_name.chars() {
+            if p.push(c).is_err() {
+                break;
+            }
+        }
+
+        let owned = DeviceInfo {
+            rmk_version: RMK_VERSION,
+            vendor_id: 0x4c4b,
+            product_id: 0x4643,
+            manufacturer: m,
+            product_name: p,
+            serial_number: serial_number.clone(),
+        };
+        let borrowed = DeviceInfoRef {
+            rmk_version: RMK_VERSION,
+            vendor_id: 0x4c4b,
+            product_id: 0x4643,
+            manufacturer: truncate_str(manufacturer),
+            product_name: truncate_str(product_name),
+            serial_number: serial_number.as_str(),
+        };
+        assert_eq!(borrowed.product_name, "🦀🦀🦀🦀🦀🦀🦀🦀");
+
+        let mut a = [0u8; 160];
+        let mut b = [0u8; 160];
+        let enc_a = postcard::to_slice(&owned, &mut a).unwrap();
+        let enc_b = postcard::to_slice(&borrowed, &mut b).unwrap();
+        assert_eq!(enc_a, enc_b);
+    }
+
+    #[test]
+    fn truncate_str_stops_on_utf8_char_boundary() {
+        // 31 ASCII bytes + one 4-byte emoji exceeds 32 bytes; must cut before the emoji.
+        let s = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa🦀";
+        assert_eq!(truncate_str(s), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    }
 }
