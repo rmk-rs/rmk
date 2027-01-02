@@ -86,6 +86,7 @@ macro_rules! with_feature {
 /// select_biased_with_feature! {
 ///     pattern = future => handler,
 ///     with_feature("feature"): pattern = future => handler,
+///     with_cfg(not(feature = "feature")): pattern = future => handler,
 /// }
 /// ```
 #[macro_export]
@@ -100,10 +101,16 @@ macro_rules! select_biased_with_feature {
 macro_rules! __select_biased_with_feature_impl {
     // Collect conditional arm
     ([$($n:tt)*] [$($c:tt)*] with_feature($f:literal): $p:pat = $fut:expr => $h:expr, $($rest:tt)*) => {
-        $crate::__select_biased_with_feature_impl!([$($n)*] [$($c)* {$f: $p = $fut => $h,}] $($rest)*)
+        $crate::__select_biased_with_feature_impl!([$($n)*] [$($c)* {(feature = $f): $p = $fut => $h,}] $($rest)*)
     };
     ([$($n:tt)*] [$($c:tt)*] with_feature($f:literal): $p:pat = $fut:expr => $h:expr $(,)?) => {
-        $crate::__select_biased_with_feature_impl!([$($n)*] [$($c)* {$f: $p = $fut => $h,}])
+        $crate::__select_biased_with_feature_impl!([$($n)*] [$($c)* {(feature = $f): $p = $fut => $h,}])
+    };
+    ([$($n:tt)*] [$($c:tt)*] with_cfg($($cfg:tt)*): $p:pat = $fut:expr => $h:expr, $($rest:tt)*) => {
+        $crate::__select_biased_with_feature_impl!([$($n)*] [$($c)* {($($cfg)*): $p = $fut => $h,}] $($rest)*)
+    };
+    ([$($n:tt)*] [$($c:tt)*] with_cfg($($cfg:tt)*): $p:pat = $fut:expr => $h:expr $(,)?) => {
+        $crate::__select_biased_with_feature_impl!([$($n)*] [$($c)* {($($cfg)*): $p = $fut => $h,}])
     };
 
     // Collect normal arm
@@ -120,10 +127,10 @@ macro_rules! __select_biased_with_feature_impl {
     };
 
     // Done: has conditional arms - generate nested cfg
-    ([$($n:tt)*] [{$f:literal: $($arm:tt)*} $($rest:tt)*]) => {{
-        #[cfg(feature = $f)]
+    ([$($n:tt)*] [{($($cfg:tt)*): $($arm:tt)*} $($rest:tt)*]) => {{
+        #[cfg($($cfg)*)]
         { $crate::__select_biased_with_feature_gen!([$($n)* $($arm)*] [$($rest)*]) }
-        #[cfg(not(feature = $f))]
+        #[cfg(not($($cfg)*))]
         { $crate::__select_biased_with_feature_impl!([$($n)*] [$($rest)*]) }
     }};
 }
@@ -144,10 +151,10 @@ macro_rules! __select_biased_with_feature_expand {
     ([$($all:tt)*] []) => {
         $crate::futures::select_biased! { $($all)* }
     };
-    ([$($collected:tt)*] [{$f:literal: $($arm:tt)*} $($rest:tt)*]) => {{
-        #[cfg(feature = $f)]
+    ([$($collected:tt)*] [{($($cfg:tt)*): $($arm:tt)*} $($rest:tt)*]) => {{
+        #[cfg($($cfg)*)]
         { $crate::__select_biased_with_feature_expand!([$($collected)* $($arm)*] [$($rest)*]) }
-        #[cfg(not(feature = $f))]
+        #[cfg(not($($cfg)*))]
         { $crate::__select_biased_with_feature_expand!([$($collected)*] [$($rest)*]) }
     }};
 }
