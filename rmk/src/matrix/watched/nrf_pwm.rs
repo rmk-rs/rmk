@@ -272,8 +272,11 @@ struct Routes {
     keys: [u32; MAX_KEYS],
     /// The channel that counts the edges of each GPIOTE channel as strays.
     strays: [u32; MAX_KEYS],
+    all_strays: u32,
     /// The channels that are on during the whole watch.
     always: u32,
+    /// The channels that the groups turn on and off.
+    grouped: u32,
 }
 
 impl Routes {
@@ -319,22 +322,17 @@ impl Routes {
             key_edges[key] = ppi[0].0 as usize;
             strays[key] = link(&ppi[2], edge, address(STRAY_COUNTER.tasks_count()), 0);
         }
+        let all_strays = strays.iter().fold(0, |all, stray| all | stray);
         Self {
             gpiote,
             groups,
             key_edges,
             keys,
             strays,
+            all_strays,
             always,
+            grouped: keys.iter().fold(all_strays, |all, key| all | key),
         }
-    }
-
-    /// The channels that the groups turn on and off.
-    fn grouped(&self) -> u32 {
-        self.keys
-            .iter()
-            .chain(&self.strays)
-            .fold(0, |all, channels| all | channels)
     }
 }
 
@@ -355,7 +353,11 @@ impl<'a> Watch<'a> {
         let (pwm, ppi_regs, gpiote_regs) = (pac::PWM0, pac::PPI, pac::GPIOTE);
 
         sequence.fill(PWM_IDLE);
+        // In a key's period, every edge is a stray but those of the keys on the same output pin.
         let mut groups = routes.keys;
+        for group in &mut groups[..keys.len()] {
+            *group |= routes.all_strays;
+        }
         for (index, key) in keys.iter().enumerate() {
             // A pin takes only one PWM or GPIOTE channel: that of the first key on it.
             let out = keys.iter().position(|other| other.col == key.col).unwrap_or(index);
@@ -384,13 +386,9 @@ impl<'a> Watch<'a> {
                 .ch(routes.key_edges[index])
                 .eep()
                 .write_value(address(gpiote_regs.events_in(channel)));
-            // In the periods of the other output pins, an edge on this key's input pin is a stray.
             for (group, other) in groups.iter_mut().zip(keys) {
-                if !keys.contains(&KeyPos {
-                    row: key.row,
-                    col: other.col,
-                }) {
-                    *group |= routes.strays[input];
+                if other.col == key.col {
+                    *group &= !routes.strays[input];
                 }
             }
 
@@ -426,7 +424,7 @@ impl<'a> Watch<'a> {
         let _ = STRAY_COUNTER.events_compare(0).read();
         WOKE.store(false, Ordering::Relaxed);
         unpend_and_enable_interrupts();
-        ppi_regs.chenclr().write_value(pac::ppi::regs::Chen(routes.grouped()));
+        ppi_regs.chenclr().write_value(pac::ppi::regs::Chen(routes.grouped));
         pac::RTC2.evtenset().write(|w| w.set_tick(true));
         ppi_regs.chenset().write_value(pac::ppi::regs::Chen(routes.always));
         // The first pulses come at the next tick, up to a cycle after the CPU's scan.
@@ -440,7 +438,7 @@ impl Drop for Watch<'_> {
         // From here on no tick starts a sequence.
         ppi_regs
             .chenclr()
-            .write_value(pac::ppi::regs::Chen(self.routes.always | self.routes.grouped()));
+            .write_value(pac::ppi::regs::Chen(self.routes.always | self.routes.grouped));
         pwm.tasks_stop().write_value(1);
         pac::RTC2.evtenclr().write(|w| w.set_tick(true));
         disable_interrupts();
