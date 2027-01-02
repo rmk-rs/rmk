@@ -67,19 +67,18 @@ pub fn parse_event_config(tokens: impl Into<TokenStream>) -> Result<EventConfig,
     })
 }
 
+fn event_static_name(type_name: &syn::Ident, suffix: &str) -> syn::Ident {
+    let name = to_upper_snake_case(&type_name.to_string());
+    syn::Ident::new(&format!("{name}_EVENT_{suffix}"), type_name.span())
+}
+
 /// Generate MPSC channel static and trait implementations.
 fn generate_mpsc_channel(
     type_name: &syn::Ident,
     where_clause: Option<&syn::WhereClause>,
     channel_size: Option<TokenStream>,
 ) -> (TokenStream, TokenStream) {
-    let channel_name = syn::Ident::new(
-        &format!(
-            "{}_EVENT_CHANNEL",
-            to_upper_snake_case(&type_name.to_string())
-        ),
-        type_name.span(),
-    );
+    let channel_name = event_static_name(type_name, "CHANNEL");
 
     let cap = channel_size.unwrap_or_else(|| quote! { 8 });
 
@@ -144,13 +143,7 @@ fn generate_pubsub_channel(
     where_clause: Option<&syn::WhereClause>,
     config: &EventConfig,
 ) -> (TokenStream, TokenStream) {
-    let channel_name = syn::Ident::new(
-        &format!(
-            "{}_EVENT_CHANNEL",
-            to_upper_snake_case(&type_name.to_string())
-        ),
-        type_name.span(),
-    );
+    let channel_name = event_static_name(type_name, "CHANNEL");
 
     let cap = config.channel_size.clone().unwrap_or_else(|| quote! { 1 });
     let subs_val = config.subs.clone().unwrap_or_else(|| quote! { 4 });
@@ -239,13 +232,7 @@ fn generate_state_watch(
     where_clause: Option<&syn::WhereClause>,
     subs: Option<TokenStream>,
 ) -> (TokenStream, TokenStream) {
-    let watch_name = syn::Ident::new(
-        &format!(
-            "{}_EVENT_WATCH",
-            to_upper_snake_case(&type_name.to_string())
-        ),
-        type_name.span(),
-    );
+    let watch_name = event_static_name(type_name, "WATCH");
 
     let subs_val = subs.unwrap_or_else(|| quote! { 4 });
 
