@@ -99,6 +99,15 @@ pub(crate) async fn wait_for_connection_status(f: impl Fn(&ConnectionStatus) -> 
 
 /// Read-modify-write the connection status atomically.
 pub(crate) fn update_status(f: impl FnOnce(&mut ConnectionStatus)) {
+    let mut f = Some(f);
+    update_status_inner(&mut |c| {
+        if let Some(f) = f.take() {
+            f(c);
+        }
+    });
+}
+
+fn update_status_inner(f: &mut dyn FnMut(&mut ConnectionStatus)) {
     let Some((prev, new)) = CONNECTION_STATUS.lock(|c| {
         let mut c = c.borrow_mut();
         let prev = c.clone();
