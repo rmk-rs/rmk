@@ -93,9 +93,9 @@ impl<P: PacketPool> Write for RynkBleTx<'_, '_, '_, P> {
         } else {
             // ATT notifications have a three-byte header. Larger payloads would be truncated.
             let chunk_size = RYNK_BLE_CHUNK_SIZE.min(usize::from(self.conn.raw().att_mtu()) - 3);
-            let input = self.host.custom.input_data.clone().to_raw();
+            let input = self.host.custom.input_data.to_raw();
             for chunk in buf.chunks(chunk_size) {
-                if let Err(e) = input.notify_raw(self.conn, chunk, true).await {
+                if let Err(e) = input.notify_raw(self.conn, chunk, false).await {
                     error!("Failed to notify Rynk reply: {:?}", e);
                     return Err(HostTransportError);
                 }
