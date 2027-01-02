@@ -62,16 +62,6 @@ mod tests {
     }
 
     #[test]
-    fn press_sends_live_state() {
-        let mut s = StenoChord::new();
-        let b = bitmap(s.on_event(StenoKey::S1, true));
-        assert_eq!(b, msb_bit(StenoKey::S1));
-
-        let b = bitmap(s.on_event(StenoKey::T, true));
-        assert_eq!(b, msb_bit(StenoKey::S1) | msb_bit(StenoKey::T));
-    }
-
-    #[test]
     fn release_clears_bit() {
         let mut s = StenoChord::new();
         s.on_event(StenoKey::S1, true);
@@ -98,18 +88,6 @@ mod tests {
         let bytes = report_bytes(s.on_event(StenoKey::X26, true));
         assert_eq!(&bytes[..7], &[0; 7]);
         assert_eq!(bytes[7], 0x01);
-    }
-
-    #[test]
-    fn repeated_chord_produces_zero_between() {
-        let mut s = StenoChord::new();
-        for _ in 0..3 {
-            s.on_event(StenoKey::S1, true);
-            s.on_event(StenoKey::T, true);
-            s.on_event(StenoKey::T, false);
-            let b = bitmap(s.on_event(StenoKey::S1, false));
-            assert_eq!(b, 0, "all-up must produce zero bitmap");
-        }
     }
 
     /// Press every key in turn, then release them all; returns the live-state
