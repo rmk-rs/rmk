@@ -1,7 +1,7 @@
 use core::cell::RefCell;
 use core::future::{Future, poll_fn};
 use core::pin::pin;
-#[cfg(feature = "_ble")]
+#[cfg(any(feature = "_ble", not(feature = "_no_usb")))]
 use core::sync::atomic::{AtomicU8, Ordering};
 use core::task::Poll;
 
@@ -124,7 +124,7 @@ pub(crate) fn update_connection_status(f: &mut dyn FnMut(&mut ConnectionStatus))
     }) else {
         return;
     };
-    #[cfg(not(feature = "_ble"))]
+    #[cfg(all(not(feature = "_ble"), feature = "_no_usb"))]
     let _ = prev_selected;
 
     let new_active = new.decide_active();
@@ -135,32 +135,30 @@ pub(crate) fn update_connection_status(f: &mut dyn FnMut(&mut ConnectionStatus))
         // the new state and routes to the new channel rather than the one
         // about to be cleared.
         crate::channel::clear_and_release_report_channel(prev_active);
-        #[cfg(all(not(feature = "_ble"), not(feature = "_no_usb")))]
-        publish_event(LedIndicatorEvent::new(LedIndicator::default()));
     }
 
-    #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
+    #[cfg(not(feature = "_no_usb"))]
     if matches!(new.usb, UsbState::Disabled | UsbState::Enabled) {
         USB_LEDS.store(0, Ordering::Relaxed);
     }
     #[cfg(feature = "_ble")]
-    {
-        for (ble, leds) in new.ble.iter().zip(&BLE_LEDS) {
-            if ble.state != BleState::Connected {
-                leds.store(0, Ordering::Relaxed);
-            }
+    for (ble, leds) in new.ble.iter().zip(&BLE_LEDS) {
+        if ble.state != BleState::Connected {
+            leds.store(0, Ordering::Relaxed);
         }
-        if prev_active != new_active || (new_active == Some(ConnectionType::Ble) && prev_selected != new.selected) {
-            let bits = match new_active {
-                #[cfg(not(feature = "_no_usb"))]
-                Some(ConnectionType::Usb) => USB_LEDS.load(Ordering::Relaxed),
-                Some(ConnectionType::Ble) => BLE_LEDS
-                    .get(new.selected as usize)
-                    .map_or(0, |leds| leds.load(Ordering::Relaxed)),
-                _ => 0,
-            };
-            publish_event(LedIndicatorEvent::new(LedIndicator::from_bits(bits)));
-        }
+    }
+    #[cfg(any(feature = "_ble", not(feature = "_no_usb")))]
+    if prev_active != new_active || (new_active == Some(ConnectionType::Ble) && prev_selected != new.selected) {
+        let bits = match new_active {
+            #[cfg(not(feature = "_no_usb"))]
+            Some(ConnectionType::Usb) => USB_LEDS.load(Ordering::Relaxed),
+            #[cfg(feature = "_ble")]
+            Some(ConnectionType::Ble) => BLE_LEDS
+                .get(new.selected as usize)
+                .map_or(0, |leds| leds.load(Ordering::Relaxed)),
+            _ => 0,
+        };
+        publish_event(LedIndicatorEvent::new(LedIndicator::from_bits(bits)));
     }
 
     publish_event(ConnectionStatusChangeEvent(new));
@@ -263,9 +261,8 @@ pub(crate) fn try_send_hid_report(report: Report) {
     }
 }
 
-// Hosts only send lock LEDs when they change. Keep the last report for each live host
-// when BLE can switch hosts; USB-only keyboards publish directly.
-#[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
+// Hosts only send lock LEDs when they change. Keep the last report for each live host.
+#[cfg(not(feature = "_no_usb"))]
 static USB_LEDS: AtomicU8 = AtomicU8::new(0);
 #[cfg(feature = "_ble")]
 static BLE_LEDS: [AtomicU8; crate::TOTAL_BLE_PROFILES] = [const { AtomicU8::new(0) }; crate::TOTAL_BLE_PROFILES];
@@ -282,7 +279,6 @@ pub(crate) fn set_ble_led_indicator(profile: u8, indicator: LedIndicator) {
 
 #[cfg(not(feature = "_no_usb"))]
 pub(crate) fn set_usb_led_indicator(indicator: LedIndicator) {
-    #[cfg(feature = "_ble")]
     USB_LEDS.store(indicator.into_bits(), Ordering::Relaxed);
     if active_transport() == Some(ConnectionType::Usb) {
         publish_event(LedIndicatorEvent::new(indicator));
