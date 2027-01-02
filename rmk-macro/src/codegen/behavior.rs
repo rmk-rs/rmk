@@ -11,7 +11,7 @@ use rmk_config::resolved::behavior::{
 
 use super::action_parser::{
     ActionProfiles, SetterTable, expand_profile, expand_profile_name, parse_action, parse_key,
-    parse_name_list, sorted_keys,
+    parse_name_list,
 };
 
 fn expand_tri_layer(tri_layer: &Option<[u8; 3]>) -> proc_macro2::TokenStream {
@@ -125,26 +125,20 @@ fn expand_morse_action_pair(action_pair: &MorseActionPair) -> proc_macro2::Token
 }
 
 /// Statements filling `behavior_config.morse` in place.
-fn expand_morse(morse: &Option<Morse>) -> proc_macro2::TokenStream {
+fn expand_morse(morse: &Option<Morse>, profile_names: &[String]) -> proc_macro2::TokenStream {
     if let Some(config) = morse {
         let enable_flow_tap = config.enable_flow_tap;
         let prior_idle_time_ms = config.prior_idle_time_ms;
         let default_profile = expand_profile(&config.default_profile);
 
-        let profiles_ref = if config.profiles.is_empty() {
-            None
-        } else {
-            Some(config.profiles.clone())
-        };
-        let morses = expand_morses(&config.morses, &profiles_ref);
+        let morses = expand_morses(&config.morses, &config.profiles);
 
         // Interned morse profile table, in the same sorted-name order used by
         // `morse_profile` when it emits per-key indices. The pushes can't overflow:
         // the profile count is validated against the capacity in `behavior()`.
-        let profile_tokens = sorted_keys(&config.profiles).into_iter().map(|name| {
-            let profile = config.profiles.get(&name).expect("name from same map");
-            expand_profile(profile)
-        });
+        let profile_tokens = profile_names
+            .iter()
+            .map(|name| expand_profile(&config.profiles[name]));
 
         quote! {
             behavior_config.morse.enable_flow_tap = #enable_flow_tap;
@@ -240,15 +234,14 @@ fn expand_macros(macros: &Option<Macros>) -> proc_macro2::TokenStream {
 
 fn expand_morses(
     morses: &[MorseKey],
-    profiles: &Option<HashMap<String, MorseProfile>>,
+    profiles: &HashMap<String, MorseProfile>,
 ) -> proc_macro2::TokenStream {
     if morses.is_empty() {
         return quote! {};
     }
     let morses_def = morses.iter().map(|morse| {
         let profile = if let Some(profile_name) = &morse.profile {
-            let morse_profile = expand_profile_name(profile_name, profiles);
-            quote! { #morse_profile }
+            expand_profile_name(profile_name, profiles)
         } else {
             quote! { rmk::types::morse::MorseProfile::const_default() }
         };
@@ -527,7 +520,7 @@ pub(crate) fn expand_behavior_config(behavior: &Behavior) -> proc_macro2::TokenS
     let combos = expand_combos(&behavior.combos, &profiles);
     let macros = expand_macros(&behavior.macros);
     let forks = expand_forks(&behavior.forks, &profiles);
-    let morse = expand_morse(&behavior.morse);
+    let morse = expand_morse(&behavior.morse, &profiles.morse);
     let auto_mouse_layer = expand_auto_mouse_layer(&behavior.auto_mouse_layer);
     let mouse_key = if let Some(cfg) = &behavior.mouse_key {
         let args = [
@@ -724,7 +717,7 @@ mod tests {
             hold_actions: None,
             morse_actions: None,
         }];
-        let tokens = expand_morses(&morses, &None).to_string();
+        let tokens = expand_morses(&morses, &HashMap::new()).to_string();
         assert!(tokens.contains("Action :: No"), "{tokens}");
         assert!(tokens.contains("HidKeyCode :: F2"), "{tokens}");
     }
@@ -748,6 +741,6 @@ mod tests {
             hold_actions: None,
             morse_actions: None,
         }];
-        let _ = expand_morses(&morses, &None);
+        let _ = expand_morses(&morses, &HashMap::new());
     }
 }

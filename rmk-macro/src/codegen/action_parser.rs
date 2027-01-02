@@ -20,20 +20,15 @@ pub(crate) struct ActionProfiles {
 
 impl ActionProfiles {
     pub(crate) fn from_behavior(behavior: &Behavior) -> Self {
-        let morse = behavior
+        let mut morse: Vec<String> = behavior
             .morse
             .as_ref()
-            .map(|m| sorted_keys(&m.profiles))
+            .map(|m| m.profiles.keys().cloned().collect())
             .unwrap_or_default();
+        morse.sort();
         let sticky = behavior.sticky_key.profiles.keys().cloned().collect();
         Self { morse, sticky }
     }
-}
-
-pub(crate) fn sorted_keys<V>(map: &HashMap<String, V>) -> Vec<String> {
-    let mut names: Vec<String> = map.keys().cloned().collect();
-    names.sort();
-    names
 }
 
 #[derive(Default)]
@@ -232,24 +227,19 @@ fn expand_timeout(field: &str, value: &Option<u64>, bits: u8) -> proc_macro2::To
 
 pub(crate) fn expand_profile_name(
     profile_name: &str,
-    profiles: &Option<HashMap<String, MorseProfile>>,
+    profiles: &HashMap<String, MorseProfile>,
 ) -> proc_macro2::TokenStream {
-    if let Some(profiles) = profiles {
-        if let Some(profile) = profiles.get(profile_name) {
-            let morse_profile = expand_profile(profile);
-            quote! { #morse_profile }
-        } else {
-            panic_unknown_profile_in(
-                profile_name,
-                profiles.keys().map(String::as_str),
-                "behavior.morse.profiles",
-            );
-        }
-    } else {
-        panic!(
+    match profiles.get(profile_name) {
+        Some(profile) => expand_profile(profile),
+        None if profiles.is_empty() => panic!(
             "\n\u{274c} behavior.morse.profiles is missing, so `{:?}` profile name is not found",
             profile_name
-        );
+        ),
+        None => panic_unknown_profile_in(
+            profile_name,
+            profiles.keys().map(String::as_str),
+            "behavior.morse.profiles",
+        ),
     }
 }
 
