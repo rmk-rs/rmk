@@ -855,6 +855,22 @@ impl<'a> KeyMap<'a> {
     }
 
     #[cfg(feature = "rynk")]
+    pub(crate) fn with_sticky_profile<R>(
+        &self,
+        idx: u8,
+        f: impl FnOnce(
+            crate::config::behavior::StickyProfile,
+            rmk_types::key_group::BuiltinKeyGroup,
+            &[rmk_types::key_group::KeyGroupItem],
+        ) -> R,
+    ) -> Option<R> {
+        let inner = self.inner.borrow();
+        let profile = *inner.behavior.sticky_key.get(idx)?;
+        let (builtin, keys) = inner.key_groups.read_parts(KeyGroupId::Sticky(idx).index());
+        Some(f(profile, builtin, keys))
+    }
+
+    #[cfg(all(test, feature = "rynk"))]
     pub(crate) fn get_sticky_profile(&self, idx: u8) -> Option<rmk_types::sticky::StickyProfile> {
         let inner = self.inner.borrow();
         let profile = *inner.behavior.sticky_key.get(idx)?;
