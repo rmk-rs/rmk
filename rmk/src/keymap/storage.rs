@@ -1,12 +1,11 @@
 use embassy_time::Duration;
 use embedded_storage_async::nor_flash::NorFlash as AsyncNorFlash;
-use rmk_types::combo::Combo as ComboConfig;
 use rmk_types::constants::MACRO_CHUNK_SIZE;
 use rmk_types::sticky::STICKY_PROFILE_DEFAULT;
 
 use super::key_groups::KeyGroupId;
 use crate::config::BehaviorConfig;
-use crate::config::behavior::{AutoMouseLayer, Combo};
+use crate::config::behavior::{AutoMouseLayer, Combo, EMPTY_COMBO};
 use crate::keymap::KeymapData;
 use crate::storage::schema::StorageKey;
 use crate::storage::{Storage, print_storage_error};
@@ -144,7 +143,6 @@ impl<const ROW: usize, const COL: usize, const NUM_LAYER: usize, const NUM_ENCOD
             }
         }
         // Write empty slots too, so a combo added over the host protocol is cleared.
-        static EMPTY_COMBO: ComboConfig = ComboConfig::empty();
         for (idx, combo) in behavior.combo.combos.iter().enumerate() {
             let config = combo.as_ref().map_or(&EMPTY_COMBO, |Combo(c)| c);
             log_err(storage.put(StorageKey::combo(idx as u8), config).await);

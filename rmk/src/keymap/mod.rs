@@ -961,6 +961,9 @@ impl<'a> KeyMap<'a> {
 
     #[cfg(feature = "host")]
     pub(crate) fn with_morses<R>(&self, f: impl FnOnce(&[Morse]) -> R) -> R {
+        if crate::MAX_MORSES == 0 {
+            return f(&[]);
+        }
         let inner = self.inner.borrow();
         f(&inner.behavior.morse.morses)
     }

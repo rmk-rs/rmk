@@ -7,9 +7,7 @@ use rmk_types::protocol::rynk::{GetComboBulkRequest, RynkError, RynkMessage, Set
 use super::super::RynkService;
 use super::bulk::{bulk_page, take_bulk, take_element};
 use super::{Handle, HandleBulk};
-use crate::config::behavior::Combo;
-
-static EMPTY_COMBO: ComboConfig = ComboConfig::empty();
+use crate::config::behavior::{Combo, EMPTY_COMBO};
 
 impl HandleBulk<GetCombo> for RynkService<'_> {
     async fn handle_bulk(&self, msg: &mut RynkMessage<'_>) -> Result<(), RynkError> {
