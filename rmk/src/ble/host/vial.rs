@@ -5,7 +5,7 @@ use embassy_sync::channel::Channel;
 use embedded_io_async::{ErrorType, Read, Write};
 use trouble_host::prelude::*;
 
-use super::GattWriteResult;
+use super::{GattWriteData, GattWriteResult};
 use crate::ble::ble_server::{Server, VialGattService};
 use crate::host::transport::HostTransportError;
 use crate::host::via::VialService;
@@ -24,16 +24,28 @@ impl<'a> HostConnection<'a> {
         }
     }
 
-    pub(crate) async fn handle_write(&self, handle: u16, data: &[u8], encrypted: bool) -> GattWriteResult {
+    pub(crate) async fn handle_write(
+        &self,
+        handle: u16,
+        data: &(impl GattWriteData + ?Sized),
+        encrypted: bool,
+    ) -> GattWriteResult {
         if handle == self.hid.output_data.handle {
             if !encrypted {
                 return GattWriteResult::Handled;
             }
-            if let Ok(message) = data.try_into() {
-                debug!("Got Vial packet: {:?}", data);
+            let packet = data.with_bytes(|bytes| match bytes.try_into() {
+                Ok(message) => {
+                    debug!("Got Vial packet: {:?}", bytes);
+                    Some(message)
+                }
+                Err(_) => {
+                    warn!("Wrong Vial packet data: {:?}", bytes);
+                    None
+                }
+            });
+            if let Some(message) = packet {
                 self.incoming.send(message).await;
-            } else {
-                warn!("Wrong Vial packet data: {:?}", data);
             }
             GattWriteResult::Handled
         } else if self.hid.input_data.cccd_handle == Some(handle) {

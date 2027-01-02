@@ -2,7 +2,6 @@ use rmk_types::ble::BleState;
 use rmk_types::led_indicator::LedIndicator;
 use trouble_host::prelude::*;
 
-use super::GATT_WRITE_BUFFER_SIZE;
 use super::ble_server::{HidConnection, Server};
 #[cfg(feature = "dongle")]
 use super::dongle_event;
@@ -117,15 +116,8 @@ pub(super) async fn gatt_events_task(
                         };
                         let encrypted = security_level.encrypted();
 
-                        // trouble-host 0.7 exposes written bytes via a closure; copy them out
-                        // once so the dispatch below (which awaits) can use them freely.
-                        let mut data_buf = [0u8; GATT_WRITE_BUFFER_SIZE];
-                        let data_len = event.with_data(|_, data| {
-                            let n = data.len().min(data_buf.len());
-                            data_buf[..n].copy_from_slice(&data[..n]);
-                            data.len()
-                        });
-                        let data = &data_buf[..data_len.min(data_buf.len())];
+                        // Read write payloads directly from `event.with_data` without
+                        // staging a full GATT payload buffer across `.await`.
                         let mut control_point_write = false;
                         #[cfg(feature = "dongle")]
                         if profile_id == crate::channel::DONGLE_PROFILE
@@ -135,13 +127,15 @@ pub(super) async fn gatt_events_task(
                         }
 
                         if event.handle() == output_keyboard.handle {
-                            if data_len == 1 && encrypted {
-                                let led_indicator = LedIndicator::from_bits(data[0]);
-                                debug!("Got keyboard state: {:?}", led_indicator);
-                                set_ble_led_indicator(profile_id, led_indicator);
-                            } else {
-                                warn!("Wrong keyboard state data: {:?}", data);
-                            }
+                            event.with_data(|_, data| {
+                                if data.len() == 1 && encrypted {
+                                    let led_indicator = LedIndicator::from_bits(data[0]);
+                                    debug!("Got keyboard state: {:?}", led_indicator);
+                                    set_ble_led_indicator(profile_id, led_indicator);
+                                } else {
+                                    warn!("Wrong keyboard state data: {:?}", data);
+                                }
+                            });
                         } else if event.handle() == input_keyboard.cccd_handle.expect("No CCCD for input keyboard")
                             || event.handle() == mouse.cccd_handle.expect("No CCCD for mouse report")
                             || event.handle() == media.cccd_handle.expect("No CCCD for media report")
@@ -153,23 +147,25 @@ pub(super) async fn gatt_events_task(
                             control_point_write = true;
                         } else if is_custom_message {
                             #[cfg(all(feature = "dongle", feature = "custom_message"))]
-                            match postcard::from_bytes::<crate::custom_message::CustomMessage>(data) {
-                                Ok(message) => match message.target {
-                                    #[cfg(feature = "split")]
-                                    crate::custom_message::CustomMessageTarget::Peripherals => {
-                                        crate::custom_message::send(message)
-                                    }
-                                    crate::custom_message::CustomMessageTarget::Central => {
-                                        crate::event::publish_event(message)
-                                    }
-                                    _ => (),
-                                },
-                                Err(_) => warn!("[ble] undecodable custom message dropped"),
-                            }
+                            event.with_data(|_, data| {
+                                match postcard::from_bytes::<crate::custom_message::CustomMessage>(data) {
+                                    Ok(message) => match message.target {
+                                        #[cfg(feature = "split")]
+                                        crate::custom_message::CustomMessageTarget::Peripherals => {
+                                            crate::custom_message::send(message)
+                                        }
+                                        crate::custom_message::CustomMessageTarget::Central => {
+                                            crate::event::publish_event(message)
+                                        }
+                                        _ => (),
+                                    },
+                                    Err(_) => warn!("[ble] undecodable custom message dropped"),
+                                }
+                            });
                         } else {
                             #[cfg(feature = "host")]
                             if let Some(host) = host {
-                                match host.handle_write(event.handle(), data, encrypted).await {
+                                match host.handle_write(event.handle(), event, encrypted).await {
                                     GattWriteResult::Handled => {}
                                     GattWriteResult::CccdWrite => cccd_updated = true,
                                     GattWriteResult::HidControlPoint => control_point_write = true,
@@ -188,13 +184,15 @@ pub(super) async fn gatt_events_task(
                             // HID Class spec opcodes for the HID Control Point characteristic:
                             //   - 0: HID_CTRL_SUSPEND
                             //   - 1: HID_CTRL_EXIT_SUSPEND
-                            if data_len == 1 {
-                                match data[0] {
-                                    0 => set_ble_host_suspended(profile_id, true),
-                                    1 => set_ble_host_suspended(profile_id, false),
-                                    _ => {}
+                            event.with_data(|_, data| {
+                                if data.len() == 1 {
+                                    match data[0] {
+                                        0 => set_ble_host_suspended(profile_id, true),
+                                        1 => set_ble_host_suspended(profile_id, false),
+                                        _ => {}
+                                    }
                                 }
-                            }
+                            });
                         }
 
                         if encrypted {

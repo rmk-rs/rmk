@@ -8,7 +8,7 @@ use embedded_io_async::{ErrorType, Write};
 use rmk_types::protocol::rynk::{RYNK_BLE_CHUNK_SIZE, RYNK_HID_REPORT_SIZE};
 use trouble_host::prelude::*;
 
-use super::GattWriteResult;
+use super::{GattWriteData, GattWriteResult};
 use crate::ble::ble_server::{RynkGattService, RynkHidService, Server};
 use crate::host::rynk::RynkService;
 use crate::host::transport::HostTransportError;
@@ -19,7 +19,8 @@ pub(crate) struct HostConnection<'a> {
     hid: &'a RynkHidService,
     // Configuration writes select the reply route because the OS can subscribe to HID on its own.
     reply_over_hid: Cell<bool>,
-    pipe: Pipe<NoopRawMutex, 512>,
+    // Small streaming handoff into `RynkService::run`'s frame buffer.
+    pipe: Pipe<NoopRawMutex, 64>,
 }
 
 impl<'a> HostConnection<'a> {
@@ -32,20 +33,39 @@ impl<'a> HostConnection<'a> {
         }
     }
 
-    pub(crate) async fn handle_write(&self, handle: u16, data: &[u8], encrypted: bool) -> GattWriteResult {
+    pub(crate) async fn handle_write(
+        &self,
+        handle: u16,
+        data: &(impl GattWriteData + ?Sized),
+        encrypted: bool,
+    ) -> GattWriteResult {
         let hid = handle == self.hid.output_data.handle;
         if hid || handle == self.custom.output_data.handle {
             if !encrypted {
-                warn!("Rynk: dropping {}-byte write on unencrypted link", data.len());
+                data.with_bytes(|bytes| warn!("Rynk: dropping {}-byte write on unencrypted link", bytes.len()));
                 return GattWriteResult::Handled;
             }
-            if hid && data.len() != RYNK_HID_REPORT_SIZE {
-                warn!("Wrong Rynk HID report size: {}", data.len());
+            let len = data.with_bytes(|bytes| bytes.len());
+            if hid && len != RYNK_HID_REPORT_SIZE {
+                warn!("Wrong Rynk HID report size: {}", len);
                 return GattWriteResult::Handled;
             }
-            if !data.is_empty() {
+            if len > 0 {
                 self.reply_over_hid.set(hid);
-                self.pipe.write_all(data).await;
+                // Stream in 32-byte chunks so the GATT event task never stages a full
+                // 244-byte write payload across `.await`.
+                let mut offset = 0;
+                while offset < len {
+                    let mut chunk = [0u8; RYNK_HID_REPORT_SIZE];
+                    let n = data.with_bytes(|bytes| {
+                        let rest = &bytes[offset..];
+                        let n = rest.len().min(chunk.len());
+                        chunk[..n].copy_from_slice(&rest[..n]);
+                        n
+                    });
+                    self.pipe.write_all(&chunk[..n]).await;
+                    offset += n;
+                }
             }
             GattWriteResult::Handled
         } else if self.custom.input_data.cccd_handle == Some(handle) || self.hid.input_data.cccd_handle == Some(handle)

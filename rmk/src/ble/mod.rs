@@ -21,7 +21,7 @@ use crate::ble::battery_service::BleBatteryServer;
 use crate::ble::ble_server::{HidConnection, Server};
 use crate::ble::gatt::gatt_events_task;
 #[cfg(feature = "host")]
-use crate::ble::host::{HOST_WRITE_BUFFER_SIZE, HostConnection};
+use crate::ble::host::HostConnection;
 #[cfg(not(feature = "split"))]
 use crate::ble_stack::NoopHandler;
 use crate::ble_stack::adv::{Adv, advertise};
@@ -70,20 +70,6 @@ pub const NUM_HOST_LINKS: usize = crate::NUM_HOST_LINKS;
 pub const CONNECTIONS_MAX: usize = crate::NUM_SPLIT_PERIPHERALS + NUM_HOST_LINKS;
 // Fixed ATT/SMP/signalling channels do not consume dynamic L2CAP slots.
 const L2CAP_CHANNELS_MAX: usize = 0;
-// Custom messages share the GATT write dispatcher with the host protocol.
-const GATT_WRITE_BUFFER_SIZE: usize = {
-    #[cfg(feature = "host")]
-    let size = HOST_WRITE_BUFFER_SIZE;
-    #[cfg(not(feature = "host"))]
-    let size = 32;
-    #[cfg(all(feature = "dongle", feature = "custom_message"))]
-    let size = {
-        let custom =
-            <crate::custom_message::CustomMessage as postcard::experimental::max_size::MaxSize>::POSTCARD_MAX_SIZE;
-        if custom > size { custom } else { size }
-    };
-    size
-};
 /// Default SDC Link Layer TX/RX packet size, in bytes.
 pub const SDC_PACKET_SIZE: usize = 251;
 /// Default number of SDC TX packet buffers per connection.

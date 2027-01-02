@@ -15,33 +15,6 @@ use crate::state::current_ble_status;
 use crate::storage::schema::ProfileInfo;
 use crate::test_support::test_block_on as block_on;
 
-#[cfg(all(feature = "dongle", feature = "custom_message"))]
-#[test]
-fn custom_messages_survive_gatt_write_staging() {
-    use postcard::experimental::max_size::MaxSize;
-
-    use crate::custom_message::{CustomMessage, CustomMessageTarget};
-
-    for target in [CustomMessageTarget::Central, CustomMessageTarget::Peripherals] {
-        for len in [0, 30, 31, crate::MAX_CUSTOM_MESSAGE_SIZE]
-            .into_iter()
-            .filter(|len| *len <= crate::MAX_CUSTOM_MESSAGE_SIZE)
-        {
-            let payload = vec![0xA5; len];
-            let message = CustomMessage::new(&payload, target).unwrap();
-            let mut wire = [0; CustomMessage::POSTCARD_MAX_SIZE];
-            let encoded = postcard::to_slice(&message, &mut wire).unwrap();
-            let mut staged = [0; super::GATT_WRITE_BUFFER_SIZE];
-            let copied = encoded.len().min(staged.len());
-            staged[..copied].copy_from_slice(&encoded[..copied]);
-            let decoded = postcard::from_bytes::<CustomMessage>(&staged[..copied])
-                .expect("a valid custom message must survive GATT write staging");
-            assert_eq!(decoded.data.as_slice(), payload);
-            assert_eq!(decoded.target, target);
-        }
-    }
-}
-
 fn ble_status_test_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))
