@@ -45,7 +45,7 @@ RMK_FEATURESETS=(
     "split,async_matrix,ext_adv"
     "split,vial,async_matrix"
     "split,vial,async_matrix,_ble"
-    "split,vial,storage"
+    "split,vial,storage,custom_message"
     "passkey_entry"
     "split,vial,storage,passkey_entry"
     "vial,storage,steno"
@@ -65,7 +65,7 @@ RMK_FEATURESETS=(
 # Behavioral coverage only; RMK_FEATURESETS remains the compile/clippy matrix.
 RMK_TEST_FEATURESETS=(
     ""
-    "split,storage,async_matrix"
+    "split,storage,async_matrix,custom_message"
     "vial,host_lock,_no_usb,steno,passkey_entry"
     "rynk,_ble,split,async_matrix,storage"
     "rynk,_ble,ext_adv,split,async_matrix,storage"

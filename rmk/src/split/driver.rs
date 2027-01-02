@@ -4,6 +4,8 @@ use embassy_futures::select::{Either, select};
 use futures::FutureExt;
 
 use super::{PeripheralMatrixConfig, SplitMessage};
+#[cfg(all(feature = "custom_message", not(feature = "_ble")))]
+use crate::custom_message::{CustomMessageOut, CustomMessageTarget, next_for};
 #[cfg(feature = "dfu_split")]
 use crate::event::DfuCmdEvent;
 use crate::event::{KeyboardEvent, KeyboardEventSource, SubscribableEvent, publish_event, publish_event_async};
@@ -103,6 +105,8 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
         let mut sleep_sub = crate::event::SleepStateEvent::subscriber();
         #[cfg(feature = "dfu_split")]
         let mut dfu_sub = DfuCmdEvent::subscriber();
+        #[cfg(all(feature = "custom_message", not(feature = "_ble")))]
+        let mut custom_sub = CustomMessageOut::subscriber();
 
         // Send the current state when the session starts.
         for message in [
@@ -139,6 +143,7 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                     e = sleep_sub.next_event().fuse() => SplitMessage::SleepState(e.0),
                     with_feature("display"): e = wpm_sub.next_event().fuse() => SplitMessage::Wpm(e.0),
                     with_feature("display"): e = modifier_sub.next_event().fuse() => SplitMessage::Modifier(e.modifier.into_bits()),
+                    with_cfg(all(feature = "custom_message", not(feature = "_ble"))): message = next_for(&mut custom_sub, CustomMessageTarget::Peripherals).fuse() => SplitMessage::Custom(message),
                 }
             };
 
@@ -199,6 +204,8 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
             // Non-key events are drop-on-full to keep the split read loop responsive.
             SplitMessage::Pointing(e) => publish_event(e),
             SplitMessage::BatteryStatus(state) => crate::state::set_peripheral_battery(self.id, state.0),
+            #[cfg(all(feature = "custom_message", not(feature = "_ble")))]
+            SplitMessage::Custom(message) if message.target == CustomMessageTarget::Central => publish_event(message),
             #[cfg(feature = "dfu_split")]
             SplitMessage::FirmwareHashResponse(hash) => {
                 info!("dfu_split: stale hash response ({:#x}) in event loop", hash);
@@ -252,5 +259,87 @@ mod tests {
         let encoded = postcard::to_slice(&SplitMessage::BatteryStatus(status.into()), &mut buffer).unwrap();
         let decoded: SplitMessage = postcard::from_bytes(encoded).unwrap();
         assert!(matches!(decoded, SplitMessage::BatteryStatus(event) if event.0 == status));
+    }
+
+    #[cfg(all(feature = "custom_message", not(feature = "_ble")))]
+    #[test]
+    fn custom_messages_reach_their_target_over_serial() {
+        use std::cell::RefCell;
+        use std::collections::VecDeque;
+
+        use embassy_futures::select::select;
+        use embassy_futures::yield_now;
+
+        use super::*;
+        use crate::custom_message::{CustomMessage, CustomMessageTarget, send};
+        use crate::split::peripheral::SplitPeripheral;
+        use crate::test_support::test_block_on as block_on;
+
+        struct FakeLink<'a> {
+            incoming: VecDeque<SplitMessage>,
+            sent: &'a RefCell<Vec<CustomMessageTarget>>,
+        }
+
+        impl SplitReader for FakeLink<'_> {
+            async fn read(&mut self) -> Result<SplitMessage, SplitDriverError> {
+                match self.incoming.pop_front() {
+                    Some(message) => Ok(message),
+                    None => core::future::pending().await,
+                }
+            }
+        }
+
+        impl SplitWriter for FakeLink<'_> {
+            async fn write(&mut self, message: &SplitMessage) -> Result<usize, SplitDriverError> {
+                if let SplitMessage::Custom(message) = message {
+                    self.sent.borrow_mut().push(message.target);
+                }
+                Ok(0)
+            }
+        }
+
+        let message = |target| CustomMessage::new(b"hi", target).unwrap();
+        let sent = RefCell::new(Vec::new());
+        let link = || FakeLink {
+            incoming: [CustomMessageTarget::Central, CustomMessageTarget::Peripherals]
+                .map(|target| SplitMessage::Custom(message(target)))
+                .into(),
+            sent: &sent,
+        };
+        let send_to_all = async || {
+            // Let the link subscribe first.
+            yield_now().await;
+            for target in [CustomMessageTarget::Central, CustomMessageTarget::Peripherals] {
+                send(message(target));
+            }
+            for _ in 0..4 {
+                yield_now().await;
+            }
+        };
+        let mut delivered = CustomMessage::subscriber();
+
+        let config = PeripheralMatrixConfig {
+            rows: 1,
+            cols: 1,
+            row_offset: 0,
+            col_offset: 0,
+        };
+        let central = PeripheralManager::new(link(), 0, config);
+        block_on(select(central.run(), send_to_all()));
+        assert_eq!(
+            delivered.try_next_message_pure().unwrap().target,
+            CustomMessageTarget::Central
+        );
+        assert!(delivered.try_next_message_pure().is_none());
+        assert_eq!(sent.take(), [CustomMessageTarget::Peripherals]);
+
+        let mut peripheral = SplitPeripheral::new(link());
+        block_on(select(peripheral.run(), send_to_all()));
+        assert_eq!(
+            delivered.try_next_message_pure().unwrap().target,
+            CustomMessageTarget::Peripherals
+        );
+        assert!(delivered.try_next_message_pure().is_none());
+        assert_eq!(sent.take(), [CustomMessageTarget::Central]);
     }
 }

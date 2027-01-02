@@ -37,6 +37,7 @@ pub struct PeripheralMatrixConfig {
 #[repr(u8)]
 #[derive(Serialize, Deserialize, Debug, Clone, MaxSize)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum SplitMessage {
     /// Keyboard event, from peripheral to central
     Key(KeyboardEvent),
@@ -104,6 +105,11 @@ pub(crate) enum SplitMessage {
     /// Central → Peripheral: request system reset.
     #[cfg(feature = "dfu_split")]
     SystemReset,
+
+    /// Custom message, in either direction. BLE links have characteristics for these.
+    // Last, so that enabling it does not renumber the firmware update messages.
+    #[cfg(all(feature = "custom_message", not(feature = "_ble")))]
+    Custom(crate::custom_message::CustomMessage),
 }
 
 // -----------------------------------------------------------------------
