@@ -33,8 +33,8 @@ pub(crate) struct SplitBleService {
     pub(crate) message_to_peripheral: GattSplitMessage,
 
     #[cfg(feature = "custom_message")]
-    #[characteristic(uuid = "5f2a7c14-9b3e-4a51-8d76-2c1e4b8a6f03", read, notify)]
-    pub(crate) custom_to_central: heapless::Vec<u8, { crate::custom_message::CustomMessage::POSTCARD_MAX_SIZE }>,
+    #[characteristic(uuid = "5f2a7c14-9b3e-4a51-8d76-2c1e4b8a6f03", notify)]
+    pub(crate) custom_to_central: [u8; 0],
     #[cfg(feature = "custom_message")]
     #[characteristic(uuid = "5f2a7c15-9b3e-4a51-8d76-2c1e4b8a6f03", write_without_response, read)]
     pub(crate) custom_to_peripheral: heapless::Vec<u8, { crate::custom_message::CustomMessage::POSTCARD_MAX_SIZE }>,

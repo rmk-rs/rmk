@@ -15,7 +15,13 @@ use crate::event::{
 pub(crate) async fn notify(server: &Server<'_>, conn: &GattConnection<'_, '_, DefaultPacketPool>, event: &DongleEvent) {
     let mut buf = [0u8; DONGLE_EVENT_MAX];
     if let Ok(encoded) = postcard::to_slice(event, &mut buf) {
-        let _ = server.dongle_event_service.event.notify_raw(conn, encoded, false).await;
+        // Raw, so it shares the HID reports' `notify_raw` instance.
+        let _ = server
+            .dongle_event_service
+            .event
+            .to_raw()
+            .notify_raw(conn, encoded, false)
+            .await;
     }
 }
 
@@ -65,13 +71,15 @@ pub(crate) async fn run(server: &Server<'_>, conn: &GattConnection<'_, '_, Defau
     };
 
     #[cfg(feature = "custom_message")]
-    let forward_custom_message = async {
-        let custom_to_dongle = &server.dongle_event_service.custom_to_dongle;
-        crate::custom_message::forward(Some(CustomMessageTarget::Dongle), async |encoded| {
-            custom_to_dongle.notify_raw(conn, encoded, false).await
-        })
-        .await
-    };
+    let forward_custom_message = crate::custom_message::forward(Some(CustomMessageTarget::Dongle), async |encoded| {
+        // Raw, so it shares the HID reports' `notify_raw` instance.
+        server
+            .dongle_event_service
+            .custom_to_dongle
+            .to_raw()
+            .notify_raw(conn, encoded, false)
+            .await
+    });
 
     #[cfg(not(feature = "custom_message"))]
     embassy_futures::join::join(queue_events, notify_events).await;
