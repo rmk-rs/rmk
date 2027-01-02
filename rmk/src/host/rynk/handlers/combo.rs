@@ -7,18 +7,16 @@ use rmk_types::protocol::rynk::{GetComboBulkRequest, RynkError, RynkMessage, Set
 use super::super::RynkService;
 use super::bulk::{bulk_page, take_bulk, take_element};
 use super::{Handle, HandleBulk};
-use crate::config::behavior::Combo;
+use crate::config::behavior::{Combo, EMPTY_COMBO};
 
-impl Handle<GetCombo> for RynkService<'_> {
-    async fn handle(&self, idx: u8) -> Result<ComboConfig, RynkError> {
+impl HandleBulk<GetCombo> for RynkService<'_> {
+    async fn handle_bulk(&self, msg: &mut RynkMessage<'_>) -> Result<(), RynkError> {
+        let idx = msg.decode_request::<u8>()?;
         // Empty in-range slots return the empty config; OOR is an error.
         self.ctx.with_combos(|combos| {
-            if (idx as usize) >= combos.len() {
-                return Err(RynkError::Invalid);
-            }
-            Ok(combos[idx as usize]
-                .as_ref()
-                .map_or_else(ComboConfig::empty, |Combo(c)| c.clone()))
+            let slot = combos.get(idx as usize).ok_or(RynkError::Invalid)?;
+            let config = slot.as_ref().map_or(&EMPTY_COMBO, |Combo(c)| c);
+            msg.encode_response(config)
         })
     }
 }
@@ -41,7 +39,7 @@ impl HandleBulk<GetComboBulk> for RynkService<'_> {
         // out-of-range `start_index` yields an empty page.
         self.ctx.with_combos(|combos| {
             let page = bulk_page(req.start_index as usize, cap, combos.len())?;
-            msg.encode_bulk(page.map(|i| combos[i].as_ref().map_or_else(ComboConfig::empty, |Combo(c)| c.clone())))
+            msg.encode_bulk(page.map(|i| combos[i].as_ref().map_or(&EMPTY_COMBO, |Combo(c)| c)))
         })
     }
 }

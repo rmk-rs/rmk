@@ -284,6 +284,10 @@ impl StickyKeyConfig {
     }
 }
 
+/// Shared empty combo config in `.rodata` for borrowing empty combo slots.
+#[cfg(any(feature = "rynk", all(feature = "host", feature = "storage")))]
+pub(crate) static EMPTY_COMBO: ComboConfig = ComboConfig::empty();
+
 /// A combo slot in the board's behavior configuration.
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
