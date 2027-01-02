@@ -5,6 +5,7 @@ use core::cell::Cell;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::pipe::Pipe;
 use embedded_io_async::{ErrorType, Write};
+use rmk_types::constants::RYNK_BUFFER_SIZE;
 use rmk_types::protocol::rynk::{RYNK_BLE_CHUNK_SIZE, RYNK_HID_REPORT_SIZE};
 use trouble_host::prelude::*;
 
@@ -13,14 +14,17 @@ use crate::ble::ble_server::{RynkGattService, RynkHidService, Server};
 use crate::host::rynk::RynkService;
 use crate::host::transport::HostTransportError;
 
+// Absorb a full padded wire frame while `RynkService::run` awaits flash I/O,
+// since BLE Write Without Response has no ATT-level backpressure.
+const RYNK_PIPE_SIZE: usize = RYNK_BUFFER_SIZE.next_multiple_of(RYNK_HID_REPORT_SIZE);
+
 /// Per-connection GATT write dispatcher for the two Rynk BLE transports.
 pub(crate) struct HostConnection<'a> {
     custom: &'a RynkGattService,
     hid: &'a RynkHidService,
     // Configuration writes select the reply route because the OS can subscribe to HID on its own.
     reply_over_hid: Cell<bool>,
-    // Small streaming handoff into `RynkService::run`'s frame buffer.
-    pipe: Pipe<NoopRawMutex, 64>,
+    pipe: Pipe<NoopRawMutex, RYNK_PIPE_SIZE>,
 }
 
 impl<'a> HostConnection<'a> {
@@ -41,30 +45,33 @@ impl<'a> HostConnection<'a> {
     ) -> GattWriteResult {
         let hid = handle == self.hid.output_data.handle;
         if hid || handle == self.custom.output_data.handle {
+            let len = data.with_bytes(|bytes| bytes.len());
             if !encrypted {
-                data.with_bytes(|bytes| warn!("Rynk: dropping {}-byte write on unencrypted link", bytes.len()));
+                warn!("Rynk: dropping {}-byte write on unencrypted link", len);
                 return GattWriteResult::Handled;
             }
-            let len = data.with_bytes(|bytes| bytes.len());
             if hid && len != RYNK_HID_REPORT_SIZE {
                 warn!("Wrong Rynk HID report size: {}", len);
                 return GattWriteResult::Handled;
             }
             if len > 0 {
                 self.reply_over_hid.set(hid);
-                // Stream in 32-byte chunks so the GATT event task never stages a full
-                // 244-byte write payload across `.await`.
+                // Copy directly into the pipe without staging the ATT payload across `.await`,
+                // yielding on a single byte only when the pipe is full.
                 let mut offset = 0;
                 while offset < len {
-                    let mut chunk = [0u8; RYNK_HID_REPORT_SIZE];
-                    let n = data.with_bytes(|bytes| {
-                        let rest = &bytes[offset..];
-                        let n = rest.len().min(chunk.len());
-                        chunk[..n].copy_from_slice(&rest[..n]);
-                        n
+                    let blocked = data.with_bytes(|bytes| {
+                        while offset < bytes.len() {
+                            match self.pipe.try_write(&bytes[offset..]) {
+                                Ok(n) => offset += n,
+                                Err(_) => return Some(bytes[offset]),
+                            }
+                        }
+                        None
                     });
-                    self.pipe.write_all(&chunk[..n]).await;
-                    offset += n;
+                    if let Some(byte) = blocked {
+                        offset += self.pipe.write(&[byte]).await;
+                    }
                 }
             }
             GattWriteResult::Handled
@@ -131,16 +138,15 @@ impl<P: PacketPool> Write for RynkBleTx<'_, '_, '_, P> {
 
 #[cfg(test)]
 mod tests {
-    use embassy_sync::pipe::Pipe;
+    use embassy_futures::join::join;
     use heapless::Vec;
     use rmk_types::protocol::rynk::{Cmd, Deframer, RYNK_HEADER_SIZE, RynkHeader, encode_frame};
 
     use super::*;
+    use crate::test_support::test_block_on as block_on;
 
     #[test]
     fn classifies_rynk_gatt_handles() {
-        use crate::test_support::test_block_on as block_on;
-
         let server = Server::new_default("rmk").unwrap();
         let handler = HostConnection::new(&server);
 
@@ -191,13 +197,11 @@ mod tests {
 
     /// Read one frame back out of `pipe` via a Deframer (the connection's
     /// reassembler), returning its seq and decoded payload.
-    fn read_one_frame(pipe: &Pipe<NoopRawMutex, 512>) -> (u8, Vec<u8, 64>) {
-        use crate::test_support::test_block_on as block_on;
-
+    async fn read_one_frame(pipe: &Pipe<NoopRawMutex, RYNK_PIPE_SIZE>) -> (u8, Vec<u8, 64>) {
         let mut buf = [0u8; 256];
         let mut df = Deframer::new();
         loop {
-            let n = block_on(pipe.read(df.tail(&mut buf)));
+            let n = pipe.read(df.tail(&mut buf)).await;
             df.commit(n);
             if let Some(frame_len) = df.next(&mut buf) {
                 let frame = &buf[..frame_len];
@@ -206,23 +210,34 @@ mod tests {
         }
     }
 
-    /// Fragment a frame into zero-padded 32-byte reports fed to the shared pipe
-    /// as `handle_write`'s WebHID arm does; the padding drops out as empty frames.
+    /// Fragment a frame into zero-padded 32-byte reports fed through `handle_write`
+    /// while the reader drains the pipe; the padding drops out as empty frames.
     #[test]
     fn fragments_reassemble_through_pipe_for_session() {
-        let pipe = Pipe::<NoopRawMutex, 512>::new();
+        let server = Server::new_default("rmk").unwrap();
+        let handler = HostConnection::new(&server);
         let payload: [u8; 60] = core::array::from_fn(|i| i as u8);
         let mut buf = [0u8; 128];
         let n = cobs_frame(&mut buf, 9, &payload);
         assert!(n > RYNK_HID_REPORT_SIZE, "frame must span multiple reports");
 
-        for chunk in buf[..n].chunks(RYNK_HID_REPORT_SIZE) {
-            let mut report = [0u8; RYNK_HID_REPORT_SIZE];
-            report[..chunk.len()].copy_from_slice(chunk);
-            assert_eq!(pipe.try_write(&report).unwrap(), report.len());
-        }
+        let ((), (seq, decoded)) = block_on(join(
+            async {
+                for chunk in buf[..n].chunks(RYNK_HID_REPORT_SIZE) {
+                    let mut report = [0u8; RYNK_HID_REPORT_SIZE];
+                    report[..chunk.len()].copy_from_slice(chunk);
+                    assert_eq!(
+                        handler
+                            .handle_write(server.rynk_hid_service.output_data.handle, &report, true)
+                            .await,
+                        GattWriteResult::Handled
+                    );
+                }
+            },
+            read_one_frame(&handler.pipe),
+        ));
 
-        let (seq, decoded) = read_one_frame(&pipe);
+        assert!(handler.reply_over_hid.get());
         assert_eq!(seq, 9);
         assert_eq!(&decoded[..], &payload[..]);
     }
@@ -231,15 +246,62 @@ mod tests {
     /// skipped by the Deframer, leaving just the frame.
     #[test]
     fn small_frame_drops_padding() {
-        let pipe = Pipe::<NoopRawMutex, 512>::new();
+        let server = Server::new_default("rmk").unwrap();
+        let handler = HostConnection::new(&server);
         let mut buf = [0u8; 64];
         let n = cobs_frame(&mut buf, 3, &[0xAA, 0xBB]);
         let mut report = [0u8; RYNK_HID_REPORT_SIZE];
         report[..n].copy_from_slice(&buf[..n]);
-        assert_eq!(pipe.try_write(&report).unwrap(), report.len());
 
-        let (seq, decoded) = read_one_frame(&pipe);
+        assert_eq!(
+            block_on(handler.handle_write(server.rynk_hid_service.output_data.handle, &report, true)),
+            GattWriteResult::Handled
+        );
+
+        let (seq, decoded) = block_on(read_one_frame(&handler.pipe));
         assert_eq!(seq, 3);
         assert_eq!(&decoded[..], &[0xAA, 0xBB]);
+    }
+
+    /// A full 244-byte custom GATT write streams byte-for-byte past the pipe's
+    /// remaining capacity under concurrent backpressure and ring-buffer wraparound.
+    #[test]
+    fn custom_gatt_write_streams_past_pipe_capacity() {
+        let server = Server::new_default("rmk").unwrap();
+        let handler = HostConnection::new(&server);
+        // Offset the ring buffer and pre-fill it so only 19 bytes remain free, forcing
+        // `handle_write` to wrap around and await backpressure on a 244-byte write.
+        let mut scratch = [0u8; 19];
+        assert_eq!(handler.pipe.try_write(&scratch).unwrap(), scratch.len());
+        assert_eq!(handler.pipe.try_read(&mut scratch).unwrap(), scratch.len());
+        let prefill_len = RYNK_PIPE_SIZE - 19;
+        let prefill = [0x5Au8; RYNK_PIPE_SIZE];
+        handler.pipe.try_write_all(&prefill[..prefill_len]).unwrap();
+
+        let payload: [u8; RYNK_BLE_CHUNK_SIZE] = core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(1));
+        let mut received = [0u8; RYNK_BLE_CHUNK_SIZE];
+
+        let (res, ()) = block_on(join(
+            handler.handle_write(server.rynk_service.output_data.handle, &payload, true),
+            async {
+                let mut drained = 0;
+                let mut discard = [0u8; 23];
+                while drained < prefill_len {
+                    let want = (prefill_len - drained).min(discard.len());
+                    let n = handler.pipe.read(&mut discard[..want]).await;
+                    assert!(discard[..n].iter().all(|&b| b == 0x5A));
+                    drained += n;
+                }
+                let mut pos = 0;
+                while pos < received.len() {
+                    let end = (pos + 23).min(received.len());
+                    pos += handler.pipe.read(&mut received[pos..end]).await;
+                }
+            },
+        ));
+
+        assert_eq!(res, GattWriteResult::Handled);
+        assert!(!handler.reply_over_hid.get());
+        assert_eq!(received, payload);
     }
 }
