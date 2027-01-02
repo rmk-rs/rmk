@@ -97,87 +97,118 @@ pub(crate) async fn wait_for_connection_status(f: impl Fn(&ConnectionStatus) -> 
     }
 }
 
-/// Read-modify-write the connection status atomically.
-pub(crate) fn update_status(f: impl FnOnce(&mut ConnectionStatus)) {
-    let mut f = Some(f);
-    update_status_inner(&mut |c| {
-        if let Some(f) = f.take() {
-            f(c);
+/// Mirror a connection status snapshot from the central on a split peripheral,
+/// without running the local host active-output cascade.
+#[cfg(feature = "split")]
+pub(crate) fn set_connection_status(status: ConnectionStatus) {
+    let changed = CONNECTION_STATUS.lock(|c| {
+        let mut c = c.borrow_mut();
+        if *c == status {
+            return false;
         }
+        *c = status.clone();
+        true
     });
+    if changed {
+        publish_event(ConnectionStatusChangeEvent(status));
+    }
 }
 
-fn update_status_inner(f: &mut dyn FnMut(&mut ConnectionStatus)) {
-    let Some((prev_active, new)) = CONNECTION_STATUS.lock(|c| {
+/// Read-modify-write the local connection status and run the active-output cascade.
+fn update_status(f: &mut dyn FnMut(&mut ConnectionStatus)) {
+    let Some((prev_active, prev_selected, new)) = CONNECTION_STATUS.lock(|c| {
         let mut c = c.borrow_mut();
         let prev = c.clone();
         f(&mut c);
-        (prev != *c).then(|| (prev.decide_active(), c.clone()))
+        (prev != *c).then(|| (prev.decide_active(), prev.selected, c.clone()))
     }) else {
         return;
     };
+    #[cfg(not(feature = "_ble"))]
+    let _ = prev_selected;
 
-    if prev_active != new.decide_active()
+    let new_active = new.decide_active();
+    if prev_active != new_active
         && let Some(prev_active) = prev_active
     {
         // Drain after the commit so any producer racing past the mutex reads
         // the new state and routes to the new channel rather than the one
         // about to be cleared.
         crate::channel::clear_and_release_report_channel(prev_active);
+        #[cfg(all(not(feature = "_ble"), not(feature = "_no_usb")))]
+        publish_event(LedIndicatorEvent::new(LedIndicator::default()));
+    }
+
+    #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
+    if matches!(new.usb, UsbState::Disabled | UsbState::Enabled) {
+        USB_LEDS.store(0, Ordering::Relaxed);
+    }
+    #[cfg(feature = "_ble")]
+    {
+        for (ble, leds) in new.ble.iter().zip(&BLE_LEDS) {
+            if ble.state != BleState::Connected {
+                leds.store(0, Ordering::Relaxed);
+            }
+        }
+        if prev_active != new_active || (new_active == Some(ConnectionType::Ble) && prev_selected != new.selected) {
+            let bits = match new_active {
+                #[cfg(not(feature = "_no_usb"))]
+                Some(ConnectionType::Usb) => USB_LEDS.load(Ordering::Relaxed),
+                Some(ConnectionType::Ble) => BLE_LEDS
+                    .get(new.selected as usize)
+                    .map_or(0, |leds| leds.load(Ordering::Relaxed)),
+                _ => 0,
+            };
+            publish_event(LedIndicatorEvent::new(LedIndicator::from_bits(bits)));
+        }
     }
 
     publish_event(ConnectionStatusChangeEvent(new));
     crate::sleep::host_changed();
 }
 
+/// Test-only: replace the local connection status and run the full cascade.
+#[cfg(any(test, feature = "std"))]
+pub(crate) fn set_test_connection_status(status: ConnectionStatus) {
+    update_status(&mut |c| *c = status.clone());
+}
+
 pub fn set_usb_state(s: UsbState) {
-    if matches!(s, UsbState::Disabled | UsbState::Enabled) {
-        clear_usb_leds();
-    }
-    update_status(|c| c.usb = s);
-    publish_host_leds();
+    update_status(&mut |c| c.usb = s);
 }
 
 #[cfg(feature = "_ble")]
 pub(crate) fn set_ble_state(profile: u8, state: BleState) {
-    if state != BleState::Connected
-        && let Some(leds) = BLE_LEDS.get(profile as usize)
-    {
-        leds.store(0, Ordering::Relaxed);
-    }
-    update_status(|c| {
+    update_status(&mut |c| {
         let profile = &mut c.ble[profile as usize];
         profile.state = state;
         // A host that connects or encrypts the link again is awake.
         profile.suspended = false;
     });
-    publish_host_leds();
 }
 
 /// Record HID suspend (`true`) or resume (`false`) from the host on `profile`.
 /// A suspend is ignored unless the profile is `Connected`.
 #[cfg(feature = "_ble")]
 pub(crate) fn set_ble_host_suspended(profile: u8, suspended: bool) {
-    update_status(|c| {
+    update_status(&mut |c| {
         let profile = &mut c.ble[profile as usize];
         profile.suspended = suspended && profile.state == BleState::Connected;
     });
 }
 
 pub(crate) fn set_ble_bonded(profile: u8, bonded: bool) {
-    update_status(|c| c.ble[profile as usize].bonded = bonded);
+    update_status(&mut |c| c.ble[profile as usize].bonded = bonded);
 }
 
 pub(crate) fn select_ble_profile(profile: u8) {
-    update_status(|c| c.selected = profile);
-    publish_host_leds();
+    update_status(&mut |c| c.selected = profile);
 }
 
 /// Persistence is the caller's responsibility: `storage::store` the new
 /// `ConnectionType`.
 pub(crate) fn set_preferred_connection(t: ConnectionType) {
-    update_status(|c| c.preferred = t);
-    publish_host_leds();
+    update_status(&mut |c| c.preferred = t);
 }
 
 /// Flip preferred transport (USB <-> BLE) and return the new preference.
@@ -185,14 +216,13 @@ pub(crate) fn set_preferred_connection(t: ConnectionType) {
 #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
 pub(crate) fn toggle_preferred_connection() -> ConnectionType {
     let mut new = ConnectionType::Usb;
-    update_status(|c| {
+    update_status(&mut |c| {
         c.preferred = match c.preferred {
             ConnectionType::Usb => ConnectionType::Ble,
             ConnectionType::Ble => ConnectionType::Usb,
         };
         new = c.preferred;
     });
-    publish_host_leds();
     new
 }
 
@@ -246,47 +276,20 @@ static USB_LEDS: AtomicU8 = AtomicU8::new(0);
 #[cfg(feature = "_ble")]
 static BLE_LEDS: [AtomicU8; crate::TOTAL_BLE_PROFILES] = [const { AtomicU8::new(0) }; crate::TOTAL_BLE_PROFILES];
 
-fn clear_usb_leds() {
-    #[cfg(all(feature = "_ble", not(feature = "_no_usb")))]
-    USB_LEDS.store(0, Ordering::Relaxed);
-    #[cfg(all(not(feature = "_ble"), not(feature = "_no_usb")))]
-    publish_event(LedIndicatorEvent::new(LedIndicator::default()));
-}
-
-fn publish_host_leds() {
-    #[cfg(feature = "_ble")]
-    {
-        let bits = CONNECTION_STATUS.lock(|c| {
-            let c = c.borrow();
-            match c.decide_active() {
-                #[cfg(not(feature = "_no_usb"))]
-                Some(ConnectionType::Usb) => USB_LEDS.load(Ordering::Relaxed),
-                Some(ConnectionType::Ble) => BLE_LEDS
-                    .get(c.selected as usize)
-                    .map_or(0, |leds| leds.load(Ordering::Relaxed)),
-                _ => 0,
-            }
-        });
-        publish_event(LedIndicatorEvent::new(LedIndicator::from_bits(bits)));
-    }
-}
-
 #[cfg(feature = "_ble")]
 pub(crate) fn set_ble_led_indicator(profile: u8, indicator: LedIndicator) {
-    if let Some(leds) = BLE_LEDS.get(profile as usize) {
-        leds.store(indicator.into_bits(), Ordering::Relaxed);
+    if let Some(slot) = BLE_LEDS.get(profile as usize) {
+        slot.store(indicator.into_bits(), Ordering::Relaxed);
     }
-    publish_host_leds();
+    if active_transport() == Some(ConnectionType::Ble) && current_profile() == profile {
+        publish_event(LedIndicatorEvent::new(indicator));
+    }
 }
 
 #[cfg(not(feature = "_no_usb"))]
 pub(crate) fn set_usb_led_indicator(indicator: LedIndicator) {
     #[cfg(feature = "_ble")]
-    {
-        USB_LEDS.store(indicator.into_bits(), Ordering::Relaxed);
-        publish_host_leds();
-    }
-    #[cfg(not(feature = "_ble"))]
+    USB_LEDS.store(indicator.into_bits(), Ordering::Relaxed);
     if active_transport() == Some(ConnectionType::Usb) {
         publish_event(LedIndicatorEvent::new(indicator));
     }
@@ -452,11 +455,6 @@ mod tests {
 
     fn reset_state() {
         crate::test_support::reset_connection_status();
-        super::clear_usb_leds();
-        #[cfg(feature = "_ble")]
-        for leds in &super::BLE_LEDS {
-            leds.store(0, core::sync::atomic::Ordering::Relaxed);
-        }
         #[cfg(not(feature = "_no_usb"))]
         crate::channel::USB_REPORT_CHANNEL.clear();
         #[cfg(feature = "_ble")]

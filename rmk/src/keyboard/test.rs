@@ -75,7 +75,7 @@ fn clear_profile_key_defers_the_target_to_the_ble_task() {
     use crate::channel::{BLE_PROFILE_CHANNEL, BleProfileAction};
 
     let mut keyboard = create_test_keyboard();
-    crate::state::update_status(|status| status.selected = 0);
+    crate::state::select_ble_profile(0);
     BLE_PROFILE_CHANNEL.clear();
     // A profile switch is still queued when the clear key is tapped.
     BLE_PROFILE_CHANNEL.try_send(BleProfileAction::Switch(1)).unwrap();
@@ -84,7 +84,7 @@ fn clear_profile_key_defers_the_target_to_the_ble_task() {
         async {
             let switched = BLE_PROFILE_CHANNEL.receive().await;
             // The BLE task applies the queued switch before the clear action lands.
-            crate::state::update_status(|status| status.selected = 1);
+            crate::state::select_ble_profile(1);
             (switched, BLE_PROFILE_CHANNEL.receive().await)
         },
     ));

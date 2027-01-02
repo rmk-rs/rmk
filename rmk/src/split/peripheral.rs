@@ -30,7 +30,7 @@ use crate::sleep::run_peripheral_sleep_manager;
 use crate::split::ble::peripheral::initialize_nrf_ble_split_peripheral_and_run;
 #[cfg(not(feature = "_ble"))]
 use crate::split::serial::SerialSplitDriver;
-use crate::state::update_status;
+use crate::state::set_connection_status;
 #[cfg(all(feature = "_ble", feature = "storage"))]
 use crate::storage::schema::{PeerAddress, StorageKey};
 #[cfg(all(feature = "_ble", feature = "storage"))]
@@ -131,7 +131,7 @@ impl<S: SplitWriter + SplitReader> SplitPeripheral<S> {
                     Ok(split_message) => match split_message {
                         SplitMessage::ConnectionStatus(status) => {
                             trace!("Received central connection status: {:?}", status);
-                            update_status(|c| *c = status);
+                            set_connection_status(status);
                             // Report cached battery status when the central synchronizes its state.
                             self.split_driver
                                 .write(&SplitMessage::BatteryStatus(BatteryStatusEvent::current()))
