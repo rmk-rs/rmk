@@ -42,11 +42,15 @@ At runtime, RMK reads the DFU partition offsets from the **linker symbols** embe
 
 ```rust
 // All partition offsets come from the DFU symbols in memory.x
-use core::cell::RefCell;
+use embassy_rp::flash::Flash;
 use rmk::dfu::{FlashMutex, partitions_from_linkerscript};
+use rmk::storage::async_flash_wrapper;
 
-let flash_mutex = FlashMutex::new(RefCell::new(Flash::new_blocking(p.FLASH)));
-let (storage_partition, mut state_partition, dfu_partition) = partitions_from_linkerscript(&flash_mutex);
+let flash_mutex = FlashMutex::new(async_flash_wrapper(Flash::<
+    embassy_rp::mode::Blocking,
+    { rmk::dfu::FLASH_SIZE },
+>::new_blocking(p.FLASH)));
+let (storage_partition, state_partition, dfu_partition) = partitions_from_linkerscript(&flash_mutex);
 ```
 
 The `#[rmk_keyboard]` macro generates this call automatically when RMK is built with the `dfu_rp` or `dfu_nrf` feature. The macro reads the `[dfu]` section for LED and unlock-key options; the chip defaults for RP2040, nRF52840, nice!nano and Pico W already ship an empty `[dfu]`, so you only add one to override those options.
@@ -129,7 +133,8 @@ The `[dfu]` section needs only behavioural options — partition offsets come fr
 ```toml
 [dfu]
 led = "PIN_25"          # optional DFU activity LED
-unlock_keys = [[0, 0], [1, 1]]  # optional DFU lock key combo
+# Uncomment when you enable the dfu_lock feature in Cargo.toml:
+# unlock_keys = [[0, 0], [1, 1]]  # optional DFU lock key combo
 ```
 
 All partition offsets are read at link time via `partitions_from_linkerscript()`.
@@ -444,11 +449,15 @@ If you are using the Rust API on the peripheral, place the `memory.x` from rmk-b
 
 ```rust
 // All partition offsets come from the DFU symbols in memory.x
-use core::cell::RefCell;
+use embassy_rp::flash::Flash;
 use rmk::dfu::{partitions_from_linkerscript, FlashDfuHandler, FlashMutex};
+use rmk::storage::async_flash_wrapper;
 
 // The peripheral has no storage partition, so it is discarded.
-let flash_mutex = FlashMutex::new(RefCell::new(Flash::new_blocking(p.FLASH)));
+let flash_mutex = FlashMutex::new(async_flash_wrapper(Flash::<
+    embassy_rp::mode::Blocking,
+    { rmk::dfu::FLASH_SIZE },
+>::new_blocking(p.FLASH)));
 let (_, state_partition, dfu_partition) = partitions_from_linkerscript(&flash_mutex);
 
 let mut dfu_handler = FlashDfuHandler::new(dfu_partition, state_partition);

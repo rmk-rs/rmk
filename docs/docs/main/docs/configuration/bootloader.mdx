@@ -34,19 +34,23 @@ led = "PIN_25"
 # led = "none" to omit DFU LED
 
 # (Optional) Unlock keys for dfu_lock (physical matrix positions).
-# Only works with dfu_lock feature enabled in Cargo.toml.
-unlock_keys = [[0, 0], [1, 1]]
+# Uncomment this line when you enable the dfu_lock feature in Cargo.toml.
+# unlock_keys = [[0, 0], [1, 1]]
 ```
 
 </Tab>
 <Tab label={<Rust />}>
 
 ```rust title="main.rs"
-use core::cell::RefCell;
-use rmk::dfu::{FlashMutex, FlashDfuHandler, partitions_from_linkerscript};
+use embassy_rp::flash::Flash;
+use rmk::dfu::{FlashDfuHandler, FlashMutex, partitions_from_linkerscript};
+use rmk::storage::async_flash_wrapper;
 
 // Flash partitions come from the DFU symbols in memory.x.
-let flash_mutex = FlashMutex::new(RefCell::new(Flash::new_blocking(p.FLASH)));
+let flash_mutex = FlashMutex::new(async_flash_wrapper(Flash::<
+    embassy_rp::mode::Blocking,
+    { rmk::dfu::FLASH_SIZE },
+>::new_blocking(p.FLASH)));
 let (storage_partition, state_partition, dfu_partition) = partitions_from_linkerscript(&flash_mutex);
 
 // Optional: assign a DFU activity LED
@@ -68,7 +72,7 @@ run_all!(
 	dfu_iface,
 	dfu_led_processor,
 	dfu_lock,
-)
+).await;
 ```
 
 </Tab>
@@ -83,28 +87,24 @@ Add a `[dfu]` section to your `keyboard.toml` or use the Rust API directly.
 
 ```toml title="keyboard.toml"
 [dfu]
-# (Optional) Flash page size in bytes (4096 for nRF52840 / nRF52833).
-page_size = 4096
-
 # (Optional) DFU activity LED pin, default "P0_15".
 led = "P0_15"
 # led = "none" to omit DFU LED
 
 # (Optional) Unlock keys for dfu_lock (physical matrix positions).
-# Only works with dfu_lock feature enabled in Cargo.toml.
-unlock_keys = [[0, 0], [1, 1]]
+# Uncomment this line when you enable the dfu_lock feature in Cargo.toml.
+# unlock_keys = [[0, 0], [1, 1]]
 ```
 
 </Tab>
 <Tab label={<Rust />}>
 
 ```rust title="main.rs"
-use core::cell::RefCell;
 use embassy_nrf::nvmc::Nvmc;
 use rmk::dfu::{FlashMutex, FlashDfuHandler, partitions_from_linkerscript};
 
 // Flash partitions come from the DFU symbols in memory.x.
-let flash_mutex = FlashMutex::new(RefCell::new(Nvmc::new(p.NVMC)));
+let flash_mutex = FlashMutex::new(rmk::storage::async_flash_wrapper(Nvmc::new(p.NVMC)));
 let (storage_partition, state_partition, dfu_partition) = partitions_from_linkerscript(&flash_mutex);
 
 // Optional: assign a DFU activity LED
@@ -128,7 +128,7 @@ run_all!(
 	dfu_iface,
 	dfu_led_processor,
 	dfu_lock,
-)
+).await;
 ```
 
 </Tab>
@@ -273,45 +273,38 @@ This requires **two different bootloader builds and two different `memory.x` fil
 </Tab>
 <Tab label={<Rust />}>
 
+Use asynchronous SPI for the external flash. Add both DMA channels to the same interrupt binding as the USB driver in your [RP2040 firmware](https://github.com/rmk-rs/rmk/blob/main/examples/use_rust/rp2040_dfu_ext/src/main.rs).
+
 ```rust title="main.rs"
-use core::cell::RefCell;
-use embassy_embedded_hal::flash::partition::BlockingPartition;
-use embassy_rp::flash::Flash;
-use embassy_rp::gpio::Output;
+use embassy_rp::gpio::{Level, Output};
 use embassy_rp::spi::{self, Spi};
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::blocking_mutex::Mutex;
-use rmk::dfu::{FlashMutex, FlashDfuHandler, partitions_from_linkerscript};
+use embassy_rp::{bind_interrupts, peripherals};
+use rmk::dfu::{FlashDfuHandler, FlashMutex, Partition, partitions_from_linkerscript};
 use rmk::driver::w25q::W25qNorFlash;
 
-// External DFU flash via SPI
-type ExternalFlash = W25qNorFlash<spi::Spi<'static, peripherals::SPI0, spi::Blocking>, Output<'static>>;
-type ExternalPartition<'a> = BlockingPartition<'a, CriticalSectionRawMutex, ExternalFlash>;
-
-let spi = Spi::new_blocking(p.SPI0, p.PIN_18, p.PIN_19, p.PIN_16, Config::default());
-let cs = Output::new(p.PIN_17, Level::High);
-let ext_flash = ExternalFlash::new(spi, cs, 8_388_608);
-
-let dfu_mutex = Mutex::new(RefCell::new(ext_flash));
-// The whole external chip (offset 0) is the DFU download partition.
-let dfu_partition = ExternalPartition::new(&dfu_mutex, 0, 2 * 1024 * 1024);
-
-// Internal flash provides the boot state and storage partitions — the
-// internal DFU partition from the linkerscript layout is discarded.
-let flash_mutex = FlashMutex::new(RefCell::new(Flash::new_blocking(p.FLASH)));
-let (storage_partition, state_partition, _) = partitions_from_linkerscript(&flash_mutex);
-
-let mut dfu_iface = rmk::dfu::FlashDfuHandler::new(dfu_partition, state_partition);
-let mut usb_transport = UsbTransport::new(driver, rmk_config.device_config);
-
-run_all!(
-	// other processors ...
-	usb_transport,
-	dfu_iface,
-)
+bind_interrupts!(struct Irqs {
+    USBCTRL_IRQ => embassy_rp::usb::InterruptHandler<peripherals::USB>;
+    DMA_IRQ_0 => embassy_rp::dma::InterruptHandler<peripherals::DMA_CH3>,
+                 embassy_rp::dma::InterruptHandler<peripherals::DMA_CH4>;
+});
 ```
 
-See `examples/use_rust/nrf52840_dfu_ext` for a complete working example.
+Inside `main`, use the internal flash mutex from the RP2040 example above for storage and boot state. Put the download partition on the external chip.
+
+```rust title="main.rs"
+let spi = Spi::new(
+    p.SPI0, p.PIN_18, p.PIN_19, p.PIN_16,
+    p.DMA_CH3, p.DMA_CH4, Irqs, spi::Config::default(),
+).unwrap();
+let cs = Output::new(p.PIN_17, Level::High);
+const FLASH_BYTES: u32 = 8 * 1024 * 1024;
+let dfu_mutex = FlashMutex::new(W25qNorFlash::new(spi, cs, FLASH_BYTES));
+let dfu_partition = Partition::new(&dfu_mutex, 0, FLASH_BYTES);
+let (storage_partition, state_partition, _) = partitions_from_linkerscript(&flash_mutex);
+let mut dfu_iface = FlashDfuHandler::new(dfu_partition, state_partition);
+```
+
+Run `dfu_iface` alongside the USB transport as in the internal flash example. The [nRF52840 example](https://github.com/rmk-rs/rmk/blob/main/examples/use_rust/nrf52840_dfu_ext/src/main.rs) uses the same partition setup with an SPIM peripheral.
 
 </Tab>
 </Tabs>
