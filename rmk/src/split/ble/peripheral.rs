@@ -241,7 +241,7 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
                         // rediscovered after a reboot rather than silently trusted.
                         if crate::storage::store(
                             crate::storage::schema::StorageKey::peer_address(0),
-                            PeerAddress::new(0, true, new_addr),
+                            &PeerAddress::new(0, true, new_addr),
                         )
                         .await
                         .is_ok()

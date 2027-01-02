@@ -57,7 +57,7 @@ impl<'a> KeyboardContext<'a> {
         self.keymap
             .set_action_at(KeyboardEventSource::key_pos(col, row), layer as usize, action);
         #[cfg(feature = "storage")]
-        store(StorageKey::keymap(layer, row, col), action).await?;
+        store(StorageKey::keymap(layer, row, col), &action).await?;
         Ok(())
     }
 
@@ -83,7 +83,7 @@ impl<'a> KeyboardContext<'a> {
             .set_encoder_direction(layer as usize, idx as usize, clockwise, action);
         #[cfg(feature = "storage")]
         if let Some(encoder) = updated {
-            store(StorageKey::encoder(layer, idx), encoder).await?;
+            store(StorageKey::encoder(layer, idx), &encoder).await?;
         }
         #[cfg(not(feature = "storage"))]
         let _ = updated;
@@ -96,7 +96,7 @@ impl<'a> KeyboardContext<'a> {
         let written = self.keymap.set_encoder(layer as usize, idx as usize, action);
         #[cfg(feature = "storage")]
         if written {
-            store(StorageKey::encoder(layer, idx), action).await?;
+            store(StorageKey::encoder(layer, idx), &action).await?;
         }
         #[cfg(not(feature = "storage"))]
         let _ = written;
@@ -111,19 +111,22 @@ impl<'a> KeyboardContext<'a> {
     /// empty) and persist. No-op if `idx` is out of range.
     /// `Ok(false)` when `idx` is out of range (no slot written).
     pub async fn set_combo(&self, idx: u8, config: ComboConfig) -> Result<bool, ()> {
-        let combo = if config.actions.is_empty() && config.output == KeyAction::No {
-            None
-        } else {
-            Some(Combo::new(config.clone()))
-        };
-        if !self.keymap.set_combo(idx as usize, combo) {
+        if (idx as usize) >= crate::MAX_COMBOS {
             return Ok(false);
         }
         #[cfg(feature = "storage")]
-        store(StorageKey::combo(idx), config).await?;
-        #[cfg(not(feature = "storage"))]
-        let _ = config;
-        Ok(true)
+        let write = store(StorageKey::combo(idx), &config);
+        let combo = if config.actions.is_empty() && config.output == KeyAction::No {
+            None
+        } else {
+            Some(Combo::new(config))
+        };
+        let written = self.keymap.set_combo(idx as usize, combo);
+        #[cfg(feature = "storage")]
+        if written {
+            write.await?;
+        }
+        Ok(written)
     }
 
     pub fn get_morse(&self, idx: u8) -> Option<Morse> {
@@ -138,12 +141,12 @@ impl<'a> KeyboardContext<'a> {
     pub async fn update_morse(&self, idx: u8, f: impl FnOnce(&mut Morse)) -> Result<(), ()> {
         #[cfg(feature = "storage")]
         {
-            let updated = self.keymap.with_morse_mut(idx as usize, |morse| {
+            let write = self.keymap.with_morse_mut(idx as usize, |morse| {
                 f(morse);
-                morse.clone()
+                store(StorageKey::morse(idx), morse)
             });
-            if let Some(morse) = updated {
-                store(StorageKey::morse(idx), morse).await?;
+            if let Some(write) = write {
+                write.await?;
             }
         }
         #[cfg(not(feature = "storage"))]
@@ -160,14 +163,14 @@ impl<'a> KeyboardContext<'a> {
     /// Replace auto-mouse layer `idx` and persist.
     /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
     pub async fn set_auto_mouse_layer(&self, idx: u8, config: AutoMouseLayer) -> Result<bool, ()> {
-        if !self.keymap.set_auto_mouse_layer(idx as usize, &config) {
-            return Ok(false);
-        }
+        let written = self.keymap.set_auto_mouse_layer(idx as usize, &config);
         #[cfg(feature = "storage")]
-        store(StorageKey::auto_mouse_layer(idx), config).await?;
-        #[cfg(not(feature = "storage"))]
-        let _ = config;
-        Ok(true)
+        if written {
+            let write = store(StorageKey::auto_mouse_layer(idx), &config);
+            drop(config);
+            write.await?;
+        }
+        Ok(written)
     }
 
     #[cfg(feature = "rynk")]
@@ -179,14 +182,14 @@ impl<'a> KeyboardContext<'a> {
     /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
     #[cfg(feature = "rynk")]
     pub async fn set_sticky_profile(&self, idx: u8, profile: StickyProfile) -> Result<bool, ()> {
-        if !self.keymap.set_sticky_profile(idx, &profile) {
-            return Ok(false);
-        }
+        let written = self.keymap.set_sticky_profile(idx, &profile);
         #[cfg(feature = "storage")]
-        store(StorageKey::sticky_profile(idx), profile).await?;
-        #[cfg(not(feature = "storage"))]
-        let _ = profile;
-        Ok(true)
+        if written {
+            let write = store(StorageKey::sticky_profile(idx), &profile);
+            drop(profile);
+            write.await?;
+        }
+        Ok(written)
     }
 
     pub fn combo_timeout(&self) -> Duration {
@@ -217,7 +220,7 @@ impl<'a> KeyboardContext<'a> {
     pub async fn set_combo_timeout(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_combo_timeout(Duration::from_millis(ms as u64));
         #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
+        store(StorageKey::behavior_config(), &self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
@@ -228,7 +231,9 @@ impl<'a> KeyboardContext<'a> {
         {
             let cfg = self.keymap.sticky_profile(STICKY_PROFILE_DEFAULT);
             let profile = cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default());
-            store(StorageKey::sticky_profile(STICKY_PROFILE_DEFAULT), profile).await?;
+            let write = store(StorageKey::sticky_profile(STICKY_PROFILE_DEFAULT), &profile);
+            drop(profile);
+            write.await?;
         }
         Ok(())
     }
@@ -236,28 +241,28 @@ impl<'a> KeyboardContext<'a> {
     pub async fn set_tap_interval(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_tap_interval(ms);
         #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
+        store(StorageKey::behavior_config(), &self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_tap_capslock_interval(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_tap_capslock_interval(ms);
         #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
+        store(StorageKey::behavior_config(), &self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_morse_default_profile(&self, profile: MorseProfile) -> Result<(), ()> {
         self.keymap.set_morse_default_profile(profile);
         #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
+        store(StorageKey::behavior_config(), &self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_morse_prior_idle_time(&self, ms: u16) -> Result<(), ()> {
         self.keymap.set_morse_prior_idle_time(Duration::from_millis(ms as u64));
         #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
+        store(StorageKey::behavior_config(), &self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
@@ -271,14 +276,14 @@ impl<'a> KeyboardContext<'a> {
         self.keymap
             .set_morse_prior_idle_time(Duration::from_millis(cfg.morse_prior_idle_time_ms as u64));
         #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
+        store(StorageKey::behavior_config(), &self.keymap.behavior_snapshot()).await?;
         Ok(())
     }
 
     pub async fn set_layout_options(&self, opts: u32) -> Result<(), ()> {
         self.keymap.set_layout_option(opts);
         #[cfg(feature = "storage")]
-        store(StorageKey::layout_option(), opts).await?;
+        store(StorageKey::layout_option(), &opts).await?;
         Ok(())
     }
 
@@ -302,7 +307,7 @@ impl<'a> KeyboardContext<'a> {
     pub async fn set_default_layer(&self, layer: u8) -> Result<(), ()> {
         self.keymap.set_default_layer(layer);
         #[cfg(feature = "storage")]
-        store(StorageKey::default_layer(), layer).await?;
+        store(StorageKey::default_layer(), &layer).await?;
         Ok(())
     }
 
@@ -316,7 +321,7 @@ impl<'a> KeyboardContext<'a> {
         let valid = self.keymap.set_fork(idx as usize, fork);
         #[cfg(feature = "storage")]
         if valid {
-            store(StorageKey::fork(idx), fork).await?;
+            store(StorageKey::fork(idx), &fork).await?;
         }
         Ok(valid)
     }

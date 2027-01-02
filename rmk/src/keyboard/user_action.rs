@@ -66,7 +66,7 @@ impl Keyboard<'_> {
                         let new = crate::state::toggle_preferred_connection();
                         info!("Switching preferred transport to: {:?}", new);
                         #[cfg(feature = "storage")]
-                        crate::storage::store_unchecked(crate::storage::schema::StorageKey::connection_type(), new)
+                        crate::storage::store_unchecked(crate::storage::schema::StorageKey::connection_type(), &new)
                             .await;
                     }
                 }
