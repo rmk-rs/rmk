@@ -120,9 +120,21 @@ pub(crate) async fn wait_for_stack_started() {
 }
 
 /// Background task that pumps the BLE controller runner forever.
-pub(crate) async fn ble_task<C: Controller, P: PacketPool, E: EventHandler>(mut runner: Runner<'_, C, P>, handler: &E) {
+pub(crate) async fn ble_task<C: Controller, P: PacketPool, E: EventHandler>(runner: Runner<'_, C, P>, handler: &E) {
     STACK_STARTED.signal(());
-    if let Err(e) = runner.run_with_handler(handler).await {
+    let (mut rx, mut control, mut tx) = runner.split();
+    let result = match embassy_futures::select::select3(
+        crate::poll_separately(core::pin::pin!(tx.run())),
+        crate::poll_separately(core::pin::pin!(rx.run_with_handler(handler))),
+        crate::poll_separately(core::pin::pin!(control.run())),
+    )
+    .await
+    {
+        embassy_futures::select::Either3::First(r)
+        | embassy_futures::select::Either3::Second(r)
+        | embassy_futures::select::Either3::Third(r) => r,
+    };
+    if let Err(e) = result {
         error!("[ble_task] runner stopped, rebooting: {:?}", e);
         Timer::after_millis(100).await;
         crate::boot::reboot_keyboard();
