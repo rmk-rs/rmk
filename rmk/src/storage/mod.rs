@@ -155,13 +155,13 @@ impl<F: Future<Output = Result<Option<StoredBytes>, ()>>> Future for IgnoreReply
 }
 
 /// Write `value` under `key`, resolving once it has landed on flash.
-pub(crate) fn store<V: serde::Serialize>(key: EntryKey<V>, value: V) -> impl Future<Output = Result<(), ()>> {
-    IgnoreReply(request(into_store_message(key.0, StoredBytes::encode(&value))))
+pub(crate) fn store<V: serde::Serialize>(key: EntryKey<V>, value: &V) -> impl Future<Output = Result<(), ()>> + use<V> {
+    IgnoreReply(request(into_store_message(key.0, StoredBytes::encode(value))))
 }
 
 /// Write `value` under `key` without waiting for the result.
-pub(crate) fn store_unchecked<V: serde::Serialize>(key: EntryKey<V>, value: V) -> impl Future<Output = ()> {
-    send_unchecked(into_store_message(key.0, StoredBytes::encode(&value)))
+pub(crate) fn store_unchecked<V: serde::Serialize>(key: EntryKey<V>, value: &V) -> impl Future<Output = ()> + use<V> {
+    send_unchecked(into_store_message(key.0, StoredBytes::encode(value)))
 }
 
 /// Read a stored value by its strongly typed [`EntryKey`].
@@ -183,8 +183,11 @@ pub(crate) fn reset() -> impl Future<Output = ()> {
 ///
 /// `Err` when `bytes` is longer than [`USER_DATA_MAX_SIZE`].
 pub async fn store_user_data(slot: u8, bytes: &[u8]) -> Result<(), heapless::CapacityError> {
-    let data = heapless::Vec::from_slice(bytes)?;
-    store_unchecked(StorageKey::user_data(slot), data).await;
+    let write = {
+        let data = heapless::Vec::from_slice(bytes)?;
+        store_unchecked(StorageKey::user_data(slot), &data)
+    };
+    write.await;
     Ok(())
 }
 
@@ -480,7 +483,7 @@ mod tests {
         crate::test_support::clear_flash_channel();
 
         let mut first = pin!(read(StorageKey::storage_config()));
-        let mut second = pin!(store(StorageKey::layout_option(), 1));
+        let mut second = pin!(store(StorageKey::layout_option(), &1));
         assert!(first.as_mut().poll(&mut cx).is_pending());
         assert!(second.as_mut().poll(&mut cx).is_pending());
         // Only the lock holder's message is in flight.
@@ -506,7 +509,7 @@ mod tests {
             .try_send((FlashOperationMessage::Store(key, bytes), None))
             .unwrap();
 
-        let mut write = pin!(store(StorageKey::peer_address(0), PeerAddress::new(0, true, [1; 6])));
+        let mut write = pin!(store(StorageKey::peer_address(0), &PeerAddress::new(0, true, [1; 6])));
         assert!(write.as_mut().poll(&mut cx).is_pending());
 
         // The storage task sees the older fire-and-forget write first, then this one.
@@ -592,10 +595,14 @@ mod tests {
         let part = Part::new();
         with_storage_task(part.clone(), async {
             part.fail_writes(true);
-            assert!(store(StorageKey::connection_type(), ConnectionType::Usb).await.is_err());
+            assert!(
+                store(StorageKey::connection_type(), &ConnectionType::Usb)
+                    .await
+                    .is_err()
+            );
             // A failed write is not sticky: the next one answers for itself.
             part.fail_writes(false);
-            assert!(store(StorageKey::connection_type(), ConnectionType::Usb).await.is_ok());
+            assert!(store(StorageKey::connection_type(), &ConnectionType::Usb).await.is_ok());
             assert_eq!(read(StorageKey::connection_type()).await, Ok(Some(ConnectionType::Usb)));
         });
     }

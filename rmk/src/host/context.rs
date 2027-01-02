@@ -1,5 +1,11 @@
 //! Shared context for the Vial and Rynk host services.
 
+#[cfg(feature = "storage")]
+use core::pin::Pin;
+#[cfg(feature = "storage")]
+use core::task::Context;
+use core::task::Poll;
+
 use embassy_time::Duration;
 use rmk_types::action::{EncoderAction, KeyAction};
 use rmk_types::combo::Combo as ComboConfig;
@@ -53,12 +59,19 @@ impl<'a> KeyboardContext<'a> {
         self.layout_blob
     }
 
-    pub async fn set_action(&self, layer: u8, row: u8, col: u8, action: KeyAction) -> Result<(), ()> {
+    pub fn set_action(
+        &self,
+        layer: u8,
+        row: u8,
+        col: u8,
+        action: KeyAction,
+    ) -> impl Future<Output = Result<(), ()>> + use<> {
         self.keymap
             .set_action_at(KeyboardEventSource::key_pos(col, row), layer as usize, action);
         #[cfg(feature = "storage")]
-        store(StorageKey::keymap(layer, row, col), action).await?;
-        Ok(())
+        return store(StorageKey::keymap(layer, row, col), &action);
+        #[cfg(not(feature = "storage"))]
+        ready_now(Ok(()))
     }
 
     pub fn get_encoder(&self, layer: u8, idx: u8) -> Option<EncoderAction> {
@@ -71,36 +84,41 @@ impl<'a> KeyboardContext<'a> {
     }
 
     /// Write one encoder direction and persist the updated pair.
-    pub async fn set_encoder_direction(
+    pub fn set_encoder_direction(
         &self,
         layer: u8,
         idx: u8,
         clockwise: bool,
         action: KeyAction,
-    ) -> Result<(), ()> {
+    ) -> impl Future<Output = Result<(), ()>> + use<> {
         let updated = self
             .keymap
             .set_encoder_direction(layer as usize, idx as usize, clockwise, action);
         #[cfg(feature = "storage")]
-        if let Some(encoder) = updated {
-            store(StorageKey::encoder(layer, idx), encoder).await?;
-        }
+        return OptionalWrite(updated.map(|encoder| store(StorageKey::encoder(layer, idx), &encoder)));
         #[cfg(not(feature = "storage"))]
-        let _ = updated;
-        Ok(())
+        {
+            let _ = updated;
+            ready_now(Ok(()))
+        }
     }
 
     /// Write both encoder directions in one synchronous RAM update, then persist
     /// once.
-    pub async fn set_encoder(&self, layer: u8, idx: u8, action: EncoderAction) -> Result<(), ()> {
+    pub fn set_encoder(
+        &self,
+        layer: u8,
+        idx: u8,
+        action: EncoderAction,
+    ) -> impl Future<Output = Result<(), ()>> + use<> {
         let written = self.keymap.set_encoder(layer as usize, idx as usize, action);
         #[cfg(feature = "storage")]
-        if written {
-            store(StorageKey::encoder(layer, idx), action).await?;
-        }
+        return OptionalWrite(written.then(|| store(StorageKey::encoder(layer, idx), &action)));
         #[cfg(not(feature = "storage"))]
-        let _ = written;
-        Ok(())
+        {
+            let _ = written;
+            ready_now(Ok(()))
+        }
     }
 
     pub fn with_combos<R>(&self, f: impl FnOnce(&[Option<Combo>]) -> R) -> R {
@@ -110,20 +128,22 @@ impl<'a> KeyboardContext<'a> {
     /// Replace the combo at `idx` with `config` (or remove it if `config` is
     /// empty) and persist. No-op if `idx` is out of range.
     /// `Ok(false)` when `idx` is out of range (no slot written).
-    pub async fn set_combo(&self, idx: u8, config: ComboConfig) -> Result<bool, ()> {
-        let combo = if config.actions.is_empty() && config.output == KeyAction::No {
-            None
-        } else {
-            Some(Combo::new(config.clone()))
-        };
-        if !self.keymap.set_combo(idx as usize, combo) {
-            return Ok(false);
+    pub fn set_combo(&self, idx: u8, config: ComboConfig) -> impl Future<Output = Result<bool, ()>> + use<> {
+        let in_range = (idx as usize) < crate::MAX_COMBOS;
+        #[cfg(feature = "storage")]
+        let write = in_range.then(|| store(StorageKey::combo(idx), &config));
+        if in_range {
+            let combo = if config.actions.is_empty() && config.output == KeyAction::No {
+                None
+            } else {
+                Some(Combo::new(config))
+            };
+            self.keymap.set_combo(idx as usize, combo);
         }
         #[cfg(feature = "storage")]
-        store(StorageKey::combo(idx), config).await?;
+        return WrittenWrite(write);
         #[cfg(not(feature = "storage"))]
-        let _ = config;
-        Ok(true)
+        ready_now(Ok(in_range))
     }
 
     pub fn get_morse(&self, idx: u8) -> Option<Morse> {
@@ -135,22 +155,17 @@ impl<'a> KeyboardContext<'a> {
     }
 
     /// Mutate the morse at `idx` and persist. No-op if `idx` is out of range.
-    pub async fn update_morse(&self, idx: u8, f: impl FnOnce(&mut Morse)) -> Result<(), ()> {
+    pub fn update_morse<F: FnOnce(&mut Morse)>(&self, idx: u8, f: F) -> impl Future<Output = Result<(), ()>> + use<F> {
         #[cfg(feature = "storage")]
-        {
-            let updated = self.keymap.with_morse_mut(idx as usize, |morse| {
-                f(morse);
-                morse.clone()
-            });
-            if let Some(morse) = updated {
-                store(StorageKey::morse(idx), morse).await?;
-            }
-        }
+        return OptionalWrite(self.keymap.with_morse_mut(idx as usize, |morse| {
+            f(morse);
+            store(StorageKey::morse(idx), morse)
+        }));
         #[cfg(not(feature = "storage"))]
         {
             self.keymap.with_morse_mut(idx as usize, f);
+            ready_now(Ok(()))
         }
-        Ok(())
     }
 
     pub fn get_auto_mouse_layer(&self, idx: u8) -> Option<AutoMouseLayer> {
@@ -159,15 +174,16 @@ impl<'a> KeyboardContext<'a> {
 
     /// Replace auto-mouse layer `idx` and persist.
     /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
-    pub async fn set_auto_mouse_layer(&self, idx: u8, config: AutoMouseLayer) -> Result<bool, ()> {
-        if !self.keymap.set_auto_mouse_layer(idx as usize, &config) {
-            return Ok(false);
-        }
+    pub fn set_auto_mouse_layer(
+        &self,
+        idx: u8,
+        config: AutoMouseLayer,
+    ) -> impl Future<Output = Result<bool, ()>> + use<> {
+        let written = self.keymap.set_auto_mouse_layer(idx as usize, &config);
         #[cfg(feature = "storage")]
-        store(StorageKey::auto_mouse_layer(idx), config).await?;
+        return WrittenWrite(written.then(|| store(StorageKey::auto_mouse_layer(idx), &config)));
         #[cfg(not(feature = "storage"))]
-        let _ = config;
-        Ok(true)
+        ready_now(Ok(written))
     }
 
     #[cfg(feature = "rynk")]
@@ -178,15 +194,16 @@ impl<'a> KeyboardContext<'a> {
     /// Replace sticky profile `idx` (`STICKY_PROFILE_DEFAULT` for the default one) and persist.
     /// Returns `Ok(false)` when `idx` is out of range or the key group pool is full.
     #[cfg(feature = "rynk")]
-    pub async fn set_sticky_profile(&self, idx: u8, profile: StickyProfile) -> Result<bool, ()> {
-        if !self.keymap.set_sticky_profile(idx, &profile) {
-            return Ok(false);
-        }
+    pub fn set_sticky_profile(
+        &self,
+        idx: u8,
+        profile: StickyProfile,
+    ) -> impl Future<Output = Result<bool, ()>> + use<> {
+        let written = self.keymap.set_sticky_profile(idx, &profile);
         #[cfg(feature = "storage")]
-        store(StorageKey::sticky_profile(idx), profile).await?;
+        return WrittenWrite(written.then(|| store(StorageKey::sticky_profile(idx), &profile)));
         #[cfg(not(feature = "storage"))]
-        let _ = profile;
-        Ok(true)
+        ready_now(Ok(written))
     }
 
     pub fn combo_timeout(&self) -> Duration {
@@ -214,55 +231,53 @@ impl<'a> KeyboardContext<'a> {
         self.keymap.morse_prior_idle_time()
     }
 
-    pub async fn set_combo_timeout(&self, ms: u16) -> Result<(), ()> {
-        self.keymap.set_combo_timeout(Duration::from_millis(ms as u64));
+    fn store_behavior(&self) -> impl Future<Output = Result<(), ()>> + use<> {
         #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
-        Ok(())
+        return store(StorageKey::behavior_config(), &self.keymap.behavior_snapshot());
+        #[cfg(not(feature = "storage"))]
+        ready_now(Ok(()))
+    }
+
+    pub fn set_combo_timeout(&self, ms: u16) -> impl Future<Output = Result<(), ()>> + use<> {
+        self.keymap.set_combo_timeout(Duration::from_millis(ms as u64));
+        self.store_behavior()
     }
 
     #[cfg(feature = "vial")]
-    pub async fn set_one_shot_timeout(&self, ms: u16) -> Result<(), ()> {
+    pub fn set_one_shot_timeout(&self, ms: u16) -> impl Future<Output = Result<(), ()>> + use<> {
         self.keymap.set_one_shot_timeout(ms);
         #[cfg(feature = "storage")]
         {
             let cfg = self.keymap.sticky_profile(STICKY_PROFILE_DEFAULT);
             let profile = cfg.to_sticky_profile(cfg.ignore.cloned().unwrap_or_default());
-            store(StorageKey::sticky_profile(STICKY_PROFILE_DEFAULT), profile).await?;
+            store(StorageKey::sticky_profile(STICKY_PROFILE_DEFAULT), &profile)
         }
-        Ok(())
+        #[cfg(not(feature = "storage"))]
+        ready_now(Ok(()))
     }
 
-    pub async fn set_tap_interval(&self, ms: u16) -> Result<(), ()> {
+    pub fn set_tap_interval(&self, ms: u16) -> impl Future<Output = Result<(), ()>> + use<> {
         self.keymap.set_tap_interval(ms);
-        #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
-        Ok(())
+        self.store_behavior()
     }
 
-    pub async fn set_tap_capslock_interval(&self, ms: u16) -> Result<(), ()> {
+    pub fn set_tap_capslock_interval(&self, ms: u16) -> impl Future<Output = Result<(), ()>> + use<> {
         self.keymap.set_tap_capslock_interval(ms);
-        #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
-        Ok(())
+        self.store_behavior()
     }
 
-    pub async fn set_morse_default_profile(&self, profile: MorseProfile) -> Result<(), ()> {
+    pub fn set_morse_default_profile(&self, profile: MorseProfile) -> impl Future<Output = Result<(), ()>> + use<> {
         self.keymap.set_morse_default_profile(profile);
-        #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
-        Ok(())
+        self.store_behavior()
     }
 
-    pub async fn set_morse_prior_idle_time(&self, ms: u16) -> Result<(), ()> {
+    pub fn set_morse_prior_idle_time(&self, ms: u16) -> impl Future<Output = Result<(), ()>> + use<> {
         self.keymap.set_morse_prior_idle_time(Duration::from_millis(ms as u64));
-        #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
-        Ok(())
+        self.store_behavior()
     }
 
     #[cfg(feature = "rynk")]
-    pub async fn set_behavior_config(&self, cfg: BehaviorConfig) -> Result<(), ()> {
+    pub fn set_behavior_config(&self, cfg: BehaviorConfig) -> impl Future<Output = Result<(), ()>> + use<> {
         self.keymap
             .set_combo_timeout(Duration::from_millis(cfg.combo_timeout_ms as u64));
         self.keymap.set_tap_interval(cfg.tap_interval_ms);
@@ -270,25 +285,26 @@ impl<'a> KeyboardContext<'a> {
         self.keymap.set_morse_default_profile(cfg.morse_default_profile);
         self.keymap
             .set_morse_prior_idle_time(Duration::from_millis(cfg.morse_prior_idle_time_ms as u64));
-        #[cfg(feature = "storage")]
-        store(StorageKey::behavior_config(), self.keymap.behavior_snapshot()).await?;
-        Ok(())
+        self.store_behavior()
     }
 
-    pub async fn set_layout_options(&self, opts: u32) -> Result<(), ()> {
+    pub fn set_layout_options(&self, opts: u32) -> impl Future<Output = Result<(), ()>> + use<> {
         self.keymap.set_layout_option(opts);
         #[cfg(feature = "storage")]
-        store(StorageKey::layout_option(), opts).await?;
-        Ok(())
+        return store(StorageKey::layout_option(), &opts);
+        #[cfg(not(feature = "storage"))]
+        ready_now(Ok(()))
     }
 
     pub fn layout_options(&self) -> u32 {
         self.keymap.layout_option()
     }
 
-    pub async fn reset_storage(&self) {
+    pub fn reset_storage(&self) -> impl Future<Output = ()> + use<> {
         #[cfg(feature = "storage")]
-        crate::storage::reset().await;
+        return crate::storage::reset();
+        #[cfg(not(feature = "storage"))]
+        ready_now(())
     }
 
     pub fn active_layer(&self) -> u8 {
@@ -299,11 +315,12 @@ impl<'a> KeyboardContext<'a> {
         self.keymap.get_default_layer()
     }
 
-    pub async fn set_default_layer(&self, layer: u8) -> Result<(), ()> {
+    pub fn set_default_layer(&self, layer: u8) -> impl Future<Output = Result<(), ()>> + use<> {
         self.keymap.set_default_layer(layer);
         #[cfg(feature = "storage")]
-        store(StorageKey::default_layer(), layer).await?;
-        Ok(())
+        return store(StorageKey::default_layer(), &layer);
+        #[cfg(not(feature = "storage"))]
+        ready_now(Ok(()))
     }
 
     pub fn get_fork(&self, idx: u8) -> Option<Fork> {
@@ -312,17 +329,53 @@ impl<'a> KeyboardContext<'a> {
 
     /// Replace the fork at `idx` with `fork` and persist.
     /// `Ok(false)` when `idx` is out of range (no slot written).
-    pub async fn set_fork(&self, idx: u8, fork: Fork) -> Result<bool, ()> {
-        let valid = self.keymap.set_fork(idx as usize, fork);
+    pub fn set_fork(&self, idx: u8, fork: Fork) -> impl Future<Output = Result<bool, ()>> + use<> {
+        let written = self.keymap.set_fork(idx as usize, fork);
         #[cfg(feature = "storage")]
-        if valid {
-            store(StorageKey::fork(idx), fork).await?;
-        }
-        Ok(valid)
+        return WrittenWrite(written.then(|| store(StorageKey::fork(idx), &fork)));
+        #[cfg(not(feature = "storage"))]
+        ready_now(Ok(written))
     }
 
     #[cfg(feature = "host_lock")]
     pub fn read_matrix_state(&self, target: &mut [u8]) {
         self.keymap.read_matrix_state(target);
     }
+}
+
+#[cfg(feature = "storage")]
+struct OptionalWrite<F>(Option<F>);
+
+#[cfg(feature = "storage")]
+impl<F: Future<Output = Result<(), ()>>> Future for OptionalWrite<F> {
+    type Output = Result<(), ()>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `self.0` is structurally pinned (`OptionalWrite` has no `Drop` or manual `Unpin`).
+        match unsafe { self.map_unchecked_mut(|s| &mut s.0) }.as_pin_mut() {
+            Some(write) => write.poll(cx),
+            None => Poll::Ready(Ok(())),
+        }
+    }
+}
+
+#[cfg(feature = "storage")]
+struct WrittenWrite<F>(Option<F>);
+
+#[cfg(feature = "storage")]
+impl<F: Future<Output = Result<(), ()>>> Future for WrittenWrite<F> {
+    type Output = Result<bool, ()>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        // SAFETY: `self.0` is structurally pinned (`WrittenWrite` has no `Drop` or manual `Unpin`).
+        match unsafe { self.map_unchecked_mut(|s| &mut s.0) }.as_pin_mut() {
+            Some(write) => write.poll(cx).map(|r| r.map(|()| true)),
+            None => Poll::Ready(Ok(false)),
+        }
+    }
+}
+
+#[cfg(not(feature = "storage"))]
+fn ready_now<T: Copy>(value: T) -> impl Future<Output = T> {
+    core::future::poll_fn(move |_| Poll::Ready(value))
 }

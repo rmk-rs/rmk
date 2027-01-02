@@ -131,7 +131,8 @@ impl<T: SplitReader + SplitWriter> PeripheralManager<T> {
                             use crate::storage::schema::{PeerAddress, StorageKey};
                             use crate::storage::store_unchecked;
                             let id = self.id as u8;
-                            store_unchecked(StorageKey::peer_address(id), PeerAddress::new(id, false, [0; 6])).await;
+                            let write = store_unchecked(StorageKey::peer_address(id), &PeerAddress::new(id, false, [0; 6]));
+                            write.await;
                         }
                         SplitMessage::ClearPeer
                     },

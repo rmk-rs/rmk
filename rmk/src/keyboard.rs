@@ -687,8 +687,11 @@ impl<'a> Keyboard<'a> {
                     if matches!(action, Action::PersistentDefaultLayer(_))
                         && self.keymap.get_default_layer() == layer_num
                     {
-                        crate::storage::store_unchecked(crate::storage::schema::StorageKey::default_layer(), layer_num)
-                            .await;
+                        crate::storage::store_unchecked(
+                            crate::storage::schema::StorageKey::default_layer(),
+                            &layer_num,
+                        )
+                        .await;
                     }
                 }
                 false

@@ -179,10 +179,10 @@ impl<const PROFILES: usize> ProfileManager<PROFILES> {
             .await
             {
                 Either::First((info, _)) => {
-                    futures::future::Either::Left(store(StorageKey::bond_info(info.profile), info))
+                    futures::future::Either::Left(store(StorageKey::bond_info(info.profile), &info))
                 }
                 Either::Second(()) => {
-                    futures::future::Either::Right(store(StorageKey::active_ble_profile(), current_profile()))
+                    futures::future::Either::Right(store(StorageKey::active_ble_profile(), &current_profile()))
                 }
             };
             if write.await.is_err() {
@@ -250,7 +250,7 @@ mod tests {
             let flash = async_flash_wrapper(InMemoryFlash::<16_384, 4_096, 1>::new());
             let mut storage = Box::pin(Storage::new(flash, &StorageConfig::default())).await;
             select(storage.run(), async {
-                store(StorageKey::active_ble_profile(), 2).await.unwrap();
+                store(StorageKey::active_ble_profile(), &2).await.unwrap();
                 ProfileManager::<2>::new().await;
             })
             .await;

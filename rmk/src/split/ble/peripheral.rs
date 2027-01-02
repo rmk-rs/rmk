@@ -239,13 +239,11 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
                         info!("Saving central address to storage");
                         // RAM only follows flash here: a peer we cannot persist must be
                         // rediscovered after a reboot rather than silently trusted.
-                        if crate::storage::store(
+                        let write = crate::storage::store(
                             crate::storage::schema::StorageKey::peer_address(0),
-                            PeerAddress::new(0, true, new_addr),
-                        )
-                        .await
-                        .is_ok()
-                        {
+                            &PeerAddress::new(0, true, new_addr),
+                        );
+                        if write.await.is_ok() {
                             central_addr = Some(new_addr);
                         }
                     }
