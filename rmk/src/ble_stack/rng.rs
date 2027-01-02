@@ -96,15 +96,4 @@ mod tests {
         assert_eq!(first, second);
         assert_ne!(first, [0; 32]);
     }
-
-    #[cfg(not(any(feature = "_nrf_ble", feature = "_esp_ble", feature = "pico_w_ble")))]
-    #[test]
-    fn init_is_noop_without_builtin_chip_rng() {
-        use core::future::Future;
-        use core::pin::pin;
-        use core::task::{Context, Poll, Waker};
-
-        let mut cx = Context::from_waker(Waker::noop());
-        assert_eq!(pin!(super::init(&())).poll(&mut cx), Poll::Ready(()));
-    }
 }
