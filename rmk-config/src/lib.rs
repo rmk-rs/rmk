@@ -1059,6 +1059,8 @@ pub(crate) struct CombosConfig {
     pub combos: Vec<ComboConfig>,
     pub timeout: Option<DurationMillis>,
     pub prior_idle_time: Option<DurationMillis>,
+    #[serde(default)]
+    pub keep_on_release: bool,
 }
 
 /// Configurations for combo

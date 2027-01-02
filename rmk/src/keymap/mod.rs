@@ -834,6 +834,10 @@ impl<'a> KeyMap<'a> {
         self.inner.borrow().behavior.combo.prior_idle_time
     }
 
+    pub(crate) fn combo_keep_on_release(&self) -> bool {
+        self.inner.borrow().behavior.combo.keep_on_release
+    }
+
     pub(crate) fn sticky_profile(&self, profile: u8) -> StickyProfile {
         *self.inner.borrow().behavior.sticky_key.profile(profile)
     }

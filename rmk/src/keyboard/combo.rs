@@ -79,7 +79,7 @@ impl Keyboard<'_> {
     pub(super) fn process_combo(&mut self, mut key: HeldKey, pressed: bool) -> bool {
         let source = key.source;
         let layer = self.keymap.active_layer();
-        // Unwind delayed/triggered combos on release; other releases fall through to flush waiting ones.
+        // Unwind delayed/triggered combos on release; other releases fall through and may flush waiting ones.
         if !pressed {
             self.trigger_delayed_combo(Some(source), key.time);
             if self.release_triggered_combos(source, key.time) {
@@ -168,7 +168,11 @@ impl Keyboard<'_> {
             && keys
                 .iter()
                 .any(|k| k.source == source && matches!(k.state, KeyState::WaitingCombo { .. }));
-        if waiting || !duplicate {
+        // Releasing a plain key doesn't change what waiting presses mean.
+        let keep_waiting = !pressed
+            && self.keymap.combo_keep_on_release()
+            && matches!(key.action, KeyAction::Single(Action::Key(KeyCode::Hid(c))) if c.is_simple_key());
+        if waiting || !duplicate && !keep_waiting {
             if pressed {
                 self.trigger_delayed_combo(None, key.time);
             }

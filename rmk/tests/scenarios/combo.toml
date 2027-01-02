@@ -1033,3 +1033,75 @@ steps = [
   { delay = 400 },
 ]
 expect = [["C"], []]
+
+[[test]]
+name = "releasing_earlier_key_cancels_combo_by_default"
+steps = [
+  { press = [1, 3] },   # W
+  { press = [1, 5] },   # R waits for T
+  { release = [1, 3] }, # R goes out before W's release
+  { press = [1, 6] },
+  { release = [1, 5] },
+  { release = [1, 6] },
+]
+expect = [["W"], ["W", "R"], ["R"], ["R", "T"], ["T"], []]
+
+# Rolling from a plain key into a combo releases that key between the members.
+[[test]]
+name = "keep_on_release_lets_earlier_plain_key_go_up_during_combo"
+behavior.combo.keep_on_release = true
+steps = [
+  { press = [1, 3] },   # W
+  { press = [1, 5] },   # R waits for T
+  { release = [1, 3] },
+  { press = [1, 6] },   # R+T fires LAlt
+  { release = [1, 5] },
+  { release = [1, 6] },
+]
+expect = [["W"], [], ["LAlt"], []]
+
+[[test]]
+name = "keep_on_release_keeps_order_when_combo_times_out"
+behavior.combo.keep_on_release = true
+steps = [
+  { press = [1, 3] },   # W
+  { press = [2, 3] },   # V waits for B
+  { release = [1, 3] },
+  { delay = 110 },      # V times out
+  { release = [2, 3] },
+]
+expect = [["W"], [], ["V"], []]
+
+# The waiting press happened under the modifier, so it must go out before the modifier's release.
+[[test]]
+name = "keep_on_release_replays_waiting_key_before_modifier_release"
+behavior.combo.keep_on_release = true
+steps = [
+  { press = [1, 1] },   # MT(B, LShift)
+  { delay = 300 },      # hold: LShift
+  { press = [2, 3] },   # V waits for B
+  { release = [1, 1] },
+  { release = [2, 3] },
+]
+expect = [["LShift"], ["LShift", "V"], ["V"], []]
+
+[[test]]
+name = "keep_on_release_covers_plain_key_queued_behind_tap_hold"
+behavior.combo.keep_on_release = true
+steps = [
+  { press = [1, 1] },   # MT(B, LShift), undecided
+  { delay = 10 },
+  { press = [1, 3] },   # W queues behind it
+  { delay = 10 },
+  { press = [1, 5] },   # R waits for T
+  { delay = 10 },
+  { release = [1, 3] },
+  { delay = 10 },
+  { press = [1, 6] },   # R+T fires LAlt
+  { delay = 10 },
+  { release = [1, 5] },
+  { release = [1, 6] },
+  { delay = 10 },
+  { release = [1, 1] }, # MT taps B, then the queue replays
+]
+expect = [["B"], ["B", "W"], ["B"], ["B", "LAlt"], ["B"], []]

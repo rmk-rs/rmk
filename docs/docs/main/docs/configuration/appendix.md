@@ -206,6 +206,7 @@ MRZ = { normal_mode = true, unilateral_tap = false, hold_timeout = "200ms", gap_
 [behavior.combo]
 timeout = "150ms"
 prior_idle_time = "130ms"  # optional, prevents accidental triggers during fast typing
+keep_on_release = false  # optional, true lets you roll into a combo from another key
 combos = [
   # Press J and K keys simultaneously to output Escape key
   { actions = ["J", "K"], output = "Escape" }

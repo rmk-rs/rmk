@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Make `rmk::state::current_ble_status()` and `current_connection_status()` public, so user code can read the current status without subscribing to `ConnectionStatusChangeEvent`.
 - Forks accept a `layers` filter, so they only fire for keys from those layers.
 - Forks accept a list of triggers, and their outputs are optional: an omitted `positive_output` is the trigger, and an omitted `negative_output` leaves the key alone.
+- Add `keep_on_release` to `[behavior.combo]`: releasing a plain key pressed before a combo no longer cancels it, so you can roll into a combo from another key. Off by default.
 
 ### Fixed
 
