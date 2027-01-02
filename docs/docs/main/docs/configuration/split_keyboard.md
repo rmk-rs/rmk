@@ -167,6 +167,8 @@ sck = "PIN_18"
 mosi = "PIN_19"
 miso = "PIN_20"
 cs = "PIN_17"
+tx_dma = "DMA_CH3"   # required for async SPI on RP2040
+rx_dma = "DMA_CH4"   # required for async SPI on RP2040
 
 [[split.peripheral]]
 rows = 2
