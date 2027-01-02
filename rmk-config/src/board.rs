@@ -104,11 +104,64 @@ impl KeyboardTomlConfig {
     }
 }
 
+/// Check what `matrix_type = "ppi"` needs: the nRF52840, a col2row matrix, a debounce of at least 1 ms, and
+/// distinct channels of each kind in range.
+fn validate_ppi(matrix: &MatrixConfig, chip: &str, debounce_time: u16, ctx: &str) -> Result<(), String> {
+    if !matches!(matrix.matrix_type, MatrixType::Ppi) {
+        return match matrix.ppi {
+            Some(_) => Err(format!(
+                "keyboard.toml: {ctx} sets `ppi`, which is only valid with `matrix_type = \"ppi\"`"
+            )),
+            None => Ok(()),
+        };
+    }
+    if chip != "nrf52840" {
+        return Err(format!(
+            "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which supports only the nRF52840, not {chip}"
+        ));
+    }
+    if matrix.row2col {
+        return Err(format!(
+            "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which supports only col2row matrices"
+        ));
+    }
+    // With no debounce, a debouncing key's watch would end as soon as it armed the hardware.
+    if debounce_time < 1 {
+        return Err(format!(
+            "keyboard.toml: {ctx} sets `matrix_type = \"ppi\"`, which needs [rmk] debounce_time of at least 1 ms"
+        ));
+    }
+    let Some(ppi) = &matrix.ppi else { return Ok(()) };
+    for (name, ids, count, max) in [
+        ("ppi_channels", &ppi.ppi_channels, 13, 16),
+        ("ppi_groups", &ppi.ppi_groups, 3, 5),
+        ("gpiote_channels", &ppi.gpiote_channels, 3, 7),
+    ] {
+        if ids.len() != count {
+            return Err(format!(
+                "keyboard.toml: {ctx} `ppi.{name}` must list exactly {count} channels, got {}",
+                ids.len()
+            ));
+        }
+        for (i, id) in ids.iter().enumerate() {
+            if *id > max {
+                return Err(format!(
+                    "keyboard.toml: {ctx} `ppi.{name}` channel {id} is out of range (valid: 0–{max})"
+                ));
+            }
+            if ids[..i].contains(id) {
+                return Err(format!("keyboard.toml: {ctx} `ppi.{name}` lists channel {id} twice"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Check a matrix's pin counts against its declared `rows`/`cols`. `row2col` only flips
 /// scan direction (In/Out pins), never the pin-list lengths, so there is no swap here.
 fn validate_matrix_dims(matrix: &MatrixConfig, rows: usize, cols: usize, ctx: &str) -> Result<(), String> {
     match matrix.matrix_type {
-        MatrixType::Normal => {
+        MatrixType::Normal | MatrixType::Ppi => {
             let row_pins = matrix.row_pins.as_ref().map_or(0, |v| v.len());
             let col_pins = matrix.col_pins.as_ref().map_or(0, |v| v.len());
             if row_pins != rows {
@@ -233,20 +286,25 @@ impl KeyboardTomlConfig {
         let matrix = self.matrix.clone();
         let split = self.split.clone();
         let input_device = self.input_device.clone();
+        let chip = self.get_chip_model()?.chip;
+        let debounce_time = self.rmk.debounce_time;
         match (matrix, split) {
             (None, Some(s)) => {
                 validate_split_config(&s, self.layout.as_ref())?;
+                validate_ppi(&s.central.matrix, &chip, debounce_time, "[split.central]")?;
                 validate_matrix_dims(&s.central.matrix, s.central.rows, s.central.cols, "[split.central]")?;
                 for (i, peri) in s.peripheral.iter().enumerate() {
-                    validate_matrix_dims(&peri.matrix, peri.rows, peri.cols, &format!("[[split.peripheral]] #{i}"))?;
+                    let ctx = format!("[[split.peripheral]] #{i}");
+                    validate_ppi(&peri.matrix, &chip, debounce_time, &ctx)?;
+                    validate_matrix_dims(&peri.matrix, peri.rows, peri.cols, &ctx)?;
                 }
                 Ok(BoardConfig::Split(s))
             },
             (Some(m), None) => {
                 match m.matrix_type {
-                    MatrixType::Normal => {
+                    MatrixType::Normal | MatrixType::Ppi => {
                         if m.row_pins.is_none() || m.col_pins.is_none() {
-                            return Err("`row_pins` and `col_pins` is required for normal matrix".to_string());
+                            return Err("`row_pins` and `col_pins` are required for normal and ppi matrices".to_string());
                         }
                     },
                     MatrixType::DirectPin => {
@@ -255,6 +313,7 @@ impl KeyboardTomlConfig {
                         }
                     },
                 }
+                validate_ppi(&m, &chip, debounce_time, "[matrix]")?;
                 if let Some(layout) = &self.layout {
                     validate_matrix_dims(&m, layout.rows as usize, layout.cols as usize, "[matrix]")?;
                 }
@@ -269,10 +328,75 @@ impl KeyboardTomlConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_matrix_dims, validate_split_config};
+    use super::{validate_matrix_dims, validate_ppi, validate_split_config};
     use crate::{
-        LayoutTomlConfig, MatrixConfig, MatrixType, SerialConfig, SplitBoardConfig, SplitConfig, SplitConnection,
+        LayoutTomlConfig, MatrixConfig, MatrixType, PpiConfig, SerialConfig, SplitBoardConfig, SplitConfig,
+        SplitConnection,
     };
+
+    fn ppi(ppi: Option<PpiConfig>) -> MatrixConfig {
+        MatrixConfig {
+            matrix_type: MatrixType::Ppi,
+            ppi,
+            ..normal(&["r0"], &["c0"])
+        }
+    }
+
+    #[test]
+    fn ppi_matrix_needs_the_nrf52840_col2row_and_a_debounce() {
+        assert!(validate_ppi(&ppi(None), "nrf52840", 5, "[matrix]").is_ok());
+        assert!(validate_ppi(&ppi(Some(PpiConfig::default())), "nrf52840", 5, "[matrix]").is_ok());
+        assert!(validate_ppi(&ppi(None), "nrf52833", 5, "[matrix]").is_err());
+        assert!(validate_ppi(&ppi(None), "nrf52840", 0, "[matrix]").is_err());
+        let row2col = MatrixConfig {
+            row2col: true,
+            ..ppi(None)
+        };
+        assert!(validate_ppi(&row2col, "nrf52840", 5, "[matrix]").is_err());
+        let normal_with_ppi = MatrixConfig {
+            ppi: Some(PpiConfig::default()),
+            ..normal(&["r0"], &["c0"])
+        };
+        assert!(validate_ppi(&normal_with_ppi, "nrf52840", 5, "[matrix]").is_err());
+    }
+
+    #[test]
+    fn ppi_matrix_takes_distinct_channels_in_range() {
+        let rejected = [
+            PpiConfig {
+                ppi_channels: (5..=17).collect(),
+                ..PpiConfig::default()
+            },
+            PpiConfig {
+                ppi_channels: (0..=11).collect(),
+                ..PpiConfig::default()
+            },
+            PpiConfig {
+                ppi_groups: vec![0, 0, 2],
+                ..PpiConfig::default()
+            },
+            PpiConfig {
+                gpiote_channels: vec![0, 1, 8],
+                ..PpiConfig::default()
+            },
+        ];
+        for config in rejected {
+            assert!(
+                validate_ppi(&ppi(Some(config.clone())), "nrf52840", 5, "[matrix]").is_err(),
+                "{config:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ppi_channels_left_out_take_the_default() {
+        let matrix: MatrixConfig =
+            toml::from_str("matrix_type = \"ppi\"\n[ppi]\ngpiote_channels = [3, 6, 7]\n").unwrap();
+        let ppi = matrix.ppi.unwrap();
+        assert_eq!(ppi.gpiote_channels, [3, 6, 7]);
+        assert_eq!(ppi.ppi_channels, PpiConfig::default().ppi_channels);
+        assert!(toml::from_str::<MatrixConfig>("matrix_type = \"ppi\"\n[ppi]\nchannels = [1]\n").is_err());
+    }
 
     fn normal(rows: &[&str], cols: &[&str]) -> MatrixConfig {
         MatrixConfig {

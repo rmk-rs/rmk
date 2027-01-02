@@ -4,7 +4,7 @@ The keyboard matrix is the core hardware system responsible for scanning switche
 
 ## Matrix Types in RMK
 
-RMK provides four built-in matrix implementations to match different hardware designs:
+RMK provides five built-in matrix implementations to match different hardware designs:
 
 ### Normal Matrix
 
@@ -27,6 +27,34 @@ This is a gap after a scan, not a fixed scan period or USB/BLE report rate.
 Scan work and executor scheduling add to the period. Nonzero delays round
 up to the time driver's resolution; 125 µs requires a sufficiently fine
 timebase. Smaller gaps trade higher activity for more frequent sampling.
+
+### PPI Matrix (nRF52840)
+
+On the nRF52840, `matrix_type = "ppi"` samples up to 3 held keys in hardware, so the CPU sleeps instead of waking every scan interval. The CPU wakes only when a key may have changed or a debounce ends, and reports the same as the normal matrix. When more than 3 keys are held at once, it falls back to polling every scan interval. It supports col2row matrices and requires the `async_matrix` feature.
+
+```toml
+[matrix]
+matrix_type = "ppi"
+row_pins = ["P0_02", "P0_03"]
+col_pins = ["P0_04", "P0_05"]
+```
+
+While keys are held, RTC2 starts a PWM sequence every scan interval. The sequence pulses the output pin of each held key in turn, and counters check that every pulse reaches the key's input pin. `matrix_scan_interval_us` is rounded up to a multiple of 30.5 µs, and to at least 61 µs: the default of 100 µs becomes 122 µs.
+
+Both debouncers are supported, and `debounce_time` must be at least 1 ms. The matrix uses RTC2, PWM0 and TIMER1 to TIMER4, and by default PPI channels 0 to 12, PPI channel groups 0 to 2 and GPIOTE channels 0 to 2. Nothing else in RMK uses them. PWM and the timers need the high-frequency clock, which runs for part of every scan interval while keys are held.
+
+#### Advanced: Choosing PPI and GPIOTE Channels
+
+If custom firmware code uses the default channels, override them with 13 PPI channels (0–16), 3 PPI channel groups (0–5) and 3 GPIOTE channels (0–7):
+
+```toml
+[matrix.ppi]
+ppi_channels = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+ppi_groups = [3, 4, 5]
+gpiote_channels = [3, 6, 7]
+```
+
+In a split keyboard, each half configures its own channels under `[split.central.matrix.ppi]` or `[split.peripheral.matrix.ppi]`.
 
 ### Direct Pin Matrix
 

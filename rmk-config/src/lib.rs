@@ -711,6 +711,10 @@ pub enum MatrixType {
     Normal,
     #[serde(rename = "direct_pin")]
     DirectPin,
+    /// A normal matrix whose pressed keys the nRF52840 samples in hardware with PWM, timers and PPI, so the CPU
+    /// sleeps while up to three keys are held. col2row only, with the `async_matrix` feature.
+    #[serde(rename = "ppi")]
+    Ppi,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
@@ -732,6 +736,8 @@ pub struct MatrixConfig {
     pub row2col: bool,
     pub debouncer: DebouncerType,
     pub bootmagic: Option<(u8, u8)>,
+    /// The channels of `matrix_type = "ppi"`, for firmware whose own code uses the default ones.
+    pub ppi: Option<PpiConfig>,
 }
 
 impl Default for MatrixConfig {
@@ -745,6 +751,29 @@ impl Default for MatrixConfig {
             row2col: false,
             debouncer: DebouncerType::default(),
             bootmagic: None,
+            ppi: None,
+        }
+    }
+}
+
+/// The channels `matrix_type = "ppi"` takes besides RTC2, PWM0 and TIMER1 to TIMER4, by number.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct PpiConfig {
+    /// 13 PPI channels, of 0–16: the BLE stack owns the others.
+    pub ppi_channels: Vec<u8>,
+    /// 3 PPI channel groups, of 0–5: one for each output pin with a pressed key.
+    pub ppi_groups: Vec<u8>,
+    /// 3 GPIOTE channels, of 0–7: one senses each input pin with a pressed key.
+    pub gpiote_channels: Vec<u8>,
+}
+
+impl Default for PpiConfig {
+    fn default() -> Self {
+        Self {
+            ppi_channels: (0..=12).collect(),
+            ppi_groups: vec![0, 1, 2],
+            gpiote_channels: vec![0, 1, 2],
         }
     }
 }
