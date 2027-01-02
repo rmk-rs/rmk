@@ -24,11 +24,11 @@ impl<P: StatefulOutputPin> DfuLedProcessor<P> {
         match *event {
             DfuStatus::Idle | DfuStatus::Finished => {
                 self.blink = false;
-                self.pin.deactivate();
+                self.pin.set_active(false);
             }
             DfuStatus::Started | DfuStatus::Error | DfuStatus::LockWaiting => {
                 self.blink = false;
-                self.pin.activate();
+                self.pin.set_active(true);
             }
             DfuStatus::Downloading => self.pin.toggle(),
             DfuStatus::LockUnlocked => {

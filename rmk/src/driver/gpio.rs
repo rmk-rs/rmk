@@ -31,21 +31,12 @@ impl<P: StatefulOutputPin> OutputController<P> {
         Self { pin, low_active }
     }
 
-    /// Activate the GPIO pin
-    pub fn activate(&mut self) {
-        if self.low_active {
+    /// Set the logical output state using the configured pin polarity.
+    pub fn set_active(&mut self, active: bool) {
+        if active == self.low_active {
             self.pin.set_low().ok();
         } else {
             self.pin.set_high().ok();
-        }
-    }
-
-    /// Deactivate the GPIO pin
-    pub fn deactivate(&mut self) {
-        if self.low_active {
-            self.pin.set_high().ok();
-        } else {
-            self.pin.set_low().ok();
         }
     }
 

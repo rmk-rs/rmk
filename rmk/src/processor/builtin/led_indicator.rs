@@ -29,10 +29,6 @@ impl<P: StatefulOutputPin> KeyboardIndicatorProcessor<P> {
             LedIndicatorType::Kana => event.kana(),
         };
         info!("Activating {:?} {}", self.indicator, activated);
-        if activated {
-            self.pin.activate();
-        } else {
-            self.pin.deactivate();
-        }
+        self.pin.set_active(activated);
     }
 }
