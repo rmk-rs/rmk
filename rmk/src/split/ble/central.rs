@@ -41,6 +41,7 @@ enum SlotState {
 // The split service and its two characteristics, declared by `#[gatt_service]`
 // in `split::ble::peripheral` and discovered by UUID here.
 const SPLIT_SERVICE_UUID: u128 = 0x4dd5fbaa_18e5_4b07_bf0a_353698659946;
+const SPLIT_MAX_SERVICES: usize = 1;
 const MESSAGE_TO_CENTRAL_UUID: u128 = 0x0e6313e3_bd0b_45c2_8d2e_37a2e8128bc3;
 const MESSAGE_TO_PERIPHERAL_UUID: u128 = 0x4b3514fb_cae4_4d38_a097_3a2a3d1c3b9c;
 #[cfg(feature = "custom_message")]
@@ -428,7 +429,7 @@ async fn run_central_manager_task<
     conn: &Connection<'b, P>,
     matrix_config: PeripheralMatrixConfig,
 ) -> Result<(), BleHostError<C::Error>> {
-    let client = GattClient::<C, P, 10>::new(stack, conn).await?;
+    let client = GattClient::<C, P, SPLIT_MAX_SERVICES>::new(stack, conn).await?;
 
     // Split link uses 2M PHY always.
     update_ble_phy(stack, conn, PhyKind::Le2M).await;
@@ -445,7 +446,7 @@ async fn run_central_manager_task<
 }
 
 async fn ble_central_task<'a, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool>(
-    client: &GattClient<'a, C, P, 10>,
+    client: &GattClient<'a, C, P, SPLIT_MAX_SERVICES>,
     conn: &Connection<'a, P>,
 ) -> Result<(), BleHostError<C::Error>> {
     // Watch for the disconnect; draining the other events keeps the small
@@ -478,7 +479,7 @@ async fn discover_and_run_manager<
     id: usize,
     stack: &'b Stack<'s, C, P>,
     conn: &Connection<'b, P>,
-    client: &GattClient<'_, C, P, 10>,
+    client: &GattClient<'_, C, P, SPLIT_MAX_SERVICES>,
     matrix_config: PeripheralMatrixConfig,
 ) -> Result<(), BleHostError<C::Error>> {
     let services = client
@@ -585,7 +586,7 @@ async fn discover_and_run_manager<
 struct BleSplitCentralDriver<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> {
     listener: NotificationListener<'b, { trouble_host::config::GATT_CLIENT_NOTIFICATION_MTU }>,
     message_to_peripheral: Characteristic<GattSplitMessage>,
-    client: &'c GattClient<'a, C, P, 10>,
+    client: &'c GattClient<'a, C, P, SPLIT_MAX_SERVICES>,
 }
 
 impl<'a, 'b, 'c, C: Controller + ControllerCmdAsync<LeSetPhy>, P: PacketPool> SplitReader
