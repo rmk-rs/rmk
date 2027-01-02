@@ -19,7 +19,7 @@ use crate::event::{CentralConnectedEvent, publish_event};
 use crate::sleep::{unfollow_central, wait_for_sleep_state};
 use crate::split::driver::{SplitDriverError, SplitReader, SplitWriter};
 use crate::split::peripheral::SplitPeripheral;
-use crate::state::set_connection_status;
+use crate::state::sync_connection_status;
 #[cfg(feature = "storage")]
 use crate::storage::schema::PeerAddress;
 
@@ -74,7 +74,7 @@ impl<'stack, 'server, 'c, P: PacketPool> SplitReader for BleSplitPeripheralDrive
             match self.conn.next().await {
                 GattConnectionEvent::Disconnected { reason } => {
                     error!("Disconnected from central: {:?}", reason);
-                    set_connection_status(ConnectionStatus::new());
+                    sync_connection_status(ConnectionStatus::new());
                     return Err(SplitDriverError::Disconnected);
                 }
                 GattConnectionEvent::Gatt { event: gatt_event } => {
@@ -226,7 +226,7 @@ pub async fn initialize_nrf_ble_split_peripheral_and_run<
 
         let server = BleSplitPeripheralServer::new_default("rmk").unwrap();
         loop {
-            set_connection_status(ConnectionStatus::new());
+            sync_connection_status(ConnectionStatus::new());
             unfollow_central();
             publish_event(CentralConnectedEvent { connected: false });
             match split_peripheral_advertise(id, central_addr, &mut peripheral, &server).await {

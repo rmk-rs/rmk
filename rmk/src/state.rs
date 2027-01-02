@@ -97,10 +97,10 @@ pub(crate) async fn wait_for_connection_status(f: impl Fn(&ConnectionStatus) -> 
     }
 }
 
-/// Mirror a connection status snapshot from the central on a split peripheral,
+/// Sync a connection status snapshot from the central on a split peripheral,
 /// without running the local host active-output cascade.
 #[cfg(feature = "split")]
-pub(crate) fn set_connection_status(status: ConnectionStatus) {
+pub(crate) fn sync_connection_status(status: ConnectionStatus) {
     let changed = CONNECTION_STATUS.lock(|c| {
         let mut c = c.borrow_mut();
         if *c == status {
